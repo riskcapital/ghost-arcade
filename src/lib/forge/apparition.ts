@@ -20,6 +20,7 @@ export const APPARITION_SHADER_IDS = [
   'forge-bloom',
   'forge-tectonic',
   'forge-orrery',
+  'forge-mercurial',
   'forge-matter',
   'forge-sculpture',
   'forge-room',

@@ -99,6 +99,9 @@ pub(crate) enum Producer {
     Apparition(Box<super::apparition::Spec>),
     /// A mapped facade of stones over a recessed live room (`blocks.rs`).
     Blocks(super::blocks::Settings),
+    /// Mercurial world passage (`mercurial.rs`): black mercury dunes, merging
+    /// lava-lamp forms, streamed luminous anemones and creatures.
+    Mercurial(super::mercurial::Settings),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
     /// shatters the cloud from `origin` (cloud units) and it springs back
     /// within `look.bar` seconds. `impulse_age` pins the time since the
@@ -317,6 +320,7 @@ impl Producer {
                 motion: AudioMotion::parse(v),
             }),
             "blocks" => Producer::Blocks(super::blocks::Settings::parse(v)),
+            "mercurial" => Producer::Mercurial(super::mercurial::Settings::parse(v)),
             "loom" => Producer::Loom(super::loom::Settings {
                 speed: f(v,"speed",0.,3.,0.9), tension: f(v,"tension",0.,1.,0.2),
                 memory: f(v,"memory",0.,1.,0.45), audio: f(v,"audio",0.,4.,1.5),
@@ -828,6 +832,7 @@ pub(crate) struct ForgeLayer {
     mill: Option<super::mill::Mill>,
     apparition: Vec<super::apparition::Runtime>,
     blocks: Option<super::blocks::Engine>,
+    mercurial: Option<(u64, super::mercurial::MercurialRuntime)>,
     /// Map Blocks' room: a layer's frame (every mip level) and source rect.
     pub(crate) reveal: Option<(wgpu::TextureView, [f32; 4])>,
     /// This frame's live gobo pictures: (light index, frame, uv rect, strength).
@@ -914,6 +919,7 @@ impl ForgeLayer {
             mill: None,
             apparition: Vec::new(),
             blocks: None,
+            mercurial: None,
             reveal: None,
             gobo_frames: Vec::new(),
             cutout: None,
@@ -1399,6 +1405,23 @@ impl ForgeLayer {
                 texture: None,
             });
         }
+        let mut mercurial_camera = None;
+        if let Some(settings) = desc.producers.iter().find_map(|p| match p { Producer::Mercurial(s) => Some(s), _ => None }) {
+            let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+            if self.mercurial.as_ref().is_none_or(|(seed, _)| *seed != settings.seed) {
+                self.mercurial = Some((settings.seed, super::mercurial::MercurialRuntime::new(device, settings.seed)));
+            }
+            if let Some((_, rt)) = self.mercurial.as_mut() {
+                mercurial_camera = Some(rt.update(queue, settings, desc.camera, time, aspect));
+            }
+            if let Some((_, rt)) = self.mercurial.as_ref() {
+                for (mesh, model, material, casts_shadow) in rt.draws(settings) {
+                    meshes.push(MeshDraw { mesh, model, prev_model: model, material, casts_shadow, look: None, texture: None });
+                }
+            }
+        } else {
+            self.mercurial = None;
+        }
         // Splat files read on a worker; registered clouds draw.
         for producer in &desc.producers {
             if let Producer::Splat { id, path, max, .. } = producer
@@ -1467,8 +1490,8 @@ impl ForgeLayer {
             self.prev_lamps = lamps;
             self.prev_time = time;
         }
-        let mut camera = blocks_camera.unwrap_or_else(|| moving_camera(desc.camera, desc.motion, time));
-        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none()) {
+        let mut camera = blocks_camera.or(mercurial_camera).unwrap_or_else(|| moving_camera(desc.camera, desc.motion, time));
+        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && mercurial_camera.is_none()) {
             let lamps: Vec<[f32; 3]> = lights.iter().map(|l| l.position).collect();
             let dt = if self.prev.is_some() { frame_dt } else { 0.0 };
             camera = rig.apply(camera, time, &lamps, &mut self.rig_focus, dt);
@@ -1565,6 +1588,7 @@ impl ForgeLayer {
         for mesh in self.meshes.values() { total += mesh.memory_bytes(); }
         for depth in self.depths.values() { total += depth.mesh.memory_bytes(); }
         for cloth in &self.cloths { total += cloth.mesh.memory_bytes(); }
+        if let Some((_, m)) = &self.mercurial { total += m.memory_bytes(); }
         total
     }
 }

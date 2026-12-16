@@ -4,6 +4,7 @@ import { floraParams } from '$lib/forge/obsidianFlora';
 import { tectonicParams } from '$lib/forge/fractureEngine';
 import { loomParams } from '$lib/forge/cathedralLoom';
 import { millParams } from '$lib/forge/moltingMill';
+import { mercurialParams } from '$lib/forge/mercurial';
 import { specterAudioMotion, withAudioMotion } from '$lib/audio/audioMotion';
 import { apparitionLayerParams } from '$lib/apparition/registry';
 // Native compute graphs: route requirements, buffers, plugin graphs and graph params.
@@ -840,6 +841,7 @@ export function nativeGraphParamsForLayer(
     if (forgeShader === 'forge-tectonic') return withQualityTier(withAudioMotion(tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
     if (forgeShader === 'forge-loom') return withQualityTier(withAudioMotion(loomParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
     if (forgeShader === 'forge-mill') return withQualityTier(withAudioMotion(millParams(layer.gpuLayerContent?.params), motion), quality);
+    if (forgeShader === 'forge-mercurial') return withQualityTier(mercurialParams(layer.gpuLayerContent?.params), quality);
     if (forgeShader === 'apparition-stage') return withQualityTier(withAudioMotion(stageParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
     if (forgeShader.startsWith('apparition:')) return withQualityTier(apparitionLayerParams(forgeShader, layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), quality);
     if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {

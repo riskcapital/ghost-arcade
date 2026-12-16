@@ -343,6 +343,30 @@
     return v !== undefined ? v : (p as any).default;
   }
 
+  let layerPickerKey: string | null = null;
+  let layerPickerFilter = '';
+
+  $: goboShaderChoices = NATIVE_READY_GPU_SHADER_CATALOG.filter((s) => {
+    if (s.id === 'apparition-stage' || s.id === content?.shaderId) return false;
+    const q = layerPickerFilter.trim().toLowerCase();
+    return !q || s.label.toLowerCase().includes(q) || s.category.toLowerCase().includes(q);
+  }).slice(0, 24);
+
+  function pickHeldMediaForLayerParam(key: string, item: MediaItem) {
+    const existing = ($project?.layers ?? []).find(
+      (l: Layer) => l.type === 'media' && l.source?.src === item.src && l.id !== layerId,
+    );
+    const id = existing ? existing.id : project.addHeldMediaLayer(item);
+    if (id) setParam(key, id);
+    layerPickerKey = null;
+  }
+
+  function pickHeldShaderForLayerParam(key: string, def: { id: string; label: string }) {
+    const id = project.addHeldShaderLayer(def.label, def.id);
+    if (id) setParam(key, id);
+    layerPickerKey = null;
+  }
+
   /** Load a model file for a layer param: it goes on a hidden 3D layer
    *  (keeping that layer's loader and look), which the param then picks. */
   function chooseModelFile(key: string, event: Event) {
@@ -719,12 +743,56 @@
                 {/each}
               </select>
             </div>
-            {#if _types.includes('model3d')}
+            {#if _types.length === 1 && _types[0] === 'model3d'}
               <label class="mini-action wide file-pick">
                 Choose model…
                 <input type="file" accept=".glb,.gltf,.obj,.fbx" hidden
                   onchange={(e) => chooseModelFile(p.key, e)} />
               </label>
+            {:else if _types.includes('media') || _types.includes('gpu')}
+              <button class="mini-action wide" onclick={() => { layerPickerKey = layerPickerKey === p.key ? null : p.key; layerPickerFilter = ''; }}>
+                {layerPickerKey === p.key ? 'Close library' : 'Choose shader or video…'}
+              </button>
+              {#if layerPickerKey === p.key}
+                <div class="gobo-picker">
+                  {#if libraryItems.length > 0}
+                    <div class="gobo-picker-head">Media Library</div>
+                    <div class="media-grid">
+                      {#each libraryItems as item}
+                        {@const _nativeMediaReady = mediaItemNativeReady(item)}
+                        <button class="media-cell"
+                          class:native-pending={!_nativeMediaReady}
+                          title={mediaItemNativeReason(item)}
+                          disabled={!_nativeMediaReady}
+                          onclick={() => _nativeMediaReady && pickHeldMediaForLayerParam(p.key, item)}>
+                          {#if item.thumbnail}
+                            <img src={item.thumbnail} alt={item.name} class="media-thumb" />
+                          {:else if item.type === 'image'}
+                            <img src={item.src} alt={item.name} class="media-thumb" />
+                          {:else}
+                            <div class="media-thumb video-placeholder">▶</div>
+                          {/if}
+                          <span class="media-cell-label">{item.name}</span>
+                        </button>
+                      {/each}
+                    </div>
+                  {:else}
+                    <div class="gobo-picker-empty">Add videos or images to Media Library to project them here.</div>
+                  {/if}
+                  {#if _types.includes('gpu')}
+                    <div class="gobo-picker-head">Shaders</div>
+                    <input class="gobo-filter" type="text" placeholder="Filter shaders…" bind:value={layerPickerFilter} />
+                    <div class="gobo-shader-list">
+                      {#each goboShaderChoices as s (s.id)}
+                        <button class="gobo-shader-btn" onclick={() => pickHeldShaderForLayerParam(p.key, s)}>
+                          <span>{s.label}</span>
+                          <small>{s.category}</small>
+                        </button>
+                      {/each}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
             {/if}
           {:else if p.kind === 'pad'}
             {@const _span = p.max - p.min}
@@ -868,4 +936,12 @@
   .look-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
   .look-btn { font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--ga-border, rgba(255,255,255,0.12)); background: var(--ga-surface-2, rgba(255,255,255,0.04)); color: inherit; cursor: pointer; }
   .look-btn:hover { border-color: var(--ga-accent, #6aa2ff); }
+  .gobo-picker { margin: 4px 0 8px; padding: 8px; border-radius: 6px; background: rgba(8, 11, 17, 0.55); border: 1px solid rgba(255, 255, 255, 0.1); display: flex; flex-direction: column; gap: 6px; }
+  .gobo-picker-head { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ga-ink-2, #9aa4b2); }
+  .gobo-picker-empty { font-size: 11px; color: var(--ga-ink-2, #9aa4b2); padding: 4px 0; }
+  .gobo-filter { width: 100%; box-sizing: border-box; padding: 4px 8px; font-size: 11px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(0, 0, 0, 0.35); color: inherit; }
+  .gobo-shader-list { display: flex; flex-direction: column; gap: 3px; max-height: 150px; overflow-y: auto; }
+  .gobo-shader-btn { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.03); color: inherit; font-size: 11px; cursor: pointer; text-align: left; }
+  .gobo-shader-btn:hover { border-color: var(--ga-accent, #6aa2ff); background: rgba(106, 162, 255, 0.12); }
+  .gobo-shader-btn small { font-size: 10px; color: var(--ga-ink-2, #9aa4b2); flex: none; }
 </style>
