@@ -86,7 +86,7 @@
   }
   function pickLook(id: string) {
     if (!layer) return;
-    project.updateTextContent(layer.id, applyLyricPreset(id, tc?.lyricLook));
+    project.updateTextContent(layer.id, applyLyricPreset(id, tc?.lyricLook, tc?.apparition3d));
   }
   const pct = (v: number) => `${Math.round(v * 100)}%`;
 </script>
@@ -259,6 +259,7 @@
               style:font-weight={p.style?.fontWeight ?? 700}
               style:color={p.look.accent ?? 'var(--ga-ink-0)'}>Aa</span>
             <span class="look-name">{p.name}</span>
+            {#if p.apparition}<span class="look-3d" title="Apparition 3D">3D</span>{/if}
           </button>
         {/each}
       </div>
@@ -817,6 +818,17 @@
   }
 
   .look-tile.active .look-name { color: var(--ga-ink-0); }
+  .look-tile { position: relative; }
+  .look-3d {
+    position: absolute;
+    top: 4px;
+    right: 5px;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--ga-selection-line);
+    font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
+  }
 
   .property-row input.len { flex: 1; min-width: 0; }
   .property-row select { min-width: 0; }

@@ -40,6 +40,7 @@
  * the last scene and, when nothing else changed, hands it back with the new
  * values on the layers the tracks drive instead of building it again.
  */
+import { lyricPreset } from '../../text/lyricLook';
 import type { Layer, MapSurface, MediaSource } from '../../types';
 import { createSurfaceLookup, resolvePresetLayer } from '../../stores/mapSurfaces';
 import { TRANSITION_LAYER_PREFIX } from '../../renderer/compositionTransitionLayers';
@@ -155,7 +156,18 @@ function drive(layer: Layer, state: ShowTrackState, source: MediaSource | null):
     const prev = scroll ? (clip.prevLine ?? '').replace(/\n/g, ' ') : '';
     const text = scroll ? `${prev}\n${line}\n${(clip.nextLine ?? '').replace(/\n/g, ' ')}` : line;
     const from = [...prev].length;
-    next.textContent = { ...layer.textContent, text, ...(media.lyricLook ? { lyricLook: media.lyricLook } : {}) };
+    // A block's Apparition 3D look renders that block in 3D (a flat verse, a chorus in chrome).
+    const blockPreset = media.lyricLook ? lyricPreset(media.lyricLook.preset) : undefined;
+    const apparition3d = blockPreset?.apparition
+      ? { ...(layer.textContent.apparition3d ?? {}), ...blockPreset.apparition }
+      : media.lyricLook && layer.textContent.apparition3d?.render === 'apparition3d'
+        ? { ...layer.textContent.apparition3d, render: '2d' as const }
+        : undefined;
+    next.textContent = {
+      ...layer.textContent, text,
+      ...(media.lyricLook ? { lyricLook: media.lyricLook } : {}),
+      ...(apparition3d ? { apparition3d } : {}),
+    };
     next._textClip = {
       clipId: clip.clipId, localTime: clip.localTime, rate: clip.rate || 1, paused: clip.paused, words: media.words, duration: clip.duration,
       ...(scroll ? { lineRange: [from, from + [...line.replace(/\n/g, '')].length] as [number, number] } : {}),

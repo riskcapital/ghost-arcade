@@ -1845,7 +1845,7 @@ export function normalizeClipMedia(raw: unknown): ShowClipMedia | null {
         const r = (w ?? {}) as Record<string, unknown>;
         const start = Number(r.start), end = Number(r.end);
         return typeof r.text === 'string' && Number.isFinite(start) && Number.isFinite(end) && end >= start
-          ? [{ text: r.text, start: Math.max(0, start), end: Math.max(0, end), ...(r.stress === 'hero' || r.stress === 'soft' ? { stress: r.stress } : {}) }] : [];
+          ? [{ text: r.text, start: Math.max(0, start), end: Math.max(0, end), ...(r.stress === 'hero' || r.stress === 'soft' ? { stress: r.stress as 'hero' | 'soft' } : {}) }] : [];
       })
       : [];
     if (words.length) media.words = words;
