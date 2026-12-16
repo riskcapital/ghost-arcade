@@ -10,7 +10,7 @@
 // the rest of a frame is a few numbers per letter.
 import type { Layer, LyricLook, TextContent } from '../types';
 import { activeLyricLook } from '../text/lyricLook';
-import { layoutTextGlyphs, textLyricDraws, type GlyphDraw, type TextGlyphMetric } from '../renderer/textNative';
+import { layoutTextGlyphs, lyricWordSpans, textLyricDraws, type GlyphDraw, type TextGlyphMetric } from '../renderer/textNative';
 import { textClipTime } from '../sync/native/textClipTime';
 import { audioMotionPayload, showAudioMotion } from '../audio/audioMotion';
 import { getVisualAudioSnapshot } from '../audio/visualAudio';
@@ -172,7 +172,8 @@ export function lyric3dPieces(
     const m = maskOf(content, d.char);
     if (!m) continue;
     const st = d.stage;
-    const scale = num(d.scaleX, 1);
+    // Wrap: the 2D draw is already narrowed by the turn; in 3D the letter turns for real.
+    const scale = d.wrap ? num(d.scaleY, 1) : num(d.scaleX, 1);
     const rot = num(d.rotation);
     const px = d.x + num(d.offsetX);
     const py = d.y + num(d.offsetY);
@@ -237,9 +238,16 @@ export function lyric3dPieces(
         z -= word * 2.2;
       }
     }
+    if (d.wrap) {
+      const radius = (d.wrap.radius / REF_H) * CREATIVE3D_SURFACE.height;
+      // The column bulges toward the camera; its ends stay just in front of the wall behind.
+      z += radius * 0.6 * (Math.cos(d.wrap.angle) - 0.45) + 0.02;
+      r[1] += d.wrap.angle;
+      if (Math.cos(d.wrap.angle) <= 0.05) s = 0;
+    }
     // On the surface camera, a piece moved in depth stays on its line of sight (coming forward
     // must not slide it sideways into its neighbour). Space has its own camera.
-    if (!space && z !== 0) {
+    if (!space && !d.wrap && z !== 0) {
       const k = Math.max(0.02, (CAMERA_DISTANCE - z) / CAMERA_DISTANCE);
       u = 0.5 + (u - 0.5) * k;
       v = 0.5 + (v - 0.5) * k;
@@ -267,6 +275,78 @@ export function lyric3dPieces(
     pieces,
     words: [...words.entries()].sort((a, b) => a[0] - b[0]).map(([, w]) => ({ x: w.x / w.n, y: w.y / w.n, z: w.z / w.n, glow: w.glow, a: w.a, p: w.p, color: w.color })),
   };
+}
+
+// ---------------------------------------------------------------- swarm
+
+/** A lyric line's mask for the particle field: its alpha and, a byte a pixel, which word (255: none). */
+export interface SwarmMask { key: string; w: number; h: number; alpha: string; words: string; rect: [number, number, number, number] }
+
+const SWARM_W = 1024;
+const swarmMasks = new Map<string, SwarmMask | null>();
+
+export function lyricSwarmMask(content: TextContent, letters: readonly TextGlyphMetric[], words: readonly { text: string; start: number; end: number }[]): SwarmMask | null {
+  if (!ensureFontLoaded(content.fontFamily, content.fontWeight, content.fontStyle)) return null;
+  const fs = Math.min(1000, Math.max(4, num(content.fontSize, 120)));
+  const id = `${content.text}|${content.fontFamily}|${content.fontWeight}|${content.fontStyle}|${fs}|${content.letterSpacing}|${words.map((w) => w.text).join(' ')}|${fontLoadEpoch()}`;
+  if (swarmMasks.has(id)) return swarmMasks.get(id) ?? null;
+  const sc = SWARM_W / REF_W;
+  const cw = SWARM_W;
+  const ch = Math.round(REF_H * sc);
+  const ctx = canvas2d(cw, ch);
+  let mask: SwarmMask | null = null;
+  if (ctx) {
+    const font = `${content.fontStyle === 'italic' ? 'italic ' : ''}${Math.round(num(content.fontWeight, 700))} ${fs * sc}px ${JSON.stringify(content.fontFamily || 'Arial')}`;
+    const spans = lyricWordSpans(content.text, words);
+    const alpha = new Uint8Array(cw * ch);
+    const wordMap = new Uint8Array(cw * ch).fill(255);
+    spans.forEach((span, wi) => {
+      ctx.clearRect(0, 0, cw, ch);
+      ctx.font = font;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = '#fff';
+      for (const l of letters) if (l.index >= span.from && l.index < span.to && l.char.trim()) ctx.fillText(l.char, l.x * sc, l.y * sc);
+      const data = ctx.getImageData(0, 0, cw, ch).data;
+      for (let i = 0; i < cw * ch; i++) {
+        const a = data[i * 4 + 3];
+        if (a > alpha[i]) { alpha[i] = a; if (a > 60) wordMap[i] = Math.min(254, wi); }
+      }
+    });
+    let [x0, y0, x1, y1] = [cw, ch, -1, -1];
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+      if (alpha[y * cw + x] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 >= 0) {
+      x0 = Math.max(0, x0 - 4); y0 = Math.max(0, y0 - 4); x1 = Math.min(cw - 1, x1 + 4); y1 = Math.min(ch - 1, y1 + 4);
+      const w = x1 - x0 + 1;
+      const h = y1 - y0 + 1;
+      const a = new Uint8Array(w * h);
+      const m = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { a[y * w + x] = alpha[(y + y0) * cw + x + x0]; m[y * w + x] = wordMap[(y + y0) * cw + x + x0]; }
+      mask = { key: `s${hashKey(id)}`, w, h, alpha: bytesToBase64(a), words: bytesToBase64(m), rect: [round4(x0 / cw), round4(y0 / ch), round4(w / cw), round4(h / ch)] };
+    }
+  }
+  if (swarmMasks.size > 64) swarmMasks.clear();
+  swarmMasks.set(id, mask);
+  return mask;
+}
+
+/**
+ * The field's morph for this frame: the word arriving and how far in, against
+ * each particle's word order (creative3d.rs swarm_points: (word + jitter 0.35)
+ * / count). With spread = 2 x count, a word's grains have all landed before
+ * the next word's start to move.
+ */
+export function swarmMorph(stages: ReadonlyArray<{ p: number }>): { morph: number; spread: number } {
+  const c = Math.max(1, stages.length);
+  const spread = Math.min(64, Math.max(2, 2 * c));
+  let i = -1;
+  stages.forEach((st, k) => { if (st.p > 0) i = k; });
+  if (i < 0) return { morph: 0, spread };
+  const p = stages[i].p;
+  const morph = ((spread * i) / c + p * (1 + (spread * 0.35) / c)) / (1 + spread);
+  return { morph: Math.min(1, Math.max(0, morph)), spread };
 }
 
 // ---------------------------------------------------------------- scene
@@ -345,7 +425,9 @@ export function lyric3dForgeParams(layer: Layer, settings: Creative3dSettings): 
     motion: { pulse: motion.pulse, swell: motion.swell, flow: motion.flow },
   });
   const glowing = settings.material === 'neon';
-  const frame = lyric3dPieces(content, look, draws, glowing, state.sent, resend, glyphMask, now);
+  const swarm = look.reveal === 'assemble';
+  // Swarm: the grains are the letters; no slabs.
+  const frame = swarm ? { pieces: [], words: [] } : lyric3dPieces(content, look, draws, glowing, state.sent, resend, glyphMask, now);
   const space = look.layout === 'space';
   const producer: Record<string, unknown> = {
     kind: 'creative',
@@ -364,6 +446,39 @@ export function lyric3dForgeParams(layer: Layer, settings: Creative3dSettings): 
     pieces: frame.pieces,
     ...(space ? { camera: 'scene' } : {}),
   };
+  if (swarm) {
+    const mask = lyricSwarmMask(content, state.letters, clip.words ?? []);
+    if (mask) {
+      // Each word's stage, from its letters (the first letter's reveal, the furthest exit).
+      const stages: Array<{ p: number; a: number; e: number; x: number; y: number; n: number }> = [];
+      for (const d of draws) {
+        if (!d.stage) continue;
+        const st = (stages[d.stage.word] ??= { p: 1, a: 0, e: 0, x: 0, y: 0, n: 0 });
+        st.p = Math.min(st.p, d.stage.p); st.a = Math.max(st.a, d.stage.a); st.e = Math.max(st.e, d.stage.e);
+        st.x += d.x; st.y += d.y; st.n += 1;
+      }
+      const list = stages.filter(Boolean);
+      const { morph, spread } = swarmMorph(list);
+      const leaving = list.reduce((m, st) => Math.max(m, st.e), 0);
+      const sung = list.reduce((best, st) => (st.a > (best?.a ?? 0) ? st : best), null as (typeof list)[number] | null);
+      const first = state.sent.get(mask.key);
+      const send = resend || first === undefined || now - first < MASK_FRESH_MS;
+      if (first === undefined) state.sent.set(mask.key, now);
+      producer.swarm = {
+        key: mask.key,
+        rect: mask.rect,
+        ...(send ? { mask: { w: mask.w, h: mask.h, b64: mask.alpha }, words: { w: mask.w, h: mask.h, b64: mask.words } } : {}),
+        count: Math.round(60000 + 240000 * clamp01(num(look.varA, 0.5))),
+        morph: round4(morph),
+        spread,
+        seek: round4(9 * (1 - smooth(leaving))),
+        size: 0.0032,
+        color: cssLinear(content.color, [0.85, 0.97, 1]),
+        glow: round4(settings.glow * (0.4 + 1.2 * clamp01(num(look.varB, 0.6))) * (1 + (sung?.a ?? 0) * 0.6)),
+        shock: sung && sung.n ? [round4(sung.x / sung.n / REF_W), round4(sung.y / sung.n / REF_H - 0.03)] : [0.5, 0.5],
+      };
+    }
+  }
   const params = creative3dScene(producer, settings) as { forge: Record<string, any> };
   const forge = params.forge;
   // The 3D looks' own variations: Neon Fog's haze, Drift Atlas's depth of field.

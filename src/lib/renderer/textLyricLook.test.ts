@@ -166,6 +166,23 @@ describe('lyric layouts', () => {
   });
 });
 
+describe('wrap layout', () => {
+  it('keeps the line on its baseline and narrows the letters toward its ends', () => {
+    const text = 'we burn brighter tonight';
+    const ws = [
+      { text: 'we', start: 0.5, end: 0.8 }, { text: 'burn', start: 0.8, end: 1.2 },
+      { text: 'brighter', start: 1.2, end: 1.8 }, { text: 'tonight', start: 1.8, end: 2.4 },
+    ];
+    const lets = [...text].map((char, index) => ({ char, x: 400 + index * 45, y: 560, width: 45, index, lineIndex: 0 }));
+    const f = textGlyphPlacements({ ...createDefaultTextContent(), text, fontSize: 100, lyricLook: look({ layout: 'wrap', drift: 0, punch: 0 }) }, lets, 3, 1920, 1080, 0, ws, 4);
+    const ys = f.filter((p) => p.char.trim()).map((p) => Math.round(p.y));
+    expect(new Set(ys).size).toBe(1);
+    const middle = f.find((p) => p.index === 12)!;
+    const end = f.find((p) => p.index === 23)!;
+    expect(Math.abs(end.scaleX)).toBeLessThan(Math.abs(middle.scaleX));
+  });
+});
+
 describe('word stress and block looks', () => {
   it('a click moves a word on: none, hero, soft, none', async () => {
     const { cycleWordStress, blockLookFor } = await import('$lib/text/lyricLook');

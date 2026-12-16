@@ -237,6 +237,92 @@ pub(crate) struct Spec {
     /// The scene's own camera instead of the surface framing (a lyric look's
     /// camera travelling between words).
     pub(crate) scene_camera: bool,
+    /// A lyric line as particles (the Swarm look): built once per line from
+    /// its mask, then moved by `morph`, `seek` and the music each frame.
+    pub(crate) swarm: Option<SwarmSpec>,
+}
+
+/// A lyric line as a particle field: particles start scattered and are
+/// drawn onto the letters word by word (`morph`, against each particle's
+/// word order), held there by `seek` and let go into the flow when it falls.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SwarmSpec {
+    /// The line's mask key; its alpha and its word map (`key:w`, one byte a
+    /// pixel: the word's index, 255 for none) arrive once under keys.
+    pub(crate) key: String,
+    pub(crate) mask: Option<Mask>,
+    pub(crate) words: Option<Mask>,
+    pub(crate) count: u32,
+    pub(crate) morph: f32,
+    /// Word order spread (how sharp each word's arrival is).
+    pub(crate) spread: f32,
+    pub(crate) seek: f32,
+    pub(crate) size: f32,
+    pub(crate) color: Vec3,
+    /// How brightly the grains glow (0: lit only).
+    pub(crate) glow: f32,
+    /// Where a hit sends its shock from (surface uv).
+    pub(crate) shock: [f32; 2],
+}
+
+fn parse_swarm(v: &Value) -> Option<SwarmSpec> {
+    let key = v.get("key").and_then(Value::as_str)?.to_string();
+    let r = floats(v, "rect");
+    let rect = if r.len() >= 4 { [r[0], r[1], r[2].max(1e-4), r[3].max(1e-4)] } else { [0.0, 0.0, 1.0, 1.0] };
+    let shock = floats(v, "shock");
+    Some(SwarmSpec {
+        key,
+        mask: v.get("mask").and_then(|m| parse_mask(m, rect)),
+        words: v.get("words").and_then(|m| parse_mask(m, rect)),
+        count: num(v, "count", 1000.0, 600_000.0, 160_000.0) as u32,
+        morph: num(v, "morph", 0.0, 1.0, 0.0),
+        spread: num(v, "spread", 0.0, 64.0, 8.0),
+        seek: num(v, "seek", 0.0, 40.0, 8.0),
+        size: num(v, "size", 0.0005, 0.05, 0.0035),
+        color: rgb(v, "color", [0.85, 0.97, 1.0]),
+        glow: num(v, "glow", 0.0, 8.0, 1.0),
+        shock: if shock.len() >= 2 { [shock[0], shock[1]] } else { [0.5, 0.5] },
+    })
+}
+
+/// The cached mask for a key (a swarm's alpha and word map come once).
+pub(crate) fn cached_mask(key: &str, fresh: Option<&Mask>) -> Option<Mask> {
+    let mut masks = piece_masks().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(m) = fresh { masks.insert(key.to_string(), m.clone()); }
+    masks.get(key).cloned()
+}
+
+/// Particles for a lyric line: each starts in a loose cloud around the line
+/// and is drawn to a point on its word's letters (home_b), its morph order
+/// the word's place in the line (home.w), so words form in turn.
+pub(crate) fn swarm_points(alpha: &Mask, words: &Mask, spec: &Spec, n: usize, seed: u64) -> super::particle_field::FieldInit {
+    use super::particle_field::{pack_color, FieldInit, Rng};
+    let (w, h) = (alpha.width as usize, alpha.height as usize);
+    let mut init = FieldInit::default();
+    if w < 2 || h < 2 || words.width != alpha.width || words.height != alpha.height { return init; }
+    let lit: Vec<usize> = (0..w * h).filter(|&i| alpha.alpha[i] > 110 && words.alpha[i] != 255).collect();
+    if lit.is_empty() { return init; }
+    let count = lit.iter().map(|&i| words.alpha[i] as usize).max().unwrap_or(0) + 1;
+    let mut rng = Rng(seed | 1);
+    let [rx, ry, rw, rh] = alpha.rect;
+    let cloud = spec.aspect * SURFACE_H * 0.55;
+    let spark = pack_color(spec.swarm.as_ref().map_or([0.85, 0.97, 1.0], |s| s.color));
+    for _ in 0..n {
+        let i = lit[(rng.next() * lit.len() as f32) as usize % lit.len()];
+        let (px, py) = ((i % w) as f32 + rng.next(), (i / w) as f32 + rng.next());
+        let [x, y] = spec.at(rx + px / w as f32 * rw, ry + py / h as f32 * rh);
+        let z = (rng.next() - 0.5) * 0.02;
+        let word = words.alpha[i] as f32;
+        let order = (word + rng.next() * 0.35) / count as f32;
+        // A loose band behind the line: the grains come forward and gather.
+        let b = rng.ball();
+        let from = [x * 0.7 + b[0] * cloud * 0.45, y + b[1] * cloud * 0.3, -1.6 + b[2] * cloud * 0.6];
+        init.pos.push([from[0], from[1], from[2], 0.0]);
+        init.home.push([from[0], from[1], from[2], order]);
+        init.home_b.push([x, y, z, spark]);
+    }
+    init.vel = vec![[0.0; 4]; init.pos.len()];
+    init
 }
 
 fn parse_mask(m: &Value, rect: [f32; 4]) -> Option<Mask> {
@@ -337,6 +423,7 @@ impl Spec {
             motion: AudioMotion::parse(v),
             bands: [0.0; 2],
             scene_camera: v.get("camera").and_then(Value::as_str) == Some("scene"),
+            swarm: v.get("swarm").and_then(parse_swarm),
         }
     }
 
@@ -1105,6 +1192,29 @@ mod tests {
         assert_eq!((p[0].z, p[0].size, p[0].glow), (1.5, 2.0, 0.0));
         assert!(p[1].mask.is_none() && p[1].size == 1.0 && p[1].key == "a");
         assert!(!spec(serde_json::json!({ "mode": "pieces" })).scene_camera);
+    }
+
+    #[test]
+    fn swarm_points_land_on_their_words_in_word_order() {
+        // Two words side by side: the left half is word 0, the right half word 1.
+        let (w, h) = (8u32, 4u32);
+        let alpha = vec![255u8; (w * h) as usize];
+        let words: Vec<u8> = (0..w * h).map(|i| if i % w < 4 { 0 } else { 1 }).collect();
+        let rect = [0.25, 0.4, 0.5, 0.2];
+        let a = Mask { width: w, height: h, alpha: Arc::new(alpha), rect };
+        let m = Mask { width: w, height: h, alpha: Arc::new(words), rect };
+        let s = spec(serde_json::json!({ "mode": "pieces", "aspect": 2.0 }));
+        let init = swarm_points(&a, &m, &s, 400, 7);
+        assert_eq!(init.pos.len(), 400);
+        let [x_mid, _] = s.at(0.5, 0.5);
+        for (home, target) in init.home.iter().zip(&init.home_b) {
+            let left = target[0] < x_mid;
+            // Word 0's grains come first (order below a half), word 1's after.
+            assert_eq!(home[3] < 0.5, left, "order follows the word");
+            let [lo, top] = s.at(0.25, 0.4);
+            let [hi, bottom] = s.at(0.75, 0.6);
+            assert!(target[0] >= lo - 1e-4 && target[0] <= hi + 1e-4 && target[1] <= top + 1e-4 && target[1] >= bottom - 1e-4, "on the line");
+        }
     }
 
     #[test]

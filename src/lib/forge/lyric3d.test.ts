@@ -74,3 +74,43 @@ describe('3D lyric presets', () => {
     expect(applyLyricPreset('slit-light', undefined, undefined).apparition3d).toBeUndefined();
   });
 });
+
+describe('swarm and wrap', () => {
+  it('swarm: words gather in turn; a word has fully landed before the next starts', async () => {
+    const { swarmMorph } = await import('./lyric3d');
+    const spread = swarmMorph([{ p: 0 }, { p: 0 }, { p: 0 }]).spread;
+    const order = (word: number, jitter: number) => (word + jitter * 0.35) / 3;
+    const stagger = (morph: number, o: number) => Math.min(1, Math.max(0, morph * (1 + spread) - spread * o));
+    expect(swarmMorph([{ p: 0 }, { p: 0 }, { p: 0 }]).morph).toBe(0);
+    const mid = swarmMorph([{ p: 1 }, { p: 0.5 }, { p: 0 }]).morph;
+    expect(stagger(mid, order(0, 1))).toBe(1); // the first word is in
+    expect(stagger(mid, order(2, 0))).toBe(0); // the third has not begun
+    const second = swarmMorph([{ p: 1 }, { p: 1 }, { p: 0 }]).morph;
+    expect(stagger(second, order(1, 1))).toBe(1);
+    expect(stagger(swarmMorph([{ p: 1 }, { p: 0 }, { p: 0 }]).morph, order(1, 0))).toBe(0);
+  });
+
+  it('wrap: letters turn round a column in 3D and narrow in 2D', () => {
+    const l = look('chrome-monolith', { layout: 'wrap', reveal: 'none', exit: 'none' });
+    const content = { ...createDefaultTextContent(), text: TEXT, fontSize: 100, lyricLook: l };
+    const draws = textLyricDraws(content, letters, 1.2, 1920, 1080, { words: WORDS, clipDuration: 3 });
+    const a = draws.find((d) => d.char === 'a')!;
+    const d = draws.find((d) => d.char === 'd')!;
+    expect(a.wrap!.angle).toBeLessThan(0);
+    expect(d.wrap!.angle).toBeGreaterThan(0);
+    expect(Math.abs(num(a.scaleX))).toBeLessThan(num(a.scaleY));
+    const f = lyric3dPieces(content, l, draws, false, new Map(), false, mask);
+    const pa = f.pieces.find((p) => p.key === 'ka')!;
+    const pb = f.pieces.find((p) => p.key === 'kb')!;
+    expect(pa.z).toBeGreaterThan(0); // never behind the wall
+    expect(pb.z).toBeGreaterThan(pa.z); // nearer the middle, nearer the camera
+    expect(pa.r[1]).toBeLessThan(0);
+  });
+
+  it('a Swarm look turns Apparition 3D on', () => {
+    expect(applyLyricPreset('swarm').apparition3d).toMatchObject({ render: 'apparition3d' });
+    expect(applyLyricPreset('swarm').lyricLook).toMatchObject({ reveal: 'assemble', exit: 'dissolve' });
+  });
+});
+
+function num(v: unknown, d = 1) { return Number.isFinite(Number(v)) ? Number(v) : d; }
