@@ -1,5 +1,6 @@
 <script lang="ts">
   import { project, selectedLayer } from '../stores/layers';
+  import Creative3dControls from './Creative3dControls.svelte';
   import { DEFAULT_TEXT_HIGHLIGHT, type TextAnimationType, type TextHighlight } from '../types';
   import TextMotionControls from './TextMotionControls.svelte';
   import FontSelect from './FontSelect.svelte';
@@ -79,6 +80,7 @@
 {#if layer && tc}
   <div data-help-page="layers" class="text-panel">
     <h3>Text layer</h3>
+    <Creative3dControls {layer} />
 
     <!-- Text Input -->
     <div class="section">

@@ -64,6 +64,7 @@ pub(crate) mod mercurial;
 mod mercurial_links;
 mod radiance_wgsl;
 pub(crate) mod sdf_volume;
+pub(crate) mod creative3d;
 pub(crate) mod volumetrics;
 
 #[cfg(test)]
@@ -95,6 +96,8 @@ mod bench;
 mod gate;
 #[cfg(test)]
 mod blocks_stills;
+#[cfg(test)]
+mod creative3d_stills;
 #[cfg(test)]
 mod matter_stills;
 #[cfg(test)]

@@ -8,6 +8,8 @@ import { mercurialParams } from '$lib/forge/mercurial';
 import { showAudioMotion, specterAudioMotion, withAudioMotion } from '$lib/audio/audioMotion';
 import { getVisualAudioSnapshot } from '$lib/audio/visualAudio';
 import { apparitionLayerParams } from '$lib/apparition/registry';
+import { creative3dLayerParams } from '$lib/forge/creative3dLive';
+import { creative3dOn } from '$lib/forge/creative3d';
 // Native compute graphs: route requirements, buffers, plugin graphs and graph params.
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
 
@@ -890,6 +892,8 @@ export function nativeGraphParamsForLayer(
     const motion = mm?.on ? showAudioMotion(getVisualAudioSnapshot(), mm.amount) : null;
     return withLoopPeriod(withAudioMotion(mapBlocksForgeParams(layer, layers ?? []), motion));
   }
+  // A Lines, Light Painting, Text or SVG layer in Apparition 3D (creative3d.ts).
+  if (kind === 'forge' && creative3dOn(layer)) return withQualityTier(creative3dLayerParams(layer), quality);
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {
     const path = layer.splatContent ? splatForgeLayerPath(layer.splatContent) : null;

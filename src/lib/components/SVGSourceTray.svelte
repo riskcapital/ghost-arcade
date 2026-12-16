@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Creative3dControls from './Creative3dControls.svelte';
   import { project, selectedSVGLayer, selectedSVGContent, layers, recordDiscreteAction } from '../stores/layers';
   import type {
     Layer, SVGFillMode, SVGColorMode, SVGContent,
@@ -504,6 +505,7 @@
         <p class="hint">Select an SVG layer in the Layers panel</p>
       </div>
     {:else}
+      <Creative3dControls layer={$selectedSVGLayer} />
       <!-- SVG Source Section -->
       <div class="section">
         <button class="section-header" onclick={() => toggleSection('source')}>

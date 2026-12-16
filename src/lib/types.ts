@@ -1065,6 +1065,8 @@ export type SVGConnectionStyle = 'arc' | 'straight' | 'electric' | 'orbital' | '
 export interface SVGContent {
   // SVG source data
   svgSource: string; // The raw SVG content
+  /** Render: 2D (default) or Apparition 3D (forge/creative3d.ts). */
+  apparition3d?: Partial<import('./forge/creative3d').Creative3dSettings>;
 
   // Manual positioning and scaling (for user adjustment)
   panX: number;      // -1 to 1, horizontal offset (0 = centered)
@@ -1523,6 +1525,8 @@ export interface LightPaintingStrokePoint {
   y: number;                          // Normalized 0-1
   pressure: number;                   // 0-1
   timestamp: number;                  // ms relative to stroke start
+  /** Pen tilt, signed 0-1 (forge/creative3d.ts penTilt); a ribbon's twist in Apparition 3D. */
+  tilt?: number;
 }
 
 // Pen tool anchor point with bezier control handles
@@ -1546,6 +1550,8 @@ export interface LightPaintingStroke {
 
 export interface LightPaintingContent {
   strokes: LightPaintingStroke[];
+  /** Render: 2D (default) or Apparition 3D (forge/creative3d.ts). */
+  apparition3d?: Partial<import('./forge/creative3d').Creative3dSettings>;
   backgroundColor: [number, number, number, number]; // RGBA 0-1
 
   // Drawing tool
@@ -1863,6 +1869,8 @@ export type TextAudioSource = 'level' | 'bass' | 'mid' | 'treble' | 'beat';
 
 export interface TextContent {
   text: string;
+  /** Render: 2D (default) or Apparition 3D (forge/creative3d.ts). */
+  apparition3d?: Partial<import('./forge/creative3d').Creative3dSettings>;
   fontFamily: string;
   fontSize: number;          // In pixels (relative to 1080p canvas)
   fontWeight: number;        // 100-900
