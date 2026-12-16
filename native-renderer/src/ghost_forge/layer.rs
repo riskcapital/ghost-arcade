@@ -643,6 +643,10 @@ impl ForgeSceneDesc {
             taa: o.get("taa").and_then(Value::as_bool).unwrap_or(TAA_BY_DEFAULT),
             reactive_glass: o.get("reactiveGlass").and_then(Value::as_bool).unwrap_or(false),
             render_scale: f(o, "renderScale", 0.5, 1.0, 1.0),
+            cinematic: o.get("cinematic").and_then(Value::as_bool).unwrap_or(false),
+            grain: f(o, "grain", 0.0, 1.0, 0.0),
+            tone: super::optics::ToneLook::parse(o.get("tone").and_then(Value::as_str).unwrap_or("punchy")),
+            rack_time: f(o, "rackTime", 0.0, 10.0, 0.0),
             ssr: match o.get("ssr") {
                 Some(Value::Bool(on)) => if *on { 1.0 } else { 0.0 },
                 _ => f(o, "ssr", 0.0, 1.0, SSR_BY_DEFAULT),
@@ -862,6 +866,8 @@ pub(crate) struct ForgeLayer {
     prev_time: f32,
     /// A rig's eased focus distance between frames.
     rig_focus: Option<f32>,
+    /// The eased focus distance while a rack is in progress (`optics.rackTime`).
+    rack_focus: Option<f32>,
     last_angle: Option<f32>,
     stage_owner: Option<String>,
     glass_budget: GlassBudget,
@@ -944,6 +950,7 @@ impl ForgeLayer {
             prev_lamps: Vec::new(),
             prev_time: 0.0,
             rig_focus: None,
+            rack_focus: None,
             last_angle: None,
             stage_owner: None,
             glass_budget: GlassBudget::default(),
@@ -1106,6 +1113,7 @@ impl ForgeLayer {
         if owner != self.stage_owner.as_deref() || self.last_angle.zip(angle).is_some_and(|(a,b)| (a-b).abs() >= 1.0) {
             self.reset_history();
             self.rig_focus = None;
+            self.rack_focus = None;
             self.stage_owner = owner.map(str::to_owned);
         }
         self.last_angle = angle;
@@ -1508,6 +1516,24 @@ impl ForgeLayer {
             let lamps: Vec<[f32; 3]> = lights.iter().map(|l| l.position).collect();
             let dt = if self.prev.is_some() { frame_dt } else { 0.0 };
             camera = rig.apply(camera, time, &lamps, &mut self.rig_focus, dt);
+        }
+        // Rack focus: the focus distance eases to a new mark over `rackTime`
+        // seconds (in log distance, as a focus puller's ring turns), so a
+        // jumped slider or a cut between saved focus marks pulls instead of
+        // popping. TAA history holds depth, not focus, so the pull stays clean.
+        if desc.optics.rack_time > 0.0 {
+            let target = camera.focus_distance.max(0.05);
+            let eased = match self.rack_focus {
+                Some(held) if self.prev.is_some() && (0.0..0.5).contains(&frame_dt) => {
+                    let k = 1.0 - (-4.0 * frame_dt / desc.optics.rack_time).exp();
+                    (held.ln() + (target.ln() - held.ln()) * k).exp()
+                }
+                _ => target,
+            };
+            self.rack_focus = Some(eased);
+            camera.focus_distance = eased;
+        } else {
+            self.rack_focus = None;
         }
         let prev_camera = self.prev.as_ref().map_or(camera, |(camera, _)| *camera);
         let scene = ForgeScene {

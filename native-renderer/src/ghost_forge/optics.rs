@@ -25,6 +25,16 @@
 //! 6. edge antialiasing (FXAA) when the stage asks for it;
 //! 7. composite: spectral chromatic dispersion, exposure, natural vignette,
 //!    AgX, blue-noise dither, display-encoded into the output format.
+//!
+//! The cinematic chain (`OpticsSettings::cinematic`, per look) keeps steps
+//! 0-2, 4 and 5 and fuses everything after bloom into one full-screen pass
+//! (`fs_final`): the focus combine, a motion-blur gather over the focused
+//! picture, bloom and streak, chromatic aberration (as a fringe on the
+//! focused picture), exposure, vignette, AgX from a baked 48^3 3D LUT (a
+//! look per `ToneLook`), then in display space luminance-shaped film grain
+//! and a temporal blue-noise dither. One read of the scene, one write of
+//! the picture: two full-resolution HDR round trips fewer than steps 2-3
+//! and 7 apart. Off, the classic chain runs unchanged.
 
 use super::gbuffer::{FrameTargets, HDR_FORMAT, target_texture};
 use super::{PostBindings, PostKit};
@@ -438,7 +448,249 @@ fn fs_composite(in: FullOut) -> @location(0) vec4f {
     display += vec3f(n) * frame.optics2.z / 255.0;
     return vec4f(display, 1.0);
 }
+
+// --- cinematic bloom settle: the first bloom level against its own history,
+// reprojected by the velocity and clipped to this frame's 3x3 neighbourhood.
+// Sub-pixel emissive points (a swarm) land on or between pixels as TAA
+// jitters; their bloom would breathe with it. Halos are low-frequency, so
+// the reprojection error is invisible while the flicker averages out.
+// tex_a: this frame's level, tex_b velocity, tex_c last settled level.
+// params[0]: x reset, y history weight while dimming, z while brightening
+// (a sparkle's burst shows at once and fades like halation).
+@fragment
+fn fs_bloom_settle(in: FullOut) -> @location(0) vec4f {
+    let p = vec2i(in.pos.xy);
+    let size = vec2i(textureDimensions(tex_a)) - 1;
+    let cur = textureLoad(tex_a, p, 0).rgb;
+    if (params[0].x > 0.5) { return vec4f(cur, 1.0); }
+    var lo = cur;
+    var hi = cur;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let s = textureLoad(tex_a, clamp(p + vec2i(x, y), vec2i(0), size), 0).rgb;
+            lo = min(lo, s);
+            hi = max(hi, s);
+        }
+    }
+    let prev_uv = in.uv - textureSampleLevel(tex_b, lin, in.uv, 0.0).xy;
+    if (any(prev_uv < vec2f(0.0)) || any(prev_uv > vec2f(1.0))) { return vec4f(cur, 1.0); }
+    // A little slack around the box: a point's halo dims and brightens by a
+    // few percent as it crosses pixels, which is exactly what should settle.
+    let slack = (hi - lo) * 1.0 + 0.1 * hi;
+    let history = clamp(textureSampleLevel(tex_c, lin, prev_uv, 0.0).rgb, lo - slack, hi + slack);
+    let rising = dot(cur, vec3f(0.2126, 0.7152, 0.0722)) > dot(history, vec3f(0.2126, 0.7152, 0.0722));
+    return vec4f(mix(cur, history, select(params[0].y, params[0].z, rising)), 1.0);
+}
+
+// --- cinematic: everything after bloom in one pass.
+// tex_a the resolved scene (alpha: CoC, or linear depth from TAA), tex_b
+// bloom, tex_c the tile map, tex_d the half-resolution focus gather, tex_e
+// velocity, tex_f the streak, volume the AgX LUT.
+// params[0]: grain, motion (1 = something moved), LUT size, streak on.
+const TONE_MIN_EV: f32 = -12.47393;
+const TONE_RANGE_EV: f32 = 17.5;
+
+// The focused picture at uv: sharp, or the half-res gather where this pixel
+// is out of focus or a blurred foreground spills over it.
+fn focused(uv: vec2f, near_tiles: f32) -> vec3f {
+    let sharp = textureSampleLevel(tex_a, lin, uv, 0.0);
+    let blurred = textureSampleLevel(tex_d, lin, uv, 0.0);
+    let own = smoothstep(0.75, 2.5, abs(resolved_coc(sharp.a)));
+    let spill = smoothstep(1.5, 4.0, near_tiles) * smoothstep(1.5, 4.0, -blurred.a);
+    return mix(sharp.rgb, blurred.rgb, max(own, spill));
+}
+
+// Temporal blue noise: the 64^2 tile slides by an R2 step every frame.
+fn moving_noise(pixel: vec2f, channel: u32) -> f32 {
+    let f = frame.misc.z;
+    let slide = floor(fract(vec2f(f * 0.7548776662, f * 0.5698402910)) * 64.0);
+    return blue_noise(pixel + slide, channel);
+}
+
+fn tone_lut(color: vec3f) -> vec3f {
+    let n = params[0].z;
+    let s = clamp((log2(max(color, vec3f(1e-10))) - TONE_MIN_EV) / TONE_RANGE_EV, vec3f(0.0), vec3f(1.0));
+    return textureSampleLevel(volume, lin, s * ((n - 1.0) / n) + 0.5 / n, 0.0).rgb;
+}
+
+@fragment
+fn fs_final(in: FullOut) -> @location(0) vec4f {
+    let tile = tile_neighbourhood(in.uv);
+    // The centre exactly as the classic combine: a 4-tap tent over the gather.
+    let sharp = textureLoad(tex_a, vec2i(in.pos.xy), 0);
+    let ht = 0.75 / vec2f(textureDimensions(tex_d));
+    let blurred = 0.25 * (textureSampleLevel(tex_d, lin, in.uv + vec2f(-ht.x, -ht.y), 0.0)
+        + textureSampleLevel(tex_d, lin, in.uv + vec2f(ht.x, -ht.y), 0.0)
+        + textureSampleLevel(tex_d, lin, in.uv + vec2f(-ht.x, ht.y), 0.0)
+        + textureSampleLevel(tex_d, lin, in.uv + vec2f(ht.x, ht.y), 0.0));
+    let coc_c = resolved_coc(sharp.a);
+    let k = max(smoothstep(0.75, 2.5, abs(coc_c)), smoothstep(1.5, 4.0, tile.w) * smoothstep(1.5, 4.0, -blurred.a));
+    let base = mix(sharp.rgb, blurred.rgb, k);
+    var color = base;
+    // Motion blur over the focused picture, along the tile's dominant motion,
+    // each tap weighted by how far its own motion (or ours) reaches.
+    let size = vec2f(textureDimensions(tex_a));
+    if (params[0].y > 0.5 && dot(tile.yz, tile.yz) >= 0.5625) {
+        let v_c = length(textureSampleLevel(tex_e, lin, in.uv, 0.0).xy * size * frame.optics2.x);
+        let jitter = moving_noise(in.pos.xy, 1u) - 0.5;
+        var sum = base;
+        var weight = 1.0;
+        for (var i = 0; i < 12; i++) {
+            let t = (f32(i) + 0.5 + jitter) / 12.0 - 0.5;
+            let offset = tile.yz * t;
+            let uv = in.uv + offset / size;
+            let v_s = length(textureSampleLevel(tex_e, lin, uv, 0.0).xy * size * frame.optics2.x);
+            let d = length(offset);
+            let w = max(clamp(1.0 - d / max(v_s * 0.5, 1e-3), 0.0, 1.0), clamp(1.0 - d / max(v_c * 0.5, 1e-3), 0.0, 1.0));
+            sum += focused(uv, tile.w) * w;
+            weight += w;
+        }
+        color = sum / weight;
+    }
+    // Spectral chromatic dispersion as the classic composite has it (five
+    // wavelengths across the radial shift, nothing at the centre), over the
+    // focused picture; the motion blur rides on top as a difference.
+    let center = in.uv - 0.5;
+    let aspect = vec2f(frame.cam_params.y / frame.cam_params.z, 1.0);
+    if (frame.optics.z > 0.0) {
+        let radial = center * length(center * aspect);
+        var dispersed = vec3f(0.0);
+        var norm = vec3f(0.0);
+        for (var i = 0; i < 5; i++) {
+            let t = f32(i) / 4.0;
+            let w = spectrum(t);
+            dispersed += focused(in.uv - radial * frame.optics.z * (t - 0.5) * 2.0, tile.w) * w;
+            norm += w;
+        }
+        color = max(dispersed / norm + (color - base), vec3f(0.0));
+    }
+    // Bloom: the energy-conserving blend of the six-level pyramid; the streak.
+    color = mix(color, textureSampleLevel(tex_b, lin, in.uv, 0.0).rgb / 6.0, frame.optics.x);
+    if (params[0].w > 0.5) {
+        color += textureSampleLevel(tex_f, lin, in.uv, 0.0).rgb * frame.optics.y * vec3f(0.55, 0.72, 1.0);
+    }
+    color *= frame.optics.w;
+    let r = length(center * aspect) * 0.9;
+    let cos_t = 1.0 / sqrt(1.0 + r * r);
+    color *= mix(1.0, pow(cos_t, 4.0), frame.optics2.y);
+    var display = tone_lut(color);
+    // Film grain in display space: strongest in the mids, nothing in deep
+    // black or clipped white, a new pattern every frame, one output pixel big.
+    let l = dot(display, vec3f(0.2126, 0.7152, 0.0722));
+    let mids = clamp(4.0 * l * (1.0 - l), 0.0, 1.0);
+    display += vec3f((moving_noise(in.pos.xy, 2u) - 0.5) * 0.16 * params[0].x * mids);
+    // Triangular temporal blue-noise dither of one 8-bit step.
+    display += vec3f(moving_noise(in.pos.xy, 0u) - moving_noise(in.pos.xy, 3u)) * frame.optics2.z / 255.0;
+    return vec4f(display, 1.0);
+}
 "#;
+
+/// The AgX look baked into the cinematic chain's LUT.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum ToneLook {
+    /// Today's look: a little more density and saturation than AgX's base.
+    #[default]
+    Punchy,
+    /// AgX as Blender ships it.
+    Base,
+    /// Lifted, gentler contrast for pale, high-key scenes.
+    Soft,
+}
+
+impl ToneLook {
+    pub(crate) fn parse(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "base" | "agx" | "neutral" => Self::Base,
+            "soft" => Self::Soft,
+            _ => Self::Punchy,
+        }
+    }
+}
+
+/// The cinematic finish this frame (set by the forge before `encode`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FinishPass {
+    pub(crate) grain: f32,
+    pub(crate) tone: ToneLook,
+    pub(crate) streak: bool,
+}
+
+pub(crate) const LUT_SIZE: u32 = 48;
+const TONE_MIN_EV: f32 = -12.47393;
+const TONE_RANGE_EV: f32 = 17.5;
+
+fn mat3(m: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
+    // Column-major, as the WGSL mat3x3f literals above.
+    std::array::from_fn(|r| m[0][r] * v[0] + m[1][r] * v[1] + m[2][r] * v[2])
+}
+
+/// AgX (the same constants as the classic composite's `agx`), per look.
+pub(crate) fn agx(color: [f32; 3], look: ToneLook) -> [f32; 3] {
+    let inset = [
+        [0.842479062253094, 0.0423282422610123, 0.0423756549057051],
+        [0.0784335999999992, 0.878468636469772, 0.0784336],
+        [0.0792237451477643, 0.0791661274605434, 0.879142973793104],
+    ];
+    let outset = [
+        [1.19687900512017, -0.0528968517574562, -0.0529716355144438],
+        [-0.0980208811401368, 1.15190312990417, -0.0980434501171241],
+        [-0.0990297440797205, -0.0989611768448433, 1.15107367264116],
+    ];
+    let (min_ev, max_ev) = (-12.47393f32, 4.026069f32);
+    let v = mat3(&inset, color.map(|c| c.max(1e-10)));
+    let mut v = v.map(|c| {
+        let x = ((c.log2().clamp(min_ev, max_ev)) - min_ev) / (max_ev - min_ev);
+        let (x2, x4) = (x * x, x * x * x * x);
+        15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232
+    });
+    let (power, saturation, lift) = match look {
+        ToneLook::Punchy => (1.12, 1.12, 0.0),
+        ToneLook::Base => (1.0, 1.0, 0.0),
+        ToneLook::Soft => (0.92, 0.9, 0.012),
+    };
+    v = v.map(|x| x.max(0.0).powf(power));
+    let l = 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    v = v.map(|x| lift + (l + (x - l) * saturation) * (1.0 - lift));
+    mat3(&outset, v).map(|x| x.clamp(0.0, 1.0))
+}
+
+/// IEEE half from a float in 0..1 (the LUT's range; rounded to nearest).
+fn f16_bits(x: f32) -> u16 {
+    let x = x.clamp(0.0, 65504.0);
+    if x < 6.103_515_6e-5 {
+        return (x / 5.960_464_5e-8).round() as u16;
+    }
+    let bits = x.to_bits();
+    let exp = ((bits >> 23) & 0xff) as i32 - 127 + 15;
+    let mant = bits & 0x7f_ffff;
+    let mut h = ((exp as u32) << 10) | (mant >> 13);
+    if mant & 0x1000 != 0 {
+        h += 1;
+    }
+    h as u16
+}
+
+fn f16_value(h: u16) -> f32 {
+    let exp = ((h >> 10) & 0x1f) as i32;
+    let mant = (h & 0x3ff) as f32;
+    if exp == 0 { mant * 5.960_464_5e-8 } else { (1.0 + mant / 1024.0) * (2.0f32).powi(exp - 15) }
+}
+
+/// The LUT's texels (half floats): AgX of each log-encoded input (red fastest).
+pub(crate) fn bake_lut(look: ToneLook) -> Vec<u16> {
+    let n = LUT_SIZE as usize;
+    let mut out = Vec::with_capacity(n * n * n * 4);
+    let at = |i: usize| (TONE_MIN_EV + i as f32 / (n - 1) as f32 * TONE_RANGE_EV).exp2();
+    for b in 0..n {
+        for g in 0..n {
+            for r in 0..n {
+                let [x, y, z] = agx([at(r), at(g), at(b)], look);
+                out.extend([x, y, z, 1.0].map(f16_bits));
+            }
+        }
+    }
+    out
+}
 
 pub(crate) struct Optics {
     taa_resolve: wgpu::RenderPipeline,
@@ -477,9 +729,44 @@ pub(crate) struct Optics {
     bloom_up: Vec<(wgpu::Texture, wgpu::TextureView)>,
     streak_a: (wgpu::Texture, wgpu::TextureView),
     streak_b: (wgpu::Texture, wgpu::TextureView),
+    /// The cinematic chain this frame (None: the classic chain).
+    pub(crate) finish: Option<FinishPass>,
+    final_pass: wgpu::RenderPipeline,
+    bloom_settle: wgpu::RenderPipeline,
+    /// The settled first bloom level, ping-pong (last frame's is the history).
+    settled: [(wgpu::Texture, wgpu::TextureView); 2],
+    settled_index: usize,
+    settled_live: bool,
+    /// The baked AgX LUT and the look it holds.
+    lut: Option<(ToneLook, wgpu::Texture, wgpu::TextureView)>,
 }
 
 impl Optics {
+    /// Bake (or re-bake on a look change) the cinematic chain's tone LUT.
+    pub(crate) fn ensure_lut(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, look: ToneLook) {
+        if self.lut.as_ref().is_some_and(|(held, _, _)| *held == look) {
+            return;
+        }
+        use wgpu::util::DeviceExt;
+        let texture = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("Forge AgX LUT"),
+                size: wgpu::Extent3d { width: LUT_SIZE, height: LUT_SIZE, depth_or_array_layers: LUT_SIZE },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D3,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            bytemuck::cast_slice(&bake_lut(look)),
+        );
+        let view = texture.create_view(&Default::default());
+        self.lut = Some((look, texture, view));
+    }
+
     /// `output_format`: the display-encoded picture's format (`OUTPUT_FORMAT`,
     /// or a layer slot's own, e.g. Rgba16Float).
     pub(crate) fn new(device: &wgpu::Device, kit: &PostKit, width: u32, height: u32, output_format: wgpu::TextureFormat) -> Self {
@@ -518,6 +805,13 @@ impl Optics {
             bloom_up: levels.iter().map(|&(w, h)| hdr("Forge Bloom Up", w, h)).collect(),
             streak_a: hdr("Forge Streak A", sw, sh / 2),
             streak_b: hdr("Forge Streak B", sw, sh / 2),
+            finish: None,
+            final_pass: pipeline("fs_final", output_format),
+            bloom_settle: pipeline("fs_bloom_settle", HDR_FORMAT),
+            settled: [hdr("Forge Bloom Settled A", levels[0].0, levels[0].1), hdr("Forge Bloom Settled B", levels[0].0, levels[0].1)],
+            settled_index: 0,
+            settled_live: false,
+            lut: None,
         }
     }
 
@@ -575,7 +869,7 @@ impl Optics {
                    c: Option<&wgpu::TextureView>,
                    p: [f32; 4],
                    target: &wgpu::TextureView| {
-            kit.run(device, encoder, pipeline, frame, PostBindings { a, b, c, depth, volume: None, params: [p, [0.0; 4]], timing: Some(timing), d: None }, target);
+            kit.run(device, encoder, pipeline, frame, PostBindings { a, b, c, depth, volume: None, params: [p, [0.0; 4]], timing: Some(timing), d: None, e: None, f: None }, target);
         };
         let velocity = &targets.velocity.1;
         // Temporal antialiasing first, on the fogged HDR scene: everything
@@ -590,7 +884,7 @@ impl Optics {
                 kit.run(device, encoder, &self.taa_resolve, frame, PostBindings {
                     a: Some(&self.fog_scene.1), b: Some(velocity), c: Some(&self.history[history].1), depth, volume: None,
                     params: [[if reset { 1.0 } else { 0.0 }, if taa.reactive { 1.0 } else { 0.0 }, 0.0, 0.0], [0.0; 4]], timing: Some("forge-taa"),
-                    d: Some(&targets.norm_rough.1),
+                    d: Some(&targets.norm_rough.1), e: None, f: None,
                 }, next);
                 next
             }
@@ -605,10 +899,55 @@ impl Optics {
                 &self.fog_scene.1
             }
         };
+        if self.finish.is_none() {
+            self.settled_live = false;
+        }
         run(encoder, "forge-tiles-pre", &self.tiles_pre, Some(resolved), Some(velocity), None, [0.0; 4], &self.tile_pre_map.1);
         run(encoder, "forge-tiles", &self.tiles, Some(&self.tile_pre_map.1), None, None, [0.0; 4], &self.tile_map.1);
         run(encoder, "forge-dof-source", &self.dof_source, Some(resolved), None, None, [0.0; 4], &self.dof_source_half.1);
         run(encoder, "forge-dof", &self.dof, Some(&self.dof_source_half.1), None, Some(&self.tile_map.1), [0.0; 4], &self.dof_half.1);
+        if let (Some(finish), Some((_, _, lut))) = (self.finish, self.lut.as_ref()) {
+            // Edge antialiasing, when asked, before the fused pass (it keeps alpha).
+            let scene = if self.aa {
+                run(encoder, "forge-fxaa", &self.fxaa, Some(resolved), None, None, [0.0; 4], &self.scene_a.1);
+                &self.scene_a.1
+            } else {
+                resolved
+            };
+            // The first level settles against its history before the pyramid
+            // continues from it.
+            run(encoder, "forge-down", &self.down, Some(&self.dof_source_half.1), None, None, [1.0, 0.5, 0.0, 0.0], &self.bloom_down[0].1);
+            let held = self.settled_index;
+            self.settled_index = 1 - held;
+            let reset = !self.settled_live || self.taa.is_some_and(|t| t.reset);
+            self.settled_live = true;
+            run(encoder, "forge-bloom-settle", &self.bloom_settle, Some(&self.bloom_down[0].1), Some(velocity), Some(&self.settled[held].1),
+                [if reset { 1.0 } else { 0.0 }, 0.8, 0.35, 0.0], &self.settled[self.settled_index].1);
+            let first = &self.settled[self.settled_index].1;
+            let mut source = first;
+            for target in self.bloom_down.iter().skip(1) {
+                run(encoder, "forge-down", &self.down, Some(source), None, None, [0.0; 4], &target.1);
+                source = &target.1;
+            }
+            let last = BLOOM_LEVELS - 1;
+            let mut coarser = &self.bloom_down[last].1;
+            for level in (0..last).rev() {
+                let this = if level == 0 { first } else { &self.bloom_down[level].1 };
+                run(encoder, "forge-up", &self.up, Some(coarser), Some(this), None, [1.0, 0.0, 0.0, 0.0], &self.bloom_up[level].1);
+                coarser = &self.bloom_up[level].1;
+            }
+            if finish.streak {
+                run(encoder, "forge-streak", &self.streak, Some(&self.bloom_down[1].1), None, None, [1.0, 1.0, 0.0, 0.0], &self.streak_a.1);
+                run(encoder, "forge-streak", &self.streak, Some(&self.streak_a.1), None, None, [4.0, 0.0, 0.0, 0.0], &self.streak_b.1);
+                run(encoder, "forge-streak", &self.streak, Some(&self.streak_b.1), None, None, [14.0, 0.0, 0.0, 0.0], &self.streak_a.1);
+            }
+            kit.run(device, encoder, &self.final_pass, frame, PostBindings {
+                a: Some(scene), b: Some(&self.bloom_up[0].1), c: Some(&self.tile_map.1), depth, volume: Some(lut),
+                params: [[finish.grain, if moving { 1.0 } else { 0.0 }, LUT_SIZE as f32, if finish.streak { 1.0 } else { 0.0 }], [0.0; 4]],
+                timing: Some("forge-final"), d: Some(&self.dof_half.1), e: Some(velocity), f: finish.streak.then_some(&self.streak_a.1),
+            }, output);
+            return;
+        }
         run(encoder, "forge-dof-combine", &self.dof_combine, Some(resolved), Some(&self.dof_half.1), Some(&self.tile_map.1), [0.0; 4], &self.scene_b.1);
         // Motion blur only when something moved (camera or a mesh).
         let blurred = if moving {
@@ -645,6 +984,32 @@ impl Optics {
         run(encoder, "forge-streak", &self.streak, Some(&self.streak_b.1), None, None, [14.0, 0.0, 0.0, 0.0], &self.streak_a.1);
         run(encoder, "forge-composite", &self.composite, Some(blurred), Some(&self.bloom_up[0].1), Some(&self.streak_a.1), [0.0; 4], output);
     }
+}
+
+#[test]
+fn tone_lut_matches_agx_and_stays_monotonic() {
+    // Today's look is what the punchy LUT holds.
+    let mid = agx([0.18; 3], ToneLook::Punchy);
+    assert!(mid[0] > 0.2 && mid[0] < 0.6, "{mid:?}");
+    for look in [ToneLook::Punchy, ToneLook::Base, ToneLook::Soft] {
+        let mut last = -1.0;
+        for i in 0..200 {
+            let x = (i as f32 / 199.0 * 17.0 - 12.0).exp2();
+            let y = agx([x; 3], look)[1];
+            assert!(y >= last - 1e-5, "{look:?} not monotonic at {x}");
+            last = y;
+        }
+        assert!(agx([64.0; 3], look)[0] > 0.97, "{look:?} white");
+        assert!(agx([1e-6; 3], look)[0] < 0.03, "{look:?} black");
+    }
+    let lut = bake_lut(ToneLook::Punchy);
+    assert_eq!(lut.len(), (LUT_SIZE * LUT_SIZE * LUT_SIZE * 4) as usize);
+    // The LUT's grid point nearest 0.18 grey reproduces AgX there.
+    let n = LUT_SIZE as usize;
+    let i = (((0.18f32.log2() - TONE_MIN_EV) / TONE_RANGE_EV) * (n - 1) as f32).round() as usize;
+    let x = (TONE_MIN_EV + i as f32 / (n - 1) as f32 * TONE_RANGE_EV).exp2();
+    let texel = ((i * n + i) * n + i) * 4;
+    assert!((f16_value(lut[texel + 1]) - agx([x; 3], ToneLook::Punchy)[1]).abs() < 2e-3);
 }
 
 #[test]
