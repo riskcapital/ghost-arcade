@@ -53,10 +53,10 @@ const SPECTER_FORMS = ['peelFoils', 'whorl', 'gimbalRings', 'archStrings', 'need
 const specterKits = SPECTER_FORMS.map((form, i) => buildGraph(`specter-kit-${i + 1}`, `Specter Kit ${i + 1}`, [
   ['a', form], ['pa', 'pluck'], ['ca', 'counterRotate'], ['slabs', 'faultSlabs', { silhouette: ['drum', 'obelisk', 'hourglass', 'diamond', 'drum'][i] }], ['pb', 'pluck'], ['cb', 'counterRotate'],
   ['skin', 'surface', { micro: ['none', 'brushed', 'hammered', 'frost', 'liquid'][i], iridescence: 0.4, anisotropy: 0.3 }], ['shell', 'surface', { metallic: 0.1, sss: 0.4 }],
-  ['lamp', 'practicalLamp'], ['key', 'spotlight'], ['cam', 'camera'], ['drums', 'kickSnare'], ['out', 'output'],
+  ['lamp', 'practicalLamp'], ['key', 'spotlight'], ['cam', 'camera'], ['drums', 'kickSnare'], ['air', 'fluidSmoke'], ['out', 'output'],
 ], [
   ['a', 'pa.in'], ['pa', 'ca.in'], ['ca', 'out.meshA'], ['slabs', 'pb.in'], ['pb', 'cb.in'], ['cb', 'out.meshB'], ['drums.snare', 'pb.strike'],
-  ['skin', 'out.materialA'], ['shell', 'out.materialB'], ['lamp', 'out.lights'], ['key', 'out.lights'], ['cam', 'out.camera'],
+  ['skin', 'out.materialA'], ['shell', 'out.materialB'], ['lamp', 'out.lights'], ['key', 'out.lights'], ['cam', 'out.camera'], ['air', 'out.fluid'],
 ]));
 
 describe('the Apparition Studio compiler', () => {

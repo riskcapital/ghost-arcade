@@ -188,20 +188,42 @@ function storage(): Storage | null {
   }
 }
 
+/** What a draft is, ignoring its creation id and where nodes sit: two drafts with the same key are the same work. */
+export function draftKey(g: ApparitionGraph): string {
+  return JSON.stringify([
+    g.label,
+    g.nodes.map((n) => [n.id, n.type, n.values]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    g.wires.map((w) => [w.from.node, w.from.port, w.to.node, w.to.port]).sort(),
+  ]);
+}
+
 export function listDrafts(): StoredDraft[] {
   try {
     const raw = storage()?.getItem(KEY);
     const list = raw ? (JSON.parse(raw) as StoredDraft[]) : [];
-    return Array.isArray(list)
-      ? list.filter((d) => d && typeof d.doc === 'string' && d.graph && Array.isArray(d.graph.nodes))
-      : [];
+    if (!Array.isArray(list)) return [];
+    // Newest first; one per document and one per identical graph.
+    const docs = new Set<string>();
+    const graphs = new Set<string>();
+    return list
+      .filter((d) => d && typeof d.doc === 'string' && d.graph && Array.isArray(d.graph.nodes))
+      .sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0))
+      .filter((d) => {
+        const g = draftKey(d.graph);
+        if (docs.has(d.doc) || graphs.has(g)) return false;
+        docs.add(d.doc);
+        graphs.add(g);
+        return true;
+      });
   } catch {
     return [];
   }
 }
 
 export function storeDraft(draft: StoredDraft) {
-  const list = listDrafts().filter((d) => d.doc !== draft.doc);
+  // One recoverable draft per document, and never two copies of the same graph.
+  const same = draftKey(draft.graph);
+  const list = listDrafts().filter((d) => d.doc !== draft.doc && draftKey(d.graph) !== same);
   list.unshift(draft);
   try {
     storage()?.setItem(KEY, JSON.stringify(list.slice(0, MAX_DRAFTS)));

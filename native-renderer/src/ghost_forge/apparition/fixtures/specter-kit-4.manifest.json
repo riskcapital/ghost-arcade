@@ -1,5 +1,8 @@
 {
   "schemaVersion": 1,
+  "capabilities": [
+    "fluid"
+  ],
   "id": "specter-kit-4",
   "label": "Specter Kit 4",
   "author": "",
@@ -124,6 +127,11 @@
         "angle": 0.47
       }
     ],
+    "smoke": {
+      "density": 0.75,
+      "lift": 0.48,
+      "swirl": 1.15
+    },
     "fog": {
       "density": 0.008
     },

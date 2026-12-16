@@ -100,6 +100,8 @@
 
   const snap = $derived(JSON.stringify(graph));
   let lastSnap = '';
+  /** The document as it was opened: a draft is kept only once it differs (a real edit). */
+  let openedSnap = JSON.stringify(graph);
   let draftTimer: ReturnType<typeof setTimeout> | undefined;
   let coreTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
@@ -112,7 +114,7 @@
     revision++;
     const token = { doc: docId, revision };
     clearTimeout(draftTimer);
-    if (!choosing)
+    if (!choosing && s !== openedSnap)
       draftTimer = setTimeout(() => {
         if (!closed && token.doc === docId)
           storeDraft({ doc: docId, revision: token.revision, savedAt: Date.now(), graph: clone(graph), target });
@@ -156,6 +158,7 @@
     clearTimeout(draftTimer);
     docId = doc;
     graph = ensureWireIds(next);
+    openedSnap = JSON.stringify(graph);
     history.clear();
     syncHistory();
     savedRevision = -1;
@@ -248,8 +251,10 @@
   const firstIssue = $derived(result.issues[0]);
   /** What Random is rendering right now ('' when idle). */
   let judging = $state('');
-  // While Random renders its candidates the monitor steps aside (one private preview at a time).
-  const monitorScene = $derived(judging ? '' : scene || lastGood?.scene || '');
+  /** The candidate Random is judging, shown in the monitor while it holds. */
+  let judgeStill = $state('');
+  // While Random renders its candidates the monitor holds and shows them (one private preview at a time).
+  const monitorScene = $derived(scene || lastGood?.scene || '');
   const monitorWarning = $derived(
     !scene && lastGood ? `Showing revision ${lastGood.revision} · ${firstIssue?.message ?? 'incomplete graph'}` : '',
   );
@@ -378,7 +383,10 @@
   function canvasDown(e: PointerEvent) {
     tray = null;
     pinMenu = null;
-    if (e.button !== 0 || (e.target as HTMLElement).closest('.node, .hit, .handle, .inline-x')) return;
+    const hit = e.target as HTMLElement;
+    // Panels over the canvas keep their own clicks: capturing here would swallow them.
+    if (hit.closest('.chooser, .pop')) return;
+    if (e.button !== 0 || hit.closest('.node, .hit, .handle, .inline-x')) return;
     selected = null;
     selectedWire = null;
     panDrag = { sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
@@ -665,7 +673,7 @@
       if (tray || pinMenu) return void ((tray = null), (pinMenu = null));
       if (randomOpen) return leaveRandom(false);
       if (typing) return (e.target as HTMLElement).blur();
-      if (choosing && graph.nodes.length) return void (choosing = false);
+      if (choosing) return void (choosing = false);
       return close();
     }
     if (typing) return;
@@ -768,12 +776,14 @@
         judging = `Rendering candidate ${i + 1} of ${CANDIDATES}`;
         const bundle = compileGraph(r.graph).bundle;
         const verdict = bundle ? await renderAndJudge(apparitionParams(bundle), () => !live()) : null;
+        if (verdict && live()) judgeStill = verdict.jpeg;
         const score = verdict?.score ?? 0.01;
         if (!best || score > best.score) best = { seed: s, graph: r.graph, score, why: verdict?.why ?? [] };
         if (score >= 0.97) break;
       }
       if (!live()) return;
       judging = '';
+      judgeStill = '';
       if (best) chosen = best;
       if (best && best.score < 0.5) reason = `Best of ${CANDIDATES} still reads weak: ${best.why.join(', ') || 'low score'}`;
     }
@@ -938,7 +948,7 @@
     coreWork.cancel();
     clearTimeout(coreTimer);
     clearTimeout(draftTimer);
-    if (revision > 1 && savedRevision !== revision && !choosing)
+    if (revision > 1 && savedRevision !== revision && !choosing && JSON.stringify(graph) !== openedSnap)
       storeDraft({ doc: docId, revision, savedAt: Date.now(), graph: clone(graph), target });
     studioTarget.set(null);
   }
@@ -977,7 +987,17 @@
 />
 
 <div class="backdrop">
-  <div class="studio" role="dialog" aria-label="Apparition Studio" style="--right: {rightWidth}px">
+  <div
+    class="studio"
+    role="dialog"
+    aria-label="Apparition Studio"
+    style="--right: {rightWidth}px"
+    onpointerdowncapture={(e) => {
+      // A click anywhere outside the Start from list closes it (New… toggles it).
+      const at = e.target as HTMLElement;
+      if (choosing && !at.closest('.chooser, [data-chooser-toggle]')) choosing = false;
+    }}
+  >
     <header class="top">
       <button class="icon lib-toggle" onclick={() => (libOpen = !libOpen)} title="Node library" aria-label="Node library">☰</button>
       <span class="crumb">{breadcrumb} ▸</span>
@@ -988,7 +1008,7 @@
       <span class="spacer"></span>
       <button class="icon" onclick={undo} disabled={!canUndo} title="Undo (⌘Z)" aria-label="Undo">↶</button>
       <button class="icon" onclick={redo} disabled={!canRedo} title="Redo (⇧⌘Z)" aria-label="Redo">↷</button>
-      <button onclick={() => (choosing = true)}>New…</button>
+      <button data-chooser-toggle onclick={() => (choosing = !choosing)}>New…</button>
       <div class="anchor">
         <button class:on={randomOpen} onclick={() => (randomOpen ? leaveRandom(false) : (randomOpen = true))}>✦ Random</button>
         {#if randomOpen}
@@ -1295,14 +1315,14 @@
               <button class:on={view === 'stage'} disabled={!destParams || stageFull} onclick={() => (view = 'stage')} title={destParams ? '' : 'No Stage to preview in'}>In Stage</button>
             </div>
           </div>
-          {#if !choosing}
-            <Monitor
-              scene={monitorScene}
-              label={monitorLabel}
-              warning={monitorWarning}
-              onwarning={() => firstIssue?.node && ((selected = firstIssue.node), frame([firstIssue.node]))}
-            />
-          {/if}
+          <Monitor
+            scene={monitorScene}
+            hold={!!judging}
+            still={judging ? judgeStill : ''}
+            label={judging ? `Random · ${judging}` : monitorLabel}
+            warning={monitorWarning}
+            onwarning={() => firstIssue?.node && ((selected = firstIssue.node), frame([firstIssue.node]))}
+          />
           {#if autoForm && !audition}
             <button class="primary-soft wide" onclick={connectAudition}>Connect to Output</button>
           {/if}

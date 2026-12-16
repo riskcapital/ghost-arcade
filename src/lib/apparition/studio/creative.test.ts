@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { compileGraph } from '../compiler';
 import { randomGraph, suggestions, connect } from './creative';
-import { GRAPH_TEMPLATES } from './templates';
+import { GRAPH_TEMPLATES, buildGraph } from './templates';
 
 it('produces reproducible compilable variations', () => {
   const forms = new Set<string>();
@@ -35,7 +35,7 @@ it('rejects cycles and duplicates without detaching', () => {
 });
 
 it('keeps simulated smoke separate from haze',()=>{
-  const g=GRAPH_TEMPLATES.find(t=>t.id==='tide')!.make();
+  const g=buildGraph('smoke-test','Smoke test',[['body','petals'],['air','fluidSmoke',{density:0.13,swirl:0.43}],['out','output']],[['body','out.meshA'],['air','out.fluid']]);
   const b=compileGraph(g).bundle!;
   expect(b.manifest.capabilities).toContain('fluid');
   expect(b.manifest.stage.smoke?.density).toBe(0.13);

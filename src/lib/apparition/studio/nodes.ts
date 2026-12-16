@@ -99,26 +99,7 @@ const stripShape = (c: EmitContext): MeshShape => ({ kind: 'strip', maxStrips: N
 
 // ── Forms & Emitters ───────────────────────────────────────────────────
 const forms: NodeDef[] = [
-  {
-    type: 'tide', label: 'Porcelain Courses', family: 'form',
-    description: 'Nested elliptical rims flare in a traveling pressure wave, with a delayed ripple at the lip.',
-    inputs: [], outputs: [{ key: 'out', label: 'Shells', type: 'strands' }],
-    params: [int('count','Courses',8,90,36),num('flare','Opening',0,0.45,0.17),num('pace','Travel',0,3,0.72),
-      num('edge','Rim width',0.005,0.055,0.022,0.001),num('lobes','Folds',1,9,3,1),DETAIL,LANES],
-    shape: stripShape,
-    strand: (c) => `let h = f32(strip) / max(1.0, f32(u.stripCount) - 1.0);
-    let a = TAU * t;
-    let phase0 = u.phase * ${c.n('pace')} - h * 4.8;
-    let fold0 = a * round(${c.n('lobes')}) + h * 3.4;
-    let pulse0 = pow(0.5 + 0.5 * cos(phase0 + 0.34 * sin(fold0)), 6.0);
-    let ring0 = 0.34 + 0.21 * sin(PI * h) + 0.04 * cos(fold0)
-        + ${c.n('flare')} * pulse0 + 0.012 * sin(phase0 * 4.0 + fold0);
-    s.dir = vec3f(cos(a),0.0,sin(a));
-    s.root = vec3f(0.0,0.17 + 1.48 * h,0.0);
-    s.p = s.root + vec3f(ring0 * cos(a),0.035 * sin(fold0) + pulse0 * 0.07,0.76 * ring0 * sin(a));
-    s.radius = ${c.n('edge')} * (0.91 + 0.09 * cos(fold0));
-    s.glow = vec3f(0.34,0.095,0.019) * pulse0 * pulse0;`,
-  },
+
   {
     type: 'ribbonArray', label: 'Ribbon / Cable Array', family: 'form',
     description: 'Strands that rise from a ring, line, grid, sphere or spiral: cables, foils, wires.',

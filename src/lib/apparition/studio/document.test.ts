@@ -133,3 +133,20 @@ describe('rerouting', () => {
     expect(g.wires.some((w) => w.to.node === 'b' && w.to.port === 'amount')).toBe(false);
   });
 });
+
+describe('draft recovery', () => {
+  it('keeps one draft per document and never two copies of the same graph', async () => {
+    const store = new Map<string, string>();
+    (globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+    const { storeDraft, listDrafts } = await import('./document');
+    const g = GRAPH_TEMPLATES[0].make();
+    storeDraft({ doc: 'a', revision: 2, savedAt: 1, graph: g });
+    storeDraft({ doc: 'b', revision: 2, savedAt: 2, graph: g });
+    storeDraft({ doc: 'b', revision: 3, savedAt: 3, graph: g });
+    expect(listDrafts().map((d) => [d.doc, d.revision])).toEqual([['b', 3]]);
+    // Older stores that already hold copies (each with its own creation id) list as one.
+    const copy = { ...g, id: 'anchored-halo-0297045f37', nodes: g.nodes.map((n) => ({ ...n, x: n.x + 40 })) };
+    store.set('apparition.studio.drafts.v1', JSON.stringify([{ doc: 'x', revision: 2, savedAt: 5, graph: g }, { doc: 'y', revision: 2, savedAt: 4, graph: copy }]));
+    expect(listDrafts().map((d) => d.doc)).toEqual(['x']);
+  });
+});
