@@ -22,6 +22,7 @@ pub(crate) mod camera;
 pub(crate) mod depth;
 pub(crate) mod gbuffer;
 pub(crate) mod ibl;
+pub(crate) mod interactive_stage;
 pub(crate) mod layer;
 pub(crate) mod lighting;
 pub(crate) mod cavity;
@@ -95,6 +96,8 @@ mod bench;
 mod gate;
 #[cfg(test)]
 mod blocks_stills;
+#[cfg(test)]
+mod interactive_stills;
 #[cfg(test)]
 mod matter_stills;
 #[cfg(test)]

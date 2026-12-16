@@ -99,6 +99,8 @@ pub(crate) enum Producer {
     Mill(super::mill::Settings),
     /// A `.apparition` bundle's kernels (`apparition/`).
     Apparition(Box<super::apparition::Spec>),
+    /// The Interactive Studio's world as beveled colliders with orbs (`interactive_stage.rs`).
+    Interactive(Box<super::interactive_stage::Settings>),
     /// A mapped facade of stones over a recessed live room (`blocks.rs`).
     Blocks(super::blocks::Settings),
     /// Pelagic mirror bodies, medusae, silk and schooling rays.
@@ -321,6 +323,7 @@ impl Producer {
                 motion: AudioMotion::parse(v),
             }),
             "blocks" => Producer::Blocks(super::blocks::Settings::parse(v)),
+            "interactive" => Producer::Interactive(Box::new(super::interactive_stage::Settings::parse(v))),
             "mercurial" => Producer::Mercurial(super::mercurial::Settings::parse(v)),
             "loom" => Producer::Loom(super::loom::Settings {
                 speed: f(v,"speed",0.,3.,0.9), tension: f(v,"tension",0.,1.,0.2),
@@ -660,6 +663,9 @@ impl ForgeSceneDesc {
     /// Read the scene description (see [`scene_params`]).
     pub(crate) fn from_params(params: &Value) -> Self {
         let p = scene_params(params);
+        // An Interactive Stage brings its own haze, optics and dust.
+        let staged = p.get("interactiveStage").map(super::interactive_stage::scene);
+        let p = staged.as_ref().unwrap_or(p);
         let null = Value::Null;
         let cam = p.get("camera").unwrap_or(&null);
         let base = Camera::default();
@@ -907,6 +913,7 @@ pub(crate) struct ForgeLayer {
     mill: Option<super::mill::Mill>,
     apparition: Vec<super::apparition::Runtime>,
     blocks: Option<super::blocks::Engine>,
+    interactive: Option<super::interactive_stage::Engine>,
     mercurial: Option<(u64, super::mercurial::MercurialRuntime)>,
     /// Map Blocks' room: a layer's frame (every mip level) and source rect.
     pub(crate) reveal: Option<(wgpu::TextureView, [f32; 4])>,
@@ -995,6 +1002,7 @@ impl ForgeLayer {
             mill: None,
             apparition: Vec::new(),
             blocks: None,
+            interactive: None,
             mercurial: None,
             reveal: None,
             gobo_frames: Vec::new(),
@@ -1483,6 +1491,18 @@ impl ForgeLayer {
         } else {
             self.blocks = None;
         }
+        let mut interactive_camera = None;
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Interactive(p) = p { Some(p) } else { None }) {
+            let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+            let p = p.at_aspect(aspect);
+            let engine = self.interactive.get_or_insert_with(|| super::interactive_stage::Engine::new(device));
+            engine.update(device, queue, encoder, &p, time);
+            interactive_camera = Some(p.camera());
+            lights = p.rig();
+            meshes.extend(engine.draws(&p));
+        } else {
+            self.interactive = None;
+        }
         // The data room's bars: dark bodies, glowing caps.
         if let (Some(room), Some((body, glow))) = (
             self.room.as_ref(),
@@ -1619,8 +1639,8 @@ impl ForgeLayer {
             self.prev_lamps = lamps;
             self.prev_time = time;
         }
-        let mut camera = blocks_camera.or(mercurial_camera).unwrap_or_else(|| loop_camera(desc.camera, desc.motion, desc.loop_camera, time, desc.loop_period));
-        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && mercurial_camera.is_none() && (desc.loop_period <= 0.0 || desc.loop_camera == LoopCamera::Scene)) {
+        let mut camera = blocks_camera.or(interactive_camera).or(mercurial_camera).unwrap_or_else(|| loop_camera(desc.camera, desc.motion, desc.loop_camera, time, desc.loop_period));
+        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && interactive_camera.is_none() && mercurial_camera.is_none() && (desc.loop_period <= 0.0 || desc.loop_camera == LoopCamera::Scene)) {
             let lamps: Vec<[f32; 3]> = lights.iter().map(|l| l.position).collect();
             let dt = if self.prev.is_some() { frame_dt } else { 0.0 };
             camera = rig.apply(camera, time, &lamps, &mut self.rig_focus, dt);
