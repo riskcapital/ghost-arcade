@@ -103,7 +103,14 @@ impl App {
         let waited = Instant::now();
         while self.renderer.as_ref().is_some_and(RenderState::frame_in_flight) {
             if let Some(renderer) = self.renderer.as_mut() {
-                let _ = renderer.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_millis(50)) });
+                // The GPU completion thread polls the same device: a wait
+                // that times out here can lose the retire to it and trip
+                // wgpu-core's queue-empty assertion (completion_race.rs),
+                // which only means the frame finished.
+                let device = &renderer.device;
+                let _ = crate::gpu::completion_race::absorb_queue_empty_race(|| {
+                    device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_millis(50)) })
+                });
             }
             if waited.elapsed() > Duration::from_secs(60) {
                 return Err("the GPU did not finish the previous frame for the render".to_string());

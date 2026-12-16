@@ -824,6 +824,12 @@ export function setForgeLoopPeriod(seconds: number): void {
 export function forgeLoopPeriod(): number {
   return forgeLoopPeriodSeconds;
 }
+/** The export's loop camera (`ForgeSceneDesc.loopCamera`); `scene` leaves the
+ *  scene's own motion. Only read while a loop period is set. */
+let forgeLoopCameraMode = 'scene';
+export function setForgeLoopCamera(mode: string | undefined): void {
+  forgeLoopCameraMode = mode === 'static' || mode === 'turntable' || mode === 'sway' ? mode : 'scene';
+}
 
 /** The export's loop period on a forge scene (none while live). */
 function withLoopPeriod<T>(params: T): T {
@@ -831,6 +837,8 @@ function withLoopPeriod<T>(params: T): T {
   if (forge && typeof forge === 'object') {
     if (forgeLoopPeriodSeconds > 0) forge.loopPeriod = forgeLoopPeriodSeconds;
     else delete forge.loopPeriod;
+    if (forgeLoopPeriodSeconds > 0 && forgeLoopCameraMode !== 'scene') forge.loopCamera = forgeLoopCameraMode;
+    else delete forge.loopCamera;
   }
   return params;
 }

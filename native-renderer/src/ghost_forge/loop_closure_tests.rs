@@ -212,3 +212,39 @@ fn loop_closure_camera_motion_and_clock_fold() {
     // Live: untouched.
     assert_eq!(super::loop_time(1234.5, 0.0), 1234.5);
 }
+
+#[test]
+fn loop_camera_modes_close_and_move() {
+    use super::layer::{loop_camera, LoopCamera, LOOP_SWAY_RADIANS};
+    let base = super::camera::Camera { position: [0.4, 1.6, 4.2], target: [0.0, 0.9, 0.0], ..super::camera::Camera::default() };
+    let motion = [0.37, 0.6, 7.0, 0.05];
+    let dist = |p: [f32; 3]| ((p[0] - base.target[0]).powi(2) + (p[2] - base.target[2]).powi(2)).sqrt();
+    let yaw = |p: [f32; 3]| (p[2] - base.target[2]).atan2(p[0] - base.target[0]);
+    for period in [8.0f32, 12.0] {
+        for mode in [LoopCamera::Static, LoopCamera::Turntable, LoopCamera::Sway] {
+            let a = loop_camera(base, motion, mode, 0.0, period);
+            let b = loop_camera(base, motion, mode, period, period);
+            for (x, y) in a.position.iter().zip(&b.position) {
+                assert!((x - y).abs() < TOLERANCE, "{mode:?} does not close at L = {period}: {:?} vs {:?}", a.position, b.position);
+            }
+            assert_eq!(a.position, base.position, "{mode:?} starts on the base framing");
+            assert_eq!(a.target, base.target);
+            // Every mode keeps the distance and height to the target.
+            let mid = loop_camera(base, motion, mode, period * 0.25, period);
+            assert!((dist(mid.position) - dist(base.position)).abs() < 1e-4);
+            assert!((mid.position[1] - base.position[1]).abs() < 1e-6);
+        }
+        let quarter = |mode| yaw(loop_camera(base, motion, mode, period * 0.25, period).position) - yaw(base.position);
+        let wrap = |a: f32| (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        assert_eq!(loop_camera(base, motion, LoopCamera::Static, period * 0.37, period).position, base.position);
+        assert!((wrap(quarter(LoopCamera::Turntable)) - std::f32::consts::FRAC_PI_2).abs() < 1e-4);
+        assert!((wrap(quarter(LoopCamera::Sway)) - LOOP_SWAY_RADIANS).abs() < 1e-4);
+    }
+    // Live (no loop): the scene's own motion, whatever the mode.
+    let live = loop_camera(base, motion, LoopCamera::Static, 3.0, 0.0);
+    assert_eq!(live.position, super::layer::moving_camera(base, motion, 3.0, 0.0).position);
+    assert_eq!(LoopCamera::parse(Some("turntable")), LoopCamera::Turntable);
+    assert_eq!(LoopCamera::parse(Some("sway")), LoopCamera::Sway);
+    assert_eq!(LoopCamera::parse(Some("static")), LoopCamera::Static);
+    assert_eq!(LoopCamera::parse(None), LoopCamera::Scene);
+}
