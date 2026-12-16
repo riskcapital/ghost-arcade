@@ -132,6 +132,22 @@ impl Builder {
         (self.v.len() - 1) as u32
     }
 
+    /// One flat-shaded triangle under `m` (its normal from the winding,
+    /// counter-clockwise seen from outside).
+    fn facet(&mut self, m: &Mat4, a: Vec3, b: Vec3, c: Vec3) {
+        let w = |p: Vec3| {
+            let q = camera::transform_point(m, p);
+            [q[0], q[1], q[2]]
+        };
+        let (a, b, c) = (w(a), w(b), w(c));
+        let n = camera::normalize(camera::cross(camera::sub(b, a), camera::sub(c, a)));
+        let base = self.v.len() as u32;
+        for p in [a, b, c] {
+            self.v.push(Vertex { position: p, uv: 0, normal: n, color: 0 });
+        }
+        self.i.extend([base, base + 1, base + 2]);
+    }
+
     /// The unit box (-0.5..0.5) under `m`; each face's uv spans 0..1.
     fn cube(&mut self, m: &Mat4) {
         const FACES: [(Vec3, Vec3, Vec3); 6] = [
@@ -525,14 +541,78 @@ struct Venue {
     floor: GpuMesh,
     /// Box truss: chords, ladders and towers (brushed aluminium).
     truss: GpuMesh,
-    /// The audience.
+    /// The audience: faceted figures, and the phones some hold up.
     crowd: GpuMesh,
+    phones: GpuMesh,
     /// Screen frames (black boxes behind the faces).
     frames: GpuMesh,
     deck_top: f32,
     deck_front: f32,
     truss_height: f32,
     stage_width: f32,
+}
+
+/// One abstract figure at `base` (feet), seeded by `n`: a six-sided faceted
+/// body lofted through hips, chest and shoulders to the neck, an
+/// octahedron head, sometimes one or both arms up as thin four-sided
+/// shards, and sometimes a phone (into `phones`). Flat shaded throughout:
+/// intentionally low-res, about 70 to 110 triangles each.
+fn figure(b: &mut Builder, phones: &mut Builder, base: Vec3, n: u32) {
+    let tall = 1.55 + hash(n * 5) * 0.35;
+    let broad = 0.85 + hash(n * 23) * 0.35;
+    let yaw = (hash(n * 11) - 0.5) * 0.9;
+    let lean = (hash(n * 29) - 0.5) * 0.12;
+    let m = mul(&translation(base), &mul(&rotation_y(yaw), &rotation_z(lean)));
+    // Rings up the body: height (fraction of tall), half width, half depth.
+    let rings = [(0.0, 0.07, 0.06), (0.48, 0.15, 0.09), (0.62, 0.14, 0.09), (0.8, 0.21, 0.11), (0.86, 0.06, 0.05)];
+    let ring = |(h, w, d): (f32, f32, f32), k: u32| -> Vec3 {
+        let a = k as f32 / 6.0 * std::f32::consts::TAU + std::f32::consts::FRAC_PI_6;
+        [a.cos() * w * broad, h * tall, a.sin() * d * broad]
+    };
+    for pair in rings.windows(2) {
+        for k in 0..6 {
+            let (a, c) = (ring(pair[0], k), ring(pair[0], k + 1));
+            let (bb, d) = (ring(pair[1], k), ring(pair[1], k + 1));
+            b.facet(&m, a, bb, c);
+            b.facet(&m, c, bb, d);
+        }
+    }
+    // The head: a slightly tall octahedron, turned with the body.
+    let head = [0.0, tall * 0.92, 0.0];
+    let (hw, hh) = (0.072, 0.1);
+    let tips = [add(head, [0.0, hh, 0.0]), add(head, [0.0, -hh, 0.0])];
+    let round = [[hw, 0.0, 0.0], [0.0, 0.0, hw], [-hw, 0.0, 0.0], [0.0, 0.0, -hw]];
+    for k in 0..4 {
+        let (p, q) = (add(head, round[k]), add(head, round[(k + 1) % 4]));
+        b.facet(&m, tips[0], q, p);
+        b.facet(&m, tips[1], p, q);
+    }
+    // Arms up: 7% one, 3% both. A shard from the shoulder past the head.
+    let arms = match hash(n * 13) {
+        x if x > 0.97 => 2,
+        x if x > 0.9 => 1,
+        _ => 0,
+    };
+    let first = if hash(n * 17) > 0.5 { 1.0 } else { -1.0 };
+    for arm in 0..arms {
+        let side = if arm == 0 { first } else { -first };
+        let shoulder = [side * 0.19 * broad, tall * 0.79, 0.0];
+        let hand = [side * (0.26 + hash(n * 19 + arm) * 0.2), tall * 1.22, (hash(n * 31) - 0.5) * 0.2];
+        let t = 0.035;
+        let corners = [[t, 0.0, t], [-t, 0.0, t], [-t, 0.0, -t], [t, 0.0, -t]];
+        for k in 0..4 {
+            let (a, c) = (add(shoulder, corners[k]), add(shoulder, corners[(k + 1) % 4]));
+            b.facet(&m, a, hand, c);
+        }
+        // A phone in the raised hand, filming the stage: its screen faces
+        // its owner, so the house sees a scatter of small lights.
+        if hash(n * 37 + arm) > 0.45 {
+            let (pw, ph) = (0.035, 0.07);
+            let quad = [add(hand, [-pw, -ph, 0.02]), add(hand, [pw, -ph, 0.02]), add(hand, [pw, ph, 0.02]), add(hand, [-pw, ph, 0.02])];
+            phones.facet(&m, quad[0], quad[1], quad[2]);
+            phones.facet(&m, quad[0], quad[2], quad[3]);
+        }
+    }
 }
 
 fn hash(n: u32) -> f32 {
@@ -614,9 +694,10 @@ impl Venue {
             span(&mut truss, [x, deck_top, wall_z + 2.0], [x, truss_height, wall_z + 2.0]);
         }
 
-        // The audience: a person is a body and a head, packed denser near
-        // the barrier, a few with hands up.
+        // The audience: abstract faceted figures (figure() below), packed
+        // denser near the barrier, a centre aisle, some arms and phones up.
         let mut crowd = Builder::default();
+        let mut phones = Builder::default();
         let mut n = 0u32;
         let rows = 24;
         for r in 0..rows {
@@ -633,16 +714,7 @@ impl Venue {
                     continue;
                 }
                 let z = z + (hash(n * 3) - 0.5) * 0.45;
-                let tall = 1.55 + hash(n * 5) * 0.35;
-                let yaw = rotation_y((hash(n * 11) - 0.5) * 0.8);
-                crowd.cylinder(&mul(&translation([x, tall * 0.42, z]), &mul(&yaw, &scale([0.42, tall * 0.84, 0.26]))), 7);
-                crowd.sphere(&place([x, tall * 0.84 + 0.12, z], IDENTITY, [0.22, 0.26, 0.24]), 5, 8);
-                if hash(n * 13) > 0.93 {
-                    // An arm up from the shoulder, leaning out.
-                    let side = if hash(n * 17) > 0.5 { 1.0 } else { -1.0 };
-                    let lean = side * (0.15 + hash(n * 19) * 0.3);
-                    crowd.cylinder(&mul(&translation([x + side * 0.16, tall * 0.8, z]), &mul(&rotation_z(-lean), &place([0.0, 0.3, 0.0], IDENTITY, [0.065, 0.6, 0.065]))), 6);
-                }
+                figure(&mut crowd, &mut phones, [x, 0.0, z], n);
             }
         }
 
@@ -660,6 +732,7 @@ impl Venue {
             floor: floor.build(device),
             truss: truss.build(device),
             crowd: crowd.build(device),
+            phones: phones.build(device),
             frames: frames.build(device),
             deck_top,
             deck_front,
@@ -949,12 +1022,17 @@ impl SimRenderer {
         // Polished, sealed concrete: dark, glossy, the screens in it.
         let floor = Material { albedo: [0.05, 0.05, 0.052], roughness: 0.16, clearcoat: 1.0, finish: Finish { micro: MicroPattern::Concrete, micro_scale: 3.0, micro_strength: 0.12, ..Finish::NONE }, ..satin };
         let aluminium = Material { albedo: [0.82, 0.83, 0.85], roughness: 0.28, metallic: 1.0, clearcoat: 0.0, finish: Finish { anisotropy: 0.5, ..Finish::NONE }, ..satin };
-        let people = Material { albedo: [0.025, 0.022, 0.02], roughness: 0.75, clearcoat: 0.0, finish: Finish { sheen: 0.4, ..Finish::NONE }, ..satin };
+        // Dark graphite under a lacquer: each facet catches the screens'
+        // colour as a flat plane of light, so the crowd reads as a designed,
+        // crystalline mass against the wall rather than as people.
+        let people = Material { albedo: [0.018, 0.019, 0.022], roughness: 0.3, clearcoat: 0.7, finish: Finish::NONE, ..satin };
+        let glow = Material { albedo: [0.0; 3], roughness: 0.5, emissive: [1.3, 1.45, 1.7], clearcoat: 0.0, ..satin };
         let mut draws = vec![
             MeshDraw { mesh: &venue.floor, model: IDENTITY, prev_model: IDENTITY, material: floor, casts_shadow: false, look: None, texture: None },
             MeshDraw { mesh: &venue.hard, model: IDENTITY, prev_model: IDENTITY, material: satin, casts_shadow: true, look: None, texture: None },
             MeshDraw { mesh: &venue.truss, model: IDENTITY, prev_model: IDENTITY, material: aluminium, casts_shadow: true, look: None, texture: None },
             MeshDraw { mesh: &venue.crowd, model: IDENTITY, prev_model: IDENTITY, material: people, casts_shadow: true, look: None, texture: None },
+            MeshDraw { mesh: &venue.phones, model: IDENTITY, prev_model: IDENTITY, material: glow, casts_shadow: false, look: None, texture: None },
             MeshDraw { mesh: &venue.frames, model: IDENTITY, prev_model: IDENTITY, material: satin, casts_shadow: true, look: None, texture: None },
         ];
         for (i, screen) in desc.screens.iter().enumerate() {
