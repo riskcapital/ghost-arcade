@@ -41,3 +41,11 @@ it('builds a lit pelagic volume and can drop both auxiliary passes', () => {
     producers: [{ kind: 'mercurial' }], smoke: { density: 0.75 },
   });
 });
+
+it('starts in forward flight with a new sector every 44 metres and adjustable optics', () => {
+  const world = mercurialParams().forge.producers[0];
+  expect(world).toMatchObject({ flightMode: 'spline', loopPeriod: 0, water: 1 });
+  expect(world.travelSpeed).toBeGreaterThan(0);
+  expect(mercurialParams({ crystals: 0, water: 0, fusion: 0, glassShare: 1, mirrors: 500 }).forge.producers[0])
+    .toMatchObject({ crystals: 0, water: 0, fusion: 0, glassShare: 1, mirrors: 128 });
+});

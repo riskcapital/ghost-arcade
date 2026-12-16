@@ -161,6 +161,9 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
   if (pelagic || school) {
     producers.push({
       kind: 'mercurial', stageCamera: true, loopPeriod: 0,
+      travelSpeed: num(pelagic?.travelSpeed, 0), crystals: num(pelagic?.crystals, 0),
+      fusion: num(pelagic?.fusion, 0.89), glassShare: num(pelagic?.glassShare, 0.23),
+      water: num(pelagic?.water, 0),
       mirrors: pelagic ? num(pelagic.mirrors, 32) : 0, medusae: pelagic ? num(pelagic.medusae, 24) : 0,
       rays: school ? num(school.rays, 96) : 0, wakeStrength: num(school?.wakeStrength, 1.1),
       scale: num(pelagic?.scale, 1), lifeSpeed: num(pelagic?.lifeSpeed, 1),

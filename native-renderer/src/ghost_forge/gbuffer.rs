@@ -439,6 +439,13 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     var glow = vec3f(0.0);
     let mode = i32(draw.look0.x + 0.5) - 1;
     let t = frame.cam_params.w;
+    if (mode == 43) {
+        let water=sea_water(-v,draw.look1.x,draw.look1.y)*draw.look1.z;
+        let motion=(in.cur.xy/in.cur.w-in.prev.xy/in.prev.w)*vec2f(.5,-.5);
+        return GOut(vec4f(water,1.),vec4f(n,1.),motion);
+    }
+    if (mode == 42) { n=normalize(cross(dp1,dp2)); }
+    if ((mode == 41 || mode == 42) && dot(n,v)<0.) { n=-n; }
     let fres_raw = 1.0 - clamp(abs(dot(n, v)), 0.0, 1.0);
     var toon = 0.0;
     // A 3D model layer's own material, on the forge's lights.
@@ -619,11 +626,33 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         let grazing = pow(1.0 - clamp(n_v, 0.0, 1.0), 4.0);
         reflection += fibre * sheen * grazing * reflection_fallback(r, 0.65, emissive_bounce) * 0.6;
     }
+    if (mode == 41 || mode == 42) {
+        let ocean=sea_reflector(r,in.world,draw.look1.y);
+        let glass=mode==42 || in.color.r>.5;
+        let shine=mix(ocean,traced.rgb,.57*traced.a);
+        if glass {
+            let interior=sea_glass(v,n,in.world,in.uv,in.color.rgb,mode==42,draw.look1.y);
+            var through=interior;
+            if frame.taa.w>0. {
+                let bent=refract(-v,n,.71);
+                let hit=ssr_trace(in.world+bent*.38,-n,bent);
+                through+=min(hit.rgb,vec3f(1.5))*.37*hit.a;
+            }
+            reflection=through+shine*(.13+.76*pow(fres_raw,3.));
+            color*=.14;
+        } else {
+            reflection=mix(shine,reflection,.075)*spec_env;
+        }
+    }
     color += reflection * occlusion;
     // Non-model draws (data room caps) tint their glow by the vertex colour
     // (0 = untinted); a model's vertex colour is its albedo, above.
     let tint = select(vec3f(1.0), in.color.rgb, mode < 0 && any(in.color != vec4f(0.0)));
     color += draw.emissive_metal.rgb * tint + glow;
+    if (mode == 41 || mode == 42) {
+        let absorption=smoothstep(6.,37.,length(in.world-frame.cam_pos.xyz));
+        color=mix(color,vec3f(.005,.067,.105),.79*absorption);
+    }
     // A fading floor fades out (over whatever is behind it: the backdrop
     // picture or black), past its radius nothing at all.
     var coverage = 1.0;
@@ -644,7 +673,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
 
 /// The mesh pass's own WGSL (with Map Blocks, SSR, clustered lighting and finishes).
 fn mesh_shader_body() -> String {
-    format!("{}{}{}{}{MESH_SHADER}", super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::lighting::LIGHTING_WGSL, super::finish::FINISH_WGSL)
+    format!("{}{}{}{}{}{MESH_SHADER}", include_str!("pelagic.wgsl"), super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::lighting::LIGHTING_WGSL, super::finish::FINISH_WGSL)
 }
 
 /// The whole mesh pass as compiled, for validation tests.

@@ -4,7 +4,7 @@ use super::finish::{Finish, MicroPattern};
 use super::flight_camera::{
     ArcLengthSpline, CameraBookmark, FlightConfig, FlightMode, evaluate_flight,
 };
-use super::gbuffer::{GpuMesh, Material};
+use super::gbuffer::{GpuMesh, Material, ModelLook};
 use super::kinetic::{KineticMesh, LOOP_WGSL};
 use serde_json::Value;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -39,6 +39,10 @@ pub(crate) struct Settings {
     pub(crate) travel_speed: f32,
     pub(crate) life_speed: f32,
     pub(crate) loop_period: f32,
+    crystals: f32,
+    water: f32,
+    fusion: f32,
+    glass: f32,
     mirrors: f32,
     medusae: f32,
     rays: f32,
@@ -68,7 +72,11 @@ impl Default for Settings {
             travel_speed: 2.2,
             life_speed: 1.0,
             loop_period: 0.0,
-            mirrors: 32.0,
+            crystals: 40.,
+            water: 1.,
+            fusion: 0.8,
+            glass: 0.23,
+            mirrors: 64.0,
             medusae: 24.0,
             rays: 96.0,
             filament: 1.0,
@@ -118,7 +126,20 @@ impl Settings {
             travel_speed: f("travelSpeed", 0.0, 12.0, d.travel_speed),
             life_speed: f("lifeSpeed", 0.0, 4.0, d.life_speed),
             loop_period: f("loopPeriod", 0.0, 120.0, d.loop_period),
-            mirrors: f("mirrors", 0.0, 64.0, d.mirrors),
+            crystals: f("crystals", 0., 96., d.crystals),
+            water: f(
+                "water",
+                0.,
+                2.,
+                if v.get("stageCamera") == Some(&Value::Bool(true)) {
+                    0.
+                } else {
+                    1.
+                },
+            ),
+            fusion: f("fusion", 0., 1., d.fusion),
+            glass: f("glassShare", 0., 1., d.glass),
+            mirrors: f("mirrors", 0.0, 128.0, d.mirrors),
             medusae: f("medusae", 0.0, 48.0, d.medusae),
             rays: f("rays", 0.0, 256.0, d.rays),
             filament: f("filament", 0.0, 3.0, d.filament),
@@ -187,13 +208,24 @@ fn default_bookmarks() -> Vec<CameraBookmark> {
         },
     ]
 }
+// Positions use the local remainder. The sector number only enters integer hashes.
+fn stream_coordinates(distance: f64) -> (f32, f32) {
+    (
+        distance.rem_euclid(44.) as f32,
+        distance.div_euclid(44.).rem_euclid(16777216.) as f32,
+    )
+}
 const SOURCE: &str = include_str!("mercurial.wgsl");
 pub(crate) struct MercurialRuntime {
     spline: ArcLengthSpline,
     last: Option<f32>,
     clock: f32,
-    distance: f32,
-    silver: KineticMesh<64, 32, 49, 4>,
+    distance: f64,
+    scroll: f32,
+    pub(crate) advance: f32,
+    jewels: KineticMesh<96, 32, 9, 4>,
+    dome: KineticMesh<1, 32, 49, 4>,
+    silver: KineticMesh<128, 32, 49, 4>,
     bells: KineticMesh<48, 32, 49, 4>,
     silk: KineticMesh<1152, 32, 6, 4>,
     shoal: KineticMesh<257, 32, 9, 4>,
@@ -244,6 +276,10 @@ impl MercurialRuntime {
             last: None,
             clock: 0.,
             distance: 0.,
+            scroll: 0.,
+            advance: 0.,
+            jewels: KineticMesh::new(device, &src),
+            dome: KineticMesh::new(device, &src),
             silver: KineticMesh::new(device, &src),
             bells: KineticMesh::new(device, &src),
             silk: KineticMesh::new(device, &src),
@@ -276,11 +312,25 @@ impl MercurialRuntime {
         } else {
             time * settings.life_speed
         };
-        self.distance = if (0.0..0.5).contains(&dt) && export_loop_period <= 0. {
-            self.distance + dt * settings.travel_speed
+        let running = settings.flight_mode == FlightMode::Spline && effective_loop_period <= 0.;
+        self.advance = if running && (0.0..0.5).contains(&dt) {
+            dt * settings.travel_speed
         } else {
-            time * settings.travel_speed
+            0.
         };
+        if running {
+            self.distance = if (0.0..0.5).contains(&dt) {
+                self.distance + f64::from(self.advance)
+            } else {
+                f64::from(time) * f64::from(settings.travel_speed)
+            };
+        }
+        let (offset, cell) = if running {
+            stream_coordinates(self.distance)
+        } else {
+            (0., 0.)
+        };
+        self.scroll = if running { self.distance as f32 } else { 0. };
         self.last = Some(time);
         let data = |kind: f32| {
             [
@@ -296,8 +346,8 @@ impl MercurialRuntime {
                     settings.recovery_seconds,
                     settings.species as u8 as f32,
                 ],
-                [settings.filament, settings.thickness, 0., 0.],
-                [0.; 4],
+                [settings.filament, settings.thickness, offset, cell],
+                [settings.fusion, settings.glass, 0., 0.],
             ]
         };
         self.silver
@@ -306,6 +356,14 @@ impl MercurialRuntime {
             .dispatch(queue, encoder, settings.medusae as u32, data(1.));
         self.silk
             .dispatch(queue, encoder, 24 * (settings.medusae as u32), data(2.));
+        self.jewels
+            .dispatch(queue, encoder, settings.crystals as u32, data(4.));
+        self.dome.dispatch(
+            queue,
+            encoder,
+            u32::from(settings.water > 0.),
+            [[0., 0., 5., 0.], [0.; 4], [0.; 4], [0.; 4]],
+        );
         let count = settings.rays as u32;
         let mut fish = data(3.);
         let reset =
@@ -333,6 +391,19 @@ impl MercurialRuntime {
         self.previous = count;
         self.seed = settings.seed;
         self.shoal.dispatch(queue, encoder, count, fish);
+        if running && !settings.stage_camera {
+            // Floating origin. Objects pass the lens while lighting and depth precision stay local.
+            let phase = (self.distance * 0.138) as f32;
+            let mut camera = base_camera;
+            camera.position = [0.36 * phase.sin(), 2. + 0.21 * (phase * 1.31).sin(), 8.];
+            camera.target = [
+                0.48 * (phase + 0.8).sin(),
+                2. + 0.18 * (phase * 1.31 + 0.9).sin(),
+                0.,
+            ];
+            camera.roll = settings.roll + settings.bank_strength * 0.068 * phase.sin();
+            return camera;
+        }
         let flight = FlightConfig {
             mode: settings.flight_mode,
             travel_speed: if effective_loop_period > 0. {
@@ -361,10 +432,13 @@ impl MercurialRuntime {
             if effective_loop_period > 0. {
                 time
             } else {
-                self.distance
+                self.distance as f32
             },
             |_, _| -20.,
         )
+    }
+    pub(crate) fn splat_travel(&self) -> [f32; 2] {
+        [self.distance.rem_euclid(32.) as f32, self.advance]
     }
     pub(crate) fn wake(&self, s: &Settings, export: f32) -> [f32; 2] {
         let period = if export > 0. { export } else { s.loop_period } * s.life_speed;
@@ -379,7 +453,10 @@ impl MercurialRuntime {
             if s.rays >= 1. { s.wake_strength } else { 0. },
         ]
     }
-    pub(crate) fn draws(&self, s: &Settings) -> Vec<(&GpuMesh, Mat4, Material, bool)> {
+    pub(crate) fn draws(
+        &self,
+        s: &Settings,
+    ) -> Vec<(&GpuMesh, Mat4, Material, bool, Option<ModelLook>)> {
         let mirror = Material {
             albedo: [0.86, 0.92, 1.],
             roughness: 0.065,
@@ -421,11 +498,29 @@ impl MercurialRuntime {
             emissive: [s.anemone_glow * 3.; 3],
             ..pearl
         };
+        let look = |mode| {
+            Some(ModelLook {
+                mode,
+                p: [self.scroll, self.clock, s.water, s.lava_glow],
+                ..Default::default()
+            })
+        };
+        let glass = Material {
+            albedo: [0.06, 0.09, 0.14],
+            roughness: 0.09,
+            metallic: 0.34,
+            clearcoat: 0.34,
+            emissive: [0.; 3],
+            finish: Finish::NONE,
+            fade: 0.,
+        };
         [
-            (&self.silver.mesh, IDENTITY, mirror, true),
-            (&self.bells.mesh, IDENTITY, pearl, true),
-            (&self.silk.mesh, IDENTITY, silk, false),
-            (&self.shoal.mesh, IDENTITY, pearl, false),
+            (&self.silver.mesh, IDENTITY, mirror, true, look(41)),
+            (&self.bells.mesh, IDENTITY, pearl, true, None),
+            (&self.silk.mesh, IDENTITY, silk, false, None),
+            (&self.shoal.mesh, IDENTITY, pearl, false, None),
+            (&self.jewels.mesh, IDENTITY, glass, true, look(42)),
+            (&self.dome.mesh, IDENTITY, glass, false, look(43)),
         ]
         .into_iter()
         .filter(|d| d.0.index_count > 0)
@@ -437,6 +532,8 @@ impl MercurialRuntime {
             &self.bells.mesh,
             &self.silk.mesh,
             &self.shoal.mesh,
+            &self.jewels.mesh,
+            &self.dome.mesh,
         ]
         .iter()
         .map(|m| m.vertices.size() + m.indices.size() + 64)
@@ -448,13 +545,33 @@ impl MercurialRuntime {
 mod tests {
     use super::*;
     #[test]
+    fn distance_carries_the_sector_only_when_the_local_window_wraps() {
+        // Start is the slot's offset in the 44 metre GPU ring.
+        let sample = |travel, start: f32| {
+            let (offset, sector) = stream_coordinates(travel);
+            let wrap = f32::from(u8::from(offset > start));
+            (start - offset + 44. * wrap - 4., sector + wrap)
+        };
+        let a = sample(43.99, 11.);
+        let b = sample(44.01, 11.);
+        assert_eq!(a.1, b.1);
+        assert!((a.0 - b.0 - 0.02).abs() < 0.0001);
+        let next = sample(88.01, 11.);
+        assert_eq!(next.1, b.1 + 1.);
+        assert!((next.0 - b.0).abs() < 0.0001);
+        assert_eq!(sample(11.01, 11.).1, 1.);
+        assert!(sample(11.01, 11.).0 > 39.);
+    }
+
+    #[test]
     fn validate_pelagic_kernel() {
         let src = format!("{LOOP_WGSL}\n{SOURCE}");
         let m = naga::front::wgsl::parse_str(&src)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::empty(),
+            // Crystal face coordinates use the shared mesh half2 UV packing.
+            naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32,
         )
         .validate(&m)
         .unwrap();
@@ -477,5 +594,65 @@ mod tests {
             assert_eq!(s.travel_speed, 0.0);
             assert_eq!(s.life_speed, 1.5);
         }
+    }
+}
+
+#[test]
+#[ignore = "offscreen art direction review, set MERCURIAL_SCENE to a serialized Forge scene"]
+fn mercurial_review() {
+    use super::layer::{ForgeLayer, ForgeSceneDesc};
+    let gpu = super::test_gpu().expect("review requires a rendering adapter");
+    let params: Value =
+        serde_json::from_slice(&std::fs::read(std::env::var("MERCURIAL_SCENE").unwrap()).unwrap())
+            .unwrap();
+    let desc = ForgeSceneDesc::from_params(&params);
+    let (width, height) = (1280, 720);
+    let format = super::optics::OUTPUT_FORMAT;
+    let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, format);
+    let out = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Mercurial still"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = out.create_view(&Default::default());
+    // At the default 2.2 m/s, frame 1200 crosses the floating-origin boundary.
+    for frame in [0, 1, 720, 1199, 1200, 1201, 1620] {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        layer.render(
+            &gpu.device,
+            &gpu.queue,
+            &mut encoder,
+            &desc,
+            frame as f32 / 60.,
+            &view,
+            None,
+            None,
+        );
+        gpu.queue.submit([encoder.finish()]);
+        let pixels = super::read_texture(&gpu, &out, 4);
+        let errors = gpu.errors.lock().unwrap();
+        assert!(errors.is_empty(), "{:?}", errors.first());
+        let lit = pixels
+            .chunks_exact(4)
+            .filter(|px| px[..3].iter().any(|&v| v > 8))
+            .count();
+        assert!(lit > pixels.len() / 8, "lost most of the frame at {frame}");
+        image::save_buffer(
+            std::env::temp_dir().join(format!("mercurial-f{frame}.png")),
+            &pixels,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
     }
 }

@@ -16,7 +16,7 @@ struct Particle { pos_size: vec4f, color: vec4f };
 struct Args { vertex_count: u32, instance_count: atomic<u32>, first_vertex: u32, first_instance: u32 };
 // motion: time, dt, flow, 1 = the fingers swirl; forces: xyz world, w signed
 // strength (+ pulls, - pushes, 0 = none); shock: xyz origin, w speed now.
-struct Swarm { center: vec4f, extent: vec4f, motion: vec4f, forces: array<vec4f, 4>, shock: vec4f };
+struct Swarm { center: vec4f, extent: vec4f, motion: vec4f, forces: array<vec4f, 4>, shock: vec4f, travel:vec4f };
 
 @group(1) @binding(0) var<storage, read_write> particles: array<Particle>;
 @group(1) @binding(1) var<storage, read_write> visible: array<Particle>;
@@ -84,7 +84,7 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
         let d = q - vec3f(4.7*cos(a)-2., 2.8+2.*sin(2.*a), 4.7*sin(a)-4.);
         drift += (cross(axis, d) + axis * 0.45) * (swarm.extent.w * 2.2 / (1. + dot(d,d)));
     }
-    var w = q + drift * dt - swarm.center.xyz;
+    var w = q + drift * dt + swarm.travel.xyz - swarm.center.xyz;
     let e = swarm.extent.xyz;
     w = w - 2.0 * e * floor((w + e) / (2.0 * e));
     p.pos_size = vec4f(swarm.center.xyz + w, p.pos_size.w);
@@ -119,6 +119,7 @@ struct SwarmUniforms {
     motion: [f32; 4],
     forces: [[f32; 4]; 4],
     shock: [f32; 4],
+    travel:[f32;4],
 }
 
 /// Most fingers a swarm follows.
@@ -267,6 +268,7 @@ pub(crate) struct Swarm {
     pub(crate) extent: [f32; 3],
     pub(crate) flow: f32,
     pub(crate) wake: [f32; 2],
+    pub(crate) advance:f32,
     conduct: Conduct,
     shock: Shock,
     _particles: wgpu::Buffer,
@@ -325,7 +327,7 @@ impl Swarm {
                 wgpu::BindGroupEntry { binding: 3, resource: uniforms.as_entire_binding() },
             ],
         });
-        Self { count, center, extent, flow, wake: [0.; 2], conduct: Conduct::default(), shock: Shock::default(), _particles: source, visible, args, uniforms, group, last_time: None, sculpt: None }
+        Self { count, center, extent, flow, advance:0., wake: [0.; 2], conduct: Conduct::default(), shock: Shock::default(), _particles: source, visible, args, uniforms, group, last_time: None, sculpt: None }
     }
 
     /// A data sculpture of `count` particles over `series_count` series.
@@ -357,6 +359,7 @@ impl Swarm {
             extent: [self.extent[0], self.extent[1], self.extent[2], self.wake[1]],
             motion: [time, dt, self.flow, if self.conduct.swirl { 1.0 } else { 0.0 }],
             forces: self.conduct.forces,
+            travel:[0.,0.,self.advance,0.],
             shock: [self.shock.origin[0], self.shock.origin[1], self.shock.origin[2], self.shock.speed],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
