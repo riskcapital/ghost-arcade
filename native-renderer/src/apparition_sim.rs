@@ -42,6 +42,7 @@ impl App {
         }
         let time = renderer.start_time.elapsed().as_secs_f32();
         let master = gpu_object_cache::view(&renderer.composite_frame_textures[renderer.creative_frame_index], &Default::default());
+        let started = std::time::Instant::now();
         let mut encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Apparition Sim Encoder") });
         let sim = renderer.apparition_sims.get_mut(&kind).expect("sim inserted above");
         match &stage {
@@ -64,12 +65,26 @@ impl App {
             }
         }
         churn_probe::submit(&renderer.queue, Some(encoder.finish()));
+        let encode_ms = started.elapsed().as_secs_f64() * 1000.0;
+        // Pipelined: this frame's copy goes in flight and the call returns
+        // the previous one (done by now), so a caller pulling frames back
+        // to back is paced by the GPU, not by a wait on its own frame.
         let format = ghost_forge::optics::OUTPUT_FORMAT;
-        let frame = read_texture_to_frame(&renderer.device, &renderer.queue, &sim.output, format, width, height, "Apparition Sim")?;
+        let read_started = std::time::Instant::now();
+        let pending = prepare_texture_readback(&renderer.device, &renderer.queue, &sim.output, format, width, height, "Apparition Sim")?;
+        let previous = renderer.apparition_sim_readbacks.insert(kind.clone(), pending).filter(|p| p.width == width && p.height == height);
+        let frame = match previous {
+            Some(previous) => previous.finish()?,
+            None => renderer.apparition_sim_readbacks.remove(&kind).expect("readback inserted above").finish()?,
+        };
         let include_pixels = bool_at(params, &["include_pixels"]).unwrap_or(true);
         let quality = number_at(params, &["jpeg_quality"]).map(|q| q.clamp(30.0, 95.0) as u8).unwrap_or(82);
         let mut value = if include_pixels { encode_sim_jpeg(&frame, quality)? } else { frame.to_json(false) };
         value["source"] = json!(format!("apparition-{kind}-sim"));
+        // Where the call's time went: encoding the frame, and the wait for
+        // the GPU and the copy back.
+        value["encode_ms"] = json!(encode_ms);
+        value["readback_ms"] = json!(read_started.elapsed().as_secs_f64() * 1000.0);
         Ok(value)
     }
 }
