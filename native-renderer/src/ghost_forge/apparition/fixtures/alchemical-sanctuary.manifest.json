@@ -325,7 +325,7 @@
         "cJetZ": 1.6
       },
       "stageCollision": true,
-      "liquidSurface": true,
+      "liquidSurface": false,
       "preset": "gold-over-glass",
       "material": "auto",
       "style": "ink",

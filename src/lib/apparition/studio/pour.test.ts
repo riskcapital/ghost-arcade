@@ -20,7 +20,7 @@ it('round trips an interactive spillway without spending mesh uniform slots', ()
   });
   expect(forge.producers).toEqual(expect.arrayContaining([
     expect.objectContaining({ kind: 'matter', style: 'mercury', nozzle: [0.8, 1.7, -0.22],
-      jet: [0.86, 0, 0], gravity: [-4, 9, 0], stageCollision: false, liquidSurface: true, pour: 0 }),
+      jet: [0.86, 0, 0], gravity: [-4, 9, 0], stageCollision: false, liquidSurface: false, pour: 0 }),
     expect.objectContaining({ kind: 'primitive', shape: 'sphere' }),
     expect.objectContaining({ kind: 'apparition' }),
   ]));

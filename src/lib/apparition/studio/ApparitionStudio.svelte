@@ -813,7 +813,7 @@
               {/each}
             </div>
             {#if liquidTab === 'Surface detail'}
-              <p class="hint">Smooth liquid surface enables wet trails, foam, spray and drops.</p>
+              <p class="hint">The liquid draws as one glossy surface. Volume surface swaps that for a marched volume with wet trails, foam, spray and drops.</p>
             {:else if liquidTab.startsWith('Emitter ')}
               <p class="hint">Raise Flow to open this nozzle. Master pour controls all three streams.</p>
             {/if}

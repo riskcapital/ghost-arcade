@@ -1366,7 +1366,7 @@ struct Particle { x: vec4f, v: vec4f, c0: vec4f, c1: vec4f, c2: vec4f, f0: vec4f
 struct MatterDraw {
     origin: vec4f,   // world xyz, dx
     look: vec4f,     // albedo rgb, roughness
-    look2: vec4f,    // metallic, variation, sparkle, subsurface
+    look2: vec4f,    // metallic, variation (liquid: studio reflection), sparkle, subsurface
     absorb: vec4f,   // rgb per metre, liquid flag
     params: vec4f,   // radius (m), filter radius (m), frame dt, _
 };
@@ -1559,7 +1559,16 @@ fn vs_splat(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> S
     // The billboard sits at the sphere's front: depth from the rasteriser,
     // so early-z rejects the deep pool's overdraw (no frag_depth write).
     let vc = (frame.view * vec4f(center, 1.0)).xyz;
-    out.clip = frame.proj * vec4f(vc + vec3f(corner * r, r), 1.0);
+    // Stretched along its motion on screen (volume kept: longer, thinner),
+    // so a falling stream's particles overlap into one ribbon, not beads.
+    let vel = (frame.view * vec4f(particles[i].v.xyz * md.origin.w, 0.0)).xy;
+    let speed = length(vel);
+    var along = vec2f(1.0, 0.0);
+    if (speed > 1e-4) { along = vel / speed; }
+    let s = clamp(1.0 + speed * 0.9, 1.0, 3.2);
+    let across = vec2f(-along.y, along.x);
+    let offset = along * corner.x * r * s + across * corner.y * r * inverseSqrt(s);
+    out.clip = frame.proj * vec4f(vc + vec3f(offset, r), 1.0);
     out.uv = corner;
     out.view_center = vc;
     return out;
@@ -1714,14 +1723,15 @@ fn d_aniso(n: vec3f, h: vec3f, t: vec3f, b: vec3f, ax: f32, ay: f32) -> f32 {
 @fragment
 fn fs_liquid(in: FullOut) -> LOut {
     let size = vec2i(textureDimensions(fluid_depth));
-    let h = in.pos.xy * 0.5;
+    let h = in.pos.xy;
     let zc = liquid_z(h, 0.0);
     if (zc.y < 0.5) { discard; }
     let z = zc.x;
     let c = clamp(vec2i(h), vec2i(0), size - 1);
     let thick0 = liquid_thick(h);
-    // Lone droplets (a particle or two deep) are spray, not surface.
-    if (thick0 < md.params.x * 1.2) { discard; }
+    // Only stray specks are dropped: a thin stream (one stretched particle
+    // deep) is the liquid, and losing it breaks the pour into beads.
+    if (thick0 < md.params.x * 0.3) { discard; }
     let p = view_pos(h, z);
     // Normal from the smaller of the two one-sided differences, one half
     // texel out, on the bilinear (smoothed) skin.
@@ -1781,13 +1791,28 @@ fn fs_liquid(in: FullOut) -> LOut {
     let r = reflect(-v, n);
     let horizon = clamp(1.0 + dot(r, n) * 1.5, 0.0, 1.0);
     let fe = env_brdf(f0, rough, n_v) * mix(vec3f(1.0), albedo, 0.45 * metal);
-    color += env_specular(r, rough) * fe * horizon;
+    // Liquid reads by what it mirrors. On a dark stage the environment is
+    // near black, so add a soft studio: a bright overhead softbox, two
+    // vertical strips either side and a faint floor bounce. It follows the
+    // view, so every stream carries long, clean highlights.
+    let rv = (frame.view * vec4f(r, 0.0)).xyz;
+    let soft = max(rough, 0.03) * 0.5;
+    let top = smoothstep(0.86 - soft, 0.95, r.y) * 3.0;
+    let band = smoothstep(-0.35, -0.1, rv.y) * smoothstep(0.75, 0.5, rv.y);
+    let strips = (smoothstep(0.07 + soft, 0.03, abs(rv.x - 0.66)) + 0.7 * smoothstep(0.07 + soft, 0.03, abs(rv.x + 0.72))) * band * 2.6;
+    let horizon_line = exp(-r.y * r.y / 0.003) * 0.22;
+    let studio = vec3f(0.95, 0.97, 1.0) * (top + strips + horizon_line);
+    color += (env_specular(r, rough) + studio * md.look2.y) * fe * horizon;
     if (md.params.w > 0.0) {
         // Molten: the bulk glows through a thin, cooler skin, brightest
         // where the stream is thick and seen face-on.
         let thick = thick0;
-        let heat = md.params.w * clamp(thick * 18.0, 0.0, 1.0) * (0.35 + 0.65 * n_v);
-        color += vec3f(1.0, 0.42, 0.1) * heat * (1.0 - 0.5 * dot(fe, vec3f(0.333))) * 2.0;
+        // A dark crust: the heat shows through a web of cracks, not all over.
+        let q = world * 34.0;
+        let web = sin(q.x * 1.7 + sin(q.y * 2.3)) * sin(q.y * 1.3 + sin(q.z * 1.9)) * sin(q.z * 1.1 + sin(q.x * 2.1));
+        let cracks = pow(1.0 - abs(web), 12.0);
+        let heat = md.params.w * clamp(thick * 18.0, 0.0, 1.0) * (0.35 + 0.65 * n_v) * (0.04 + 0.96 * cracks);
+        color += vec3f(1.0, 0.36, 0.07) * heat * (1.0 - 0.5 * dot(fe, vec3f(0.333))) * 1.2;
     }
     if (md.absorb.w > 0.5 && metal < 0.5) {
         // Refract the lit frame behind through the body, absorbed by its thickness.
@@ -1998,7 +2023,8 @@ impl MpmPasses {
             }
             Appearance::Liquid { albedo, roughness, metallic, absorption, subsurface } => (
                 [albedo[0], albedo[1], albedo[2], roughness],
-                [metallic, 0.0, 0.0, subsurface],
+                // y: the studio reflection's strength (a liquid has no grain variation).
+                [metallic, 1.0, 0.0, subsurface],
                 [absorption[0], absorption[1], absorption[2], 1.0],
                 true,
             ),
@@ -2136,11 +2162,10 @@ impl MpmPasses {
     }
 
     pub(crate) fn encode_liquid(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, targets: &FrameTargets, lit_group: &wgpu::BindGroup, draw: &MatterDrawGroup, focal_px: f32) {
-        // Half resolution: the surface is smooth by construction, so a quarter
-        // of the pixels carry it; the composite upsamples depth-aware.
-        self.liquid_targets(device, targets.width.div_ceil(2), targets.height.div_ceil(2));
+        // Full resolution: at half size the upsampled edges stair-step and
+        // thin streams alias into sparkle. Thickness stays at half again.
+        self.liquid_targets(device, targets.width, targets.height);
         let t = self.liquid.as_ref().unwrap();
-        let focal_px = focal_px * 0.5;
         {
             // Not culled by the scene here (that z is full size); the composite
             // depth-tests at full resolution.

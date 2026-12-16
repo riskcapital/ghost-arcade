@@ -64,7 +64,7 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
       const v = m[key] ?? 1;
       if (typeof v === 'number' && free(key)) controls.push({ kind: 'slider', group: 'Emitter', key: 'flow_' + key, label, min, max, default: v, step: 0.01 });
     }
-    for (const [key, label] of [['stageCollision', 'Stage collisions'], ['liquidSurface', 'Smooth liquid surface']] as const) {
+    for (const [key, label] of [['stageCollision', 'Stage collisions'], ['liquidSurface', 'Volume surface: wet trails, foam, spray']] as const) {
       if (free(key)) controls.push({ kind: 'toggle', group: 'Emitter', key: 'flow_' + key, label, default: m[key] !== false });
     }
   }
@@ -225,7 +225,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
         simSpeed: f.simSpeed, adhesion: f.adhesion, cohesion: f.cohesion, swirl: f.swirl,
         turbulence: f.turbulence, impulse: f.impulse,
         stageCollision: value('flow_stageCollision') ?? matter.stageCollision ?? true,
-        liquidSurface: value('flow_liquidSurface') ?? matter.liquidSurface ?? true,
+        liquidSurface: value('flow_liquidSurface') ?? matter.liquidSurface ?? false,
         ...liveMatterFields(live, pour),
       } : {}),
       morphSpeed: num(matter.morphSpeed, num(manifest.motion.speed, 1)),
