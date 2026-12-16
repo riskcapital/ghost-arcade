@@ -9,7 +9,8 @@ import { mercurialParams, SPECIES_OPTIONS } from '../forge/mercurial';
 import { plankton, thermocline } from '../forge/pelagic';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
-import { PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
+import { liveMatterFields } from '../forge/forgeMatter';
+import { PARAM_SLOTS, POUR_SETTINGS, type PourKey, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
 /** The stage controls every Apparition system gets after its own. */
 export function stageControls(manifest: ApparitionManifest): ParamControl[] {
@@ -30,6 +31,35 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
     { kind: 'slider', group, key: 'bloom', label: 'Bloom', min: 0, max: 0.6, step: 0.01, default: manifest.stage.optics?.bloom ?? 0.03 },
     { kind: 'slider', group, key: 'exposure', label: 'Exposure', min: 0.1, max: 3, step: 0.01, default: manifest.stage.optics?.exposure ?? 1 },
   ];
+  const m = manifest.stage.matter;
+  if (m?.flow) {
+    // These are scene uniforms, so they cost no kernel slots. Respect pinned controls.
+    const free = (key: string) => !manifest.controls.some(c => c.key === 'flow_' + key);
+    if (free('style')) controls.push({
+      kind: 'select', group: 'Emitter', key: 'flow_style', label: 'Liquid finish', default: m.style ?? 'ink',
+      options: [
+        { value: 'ink', label: 'Gloss' }, { value: 'mercury', label: 'Mirror mercury' },
+        { value: 'water', label: 'Water' }, { value: 'lava', label: 'Lava' }, { value: 'chocolate', label: 'Glaze' },
+      ],
+    });
+    if (free('pad') && free('nozzleX') && free('nozzleZ') && typeof m.flow.nozzleX !== 'string' && typeof m.flow.nozzleZ !== 'string') {
+      controls.push({ kind: 'pad', group: 'Emitter', key: 'flow_pad', label: 'Emitter from above', x: 'flow_nozzleX', y: 'flow_nozzleZ', min: -0.8, max: 0.8 });
+    }
+    for (const [key, label, min, max, def] of POUR_SETTINGS) {
+      const v = m.flow[key] ?? def;
+      if (typeof v === 'number' && free(key)) controls.push({
+        kind: 'slider', group: /^(nozzle|jet|sheet)/.test(key) ? 'Emitter' : 'Fluid forces',
+        key: 'flow_' + key, label, min, max, default: v, step: key === 'jetRadius' ? 0.0005 : 0.01,
+      });
+    }
+    for (const [key, label, min, max] of [['pour', 'Pour rate', 0, 3], ['viscosity', 'Viscosity', 0.1, 6]] as const) {
+      const v = m[key] ?? 1;
+      if (typeof v === 'number' && free(key)) controls.push({ kind: 'slider', group: 'Emitter', key: 'flow_' + key, label, min, max, default: v, step: 0.01 });
+    }
+    for (const [key, label] of [['stageCollision', 'Stage collisions'], ['liquidSurface', 'Smooth liquid surface']] as const) {
+      if (free(key)) controls.push({ kind: 'toggle', group: 'Emitter', key: 'flow_' + key, label, default: m[key] !== false });
+    }
+  }
   return flight ? controls.filter(c => c.key !== 'orbit') : controls;
 }
 
@@ -158,16 +188,33 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       rotation: num(g.rotation, 0.4), evolution: num(g.evolution, 0.6), morphSpeed: num(manifest.motion.speed, 1),
       ior: num(g.ior, 1.49), dispersion: num(g.dispersion, 0.016), frost: num(g.frost, 0.035),
     });
-  } else if (matter) {
+  }
+  if (matter && (!producers.length || matter.flow)) {
+    const flow = matter.flow;
+    const read = (key: string, v: Ref<number> | undefined, def: number) =>
+      typeof v === 'string' || !flow || manifest.controls.some(c => c.key === 'flow_' + key)
+        ? num(v, def) : n('flow_' + key, v ?? def);
+    const pour = read('pour', matter.pour, 1);
+    const f = Object.fromEntries(POUR_SETTINGS.map(([key, , , , def]) =>
+      [key, read(key, flow?.[key], def)])) as Record<PourKey, number>;
     const tint = matter.tint ? resolve<unknown>(matter.tint, [1, 1, 1]) : undefined;
     const liquidColour = matter.liquidColour ? resolve<unknown>(matter.liquidColour, [0.95, 0.72, 0.25]) : undefined;
-    producers.push({
+    producers.unshift({
       kind: 'matter',
       preset: matter.preset,
       ...(matter.material ? { material: matter.material } : {}),
       ...(matter.style ? { style: matter.style } : {}),
-      viscosity: num(matter.viscosity, 1),
-      pour: num(matter.pour, 1),
+      viscosity: read('viscosity', matter.viscosity, 1), pour,
+      ...(flow ? {
+        style: value('flow_style') ?? matter.style ?? 'ink',
+        nozzle: [f.nozzleX, f.nozzleY, f.nozzleZ], jet: [f.jetX, f.jetY, f.jetZ],
+        gravity: [f.gravityX, f.gravityY, f.gravityZ], jetRadius: f.jetRadius, sheet: f.sheet,
+        simSpeed: f.simSpeed, adhesion: f.adhesion, cohesion: f.cohesion, swirl: f.swirl,
+        turbulence: f.turbulence, impulse: f.impulse,
+        stageCollision: value('flow_stageCollision') ?? matter.stageCollision ?? true,
+        liquidSurface: value('flow_liquidSurface') ?? matter.liquidSurface ?? true,
+        ...liveMatterFields(live, pour),
+      } : {}),
       morphSpeed: num(matter.morphSpeed, num(manifest.motion.speed, 1)),
       ...(matter.ior !== undefined ? { ior: num(matter.ior, 1.5) } : {}),
       ...(matter.dispersion !== undefined ? { dispersion: num(matter.dispersion, 0.02) } : {}),

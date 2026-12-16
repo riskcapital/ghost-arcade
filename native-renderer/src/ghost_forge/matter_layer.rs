@@ -263,6 +263,46 @@ impl GlassShape {
     }
 }
 
+/// Studio controls stay outside SolverKey so a performed gesture preserves the pool.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Jet {
+    position: Vec3,
+    velocity: Vec3,
+    radius: f32,
+    sheet: f32,
+    gravity: Vec3,
+    adhesion: f32,
+    cohesion: f32,
+    swirl: f32,
+    turbulence: f32,
+    speed: f32,
+}
+
+impl Jet {
+    fn parse(v: &Value) -> Self {
+        Self {
+            position: vec3_of(&v["nozzle"], 2.4).unwrap_or([0., 1.85, 0.]),
+            velocity: vec3_of(&v["jet"], 4.).unwrap_or([0., -1.2, 0.]),
+            radius: num(v, "jetRadius", 0.0125, 0.14, 0.055),
+            sheet: num(v, "sheet", 0., 0.5, 0.),
+            gravity: vec3_of(&v["gravity"], 24.).unwrap_or([0., -9.8, 0.]),
+            adhesion: num(v, "adhesion", 0., 24., 3.),
+            cohesion: num(v, "cohesion", 0., 8., 1.),
+            swirl: num(v, "swirl", -20., 20., 0.),
+            turbulence: num(v, "turbulence", 0., 12., 0.),
+            speed: num(v, "simSpeed", 0.1, 2., 1.),
+        }
+    }
+
+    fn constrain(&self, nozzle: &mut Emitter, d: MpmDomain) {
+        let margin = nozzle.radius + 4. * d.dx;
+        for i in 0..3 {
+            let m = margin + nozzle.extent[i];
+            nozzle.position[i] = nozzle.position[i].clamp(d.origin[i]+m, d.origin[i]+d.dims[i] as f32*d.dx-m);
+        }
+    }
+}
+
 /// One `matter` producer, as the layer params describe it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MatterDesc {
@@ -276,6 +316,9 @@ pub(crate) struct MatterDesc {
     pub(crate) viscosity: f32,
     /// Multiplies the pour (0 stops it).
     pub(crate) pour: f32,
+    pub(crate) contact: bool,
+    surface: bool,
+    jet: Option<Jet>,
     /// Morph speed (volume seconds per second).
     pub(crate) morph_speed: f32,
     /// 0..1: rising edges kick the morph and splash the pool.
@@ -370,6 +413,7 @@ pub(crate) enum LiquidStyle {
     /// Its colour and clarity as set.
     #[default]
     Ink,
+    Mercury,
     /// Clear, thin, with light dancing through it.
     Water,
     /// Thick and glowing.
@@ -383,6 +427,7 @@ impl LiquidStyle {
         match s {
             "water" => Self::Water,
             "lava" => Self::Lava,
+            "mercury" => Self::Mercury,
             "chocolate" => Self::Chocolate,
             _ => Self::Ink,
         }
@@ -391,7 +436,7 @@ impl LiquidStyle {
     /// Its viscosity against the ink's.
     fn thickness(self) -> f32 {
         match self {
-            Self::Ink => 1.0,
+            Self::Ink | Self::Mercury => 1.0,
             Self::Water => 0.3,
             Self::Lava => 3.0,
             Self::Chocolate => 2.0,
@@ -413,6 +458,9 @@ impl MatterDesc {
             preset,
             liquid,
             viscosity: num(v, "viscosity", 0.1, 8.0, 1.0),
+            contact: v["stageCollision"].as_bool().unwrap_or(false),
+            surface: v["liquidSurface"].as_bool().unwrap_or(false),
+            jet: v.get("nozzle").map(|_| Jet::parse(v)),
             pour: num(v, "pour", 0.0, 3.0, 1.0),
             morph_speed: num(v, "morphSpeed", 0.0, 4.0, 1.0),
             impulse: num(v, "impulse", 0.0, 1.0, 0.0),
@@ -640,7 +688,7 @@ const LOGO_MARK: u32 = u32::MAX;
 
 /// What a solver is made for: preset, liquid, pool size, the model it
 /// pours over, its floor and the take (a change starts the pour over).
-type SolverKey = (MatterPreset, Liquid, u32, Option<String>, bool, u32, bool);
+type SolverKey = (MatterPreset, Liquid, u32, Option<String>, bool, u32, bool, bool);
 
 /// How full `amount` 1 fills a model (the rest is room to slosh).
 const FILL_SHARE: f32 = 0.85;
@@ -672,11 +720,15 @@ fn liquid_surface(d: &MpmDomain, liquid: Liquid, colour: Option<[f32; 3]>, clari
     };
     if let Some(c) = colour {
         look.albedo = c;
-        look.metallic = 0.0;
+        look.metallic = if liquid == Liquid::Gold && style == LiquidStyle::Ink { 1.0 } else { 0.0 };
         look.roughness = 0.035;
     }
     match style {
         LiquidStyle::Ink => {}
+        LiquidStyle::Mercury => {
+            look = Look { albedo: [0.86, 0.92, 1.], metallic: 1., roughness: 0.035, ..Look::default() };
+            return SdfDesc { look, ..liquid_surface(d, liquid, None, 0., LiquidStyle::Ink) };
+        }
         // Nearly clear, faintly blue (its colour, if set, tints it). Behind
         // glass (a fill) clear would vanish: deep glossy water instead,
         // the caustics playing on it.
@@ -978,6 +1030,7 @@ pub(crate) struct MatterLayer {
     parked_clocks: std::collections::HashMap<String, CoreClock>,
     matter: Matter,
     volume: Option<(MatterPreset, SdfVolume)>,
+    contact_volume: Option<SdfVolume>,
     /// Keyed by preset, liquid, pool size and the model it pours over (a
     /// new collider starts a fresh pour: the old coat would hold its shape).
     solver: Option<(SolverKey, MpmSolver)>,
@@ -1202,6 +1255,7 @@ impl MatterLayer {
     pub(crate) fn memory_bytes(&self) -> u64 {
         let mut total = 0u64;
         if let Some((_, v)) = &self.volume { total += v.memory_bytes(); }
+        if let Some(v) = &self.contact_volume { total += v.memory_bytes(); }
         if let Some(v) = &self.liquid { total += v.memory_bytes(); }
         for core in &self.cores {
             if let Some(v) = &core.volume { total += v.memory_bytes(); }
@@ -1230,6 +1284,7 @@ impl MatterLayer {
             parked_clocks: std::collections::HashMap::new(),
             matter: Matter::new(device, forge),
             volume: None,
+            contact_volume: None,
             solver: None,
             // R16Float storage where the device lets the adapter's formats
             // in; `SdfVolume` falls back to Rgba16Float otherwise.
@@ -1302,6 +1357,7 @@ impl MatterLayer {
         desc: &MatterDesc,
         time: f32,
         collider: Option<ColliderMesh<'_>>,
+        solids: &[(&super::gbuffer::GpuMesh, super::camera::Mat4)],
     ) {
         let dt = match self.last_time {
             Some(last) if time > last => (time - last).min(0.1),
@@ -1464,7 +1520,9 @@ impl MatterLayer {
             *age += 1;
         }
 
+        if solids.is_empty() { self.contact_volume = None; }
         let Some(liquid) = desc.poured() else {
+            self.liquid = None;
             self.solver = None;
             return;
         };
@@ -1497,8 +1555,8 @@ impl MatterLayer {
             None if over_model => (MODEL_POUR_MIN + desc.amount * (MODEL_POUR_MAX - MODEL_POUR_MIN)) as u32,
             None => desc.max_particles,
         };
-        let floor = !over_model || desc.floor || fill;
-        let key = (desc.preset, liquid, capacity, self.voxelized.and(desc.collider.clone()), floor, if over_model { desc.pour_take } else { 0 }, fill);
+        let floor = (!over_model && desc.jet.is_none()) || desc.floor || fill;
+        let key = (desc.preset, liquid, capacity, self.voxelized.and(desc.collider.clone()), floor, if over_model { desc.pour_take } else { 0 }, fill, desc.jet.is_some());
         let fresh = self.solver.as_ref().is_none_or(|(have, _)| *have != key);
         if fresh {
             let (mut domain, _) = preset_pour(desc.preset);
@@ -1563,6 +1621,12 @@ impl MatterLayer {
             // A wide spout: a curtain across the target.
             nozzle.extent = [half[0] * desc.pour_width, 0.0, 0.0];
         }
+        if let Some(j) = desc.jet {
+            nozzle.position = j.position;
+            nozzle.velocity = j.velocity;
+            nozzle.radius = j.radius;
+            nozzle.extent = [j.sheet, 0., 0.];
+        }
         // The iPad's Pencil moves the spout while it pours.
         if let Some([x, z]) = desc.live_pour_at {
             nozzle.position[0] = x;
@@ -1570,7 +1634,7 @@ impl MatterLayer {
         }
         let Some((_, solver)) = self.solver.as_mut() else { return };
         let base = liquid.material();
-        solver.material.viscosity = base.viscosity * desc.viscosity * if desc.collider.is_some() { desc.style.thickness() } else { 1.0 };
+        solver.material.viscosity = base.viscosity * desc.viscosity * if desc.collider.is_some() || desc.jet.is_some() { desc.style.thickness() } else { 1.0 };
         // A room's walls are slick glass: a fill runs down them to the pool
         // (a thin room is mostly wall).
         if fill {
@@ -1581,6 +1645,10 @@ impl MatterLayer {
         solver.emitter = if rate > 0.01 {
             nozzle.velocity = nozzle.velocity.map(|v| v * rate.sqrt());
             nozzle.radius *= rate.sqrt().clamp(0.5, 1.6);
+            if let Some(j) = desc.jet {
+                nozzle.radius = nozzle.radius.min(0.14);
+                j.constrain(&mut nozzle, solver.domain);
+            }
             Some(nozzle)
         } else {
             None
@@ -1602,12 +1670,41 @@ impl MatterLayer {
         if let Some([x, z]) = desc.tilt {
             solver.fields.push(ForceField::Wind { acceleration: [x, 0.0, z] });
         }
-        let collider = self.volume.as_ref().map(|(_, v)| v);
+        if let Some(j) = desc.jet {
+            solver.domain.gravity = -j.gravity[1];
+            solver.domain.time_scale = POUR_DOMAIN.time_scale * j.speed;
+            solver.adhesion = j.adhesion;
+            solver.cohesion = j.cohesion;
+            if j.gravity[0] != 0. || j.gravity[2] != 0. {
+                solver.fields.push(ForceField::Wind { acceleration: [j.gravity[0], 0., j.gravity[2]] });
+            }
+            if j.swirl != 0. {
+                solver.fields.push(ForceField::Vortex { position: [nozzle.position[0], 0.8, nozzle.position[2]], strength: j.swirl, radius: 0.7 });
+            }
+            if j.turbulence > 0. {
+                solver.fields.push(ForceField::Turbulence { strength: j.turbulence, frequency: 4. });
+            }
+        }
+        // Bake the contact field separately so the visible mesh never gets
+        // a second opaque SDF skin. Reuse the GPU grid between steps.
+        if !solids.is_empty() {
+            let volume = self.contact_volume.get_or_insert_with(||
+                SdfVolume::new(device, &self.matter.sdf, [80, 96, 80], self.adapter_r16));
+            let mut contact = sdf.clone();
+            contact.min = [-1., 0., -1.];
+            contact.max = [1., 2.4, 1.];
+            contact.sculpt.merge = 0.005;
+            volume.update(queue, &contact);
+            volume.stage_shells(device, encoder, solids);
+            volume.update(queue, &contact);
+            volume.encode_build(encoder);
+        }
+        let collider = self.contact_volume.as_ref().or_else(|| self.volume.as_ref().map(|(_, v)| v));
         solver.encode_frame(device, queue, encoder, collider);
 
         // Over a model the liquid is a real surface: its particles into a
         // field on the solver's grid, marched and shaded like the forms.
-        if desc.collider.is_some() {
+        if (desc.collider.is_some() || desc.surface) && solver.active > 0 {
             let d = solver.domain;
             if self.liquid.as_ref().is_none_or(|v| v.dims != d.dims) {
                 let mut volume = SdfVolume::new(device, &self.matter.sdf, d.dims, self.adapter_r16);
@@ -1624,7 +1721,11 @@ impl MatterLayer {
                 LiquidStyle::Water => desc.clarity.max(0.9),
                 _ => desc.clarity,
             };
-            let sdf = liquid_surface(&d, liquid, desc.liquid_colour, clarity, desc.style);
+            let mut sdf = liquid_surface(&d, liquid, desc.liquid_colour, clarity, desc.style);
+            if desc.jet.is_some() && sdf.look.glass {
+                sdf.look.ior = desc.ior.unwrap_or(sdf.look.ior);
+                sdf.look.dispersion = desc.dispersion.unwrap_or(0.);
+            }
             volume.caustics = match desc.style {
                 LiquidStyle::Water => 1.0,
                 LiquidStyle::Lava => -1.0,
@@ -1690,6 +1791,22 @@ mod tests {
         let swapped = MatterDesc::parse(&serde_json::json!({ "preset": "gold-pour", "material": "ink" }));
         assert_eq!(swapped.poured(), Some(Liquid::Ink));
         assert_eq!(MatterDesc::parse(&serde_json::json!({})).preset, MatterPreset::MorphGlass);
+    }
+
+    #[test]
+    fn directed_sheet_stays_in_the_ink_tank() {
+        let j = Jet::parse(&serde_json::json!({
+            "nozzle": [-3, 3, 1], "jet": [5, 0, -8], "gravity": [0, 12, 0],
+            "jetRadius": 1, "sheet": 2
+        }));
+        let (d, mut e) = preset_pour(MatterPreset::ViscousInk);
+        e.position = j.position;
+        e.radius = j.radius;
+        e.extent[0] = j.sheet;
+        j.constrain(&mut e, d);
+        assert!(e.position[0] >= -0.211 && e.position[1] <= 1.811 && e.position[2] <= 0.711);
+        assert_eq!(j.velocity, [4., 0., -4.]);
+        assert_eq!(j.gravity, [0., 12., 0.]);
     }
 
     #[test]

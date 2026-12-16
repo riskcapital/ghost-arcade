@@ -283,6 +283,27 @@
       }
     ],
     "matter": {
+      "flow": {
+        "nozzleX": 0.06,
+        "nozzleY": 1.9,
+        "nozzleZ": 0.02,
+        "jetRadius": 0.055,
+        "sheet": 0,
+        "jetX": 0,
+        "jetY": -1.2,
+        "jetZ": 0,
+        "gravityX": 0,
+        "gravityY": -9.8,
+        "gravityZ": 0,
+        "adhesion": 3,
+        "cohesion": 1,
+        "swirl": 0,
+        "turbulence": 0,
+        "simSpeed": 1,
+        "impulse": 0
+      },
+      "stageCollision": true,
+      "liquidSurface": true,
       "preset": "gold-over-glass",
       "material": "auto",
       "style": "ink",

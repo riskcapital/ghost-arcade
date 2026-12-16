@@ -219,7 +219,7 @@ struct SimUniforms {
     mat: [f32; 4],
     plastic: [f32; 4],
     bounds: [f32; 4],
-    fields: [[f32; 4]; 8],
+    fields: [[f32; 4]; 18],
     time: [f32; 4],
     emitter: [f32; 4],
     emitter_v: [f32; 4],
@@ -237,7 +237,7 @@ struct Sim {
     mat: vec4f,         // mu (bulk for fluid), lambda, viscosity, kind
     plastic: vec4f,     // theta_c, theta_s, hardening, friction angle alpha (fluids: x = cohesion, cells/s²)
     bounds: vec4f,      // friction, collider present, max cells per step, recycle floor (cells)
-    fields: array<vec4f, 8>,
+    fields: array<vec4f, 18>,
     time: vec4f,        // time, frame, field count, _
     emitter: vec4f,     // cells xyz, radius cells
     emitter_v: vec4f,   // cells/s, adhesion (cells/s²)
@@ -1169,8 +1169,8 @@ impl MpmSolver {
             let phi = m.hardening.to_radians();
             (2.0f32 / 3.0).sqrt() * 2.0 * phi.sin() / (3.0 - phi.sin())
         };
-        let mut fields = [[0.0f32; 4]; 8];
-        for (i, field) in self.fields.iter().take(4).enumerate() {
+        let mut fields = [[0.0f32; 4]; 18];
+        for (i, field) in self.fields.iter().take(9).enumerate() {
             let (a, b) = match *field {
                 ForceField::Attract { position, strength, radius } => ([position[0], position[1], position[2], 0.0], [strength, radius, 0.0, 0.0]),
                 ForceField::Vortex { position, strength, radius } => ([position[0], position[1], position[2], 1.0], [strength, radius, 0.0, 0.0]),
@@ -1191,7 +1191,7 @@ impl MpmSolver {
             plastic: if m.kind == MaterialKind::Fluid { [self.cohesion / d.dx, 0.0, 0.0, 0.0] } else { [m.theta_c, m.theta_s, if m.kind == MaterialKind::Sand { 0.0 } else { m.hardening }, alpha] },
             bounds: [m.friction, 0.0, 0.9, 0.0],
             fields,
-            time: [self.time, self.frame as f32, self.fields.len().min(4) as f32, substeps as f32],
+            time: [self.time, self.frame as f32, self.fields.len().min(9) as f32, substeps as f32],
             emitter: [to_cell(e.position[0], 0), to_cell(e.position[1], 1), to_cell(e.position[2], 2), e.radius / d.dx],
             emitter_v: [e.velocity[0] / d.dx, e.velocity[1] / d.dx, e.velocity[2] / d.dx, self.adhesion / d.dx],
             emit: [emit.0, emit.1, self.frame, 0],
