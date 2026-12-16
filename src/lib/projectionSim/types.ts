@@ -29,6 +29,9 @@ export interface ProjectionSimObject {
   receiveProjection: boolean;
   /** Glass (windows): dark and glossy, takes no projection. */
   finish?: 'matte' | 'glass';
+  /** Physical surface for the Apparition render (sim.rs). Absent: the
+   *  scene's surface style. */
+  surface?: ProjectionSimSurface;
   assetUrl?: string;
   assetRef?: AssetRef;
   assetName?: string;
@@ -53,6 +56,9 @@ export interface ProjectionSimProjector {
   crop: [number, number, number, number];
   edgeBlend: [number, number, number, number];
   showFrustum: boolean;
+  /** ANSI lumens, for the Apparition render's light falloff. Absent:
+   *  12,000. */
+  lumens?: number;
   /** Lens shift as a fraction of the image size, projector-spec style:
    *  +x moves the image right of the lens axis, +y moves it up. 0.5 puts
    *  the axis on the image edge. Absent on scenes saved before 2.1. */
@@ -112,7 +118,14 @@ export interface ProjectionSimEnvironment {
   showGrid: boolean;
   shadows: boolean;
   shadowStrength: number;
+  /** Draw the Map Sim with the native Apparition engine (desktop core). */
+  apparition?: boolean;
+  /** Apparition render: show the projector beams in haze. */
+  apparitionBeams?: boolean;
 }
+
+/** Surfaces the Apparition Map Sim renders physically (sim.rs `Surface`). */
+export type ProjectionSimSurface = 'plaster' | 'limestone' | 'brick' | 'concrete' | 'steel' | 'glass' | 'original';
 
 export interface ProjectionSimCamera {
   position: ProjectionSimVec3;
