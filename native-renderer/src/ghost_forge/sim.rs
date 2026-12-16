@@ -552,61 +552,128 @@ struct Venue {
     stage_width: f32,
 }
 
-/// One abstract figure at `base` (feet), seeded by `n`: a six-sided faceted
-/// body lofted through hips, chest and shoulders to the neck, an
-/// octahedron head, sometimes one or both arms up as thin four-sided
-/// shards, and sometimes a phone (into `phones`). Flat shaded throughout:
-/// intentionally low-res, about 70 to 110 triangles each.
+/// A random offset up to `amount` per axis, seeded.
+fn jitter(seed: u32, amount: f32) -> Vec3 {
+    [(hash(seed) - 0.5) * 2.0 * amount, (hash(seed ^ 0x5bd1) - 0.5) * 2.0 * amount, (hash(seed ^ 0x9e37) - 0.5) * 2.0 * amount]
+}
+
+/// A faceted tube through `rings` (centre, half width, half depth), each
+/// ring `sides` points, every point nudged by up to `wobble` so the facets
+/// come out irregular. Open ends (they sit inside the body or taper shut).
+fn loft(b: &mut Builder, m: &Mat4, rings: &[(Vec3, f32, f32)], sides: u32, wobble: f32, seed: u32) {
+    let points: Vec<Vec<Vec3>> = rings
+        .iter()
+        .enumerate()
+        .map(|(r, &(centre, w, d))| {
+            let prev = rings[r.saturating_sub(1)].0;
+            let next = rings[(r + 1).min(rings.len() - 1)].0;
+            let t = camera::normalize(camera::sub(next, prev));
+            let reference = if t[1].abs() > 0.7 { [0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0] };
+            let u = camera::normalize(camera::cross(t, reference));
+            let v = camera::cross(t, u);
+            (0..sides)
+                .map(|k| {
+                    let a = k as f32 / sides as f32 * std::f32::consts::TAU + 0.4;
+                    let p = add(centre, add(scaled(u, a.cos() * w), scaled(v, a.sin() * d)));
+                    add(p, jitter(seed.wrapping_add(r as u32 * 97 + k * 13), wobble))
+                })
+                .collect()
+        })
+        .collect();
+    for pair in points.windows(2) {
+        for k in 0..sides as usize {
+            let k1 = (k + 1) % sides as usize;
+            let (a, a1, c, c1) = (pair[0][k], pair[0][k1], pair[1][k], pair[1][k1]);
+            b.facet(m, a, a1, c);
+            b.facet(m, a1, c1, c);
+        }
+    }
+}
+
+/// A head: a coarse, jittered sphere, taller than wide, the jaw narrower
+/// and forward (towards the stage, -z), tilted at random. Never the same
+/// twice: 7 segments by 5 bands, about 56 facets.
+fn head(b: &mut Builder, m: &Mat4, centre: Vec3, seed: u32) {
+    let (rx, ry, rz) = (0.078 + hash(seed) * 0.02, 0.112 + hash(seed * 3) * 0.02, 0.09 + hash(seed * 5) * 0.015);
+    let tilt = mul(&rotation_x((hash(seed * 7) - 0.5) * 0.5), &rotation_z((hash(seed * 11) - 0.5) * 0.45));
+    let m = mul(m, &mul(&translation(centre), &tilt));
+    let (bands, segments) = (5u32, 7u32);
+    let point = |r: u32, k: u32| -> Vec3 {
+        let phi = r as f32 / bands as f32 * std::f32::consts::PI;
+        let theta = k as f32 / segments as f32 * std::f32::consts::TAU + hash(seed * 13) * 3.0;
+        let (sp, cp) = phi.sin_cos();
+        let jaw = if cp < 0.0 { 1.0 + cp * 0.3 } else { 1.0 };
+        let mut p = [sp * theta.cos() * rx * jaw, cp * ry, sp * theta.sin() * rz * jaw];
+        if cp < 0.0 {
+            p[2] -= -cp * 0.025;
+        }
+        let key = if r == 0 || r == bands { r * 1000 } else { r * 1000 + k };
+        add(p, jitter(seed.wrapping_mul(31).wrapping_add(key), 0.014))
+    };
+    for r in 0..bands {
+        for k in 0..segments {
+            let k1 = (k + 1) % segments;
+            let (a, a1, c, c1) = (point(r, k), point(r, k1), point(r + 1, k), point(r + 1, k1));
+            if r != 0 {
+                b.facet(&m, a, a1, c);
+            }
+            if r != bands - 1 {
+                b.facet(&m, a1, c1, c);
+            }
+        }
+    }
+}
+
+/// One abstract figure at `base` (feet), seeded by `n`, after faceted
+/// low-poly mannequins: two legs, a torso lofted through hips, waist,
+/// chest and shoulders, a jittered head, and arms in one of four poses
+/// (down, a hand on the hip, one up, both up), some holding a phone that
+/// glows back at the house (into `phones`). Flat shaded, deliberately
+/// coarse and a little irregular: about 180 facets.
 fn figure(b: &mut Builder, phones: &mut Builder, base: Vec3, n: u32) {
     let tall = 1.55 + hash(n * 5) * 0.35;
     let broad = 0.85 + hash(n * 23) * 0.35;
     let yaw = (hash(n * 11) - 0.5) * 0.9;
-    let lean = (hash(n * 29) - 0.5) * 0.12;
+    let lean = (hash(n * 29) - 0.5) * 0.1;
     let m = mul(&translation(base), &mul(&rotation_y(yaw), &rotation_z(lean)));
-    // Rings up the body: height (fraction of tall), half width, half depth.
-    let rings = [(0.0, 0.07, 0.06), (0.48, 0.15, 0.09), (0.62, 0.14, 0.09), (0.8, 0.21, 0.11), (0.86, 0.06, 0.05)];
-    let ring = |(h, w, d): (f32, f32, f32), k: u32| -> Vec3 {
-        let a = k as f32 / 6.0 * std::f32::consts::TAU + std::f32::consts::FRAC_PI_6;
-        [a.cos() * w * broad, h * tall, a.sin() * d * broad]
-    };
-    for pair in rings.windows(2) {
-        for k in 0..6 {
-            let (a, c) = (ring(pair[0], k), ring(pair[0], k + 1));
-            let (bb, d) = (ring(pair[1], k), ring(pair[1], k + 1));
-            b.facet(&m, a, bb, c);
-            b.facet(&m, c, bb, d);
-        }
+    let h = |f: f32| f * tall;
+    let wob = 0.012;
+    // Legs, a little apart, one sometimes forward.
+    let stance = 0.07 + hash(n * 41) * 0.05;
+    for (i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+        let step = if hash(n * 43 + i as u32) > 0.7 { -0.08 } else { 0.0 };
+        loft(b, &m, &[
+            ([side * stance, 0.0, step], 0.04, 0.06),
+            ([side * stance * 0.9, h(0.27), step * 0.5], 0.05, 0.055),
+            ([side * 0.085 * broad, h(0.5), 0.0], 0.085 * broad, 0.08),
+        ], 5, wob, n * 101 + i as u32);
     }
-    // The head: a slightly tall octahedron, turned with the body.
-    let head = [0.0, tall * 0.92, 0.0];
-    let (hw, hh) = (0.072, 0.1);
-    let tips = [add(head, [0.0, hh, 0.0]), add(head, [0.0, -hh, 0.0])];
-    let round = [[hw, 0.0, 0.0], [0.0, 0.0, hw], [-hw, 0.0, 0.0], [0.0, 0.0, -hw]];
-    for k in 0..4 {
-        let (p, q) = (add(head, round[k]), add(head, round[(k + 1) % 4]));
-        b.facet(&m, tips[0], q, p);
-        b.facet(&m, tips[1], p, q);
-    }
-    // Arms up: 7% one, 3% both. A shard from the shoulder past the head.
-    let arms = match hash(n * 13) {
-        x if x > 0.97 => 2,
-        x if x > 0.9 => 1,
-        _ => 0,
-    };
-    let first = if hash(n * 17) > 0.5 { 1.0 } else { -1.0 };
-    for arm in 0..arms {
-        let side = if arm == 0 { first } else { -first };
-        let shoulder = [side * 0.19 * broad, tall * 0.79, 0.0];
-        let hand = [side * (0.26 + hash(n * 19 + arm) * 0.2), tall * 1.22, (hash(n * 31) - 0.5) * 0.2];
-        let t = 0.035;
-        let corners = [[t, 0.0, t], [-t, 0.0, t], [-t, 0.0, -t], [t, 0.0, -t]];
-        for k in 0..4 {
-            let (a, c) = (add(shoulder, corners[k]), add(shoulder, corners[(k + 1) % 4]));
-            b.facet(&m, a, hand, c);
-        }
-        // A phone in the raised hand, filming the stage: its screen faces
-        // its owner, so the house sees a scatter of small lights.
-        if hash(n * 37 + arm) > 0.45 {
+    // Torso to the neck.
+    loft(b, &m, &[
+        ([0.0, h(0.47), 0.0], 0.17 * broad, 0.1),
+        ([0.0, h(0.6), 0.0], 0.14 * broad, 0.09),
+        ([0.0, h(0.71), -0.01], 0.18 * broad, 0.11),
+        ([0.0, h(0.79), 0.0], 0.21 * broad, 0.1),
+        ([0.0, h(0.85), -0.01], 0.055, 0.05),
+    ], 6, wob, n * 211);
+    head(b, &m, [0.0, h(0.92), -0.01], n * 17 + 5);
+    // Arms.
+    let pose = hash(n * 13);
+    for (i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+        let up = (pose > 0.97) || (pose > 0.9 && i == 0);
+        let hip = !up && pose > 0.75 && i == 1;
+        let shoulder = [side * 0.19 * broad, h(0.79), 0.0];
+        let (elbow, hand) = if up {
+            ([side * 0.27, h(0.97), 0.02], [side * (0.2 + hash(n * 19 + i as u32) * 0.15), h(1.2), (hash(n * 31) - 0.5) * 0.15])
+        } else if hip {
+            ([side * 0.34 * broad, h(0.62), 0.06], [side * 0.17 * broad, h(0.52), 0.0])
+        } else {
+            ([side * 0.25 * broad, h(0.6), 0.03], [side * 0.24 * broad, h(0.43), -0.02 + hash(n * 47 + i as u32) * 0.06])
+        };
+        loft(b, &m, &[(shoulder, 0.05, 0.05), (elbow, 0.04, 0.04), (hand, 0.014, 0.014)], 4, wob * 0.6, n * 307 + i as u32);
+        // A phone in a raised hand, filming the stage: its screen faces its
+        // owner, so the house sees a scatter of small lights.
+        if up && hash(n * 37 + i as u32) > 0.4 {
             let (pw, ph) = (0.035, 0.07);
             let quad = [add(hand, [-pw, -ph, 0.02]), add(hand, [pw, -ph, 0.02]), add(hand, [pw, ph, 0.02]), add(hand, [-pw, ph, 0.02])];
             phones.facet(&m, quad[0], quad[1], quad[2]);
