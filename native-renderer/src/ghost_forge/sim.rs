@@ -43,6 +43,8 @@ const LUMEN_SCALE: f32 = 0.02;
 pub(crate) const DEFAULT_LUMENS: f32 = 12_000.0;
 /// Stage Sim's internal render scale (temporal upscaling to the output).
 const STAGE_RENDER_SCALE: f32 = 0.75;
+/// Mesh mode of the moving crowd (gbuffer.rs `crowd_move`).
+const CROWD_MODE: u32 = 61;
 /// Mesh mode of a live screen surface (gbuffer.rs).
 const SCREEN_MODE: u32 = 60;
 
@@ -118,6 +120,9 @@ fn pack_half2(u: f32, v: f32) -> u32 {
 struct Builder {
     v: Vec<Vertex>,
     i: Vec<u32>,
+    /// Vertex colour bytes for the facets that follow (the crowd's motion
+    /// tags: seed in r, raised arm in b; see `crowd_move` in gbuffer.rs).
+    tag: u32,
 }
 
 impl Builder {
@@ -143,7 +148,7 @@ impl Builder {
         let n = camera::normalize(camera::cross(camera::sub(b, a), camera::sub(c, a)));
         let base = self.v.len() as u32;
         for p in [a, b, c] {
-            self.v.push(Vertex { position: p, uv: 0, normal: n, color: 0 });
+            self.v.push(Vertex { position: p, uv: 0, normal: n, color: self.tag });
         }
         self.i.extend([base, base + 1, base + 2]);
     }
@@ -445,6 +450,11 @@ pub(crate) struct StageDesc {
     pub(crate) exposure: f32,
     /// An explicit viewer camera instead of a preset lens.
     pub(crate) camera: Option<Value>,
+    /// The show's beat (continuous) the crowd moves to; none: 124 BPM from
+    /// the render time.
+    pub(crate) beat: Option<f32>,
+    /// How much the crowd moves, 0 (still) .. 2.
+    pub(crate) crowd_motion: f32,
 }
 
 /// LED wall mounts by venue (nativeSceneBridge.ts `SCREEN_MOUNTS`):
@@ -523,6 +533,8 @@ impl StageDesc {
             haze: num(look, "haze", 0.0, 1.0, 0.6),
             exposure: num(look, "exposure", 0.1, 8.0, 1.0),
             camera: look.get("camera").cloned(),
+            beat: look.get("beat").and_then(Value::as_f64).map(|b| b as f32).filter(|b| b.is_finite()),
+            crowd_motion: num(look, "crowdMotion", 0.0, 2.0, 1.0),
         }
     }
 
@@ -638,6 +650,10 @@ fn figure(b: &mut Builder, phones: &mut Builder, base: Vec3, n: u32) {
     let m = mul(&translation(base), &mul(&rotation_y(yaw), &rotation_z(lean)));
     let h = |f: f32| f * tall;
     let wob = 0.012;
+    // Motion tag: this figure's seed (1..255) in the red byte.
+    let seed = 1 + (hash(n * 53) * 254.0) as u32;
+    b.tag = seed;
+    phones.tag = seed | 0xff << 16;
     // Legs, a little apart, one sometimes forward.
     let stance = 0.07 + hash(n * 41) * 0.05;
     for (i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
@@ -670,7 +686,9 @@ fn figure(b: &mut Builder, phones: &mut Builder, base: Vec3, n: u32) {
         } else {
             ([side * 0.25 * broad, h(0.6), 0.03], [side * 0.24 * broad, h(0.43), -0.02 + hash(n * 47 + i as u32) * 0.06])
         };
+        b.tag = if up { seed | 0xff << 16 } else { seed };
         loft(b, &m, &[(shoulder, 0.05, 0.05), (elbow, 0.04, 0.04), (hand, 0.014, 0.014)], 4, wob * 0.6, n * 307 + i as u32);
+        b.tag = seed;
         // A phone in a raised hand, filming the stage: its screen faces its
         // owner, so the house sees a scatter of small lights.
         if up && hash(n * 37 + i as u32) > 0.4 {
@@ -824,6 +842,8 @@ pub(crate) struct SimRenderer {
     venue: Option<Venue>,
     /// Map Sim models of the last frame (motion vectors).
     prev_camera: Option<Camera>,
+    /// The beat the crowd stood at last frame (its motion vectors).
+    prev_beat: Option<f32>,
     /// A black frame for a screen whose source has no picture yet.
     black: wgpu::TextureView,
 }
@@ -860,7 +880,7 @@ impl SimRenderer {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { forge, width: width.max(16), height: height.max(16), output, output_view, meshes: HashMap::new(), quad: quad.build(device), venue: None, prev_camera: None, black }
+        Self { forge, width: width.max(16), height: height.max(16), output, output_view, meshes: HashMap::new(), quad: quad.build(device), venue: None, prev_camera: None, prev_beat: None, black }
     }
 
     pub(crate) fn size(&self) -> (u32, u32) {
@@ -1089,6 +1109,10 @@ impl SimRenderer {
         // Polished, sealed concrete: dark, glossy, the screens in it.
         let floor = Material { albedo: [0.05, 0.05, 0.052], roughness: 0.16, clearcoat: 1.0, finish: Finish { micro: MicroPattern::Concrete, micro_scale: 3.0, micro_strength: 0.12, ..Finish::NONE }, ..satin };
         let aluminium = Material { albedo: [0.82, 0.83, 0.85], roughness: 0.28, metallic: 1.0, clearcoat: 0.0, finish: Finish { anisotropy: 0.5, ..Finish::NONE }, ..satin };
+        let beat = desc.beat.unwrap_or(time * 124.0 / 60.0);
+        let prev_beat = self.prev_beat.filter(|p| (beat - p).abs() < 1.0).unwrap_or(beat);
+        self.prev_beat = Some(beat);
+        let dance = Some(ModelLook { mode: CROWD_MODE, p: [beat, prev_beat, desc.crowd_motion, 0.0], ..ModelLook::default() });
         // Dark graphite under a lacquer: each facet catches the screens'
         // colour as a flat plane of light, so the crowd reads as a designed,
         // crystalline mass against the wall rather than as people.
@@ -1098,8 +1122,8 @@ impl SimRenderer {
             MeshDraw { mesh: &venue.floor, model: IDENTITY, prev_model: IDENTITY, material: floor, casts_shadow: false, look: None, texture: None },
             MeshDraw { mesh: &venue.hard, model: IDENTITY, prev_model: IDENTITY, material: satin, casts_shadow: true, look: None, texture: None },
             MeshDraw { mesh: &venue.truss, model: IDENTITY, prev_model: IDENTITY, material: aluminium, casts_shadow: true, look: None, texture: None },
-            MeshDraw { mesh: &venue.crowd, model: IDENTITY, prev_model: IDENTITY, material: people, casts_shadow: true, look: None, texture: None },
-            MeshDraw { mesh: &venue.phones, model: IDENTITY, prev_model: IDENTITY, material: glow, casts_shadow: false, look: None, texture: None },
+            MeshDraw { mesh: &venue.crowd, model: IDENTITY, prev_model: IDENTITY, material: people, casts_shadow: true, look: dance, texture: None },
+            MeshDraw { mesh: &venue.phones, model: IDENTITY, prev_model: IDENTITY, material: glow, casts_shadow: false, look: dance, texture: None },
             MeshDraw { mesh: &venue.frames, model: IDENTITY, prev_model: IDENTITY, material: satin, casts_shadow: true, look: None, texture: None },
         ];
         for (i, screen) in desc.screens.iter().enumerate() {
@@ -1227,6 +1251,10 @@ mod tests {
         assert_eq!(desc.screens.len(), 1);
         assert_eq!(desc.lamps.len(), 1);
         assert_eq!(desc.lens, StageLens::Artist);
+        assert_eq!(desc.beat, None, "no beat: the core's clock");
+        assert_eq!(desc.crowd_motion, 1.0);
+        let pinned = StageDesc::parse(&scene, &serde_json::json!({ "beat": 3.5, "crowdMotion": 0 }));
+        assert_eq!((pinned.beat, pinned.crowd_motion), (Some(3.5), 0.0));
         let empty = StageDesc::parse(&serde_json::json!({ "venue": "club" }), &Value::Null);
         assert_eq!(empty.screens[0].width, 16.0);
     }
