@@ -192,13 +192,13 @@ export function model3dApparitionParams(layer: Layer, audio: Model3DApparitionAu
     shadow: true,
     ...surface(layer, finish),
   });
-  // Glass: the engine's refractive glass (matter_layer.rs), the model's
-  // skin voxelized into a clear, dispersive shell, ray-marched through the
-  // room behind it. Nothing pours (pour 0): it stays an empty glass form.
+  // Glass: the engine's refractive glass (matter_layer.rs), the model
+  // voxelized into a solid, clear, dispersive body, ray-marched through the
+  // room behind it. Nothing pours (pour 0).
   if (finish === 'glass') {
     producers.push({
       kind: 'matter', preset: 'viscous-ink', collider: model3dApparitionSourceId(layer.id),
-      fill: true, walls: 'glass', pour: 0, amount: 0.05, floor: stage, impulse: 0,
+      fill: true, solid: true, walls: 'glass', pour: 0, amount: 0.05, floor: stage, impulse: 0,
       ior: clamp(finite(c.glassIOR, 1.5), 1.05, 2.4), dispersion: 0.012,
     });
   }

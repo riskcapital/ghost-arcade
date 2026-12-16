@@ -670,11 +670,13 @@ fn triangle_distance(p: vec3f, a: vec3f, b: vec3f, c: vec3f) -> f32 {
 }
 
 @compute @workgroup_size(256)
-fn clear(@builtin(global_invocation_id) id: vec3u) {
+fn clear(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
     let n = vol.dims.x * vol.dims.y * vol.dims.z;
-    if (id.x >= n) { return; }
-    atomicStore(&field[id.x], bitcast<u32>(vx.params.x));
-    atomicStore(&parity[id.x], 0u);
+    // Rows of 65535 groups: a fine glass grid has more than 16.7M voxels.
+    let i = id.x + id.y * groups.x * 256u;
+    if (i >= n) { return; }
+    atomicStore(&field[i], bitcast<u32>(vx.params.x));
+    atomicStore(&parity[i], 0u);
 }
 
 @compute @workgroup_size(64)
@@ -1252,7 +1254,7 @@ fn fs_glass(in: BoxOut) -> SdfOut {
     var q = p - n * vox * 0.6;
     var travelled = 0.0;
     let inner_end = box_hit(q, into).y;
-    for (var i = 0; i < 64; i++) {
+    for (var i = 0; i < 96; i++) {
         let d = -sdf(q);
         if (d < vox * 0.05 || travelled > inner_end) { break; }
         let step = max(d * 0.9, vox * 0.3);
@@ -2083,7 +2085,9 @@ impl SdfVolume {
         shell: f32,
     ) {
         use wgpu::util::DeviceExt;
-        let band = self.desc.as_ref().map_or(0.05, |d| self.voxel_size(d.min, d.max) * 3.0);
+        // Three voxels, but never under 3 cm: on a fine glass grid the march
+        // inside the glass steps by the band, and a thin band never gets through.
+        let band = self.desc.as_ref().map_or(0.05, |d| (self.voxel_size(d.min, d.max) * 3.0).max(0.03));
         let triangles = index_count / 3;
         let params = VoxelizeUniforms { model, params: [band, shell.max(0.0), 0.0, 0.0], counts: [triangles, 0, 0, 0] };
         let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -2107,7 +2111,8 @@ impl SdfVolume {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge SDF Voxelize"), timestamp_writes: None });
         pass.set_bind_group(0, &group, &[]);
         pass.set_pipeline(&self.vox_clear);
-        pass.dispatch_workgroups(voxels.div_ceil(256), 1, 1);
+        let clear_groups = voxels.div_ceil(256);
+        pass.dispatch_workgroups(clear_groups.min(65_535), clear_groups.div_ceil(65_535), 1);
         pass.set_pipeline(&self.vox_splat);
         let groups = triangles.div_ceil(64);
         pass.dispatch_workgroups(groups.min(65_535), groups.div_ceil(65_535), 1);
@@ -2177,7 +2182,8 @@ impl SdfVolume {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Liquid Field"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
         pass.set_bind_group(0, &group, &[]);
         pass.set_pipeline(&self.vox_clear);
-        pass.dispatch_workgroups(voxels.div_ceil(256), 1, 1);
+        let clear_groups = voxels.div_ceil(256);
+        pass.dispatch_workgroups(clear_groups.min(65_535), clear_groups.div_ceil(65_535), 1);
         if count > 0 {
             pass.set_pipeline(&self.liquid_splat);
             let groups = count.div_ceil(64);
@@ -2194,7 +2200,7 @@ impl SdfVolume {
     /// after.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn encode_cavity(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, passes: &mut super::cavity::CavityPasses, shell: f32, clearance: f32, signed: bool) {
-        debug_assert!(self.dims.iter().product::<u32>() < 1 << 21, "the pick packs a voxel in 21 bits");
+        debug_assert!(self.dims.iter().product::<u32>() < 1 << 25, "the pick packs a voxel in 25 bits");
         passes.encode(device, encoder, &self.uniforms, &self.mesh_field, &self.mesh_parity, self.dims, shell, clearance, signed);
     }
 
