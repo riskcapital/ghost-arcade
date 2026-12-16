@@ -13,12 +13,12 @@ struct Params {
     counts: vec4f,   // orbs, faces, substep seconds, time
     bounds: vec4f,   // front pane z (0 none), floor top y, floor depth z, wall mode
     plane: vec4f,    // the plane behind or under everything: normal (0 none), offset
-    kill: vec4f,     // wall: below this y, beyond this |x|, nearer than this z
+    kill: vec4f,     // wall: below this y, beyond this |x|, nearer than this z; share of hero orbs
     middle: vec4f,   // room: the middle, lost beyond w
     spawn_c: vec4f,  // spawn centre, bounce
     spawn_e: vec4f,  // spawn half extent, friction
     look: vec4f,     // lift (y added when drawn), shell verts, band verts, base radius
-    drive: vec4f,    // pulse lift, variety, band spin, _
+    drive: vec4f,    // pulse lift, variety, band spin, lifetime s (0 forever)
 }
 struct Ball { pos: vec4f, vel: vec4f, info: vec4f, extra: vec4f }
 struct Block { box: vec4f, info: vec4f, o: vec4f, u: vec4f, v: vec4f, n: vec4f, pts: array<vec4f, 32> }
@@ -103,12 +103,16 @@ fn lost(p: vec3f) -> bool {
     return p.y < P.kill.x || abs(p.x) > P.kill.y || p.z > P.kill.z;
 }
 
+// Each orb's own lifetime: the scene's, give or take 30%.
+fn life_of(b: Ball) -> f32 { return P.drive.w * (0.7 + 0.6 * b.info.x); }
+
 fn spawn(i: u32, gen: u32) -> Ball {
     let s = hash(i * 9781u + gen * 6271u + 17u);
     var b: Ball;
     let j = vec3f(rnd(s), rnd(s + 1u), rnd(s + 2u)) * 2.0 - 1.0;
     let spread = (rnd(s + 3u) - 0.5) * P.drive.y * 0.7;
-    b.pos = vec4f(P.spawn_c.xyz + j * P.spawn_e.xyz, P.look.w * (1.0 + spread));
+    let hero = select(1.0, 2.2, rnd(s + 8u) < P.kill.w);
+    b.pos = vec4f(P.spawn_c.xyz + j * P.spawn_e.xyz, P.look.w * (1.0 + spread) * hero);
     let k = vec3f(rnd(s + 4u), rnd(s + 5u), rnd(s + 6u)) * 2.0 - 1.0;
     b.vel = vec4f(k * vec3f(0.6, 0.2, 0.25), 0.0);
     b.info = vec4f(rnd(s + 7u), f32(gen), 0.0, 0.0);
@@ -179,7 +183,7 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
     b.extra.x *= 1.0 - min(1.0, h * 3.0);
     b.pos = vec4f(p, r);
     b.vel = vec4f(v, b.vel.w + h);
-    if (lost(p)) { b = spawn(i, u32(b.info.y) + 1u); }
+    if (lost(p) || (P.drive.w > 0.0 && b.vel.w > life_of(b))) { b = spawn(i, u32(b.info.y) + 1u); }
     balls[i] = b;
 }
 
@@ -191,7 +195,12 @@ fn pack_unorm(c: vec4f) -> u32 {
 fn alive(b: Ball) -> bool { return b.pos.w > 0.0 && b.vel.w >= 0.0; }
 
 // Grow in over the first fifth of a second, so a respawn never pops.
-fn shown_radius(b: Ball) -> f32 { return b.pos.w * smoothstep(0.0, 0.2, b.vel.w); }
+// and shrink out over the last half second of its life.
+fn shown_radius(b: Ball) -> f32 {
+    var k = smoothstep(0.0, 0.2, b.vel.w);
+    if (P.drive.w > 0.0) { k *= 1.0 - smoothstep(life_of(b) - 0.5, life_of(b), b.vel.w); }
+    return b.pos.w * k;
+}
 
 @compute @workgroup_size(64)
 fn skin_shell(@builtin(global_invocation_id) gid: vec3u) {
@@ -203,7 +212,8 @@ fn skin_shell(@builtin(global_invocation_id) gid: vec3u) {
     let t = shell_t[k % per];
     var o: OutVertex;
     o.n = t.xyz;
-    o.uv = 0u;
+    // The orb's index, for the glass pass (interactive_glass.wgsl).
+    o.uv = k / per;
     o.color = pack_unorm(vec4f(b.info.x, b.extra.x, 0.0, 1.0));
     if (!alive(b)) { o.p = vec3f(0.0, -100.0, 0.0); shell_out[k] = o; return; }
     o.p = b.pos.xyz + t.xyz * shown_radius(b) + vec3f(0.0, P.look.x, 0.0);

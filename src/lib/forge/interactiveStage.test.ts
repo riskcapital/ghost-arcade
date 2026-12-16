@@ -32,7 +32,7 @@ describe('Apparition Interactive Stage', () => {
     for (const f of d.faces) expect(f.depth).toBeGreaterThan(0);
     expect(d.orbs).toMatchObject({ count: 256, finish: 'mercury' });
     expect(d.orbs.radius).toBeCloseTo(0.03 + 0.17 * 0.26);
-    expect(d.floor.top).toBe(-2);
+    expect(d.floor.top).toBeCloseTo(-1.7);
     const dark = interactiveStageDescription(mappedFacade({ surface: 'chrome' }, 'effects')) as any;
     expect(dark.look).toBe('realObjects');
     const params = interactiveStageForgeParams(mappedFacade()) as any;
@@ -52,6 +52,7 @@ describe('Apparition Interactive Stage', () => {
   it.runIf(!!process.env.GA_INTERACTIVE_STAGE_OUT)('writes the review scenes', () => {
     const dir = process.env.GA_INTERACTIVE_STAGE_OUT!;
     writeFileSync(`${dir}/mercury-cascade.json`, JSON.stringify(interactiveStageDescription(mappedFacade({ surface: 'obsidian', orbs: 'mercury' }))));
+    writeFileSync(`${dir}/crystal.json`, JSON.stringify(interactiveStageDescription(mappedFacade({ surface: 'crystal-glass', orbs: 'crystal' }))));
     writeFileSync(`${dir}/real-objects.json`, JSON.stringify(interactiveStageDescription(mappedFacade({ surface: 'real-object', orbs: 'mercury' }, 'effects'))));
   });
 });

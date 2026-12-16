@@ -23,6 +23,7 @@ pub(crate) mod depth;
 pub(crate) mod gbuffer;
 pub(crate) mod ibl;
 pub(crate) mod interactive_stage;
+pub(crate) mod interactive_glass;
 pub(crate) mod layer;
 pub(crate) mod lighting;
 pub(crate) mod cavity;

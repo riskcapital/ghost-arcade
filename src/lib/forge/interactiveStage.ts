@@ -38,6 +38,9 @@ const LEGACY_FINISH: Record<string, string | undefined> = {
   light: 'real-object',
 };
 
+/** Metres the floor ledge stands inside the bottom of the frame. */
+const FLOOR_INSET = 0.3;
+
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 
 export function interactiveStageDescription(scene: InteractiveScene, motion?: AudioMotion | null): Record<string, unknown> {
@@ -77,7 +80,8 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
     gravity: 9.81 * world.gravity,
     plane: geo.plane ? { n: geo.plane.n, offset: geo.plane.offset } : null,
     pane: geo.pane,
-    floor: wall && world.floor && frame ? { top: -frame.H / 2, depth: floorDepth(scene, world, frame) } : false,
+    // The ledge sits a little inside the frame, so the pile it catches is seen.
+    floor: wall && world.floor && frame ? { top: -frame.H / 2 + FLOOR_INSET, depth: floorDepth(scene, world, frame) } : false,
     center: geo.center,
     radius: geo.radius,
     fStop: 4 + (1 - world.lens) * 4,
@@ -90,6 +94,7 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
       count: balls ? Math.round(param('amount', 110)) : 0,
       radius: 0.03 + (0.2 - 0.03) * clamp01(param('size', 0.3)),
       variety: clamp01(param('variety', 0.6)),
+      lifetime: param('lifetime', 14),
       bounce: clamp01(param('bounce', 0.6)),
       friction: clamp01(param('friction', 0.25)),
       finish: stage.orbs,
