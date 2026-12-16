@@ -4,6 +4,7 @@
  * producer, like Molting Mill's) and the `apparition` producer carrying the
  * kernels and their packed params.
  */
+import { mercurialParams, SPECIES_OPTIONS } from '../forge/mercurial';
 import { plankton, thermocline } from '../forge/pelagic';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
@@ -13,16 +14,22 @@ import { PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type Ref }
 export function stageControls(manifest: ApparitionManifest): ParamControl[] {
   const c = manifest.stage.camera ?? {};
   const group = 'Camera';
-  return [
+  const flight = manifest.stage.pelagic?.passage === 1 && !manifest.stage.camera;
+  const lensDefault = (key: string, fallback: number) => {
+    const val = manifest.stage.pelagic?.[key];
+    return flight && typeof val === 'number' ? val : fallback;
+  };
+  const controls: ParamControl[] = [
     { kind: 'slider', group, key: 'orbit', label: 'Orbit', min: -3.14, max: 3.14, step: 0.01, default: c.orbit ?? 0.2 },
-    { kind: 'slider', group, key: 'lens', label: 'Lens', min: 18, max: 120, step: 1, default: c.lens ?? 50 },
-    { kind: 'slider', group, key: 'focus', label: 'Focus (m)', min: 0.5, max: 12, step: 0.01, default: c.focus ?? c.distance ?? 3.2 },
-    { kind: 'slider', group, key: 'aperture', label: 'Aperture (f-stop)', min: 0.7, max: 16, step: 0.1, default: c.fStop ?? 4 },
-    { kind: 'slider', group, key: 'cameraRoll', label: 'Camera roll (°)', min: -360, max: 360, step: 0.1, default: 0 },
+    { kind: 'slider', group, key: 'lens', label: 'Lens', min: 18, max: 120, step: 1, default: c.lens ?? (flight ? lensDefault('lens', 26) : 50) },
+    { kind: 'slider', group, key: 'focus', label: 'Focus (m)', min: 0.5, max: flight ? 25 : 12, step: 0.01, default: c.focus ?? c.distance ?? (flight ? lensDefault('focus', 7.5) : 3.2) },
+    { kind: 'slider', group, key: 'aperture', label: 'Aperture (f-stop)', min: 0.7, max: 16, step: 0.1, default: c.fStop ?? (flight ? lensDefault('iris', 2.4) : 4) },
+    { kind: 'slider', group, key: 'cameraRoll', label: 'Camera roll (°)', min: -360, max: 360, step: 0.1, default: lensDefault('cameraRoll', 0) },
     { kind: 'slider', group: 'Lighting', key: 'haze', label: 'Haze', min: 0, max: 0.15, step: 0.001, default: manifest.stage.fog?.density ?? 0.01 },
     { kind: 'slider', group, key: 'bloom', label: 'Bloom', min: 0, max: 0.6, step: 0.01, default: manifest.stage.optics?.bloom ?? 0.03 },
     { kind: 'slider', group, key: 'exposure', label: 'Exposure', min: 0.1, max: 3, step: 0.01, default: manifest.stage.optics?.exposure ?? 1 },
   ];
+  return flight ? controls.filter(c => c.key !== 'orbit') : controls;
 }
 
 export function allControls(manifest: ApparitionManifest): ParamControl[] {
@@ -121,7 +128,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       ior: num(g.ior, 1.49), dispersion: num(g.dispersion, 0.016), frost: num(g.frost, 0.035),
     });
   }
-  producers.push({
+  if (manifest.meshes.length) producers.push({
     kind: 'apparition',
     id: manifest.id,
     mesh: bundle.mesh,
@@ -157,8 +164,32 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
 
   // Engine services the bundle declared (capabilities): the shared fluid's
   // smoke, stirred by Conduct fingers, and cloth sheets.
+  let worldScene: Record<string, unknown> | undefined;
   const { pelagic, school, plankton: swarm, thermocline: spores } = manifest.stage;
-  if (pelagic || school) {
+  // Use the Specter's own scene builder so Studio, saved layers and Random
+  // share the same flight, optics, atmosphere and producer limits.
+  if (pelagic?.passage === 1) {
+    const settings = Object.fromEntries(Object.entries(pelagic).map(([k, v]) => [k, num(v, 0)]));
+    const { forge } = mercurialParams({
+      ...settings, ...manifest.stage.worldLook, world: settings.space > 0.5 ? 'space' : 'ocean', garden: settings.plants > 0,
+      flightMode: ['spline', 'free', 'recall'][settings.flightMode] ?? 'spline',
+      species: SPECIES_OPTIONS[Math.round(settings.species)]?.value ?? 'ribbonfish',
+      rays: num(school?.rays, 0), wakeStrength: num(school?.wakeStrength, 1.1),
+      grains: num(swarm?.grains, 0), current: num(swarm?.flow, 0.24), grainSize: num(swarm?.size, 0.006),
+      nodes: num(swarm?.nodes, 0), reach: num(swarm?.reach, 1.7), lineWidth: num(swarm?.lineWidth, 1),
+      spores: num(spores?.gain, 0), curl: num(spores?.curl, 0.24),
+      lens: camera.focalLength, iris: camera.fStop, focus: camera.focusDistance, cameraRoll: camera.roll,
+      fog: n('haze', 0.004), exposure: n('exposure', 1.05),
+    });
+    if (manifest.stage.camera) {
+      forge.camera = { ...forge.camera, ...camera };
+      forge.producers[0].stageCamera = true;
+    }
+    if (manifest.stage.lights?.length) forge.lights = lights;
+    forge.optics.bloom = n('bloom', 0.095);
+    producers.push(...forge.producers);
+    worldScene = forge;
+  } else if (pelagic || school) {
     producers.push({
       kind: 'mercurial', stageCamera: true, loopPeriod: 0,
       travelSpeed: num(pelagic?.travelSpeed, 0), crystals: num(pelagic?.crystals, 0),
@@ -180,15 +211,23 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       seed: Math.round(num(pelagic?.seed, 407)), anemoneGlow: num(pelagic?.anemoneGlow, 1.1),
     });
   }
-  if (swarm) producers.push(plankton(Math.min(1000000, num(swarm.grains, 160000)), num(swarm.flow, 0.24), num(swarm.size, 0.006)));
-  if (spores && num(spores.gain, 0.85) > 0) producers.push(thermocline(num(spores.gain, 0.85), num(spores.curl, 0.24)));
+  if (!worldScene && swarm) producers.push(plankton(Math.min(1000000, num(swarm.grains, 160000)), num(swarm.flow, 0.24), num(swarm.size, 0.006)));
+  if (!worldScene && spores && num(spores.gain, 0.85) > 0) producers.push(thermocline(num(spores.gain, 0.85), num(spores.curl, 0.24)));
   const caps = manifest.capabilities ?? [];
+  const mist = manifest.stage.smoke;
   const fluid = caps.includes('fluid') ? {
+    ...(mist?.smokeSpeed !== undefined ? {
+      speed: num(mist.smokeSpeed, 1), wind: num(mist.smokeWind, 0.08),
+      turbulence: num(mist.smokeTurbulence, 0.67), wrap: num(mist.smokeWrap, 0.88),
+      life: num(mist.smokeLife, 2.8), width: num(mist.smokeWidth, 0.58),
+      source: [num(mist.smokeX, 0), num(mist.smokeY, 0.19), num(mist.smokeZ, 0.08)],
+      tint: resolve(mist.smokeTint, [1, 1, 1]),
+    } : {}),
     density: num(manifest.stage.smoke?.density, 0.75), swirl: num(manifest.stage.smoke?.swirl, 1.15), lift: num(manifest.stage.smoke?.lift, 0.48),
-    impulses: (live?.emitters ?? []).slice(0, 4).map((e) => ({
+    ...(live?.emitters.length ? { impulses: live.emitters.slice(0, 4).map((e) => ({
       position: [target[0] + e.x * 1.2, target[1] + e.y * 1.2, target[2]], radius: 0.35,
       velocity: [e.vx * 2, e.vy * 2, 0], smoke: 0.2 * Math.min(1, e.force),
-    })),
+    })) } : {}),
   } : undefined;
   if (caps.includes('cloth')) {
     for (const c of manifest.stage.cloth ?? []) {
@@ -200,6 +239,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     }
   }
 
+  if (worldScene) return { forge: { ...worldScene, ...(fluid ? { smoke: fluid } : {}), producers } };
   return { forge: {
     camera,
     environment: { kind: 'studio', sun: [1.12, 0.35, 40, 6] },

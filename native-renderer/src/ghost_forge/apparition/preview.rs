@@ -6,14 +6,17 @@ use serde_json::{json, Value};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
+// Master bands travel on every poll, including frames without a graph edit.
+type Request = (u64, Option<Value>, [[f32; 4]; 3]);
+
 struct Monitor {
     session: String,
-    request: SyncSender<(u64, Option<Value>)>,
+    request: SyncSender<Request>,
     frame: Receiver<Value>,
 }
 thread_local! {static MONITOR: std::cell::RefCell<Option<Monitor>> = const {std::cell::RefCell::new(None)};}
 
-pub(super) fn poll(device: &wgpu::Device, queue: &wgpu::Queue, p: &Value) -> Value {
+pub(super) fn poll(device: &wgpu::Device, queue: &wgpu::Queue, p: &Value, audio: [[f32; 4]; 3]) -> Value {
     MONITOR.with_borrow_mut(|slot| {
         let session = p["session"].as_str().unwrap_or("");
         if p["close"] == true {
@@ -36,7 +39,7 @@ pub(super) fn poll(device: &wgpu::Device, queue: &wgpu::Queue, p: &Value) -> Val
         }
         let monitor = slot.as_ref().unwrap();
         let mut reply = monitor.frame.try_recv().unwrap_or_else(|_| json!({}));
-        let req = (p["revision"].as_u64().unwrap_or(0), p.get("scene").cloned());
+        let req = (p["revision"].as_u64().unwrap_or(0), p.get("scene").cloned(), audio);
         match monitor.request.try_send(req) {
             Ok(()) => reply["accepted"] = json!(true),
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
@@ -52,7 +55,7 @@ pub(super) fn poll(device: &wgpu::Device, queue: &wgpu::Queue, p: &Value) -> Val
 fn run(
     device: wgpu::Device,
     queue: wgpu::Queue,
-    rx: Receiver<(u64, Option<Value>)>,
+    rx: Receiver<Request>,
     tx: SyncSender<Value>,
 ) {
     let size = wgpu::Extent3d {
@@ -81,7 +84,7 @@ fn run(
     });
     let mut scene = None;
     let start = Instant::now();
-    while let Ok((revision, update)) = rx.recv_timeout(Duration::from_secs(5)) {
+    while let Ok((revision, update, audio)) = rx.recv_timeout(Duration::from_secs(5)) {
         if let Some(value) = update {
             scene = Some((revision, ForgeSceneDesc::from_params(&value)));
         }
@@ -94,7 +97,7 @@ fn run(
             &device,
             &queue,
             &mut encoder,
-            desc,
+            &desc.clone().with_master_audio(audio),
             start.elapsed().as_secs_f32(),
             &view,
             None,

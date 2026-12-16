@@ -3,17 +3,19 @@ import { compileGraph } from '../compiler';
 import { randomGraph, suggestions, connect } from './creative';
 import { GRAPH_TEMPLATES } from './templates';
 
+const sculpture = (seed: number) => randomGraph(seed, 'sculpture');
+
 it('produces reproducible compilable variations', () => {
   const forms = new Set<string>();
   for (let i = 0; i < 128; i++) {
-    const g = randomGraph(Math.imul(i, 2654435761) >>> 0);
+    const g = sculpture(Math.imul(i, 2654435761) >>> 0);
     forms.add(g.nodes[0].type);
     const result = compileGraph(g);
     expect(result.issues).toEqual([]);
     expect(result.bundle).toBeTruthy();
   }
   expect(forms.size).toBeGreaterThan(4);
-  expect(randomGraph(42)).toEqual(randomGraph(42));
+  expect(sculpture(42)).toEqual(sculpture(42));
 });
 it('inserts suggestions inline without mutating the original', () => {
   for (const t of GRAPH_TEMPLATES) {
@@ -27,7 +29,7 @@ it('inserts suggestions inline without mutating the original', () => {
   }
 });
 it('rejects cycles and duplicates without detaching', () => {
-  const g = randomGraph(1);
+  const g = sculpture(1);
   const before = JSON.stringify(g);
   expect(connect(g, g.wires[0])).toBe(false);
   expect(connect(g, { from: { node: 'flow', port: 'out' }, to: { node: 'wave', port: 'in' } })).toBe(false);
@@ -45,7 +47,7 @@ it('keeps simulated smoke separate from haze',()=>{
 it('publishes real layer controls across random graphs and retains stable keys after renaming', async () => {
   const { apparitionParams } = await import('../scene');
   for (let seed = 0; seed < 32; seed++) {
-    const g = randomGraph(Math.imul(seed, 2654435761) >>> 0);
+    const g = sculpture(Math.imul(seed, 2654435761) >>> 0);
     const result = compileGraph(g);
     const bundle = result.bundle!;
     const controls = bundle.manifest.controls;
@@ -76,7 +78,7 @@ it('publishes real layer controls across random graphs and retains stable keys a
 });
 
 it('keeps wired pins and disconnected nodes out of auto controls', () => {
-  const g = randomGraph(3);
+  const g = sculpture(3);
   g.nodes.push({ id: 'gain', type: 'expose', x: 0, y: 0, values: { name: 'Gain' } },
     { id: 'loose', type: 'twist', x: 0, y: 0, values: {} });
   g.wires.push({ from: { node: 'gain', port: 'out' }, to: { node: 'flow', port: 'amount' } });

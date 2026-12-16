@@ -115,7 +115,21 @@ pub(crate) fn judge(reports: &[MeshReport]) -> Vec<Diagnostic> {
 impl crate::App {
     pub(crate) fn apparition_validate(&mut self, params: &Value) -> Value {
         if let Some(p) = params.get("studioPreview") {
-            return self.renderer.as_ref().map_or(Value::Null, |r| super::preview::poll(&r.device, &r.queue, p));
+            return self.renderer.as_ref().map_or(Value::Null, |r| super::preview::poll(&r.device, &r.queue, p, [self.audio0, self.audio1, self.audio2]));
+        }
+        // Pure worlds use the built-in Mercurial pipeline. There is no user
+        // kernel to dispatch or read back. Mixed graphs still send their
+        // apparition producer through the full kernel checks below.
+        if params.get("kind").and_then(Value::as_str) == Some("mercurial")
+            && params.get("meshes").is_none() && params.get("mesh").is_none()
+        {
+            let world = super::super::mercurial::Settings::parse(params);
+            if world.seed > 65535 || !["mirrors", "medusae", "plants", "crystals", "rays"]
+                .iter().all(|&key| params.get(key).is_some_and(Value::is_number))
+            {
+                return json!({ "ok": false, "diagnostics": [manifest_error("incomplete Mercurial world")] });
+            }
+            return json!({ "ok": true, "diagnostics": [], "tested": false });
         }
         let spec = Spec::parse(params);
         if spec.meshes.is_empty() {

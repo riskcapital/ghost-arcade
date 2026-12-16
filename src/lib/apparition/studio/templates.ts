@@ -3,7 +3,8 @@
  * graphs that arrive without positions (from the copilot).
  */
 import { type ApparitionGraph, type GraphNode, type GraphWire, type ParamValue } from './graph';
-import { NODE_BY_TYPE, defaultValues } from './nodes';
+import { mercurialDef, mercurialLooks, SPECIES_OPTIONS } from '../../forge/mercurial';
+import { NODE_BY_TYPE, defaultValues, inputPins } from './nodes';
 
 type Spec = [id: string, type: string, values?: Record<string, ParamValue>];
 type Link = [from: string, to: string];
@@ -20,6 +21,11 @@ export function buildGraph(id: string, label: string, specs: Spec[], links: Link
     return { from: { node: fn, port: fp ?? 'out' }, to: { node: tn, port: tp } };
   });
   return layoutGraph({ version: 1, id, label, description, nodes, wires });
+}
+
+export function nodeHeight(n: GraphNode): number {
+  const def = NODE_BY_TYPE.get(n.type);
+  return 36 + (def ? inputPins(def).length + def.outputs.length : 0) * 19;
 }
 
 /** Columns by depth from the output, rows in order: a readable left-to-right flow. */
@@ -40,9 +46,14 @@ export function layoutGraph(graph: ApparitionGraph): ApparitionGraph {
     const d = depth.get(n.id) ?? maxDepth + 1;
     const col = maxDepth + 1 - d;
     const row = rows.get(col) ?? 0;
-    rows.set(col, row + 1);
+    rows.set(col, row + nodeHeight(n) + 26);
     n.x = 40 + col * 250;
-    n.y = 40 + row * 190;
+    n.y = 40 + row;
+  }
+  const tallest = Math.max(0, ...rows.values());
+  for (const n of graph.nodes) {
+    const col = maxDepth + 1 - (depth.get(n.id) ?? maxDepth + 1);
+    n.y += (tallest - rows.get(col)!) / 2;
   }
   return graph;
 }
@@ -53,6 +64,54 @@ export interface GraphTemplate {
   description: string;
   make: () => ApparitionGraph;
 }
+
+/** Expand the active Specter or a generated population into ordinary editable nodes.
+ * Absent populations are omitted, so pulling a cable never restores a preset count. */
+export function worldGraph(id: string, label: string, values: Record<string, unknown>): ApparitionGraph {
+  const p: Record<string, unknown> = { ...mercurialDef.defaultParams, ...values };
+  const specs: Spec[] = [];
+  const links: Link[] = [];
+  const part = (type: string, to: string, overrides: Record<string, ParamValue> = {}) => {
+    const params = NODE_BY_TYPE.get(type)!.params;
+    const settings = Object.fromEntries(params.flatMap(({ key }) =>
+      typeof p[key] === 'number' ? [[key, p[key]]] : []));
+    specs.push([type, type, { ...settings, ...overrides }]);
+    links.push([type, to]);
+  };
+  if (Number(p.mirrors) > 0) part('mercury', 'world.mercury');
+  if (Number(p.medusae) > 0) {
+    part('tendrils', 'creatures.tendrils');
+    part('creatures', 'world.creatures', { species: String(Math.max(0, SPECIES_OPTIONS.findIndex(s => s.value === p.species))) });
+  }
+  if (Number(p.crystals) > 0) part('relics', 'world.relics');
+  if (p.garden && Number(p.plants) > 0) part('garden', 'world.garden');
+  part('palette', 'world.palette');
+  part('response', 'world.response');
+  part('flight', 'world.flight', {
+    flightMode: p.flightMode === 'free' ? '1' : p.flightMode === 'recall' ? '2' : '0',
+    recallSlot: String(p.recallSlot ?? '0'),
+  });
+  part('coating', 'world.coating', Object.fromEntries(NODE_BY_TYPE.get('coating')!.params
+    .map(({ key, default: fallback }) => [key, (p[key] ?? fallback) as ParamValue])));
+  part('world', 'out.pelagic', { space: p.world === 'space' ? '1' : '0' });
+  if (Number(p.rays) > 0) part('school', 'out.school');
+  if (Number(p.grains) > 0) part('plankton', 'out.plankton', { flow: Number(p.current), size: Number(p.grainSize) });
+  if (Number(p.spores) > 0) part('thermocline', 'out.thermocline', { gain: Number(p.spores) });
+  part('smoke', 'out.smoke', { haze: Number(p.fog) });
+  if (p.smokeEnabled) part('fluidSmoke', 'out.fluid', {
+    density: Number(p.smokeDensity), lift: Number(p.smokeLift), swirl: Number(p.smokeSwirl), smokeTint: p.smokeTint as [number, number, number],
+  });
+  specs.push(['out', 'output']);
+  return { ...buildGraph(id, label, specs, links), autoControls: true };
+}
+
+const worldTemplates: GraphTemplate[] = mercurialLooks.slice(0, 6).map(look => ({
+  id: look.id, label: look.label,
+  description: (look.params.world === 'space' ? 'Outer space' : 'Underwater') + ' · ' +
+    [look.params.mirrors && 'mercury', look.params.medusae && 'tendrils', look.params.garden && 'garden',
+      look.params.crystals && 'relics', look.params.rays && 'school'].filter(Boolean).join(' · '),
+  make: () => worldGraph(look.id, look.label, look.params),
+}));
 
 export const GRAPH_TEMPLATES: GraphTemplate[] = [
   {
@@ -121,6 +180,7 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
       ['steel', 'out.materialA'], ['orbs', 'out.meshB'], ['chrome', 'out.materialB'], ['key', 'out.lights'], ['cam', 'out.camera'], ['haze', 'out.smoke'],
     ], 'Cables slung across the stage, ringing in harmonics with the music.'),
   },
+  ...worldTemplates,
   {
     id: 'pelagic', label: 'Pelagic Observatory', description: 'Frame a living ocean through a constellation of mirror beads.',
     make: () => ({ ...buildGraph('pelagic-observatory','Pelagic Observatory',[

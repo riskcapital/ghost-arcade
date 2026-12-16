@@ -12,6 +12,8 @@
  * code works on `b` (BlockState) with `index`.
  */
 import type { MeshMaterial, GlassDecl, LightDecl } from '../schema';
+import { apparitionControls } from '../../forge/apparitionLook';
+import { mercurialControls, SPECIES_OPTIONS } from '../../forge/mercurial';
 import type { Family, ParamValue, PortType } from './graph';
 
 export interface ParamDef {
@@ -455,13 +457,13 @@ const looks: NodeDef[] = [
       num('anemoneGlow','Anemone glow',0,3,1.1),int('seed','World seed',0,65535,407)],
   },
   {
-    type: 'school', label: 'Ray School', family: 'form',
+    type: 'school', label: 'Ray School', family: 'world',
     description: 'Banking schools of winged rays. Connect Plankton to see the wake.',
     inputs: [], outputs: [{ key: 'out', label: 'School', type: 'school' }],
     params: [int('rays','School size',0,256,96),num('wakeStrength','Wake impulse',0,3,1.1)],
   },
   {
-    type: 'plankton', label: 'Plankton Swarm', family: 'form',
+    type: 'plankton', label: 'Plankton Swarm', family: 'world',
     description: 'Pair with Mercurial Life to connect drifting particles with electric filaments.',
     inputs: [], outputs: [{ key: 'out', label: 'Particles', type: 'plankton' }],
     params: [num('flow','Current speed',0,3,0.24),num('grains','Particle count',0,1000000,160000,10000),
@@ -470,7 +472,7 @@ const looks: NodeDef[] = [
       num('lineWidth','Line thickness',0.1,4,1)],
   },
   {
-    type: 'thermocline', label: 'Thermocline Splats', family: 'form',
+    type: 'thermocline', label: 'Thermocline Splats', family: 'world',
     description: 'Two braided currents of elongated Gaussian splats with live curl deformation.',
     inputs: [], outputs: [{ key: 'out', label: 'Splats', type: 'thermocline' }],
     params: [num('gain','Splat brightness',0,4,0.85),num('curl','Splat curl',0,0.5,0.24)],
@@ -479,7 +481,9 @@ const looks: NodeDef[] = [
     type: 'fluidSmoke', label: 'Volumetric Smoke', family: 'look',
     description: 'Simulated smoke driven by lift and swirl. Connect to Fluid on Output.',
     inputs: [], outputs: [{ key: 'out', label: 'Fluid', type: 'fluid' }],
-    params: [num('density','Density',0,3,0.75),num('lift','Lift',-1.5,1.5,0.48),num('swirl','Swirl',-3,3,1.15)],
+    params: [num('density','Density',0,3,0.75),num('lift','Lift',-1.5,1.5,0.48),num('swirl','Swirl',-3,3,1.15),
+      ...worldSettings('smokeSpeed', 'smokeWind', 'smokeTurbulence', 'smokeWrap', 'smokeLife', 'smokeWidth',
+        'smokeX', 'smokeY', 'smokeZ'), color('smokeTint', 'Smoke tint', [189, 211, 244])],
   },
   {
     type: 'camera', label: 'Cinema Camera Rig', family: 'look',
@@ -597,12 +601,69 @@ const output: NodeDef = {
   outputs: [], params: [],
 };
 
-export const NODE_DEFS: NodeDef[] = [...forms, ...deformers, ...looks, ...signals, output];
+// Keep the ranges, units and defaults of the native Specter. Counts live in
+// the inspector and can also be published to the layer like other integers.
+function worldSettings(...keys: string[]): ParamDef[] {
+  return keys.map(key => {
+    const c = mercurialControls.find(c => c.key === key);
+    if (c?.kind !== 'slider') throw new Error('Missing Mercurial slider ' + key);
+    return c.step === 1 && key !== 'hue'
+      ? int(key, c.label, c.min, c.max, c.default)
+      : num(key, c.label, c.min, c.max, c.default, c.step);
+  });
+}
+
+const socket = (key: PortType, label: string): PortDef => ({ key, type: key, label });
+const part = (type: PortType, label: string, description: string, params: ParamDef[], inputs: PortDef[] = []): NodeDef =>
+  ({ type, label, description, family: 'world', inputs, outputs: [{ key: 'out', label, type }], params });
+
+const worlds: NodeDef[] = [
+  {
+    type: 'world', label: 'Mercurial World', family: 'world',
+    description: 'Connect to Life for endless flight. Wire in populations, color and sound. Add a Cinema Camera Rig to frame a fixed view.',
+    inputs: [socket('mercury', 'Mercury'), socket('creatures', 'Creatures'), socket('relics', 'Relics'),
+      socket('garden', 'Garden'), socket('palette', 'Palette'), socket('response', 'Sound'), socket('flight', 'Flight'), socket('coating', 'Surface')],
+    outputs: [{ key: 'out', label: 'Life', type: 'pelagic' }],
+    params: [select('space', 'Environment', [['0', 'Underwater'], ['1', 'Outer space']]),
+      ...worldSettings('travelSpeed', 'turbulence', 'scaleVariety', 'scale', 'lifeSpeed', 'noiseScale', 'loopPeriod', 'seed')],
+  },
+  part('coating', 'World Surface', 'Choose a finish, coating, reflections and render quality for the whole world.',
+    apparitionControls.map((c): ParamDef => {
+      if (c.kind === 'slider') return num(c.key, c.label, c.min, c.max, c.default, c.step);
+      if (c.kind === 'select') return select(c.key, c.label, c.options.map(o => [o.value, o.label]), c.default);
+      if (c.kind === 'color') return color(c.key, c.label, [...c.default]);
+      if (c.kind === 'toggle') return { key: c.key, label: c.label, kind: 'toggle', default: c.default };
+      throw new Error('Unsupported world surface setting ' + c.key);
+    })),
+  part('flight', 'Flight Camera', 'Follow the passage, recall a view or fly free. A Cinema Camera Rig on Output takes priority.',
+    [select('flightMode', 'Flight mode', [['0','Endless passage'], ['1','Free flight'], ['2','Camera recall']]),
+      ...worldSettings('lens', 'focus', 'iris', 'cameraRoll', 'exposure'),
+      num('bloom', 'Bloom', 0, 0.6, 0.095, 0.005), ...worldSettings('bankStrength'),
+      select('recallSlot', 'Saved view', [['0','Passage flank'], ['1','Western shoal'], ['2','Deep drift'], ['3','Overhead']]),
+      ...worldSettings('freeX', 'freeY', 'freeZ', 'freeYaw', 'freePitch')]),
+  part('mercury', 'Liquid Mercury', 'Colliding mirror bodies with glass inclusions and incandescent seams.',
+    worldSettings('fusion', 'glassShare', 'mirrors', 'lavaGlow')),
+  part('creatures', 'Tendril Creatures', 'Choose a head form and blend in other species. Attach Flowing Tendrils to sculpt the motion.',
+    [select('species', 'Head shape', SPECIES_OPTIONS.map((s, i) => [String(i), s.label])),
+      ...worldSettings('medusae', 'headVariety', 'anemoneGlow')], [socket('tendrils', 'Tendrils')]),
+  part('tendrils', 'Flowing Tendrils', 'Shape the radial strands around each creature. Lag controls how slowly the wake settles.',
+    worldSettings('tendrilFlow', 'filament', 'thickness', 'recoverySeconds')),
+  part('relics', 'Orbital Relics', 'Faceted prisms underwater and orbital knots in space.', worldSettings('crystals')),
+  part('garden', 'Luminous Garden', 'Clusters of luminous fronds rooted along the seabed.',
+    worldSettings('plantHeight', 'plantGlow', 'plants')),
+  part('palette', 'Electric Palette', 'Rotate the spectrum across the world, then balance glow, shadow and surface light.',
+    worldSettings('hue', 'electric', 'spectrum', 'shadow', 'water')),
+  part('response', 'Sound Response', 'Use the master audio to drive fusion, strikes and sparks. Unplug to let the world run silently.',
+    worldSettings('audioDrive', 'impact', 'bassForce', 'spark', 'release')),
+];
+
+export const NODE_DEFS: NodeDef[] = [...forms, ...worlds, ...deformers, ...looks, ...signals, output];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 /** Nodes that become a parameter slot (an inspector control). */
 export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc']);
 
 export const FAMILY_LABELS: Record<Family, string> = {
+  world: 'Mercurial Worlds',
   form: 'Forms & Emitters',
   deform: 'Deformers & Physics',
   look: 'Materials, Lights & Optics',
@@ -619,6 +680,8 @@ export function paramPinType(p: ParamDef): PortType | null {
 
 /** Every input pin of a node: its own inputs, then one per number or color setting. */
 export function inputPins(def: NodeDef): PortDef[] {
+  // Flight optics become the common layer camera controls.
+  if (def.type === 'flight' || def.type === 'coating') return def.inputs;
   return [...def.inputs, ...def.params.flatMap((p) => {
     const type = paramPinType(p);
     return type ? [{ key: p.key, label: p.label, type }] : [];
