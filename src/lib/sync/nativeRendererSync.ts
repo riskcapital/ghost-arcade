@@ -72,6 +72,7 @@ import { getNdiBridge } from '$lib/bridge';
 import { nativeCoreLossReason } from './nativeCoreSupervisor';
 import { noteVideoSessionBackends, videoDecodeHealth } from '$lib/video/videoDecodeHealth';
 import { getVisualAudioSnapshot, silentVisualAudio, visualAudio, type VisualAudioState } from '$lib/audio/visualAudio';
+import { showAudioMotion } from '$lib/audio/audioMotion';
 import { mediaPipeSource } from '$lib/mediapipe/mediaPipeSource';
 import { ghostAudioCommandFieldsFromVisualAudio } from '$lib/audio/ghostAudioUniform';
 import { createIsfAudioRowEncoder } from '$lib/audio/isfAudioRows';
@@ -2875,6 +2876,11 @@ export class NativeRendererSync {
               clockTime: graphTime,
               audioDrive: state.audioDrive,
               words: layer._textClip?.words,
+              clipDuration: layer._textClip?.duration,
+              // A lyric look reads the show's smooth music (eased pulse, swell and clock), never raw bands.
+              motion: layer._textClip?.words?.length && shown.lyricLook && shown.lyricLook.preset !== 'classic'
+                ? (() => { const m = showAudioMotion(sound, 1); return { pulse: m.pulse, swell: m.swell, flow: m.flow }; })()
+                : undefined,
               frameDelta: graphDelta,
               frameIndex: graphFrameIndex,
             });

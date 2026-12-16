@@ -1904,6 +1904,9 @@ export interface TextContent {
   outlineWidth?: number;
   /** How a timed lyric line marks the words being sung (Timeline text clips with word timings). */
   highlight?: TextHighlight;
+  /** How timed lyric words arrive, sing and leave (Timeline text clips with word timings).
+   *  Unset, or preset 'classic': the highlight above, as before. */
+  lyricLook?: LyricLook;
   /** A font file brought in for this text (Add font file...): its family name and the file. */
   fontFile?: { family: string; src: string; _assetRef?: import('./storage/assetRegistry').AssetRef };
 }
@@ -1929,6 +1932,51 @@ export interface TextHighlight {
 }
 
 export const DEFAULT_TEXT_HIGHLIGHT: TextHighlight = { mode: 'karaoke', color: '#ffd23f', dim: 0.4 };
+
+/** How a word (or letter, or the whole line) arrives on its own beat. */
+export type LyricRevealKind = 'none' | 'fade' | 'slit' | 'iris' | 'spot' | 'ink' | 'sweep' | 'rise' | 'drawOn' | 'decode' | 'push';
+/** What the word being sung does. */
+export type LyricActiveKind = 'none' | 'lift' | 'ignite' | 'inkSweep' | 'weight' | 'pop';
+/** How words leave at the end of the block. */
+export type LyricExitKind = 'none' | 'fade' | 'blur' | 'fall' | 'burn' | 'slitClose' | 'decode';
+
+/**
+ * A lyric look: In, Active and Out stages driven by word timing, plus smooth
+ * audio. Every value is a pure function of the block's own time and its
+ * words, so scrubbing and offline renders give the same frames.
+ */
+export interface LyricLook {
+  /** The look it started from ('classic' = the highlight as before). */
+  preset: string;
+  /** What arrives on its own beat. */
+  unit: 'letter' | 'word' | 'line';
+  reveal: LyricRevealKind;
+  /** Seconds the reveal takes; it starts a little before the word is sung. */
+  revealLength: number;
+  active: LyricActiveKind;
+  /** 0..1 strength of the Active stage. */
+  activeAmount: number;
+  exit: LyricExitKind;
+  /** Seconds the exit takes, ending at the end of the block. */
+  exitLength: number;
+  /** Colour the word being sung takes (ink sweep, ignite glow, pop). */
+  accent: string;
+  /** Colour of the light at a mask's edge (slit edge, pen tip, burning edge). */
+  edge: string;
+  /** Brightness of words already sung, 0..1 (spot). */
+  dim: number;
+  /** The look's own two variation controls, 0..1 (named per look). */
+  varA: number;
+  varB: number;
+  /** Smooth music: beat pulse pushes scale and tracking, swell lights the glow,
+   *  hits throw sparks, glide drifts. 0..1 each. */
+  punch: number;
+  glow: number;
+  sparks: number;
+  drift: number;
+  /** Re-rolled by Vary: placement jitter, tilt, stagger. */
+  seed: number;
+}
 
 export function createDefaultTextContent(): TextContent {
   return {
@@ -3400,7 +3448,7 @@ export interface Layer {
   /** A Timeline text clip on this Text layer: seconds into the clip when the
    *  scene was built (the frame clock carries it on from there at `rate`,
    *  held while `paused`) and the words' timings. Never saved. */
-  _textClip?: { clipId: string; localTime: number; rate: number; paused: boolean; words?: LyricWord[] };
+  _textClip?: { clipId: string; localTime: number; rate: number; paused: boolean; words?: LyricWord[]; duration?: number };
   /** Values on this scene layer that follow the A/B crossfader; the frame
    *  sync puts the fader's position into them on every frame
    *  (renderer/vjCrossfadeFrame.ts). Never saved. */
@@ -5639,6 +5687,8 @@ export interface LyricWord {
   text: string;
   start: number;
   end: number;
+  /** Set from the Timeline: a hero word takes the look's emphasis, a soft one stays quiet. */
+  stress?: 'hero' | 'soft';
 }
 
 export interface ShowClipMedia {
