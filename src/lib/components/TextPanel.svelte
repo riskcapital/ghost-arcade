@@ -1,6 +1,7 @@
 <script lang="ts">
   import { project, selectedLayer } from '../stores/layers';
-  import { DEFAULT_TEXT_HIGHLIGHT, type TextAnimationType, type TextHighlight } from '../types';
+  import { DEFAULT_TEXT_HIGHLIGHT, type LyricLook, type TextAnimationType, type TextHighlight } from '../types';
+  import { applyLyricPreset, DEFAULT_LYRIC_LOOK, LYRIC_ACTIVES, LYRIC_EXITS, LYRIC_PRESETS, LYRIC_REVEALS, lyricPreset } from '../text/lyricLook';
   import TextMotionControls from './TextMotionControls.svelte';
   import FontSelect from './FontSelect.svelte';
   import { get } from 'svelte/store';
@@ -74,6 +75,19 @@
   $: tc = layer?.textContent;
   // Only fonts this computer has: a missing one draws as the default font.
   $: anim = tc?.animation;
+  // Lyric look: the preset picked (classic when none) and its own variation names.
+  $: look = { ...DEFAULT_LYRIC_LOOK, ...(tc?.lyricLook ?? {}) } as LyricLook;
+  $: lookPreset = lyricPreset(look.preset);
+  $: classicLook = !tc?.lyricLook || look.preset === 'classic';
+  function setLook(patch: Partial<LyricLook>) {
+    if (!layer) return;
+    project.updateTextContent(layer.id, { lyricLook: { ...look, ...patch } });
+  }
+  function pickLook(id: string) {
+    if (!layer) return;
+    project.updateTextContent(layer.id, applyLyricPreset(id, tc?.lyricLook));
+  }
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
 </script>
 
 {#if layer && tc}
@@ -232,36 +246,119 @@
       </div>
     </div>
 
-    <!-- Lyric highlight: Timeline text blocks with word timing -->
+    <!-- Lyric look: Timeline text blocks with word timing -->
     <div class="section">
-      <label class="section-label">Lyric highlight</label>
-      <div class="property-row">
-        <label>Style</label>
-        <select value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).mode}
-          onchange={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), mode: (e.target as HTMLSelectElement).value as TextHighlight['mode'] } })}>
-          <option value="karaoke">Karaoke sweep</option>
-          <option value="pop">Word pop</option>
-          <option value="off">Off</option>
-        </select>
+      <label class="section-label">Lyric look</label>
+      <div class="look-grid">
+        {#each LYRIC_PRESETS as p (p.id)}
+          <button class="look-tile" class:active={look.preset === p.id || (classicLook && p.id === 'classic')}
+            title={p.blurb} onclick={() => pickLook(p.id)}>
+            <span class="look-sample" style:font-family={p.style?.fontFamily ? `'${p.style.fontFamily}'` : 'inherit'}
+              style:font-weight={p.style?.fontWeight ?? 700}
+              style:color={p.look.accent ?? 'var(--ga-ink-0)'}>Aa</span>
+            <span class="look-name">{p.name}</span>
+          </button>
+        {/each}
       </div>
-      <div class="property-row">
-        <label>Colour</label>
-        <input type="color" value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).color}
-          oninput={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), color: (e.target as HTMLInputElement).value } })} />
-      </div>
-      <div class="property-row">
-        <label>Words to come</label>
-        <input type="range" min="0" max="1" step="0.05" value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).dim}
-          oninput={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), dim: parseFloat((e.target as HTMLInputElement).value) } })} />
-        <span class="value">{Math.round((tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).dim * 100)}%</span>
-      </div>
+      {#if classicLook}
+        <div class="property-row">
+          <label>Highlight</label>
+          <select value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).mode}
+            onchange={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), mode: (e.target as HTMLSelectElement).value as TextHighlight['mode'] } })}>
+            <option value="karaoke">Karaoke sweep</option>
+            <option value="pop">Word pop</option>
+            <option value="off">Off</option>
+          </select>
+        </div>
+        <div class="property-row">
+          <label>Colour</label>
+          <input type="color" value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).color}
+            oninput={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), color: (e.target as HTMLInputElement).value } })} />
+        </div>
+        <div class="property-row">
+          <label>Words to come</label>
+          <input type="range" min="0" max="1" step="0.05" value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).dim}
+            oninput={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), dim: parseFloat((e.target as HTMLInputElement).value) } })} />
+          <span class="value">{Math.round((tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).dim * 100)}%</span>
+        </div>
+      {:else}
+        <p class="anim-description">{lookPreset?.blurb ?? 'Your own look.'} It replaces the text's animation while a timed lyric block plays.</p>
+        <div class="property-row">
+          <label>In</label>
+          <select value={look.reveal} onchange={(e) => setLook({ reveal: (e.target as HTMLSelectElement).value as LyricLook['reveal'] })}>
+            {#each LYRIC_REVEALS as r (r.id)}<option value={r.id}>{r.label}</option>{/each}
+          </select>
+          <input class="len" type="range" min="0.08" max="1.2" step="0.02" value={look.revealLength} title="How long each word takes to come in"
+            oninput={(e) => setLook({ revealLength: parseFloat((e.target as HTMLInputElement).value) })} />
+          <span class="value">{look.revealLength.toFixed(2)}s</span>
+        </div>
+        <div class="property-row">
+          <label>Active</label>
+          <select value={look.active} onchange={(e) => setLook({ active: (e.target as HTMLSelectElement).value as LyricLook['active'] })}>
+            {#each LYRIC_ACTIVES as r (r.id)}<option value={r.id}>{r.label}</option>{/each}
+          </select>
+          <input class="len" type="range" min="0" max="1" step="0.05" value={look.activeAmount} title="How strongly the word being sung stands out"
+            oninput={(e) => setLook({ activeAmount: parseFloat((e.target as HTMLInputElement).value) })} />
+          <span class="value">{pct(look.activeAmount)}</span>
+        </div>
+        <div class="property-row">
+          <label>Out</label>
+          <select value={look.exit} onchange={(e) => setLook({ exit: (e.target as HTMLSelectElement).value as LyricLook['exit'] })}>
+            {#each LYRIC_EXITS as r (r.id)}<option value={r.id}>{r.label}</option>{/each}
+          </select>
+          <input class="len" type="range" min="0.08" max="1.5" step="0.02" value={look.exitLength} title="How long the words take to leave, ending with the block"
+            oninput={(e) => setLook({ exitLength: parseFloat((e.target as HTMLInputElement).value) })} />
+          <span class="value">{look.exitLength.toFixed(2)}s</span>
+        </div>
+        <div class="property-row">
+          <label>Unit</label>
+          <div class="button-group">
+            {#each [['letter', 'Letter'], ['word', 'Word'], ['line', 'Line']] as [id, label] (id)}
+              <button class:active={look.unit === id} onclick={() => setLook({ unit: id as LyricLook['unit'] })}>{label}</button>
+            {/each}
+          </div>
+        </div>
+        <div class="property-row">
+          <label>Colours</label>
+          <input type="color" value={look.accent} title="The word being sung" oninput={(e) => setLook({ accent: (e.target as HTMLInputElement).value })} />
+          <input type="color" value={look.edge} title="Light at the edge of the mask" oninput={(e) => setLook({ edge: (e.target as HTMLInputElement).value })} />
+          {#if look.reveal === 'spot'}
+            <label class="inline">Sung</label>
+            <input type="range" min="0" max="1" step="0.05" value={look.dim} title="Brightness of words already sung"
+              oninput={(e) => setLook({ dim: parseFloat((e.target as HTMLInputElement).value) })} />
+          {/if}
+        </div>
+        {#if lookPreset?.varLabels}
+          {#each [['varA', lookPreset.varLabels[0]], ['varB', lookPreset.varLabels[1]]] as [key, label] (key)}
+            <div class="property-row">
+              <label>{label}</label>
+              <input type="range" min="0" max="1" step="0.02" value={look[key as 'varA' | 'varB']}
+                oninput={(e) => setLook({ [key]: parseFloat((e.target as HTMLInputElement).value) })} />
+              <span class="value">{pct(look[key as 'varA' | 'varB'])}</span>
+            </div>
+          {/each}
+        {/if}
+        <div class="property-row">
+          <button class="btn-small" title="Re-roll the tilt, placement and stagger" onclick={() => setLook({ seed: 1 + Math.floor(Math.random() * 9999) })}>Vary</button>
+          <span class="value seed">seed {look.seed}</span>
+        </div>
+        <label class="section-label sub">Audio</label>
+        {#each [['punch', 'Punch', 'The beat pushes size and spacing'], ['glow', 'Glow', 'The music swells the glow'], ['sparks', 'Sparks', 'Points of light fly off the word being sung'], ['drift', 'Drift', 'Words float slowly with the music']] as [key, label, hint] (key)}
+          <div class="property-row" title={hint}>
+            <label>{label}</label>
+            <input type="range" min="0" max="1" step="0.05" value={look[key as 'punch' | 'glow' | 'sparks' | 'drift']}
+              oninput={(e) => setLook({ [key]: parseFloat((e.target as HTMLInputElement).value) })} />
+            <span class="value">{pct(look[key as 'punch' | 'glow' | 'sparks' | 'drift'])}</span>
+          </div>
+        {/each}
+      {/if}
       <div class="property-row">
         <button class="btn-small" disabled={findingLyrics} onclick={() => findLyricsForLayer()}
           title="Look up timed lyrics for the song on the Timeline (lrclib.net) and put them on this layer's row">
           {findingLyrics ? 'Looking…' : 'Find lyrics'}
         </button>
       </div>
-      <p class="hint">Finds timed lyrics for the song on the Timeline, or drop a .lrc, .srt or .vtt on this layer's row there: each line becomes a block and the words light up as they are sung.</p>
+      <p class="hint">Finds timed lyrics for the song on the Timeline, or drop a .lrc, .srt or .vtt on this layer's row there: each line becomes a block and the words arrive as they are sung.</p>
     </div>
 
     <!-- Shadow -->
@@ -663,4 +760,57 @@
   .property-row input[type="checkbox"] {
     accent-color: var(--ga-selection-line);
   }
+
+  .look-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+
+  .look-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 2px;
+    height: 46px;
+    padding: 5px 6px;
+    background: var(--ga-slot);
+    border: 1px solid var(--ga-line-2);
+    border-radius: var(--ga-r-hard);
+    cursor: pointer;
+    overflow: hidden;
+    text-align: left;
+  }
+
+  .look-tile:hover:not(.active) { border-color: var(--ga-line-3); }
+
+  .look-tile.active {
+    border-color: var(--ga-selection-line);
+    box-shadow: 0 0 0 1px var(--ga-selection-line);
+  }
+
+  .look-sample {
+    font-size: 15px;
+    line-height: 1;
+  }
+
+  .look-name {
+    font-size: 10px;
+    font-weight: var(--ga-weight-control);
+    color: var(--ga-ink-1);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
+  .look-tile.active .look-name { color: var(--ga-ink-0); }
+
+  .property-row input.len { flex: 1; min-width: 0; }
+  .property-row select { min-width: 0; }
+  .property-row > label.inline { width: auto; }
+  .value.seed { color: var(--ga-ink-2); }
+  .section-label.sub { margin-top: 10px; }
 </style>
