@@ -225,6 +225,12 @@
       "release": 0.65,
       "filament": 1,
       "thickness": 1,
+      "scaleVariety": 0.65,
+      "headVariety": 1,
+      "tendrilFlow": 1,
+      "plants": 0,
+      "plantHeight": 1,
+      "plantGlow": 1.2,
       "anemoneGlow": 1.1,
       "seed": 407
     },

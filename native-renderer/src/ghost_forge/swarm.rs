@@ -95,6 +95,10 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     p.pos_size = vec4f(swarm.center.xyz + w, p.pos_size.w);
     particles[i] = p;
 
+    // Vary the rendered size only. Preserve the seed radius in storage.
+    if swarm.current.w>0. {
+        p.pos_size.w=mix(swarm.current.w,p.pos_size.w,1.55*swarm.current.z);
+    }
     let world = p.pos_size.xyz;
     let clip = frame.view_proj * vec4f(world, 1.0);
     let margin = clip.w * 1.02 + p.pos_size.w;

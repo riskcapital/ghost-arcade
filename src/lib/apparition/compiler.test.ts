@@ -140,7 +140,7 @@ describe('the Apparition Studio copilot', () => {
 it('publishes live ocean and fluid controls through the stage manifest', async () => {
   const { apparitionParams } = await import('./scene');
   const graph = GRAPH_TEMPLATES.find(t => t.id === 'pelagic')!.make();
-  Object.assign(graph.nodes.find(n => n.type === 'pelagic')!.values, { space: 1, hue: 90, impact: 1.8 });
+  Object.assign(graph.nodes.find(n => n.type === 'pelagic')!.values, { space: 1, hue: 90, impact: 1.8, headVariety: 0.54, scaleVariety: 0, tendrilFlow: 1.5, plants: 16, plantGlow: 2.2 });
   Object.assign(graph.nodes.find(n => n.type === 'plankton')!.values, { nodes: 352, reach: 2 });
   const { bundle } = compileGraph(JSON.parse(JSON.stringify(graph)));
   const controls = bundle!.manifest.controls;
@@ -150,7 +150,8 @@ it('publishes live ocean and fluid controls through the stage manifest', async (
   const { forge } = apparitionParams(bundle!, values);
   expect(forge.smoke).toMatchObject({ density: 0.39 });
   expect(forge.producers).toEqual(expect.arrayContaining([
-    expect.objectContaining({ kind: 'mercurial', stageCamera: true, scale: 1.7, rays: 23, space: true, hue: 0.25, impact: 1.8, nodes: 352, reach: 2 }),
+    expect.objectContaining({ kind: 'mercurial', stageCamera: true, scale: 1.7, rays: 23, space: true, hue: 0.25, impact: 1.8, nodes: 352, reach: 2,
+      headVariety: 0.54, scaleVariety: 0, tendrilFlow: 1.5, plants: 16, plantGlow: 2.2 }),
     expect.objectContaining({ kind: 'particles', flow: 0.66 }),
     expect.objectContaining({ kind: 'splat', curl: 0.41 }),
   ]));

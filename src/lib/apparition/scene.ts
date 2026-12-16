@@ -173,6 +173,9 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       mirrors: pelagic ? num(pelagic.mirrors, 32) : 0, medusae: pelagic ? num(pelagic.medusae, 24) : 0,
       rays: school ? num(school.rays, 96) : 0, wakeStrength: num(school?.wakeStrength, 1.1),
       scale: num(pelagic?.scale, 1), lifeSpeed: num(pelagic?.lifeSpeed, 1),
+      scaleVariety: num(pelagic?.scaleVariety, 0.65), headVariety: num(pelagic?.headVariety, 1),
+      tendrilFlow: num(pelagic?.tendrilFlow, 1), plants: Math.round(num(pelagic?.plants, 0)),
+      plantHeight: num(pelagic?.plantHeight, 1), plantGlow: num(pelagic?.plantGlow, 1.2),
       filament: num(pelagic?.filament, 1), thickness: num(pelagic?.thickness, 1),
       seed: Math.round(num(pelagic?.seed, 407)), anemoneGlow: num(pelagic?.anemoneGlow, 1.1),
     });

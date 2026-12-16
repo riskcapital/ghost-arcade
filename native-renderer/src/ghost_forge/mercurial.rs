@@ -62,6 +62,12 @@ pub(crate) struct Settings {
     glass: f32,
     mirrors: f32,
     medusae: f32,
+    pub(super) scale_variety: f32,
+    head_variety: f32,
+    stream: f32,
+    plants: u32,
+    plant_height: f32,
+    plant_glow: f32,
     rays: f32,
     filament: f32,
     thickness: f32,
@@ -112,6 +118,12 @@ impl Default for Settings {
             glass: 0.23,
             mirrors: 64.0,
             medusae: 24.0,
+            scale_variety: 0.65,
+            head_variety: 1.,
+            stream: 1.,
+            plants: 0,
+            plant_height: 1.,
+            plant_glow: 1.,
             rays: 96.0,
             filament: 1.0,
             thickness: 1.0,
@@ -192,6 +204,12 @@ impl Settings {
             glass: f("glassShare", 0., 1., d.glass),
             mirrors: f("mirrors", 0.0, 128.0, d.mirrors),
             medusae: f("medusae", 0.0, 48.0, d.medusae),
+            scale_variety: f("scaleVariety", 0., 1., d.scale_variety),
+            head_variety: f("headVariety", 0., 1., d.head_variety),
+            stream: f("tendrilFlow", 0., 2., d.stream),
+            plants: f("plants", 0., 64., 0.) as u32,
+            plant_height: f("plantHeight", 0.1, 3., d.plant_height),
+            plant_glow: f("plantGlow", 0., 3., d.plant_glow),
             rays: f("rays", 0.0, 256.0, d.rays),
             filament: f("filament", 0.0, 3.0, d.filament),
             thickness: f("thickness", 0.0, 4.0, d.thickness),
@@ -266,7 +284,13 @@ fn stream_coordinates(distance: f64) -> (f32, f32) {
         distance.div_euclid(44.).rem_euclid(16777216.) as f32,
     )
 }
+const COMMON: &str = include_str!("mercurial_common.wgsl");
 const SOURCE: &str = include_str!("mercurial.wgsl");
+const SILK: &str = include_str!("mercurial_silk.wgsl");
+// 24 roots per body and 8 blades per plant colony. Both use the same strand pipeline.
+const MAX_STRANDS: u32 = 48 * 24 + 64 * 8;
+const BLOCKS: usize = 8;
+const CONTROL_BYTES: u64 = (BLOCKS * 16) as u64;
 /// Bass pressure, kick, midrange and high-frequency energy have different tails.
 #[derive(Default)]
 struct Response {
@@ -310,13 +334,14 @@ pub(crate) struct MercurialRuntime {
     clock: f32,
     distance: f64,
     scroll: f32,
+    spread: f32,
     pub(crate) advance: f32,
-    jewels: KineticMesh<96, 32, 9, 6>,
-    dome: KineticMesh<1, 32, 49, 6>,
-    silver: KineticMesh<256, 32, 49, 6>,
-    bells: KineticMesh<48, 32, 49, 6>,
-    silk: KineticMesh<1152, 32, 6, 6>,
-    shoal: KineticMesh<257, 32, 9, 6>,
+    jewels: KineticMesh<96, 32, 9, BLOCKS>,
+    dome: KineticMesh<2, 32, 49, BLOCKS>,
+    silver: KineticMesh<256, 32, 49, BLOCKS>,
+    heads: KineticMesh<48, 32, 49, BLOCKS>,
+    silk: KineticMesh<MAX_STRANDS, 64, 7, BLOCKS>,
+    shoal: KineticMesh<257, 32, 9, BLOCKS>,
     flock: wgpu::ComputePipeline,
     group: wgpu::BindGroup,
     controls: wgpu::Buffer,
@@ -325,7 +350,7 @@ pub(crate) struct MercurialRuntime {
 }
 impl MercurialRuntime {
     pub(crate) fn new(device: &wgpu::Device, _seed: u64) -> Self {
-        let src = format!("{LOOP_WGSL}\n{SOURCE}");
+        let src = format!("{LOOP_WGSL}\n{COMMON}\n{SOURCE}");
         let shoal = KineticMesh::new(device, &src);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Pelagic flock"),
@@ -341,7 +366,7 @@ impl MercurialRuntime {
         });
         let controls = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("School dynamics"),
-            size: 96,
+            size: CONTROL_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -366,12 +391,13 @@ impl MercurialRuntime {
             clock: 0.,
             distance: 0.,
             scroll: 0.,
+            spread: 0.,
             advance: 0.,
             jewels: KineticMesh::new(device, &src),
             dome: KineticMesh::new(device, &src),
             silver: KineticMesh::new(device, &src),
-            bells: KineticMesh::new(device, &src),
-            silk: KineticMesh::new(device, &src),
+            heads: KineticMesh::new(device, &src),
+            silk: KineticMesh::new(device, &format!("{LOOP_WGSL}\n{COMMON}\n{SILK}")),
             shoal,
             flock,
             controls,
@@ -430,6 +456,8 @@ impl MercurialRuntime {
         };
         self.scroll = if running { self.distance as f32 } else { 0. };
         self.last = Some(time);
+        self.spread = settings.scale_variety;
+        let strands = 24 * settings.medusae as u32;
         let data = |kind: f32| {
             [
                 [
@@ -458,29 +486,36 @@ impl MercurialRuntime {
                     settings.electric,
                     if settings.space { 1. } else { 0. },
                 ],
+                [
+                    settings.scale_variety,
+                    settings.head_variety,
+                    settings.stream,
+                    strands as f32,
+                ],
+                [
+                    settings.plant_height,
+                    settings.plant_glow,
+                    settings.anemone_glow,
+                    settings.plants as f32,
+                ],
             ]
         };
         self.silver
             .dispatch(queue, encoder, 2 * settings.mirrors as u32, data(0.));
-        self.bells
+        self.heads
             .dispatch(queue, encoder, settings.medusae as u32, data(1.));
         self.silk
-            .dispatch(queue, encoder, 24 * (settings.medusae as u32), data(2.));
+            .dispatch(queue, encoder, strands + settings.plants * 8, data(2.));
         self.jewels
             .dispatch(queue, encoder, settings.crystals as u32, data(4.));
-        self.dome.dispatch(
-            queue,
-            encoder,
-            u32::from(settings.water > 0.),
-            [
-                [0., 0., 5., 0.],
-                [0.; 4],
-                [0.; 4],
-                [0.; 4],
-                [0.; 4],
-                [0.; 4],
-            ],
-        );
+        let mut dome = [[0.; 4]; BLOCKS];
+        dome[0][2] = 5.;
+        let shells = if settings.plants > 0 {
+            2
+        } else {
+            u32::from(settings.water > 0.)
+        };
+        self.dome.dispatch(queue, encoder, shells, dome);
         let count = settings.rays as u32;
         let mut fish = data(3.);
         let reset =
@@ -566,8 +601,12 @@ impl MercurialRuntime {
             l.casts_shadow &= s.shadow > 0.;
         }
     }
-    pub(crate) fn splat_travel(&self) -> [f32; 2] {
-        [self.distance.rem_euclid(32.) as f32, self.advance]
+    pub(crate) fn splat_travel(&self) -> [f32; 3] {
+        [
+            self.distance.rem_euclid(32.) as f32,
+            self.advance,
+            self.spread,
+        ]
     }
     pub(crate) fn wake(&self, s: &Settings, export: f32) -> [f32; 2] {
         let period = if export > 0. { export } else { s.loop_period } * s.life_speed;
@@ -626,7 +665,7 @@ impl MercurialRuntime {
         };
         let silk = Material {
             albedo: [0.055, 0.11, 0.14],
-            emissive: [s.anemone_glow * 4.5 * charge; 3],
+            emissive: [6. * charge; 3],
             ..pearl
         };
         let look = |mode| {
@@ -648,10 +687,16 @@ impl MercurialRuntime {
         };
         [
             (&self.silver.mesh, IDENTITY, mirror, true, look(41)),
-            (&self.bells.mesh, IDENTITY, pearl, true, look(45)),
+            (&self.heads.mesh, IDENTITY, pearl, true, look(45)),
             (&self.silk.mesh, IDENTITY, silk, s.shadow > 0., None),
             (&self.shoal.mesh, IDENTITY, pearl, false, None),
-            (&self.jewels.mesh, IDENTITY, glass, true, look(42)),
+            (
+                &self.jewels.mesh,
+                IDENTITY,
+                glass,
+                true,
+                look(if s.space { 46 } else { 42 }),
+            ),
             (&self.dome.mesh, IDENTITY, glass, false, look(43)),
         ]
         .into_iter()
@@ -661,16 +706,16 @@ impl MercurialRuntime {
     pub(crate) fn memory_bytes(&self) -> u64 {
         [
             &self.silver.mesh,
-            &self.bells.mesh,
+            &self.heads.mesh,
             &self.silk.mesh,
             &self.shoal.mesh,
             &self.jewels.mesh,
             &self.dome.mesh,
         ]
         .iter()
-        .map(|m| m.vertices.size() + m.indices.size() + 96)
+        .map(|m| m.vertices.size() + m.indices.size() + CONTROL_BYTES)
         .sum::<u64>()
-            + 96
+            + CONTROL_BYTES
     }
 }
 #[cfg(test)]
@@ -722,17 +767,33 @@ mod tests {
     }
 
     #[test]
+    fn guard_strand_budget_and_allow_plant_only_passes() {
+        let defaults = Settings::parse(&serde_json::json!({}));
+        assert_eq!(defaults.plants, 0);
+        let full = Settings::parse(&serde_json::json!({
+            "medusae": 999, "plants": 999, "scaleVariety": 3, "headVariety": -1,
+            "plantHeight": 20, "tendrilFlow": 5
+        }));
+        assert_eq!(24 * full.medusae as u32 + 8 * full.plants, MAX_STRANDS);
+        assert_eq!((full.scale_variety, full.head_variety), (1., 0.));
+        assert_eq!((full.plant_height, full.stream), (3., 2.));
+        let bed = Settings::parse(&serde_json::json!({"medusae":0,"plants":32,"scaleVariety":0}));
+        assert_eq!((bed.medusae, bed.plants, bed.scale_variety), (0., 32, 0.));
+    }
+    #[test]
     fn validate_pelagic_kernel() {
-        let src = format!("{LOOP_WGSL}\n{SOURCE}");
-        let m = naga::front::wgsl::parse_str(&src)
-            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            // Crystal face coordinates use the shared mesh half2 UV packing.
-            naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32,
-        )
-        .validate(&m)
-        .unwrap();
+        for kernel in [SOURCE, SILK] {
+            let src = format!("{LOOP_WGSL}\n{COMMON}\n{kernel}");
+            let m = naga::front::wgsl::parse_str(&src)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                // Crystal face coordinates use the shared mesh half2 UV packing.
+                naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+            )
+            .validate(&m)
+            .unwrap();
+        }
     }
     #[test]
     fn mercurial_settings_parse_all_six_species_and_flight_modes() {

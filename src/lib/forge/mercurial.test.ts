@@ -69,3 +69,20 @@ it('routes a Music Motion voice to the world without modifying its shared auxili
   expect(forge.producers[1]).toBe(base.forge.producers[1]);
   expect(base.forge.producers[0].audioMotion).toBeUndefined();
 });
+
+it('keeps the garden opt-in and allows plant-only scenes and uniform sizing', () => {
+  const original = mercurialParams({ plants: 33 }).forge.producers[0];
+  expect(original.plants).toBe(0);
+  const scene = mercurialParams({ garden: true, medusae: 0, plants: 999, plantHeight: 1.8,
+    plantGlow: 0.7, scaleVariety: 0, headVariety: 0, tendrilFlow: 0 }).forge.producers[0];
+  expect(scene).toMatchObject({ plants: 64, medusae: 0, plantHeight: 1.8, plantGlow: 0.7,
+    scaleVariety: 0, headVariety: 0, tendrilFlow: 0 });
+});
+
+it('switches between a rooted garden and a free-floating alien swarm', () => {
+  const preset = (id: string) => mercurialParams(mercurialLooks.find(look => look.id === id)!.params).forge.producers[0];
+  expect(preset('mercurial-garden')).toMatchObject({ plants: 62, space: false });
+  const alien = preset('mercurial-xeno');
+  expect(alien).toMatchObject({ space: true, plants: 0 });
+  expect(Math.min(alien.crystals, alien.medusae, alien.rays)).toBeGreaterThan(0);
+});
