@@ -1,9 +1,12 @@
 //! Fracture Engine. A single envelope drives the cut faces, spines and buried lamp.
 use super::{
-    kinetic::{AsymmetricMemory, KineticMesh, MorphSteps},
+    kinetic::{AsymmetricMemory, KineticMesh, LOOP_WGSL, MorphSteps},
     swarm::Conduct,
 };
-const SHADER: &str = include_str!("tectonic.wgsl");
+const SHADER_BODY: &str = include_str!("tectonic.wgsl");
+fn shader_source() -> String {
+    format!("{LOOP_WGSL}\n{SHADER_BODY}")
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
@@ -54,10 +57,19 @@ impl Fault {
         threshold: f32,
         cycle: f32,
         memory: f32,
+        loop_period: f32,
     ) -> [f32; 4] {
         let dt = t - self.last.replace(t).unwrap_or(t);
-        let [phase, strain, tail, _] = self.history.advance(t, speed, drive, drive, memory, 0.68);
-        let stress = drive.max(cycle * (0.5 + 0.5 * (phase * 1.42).sin()).powi(3));
+        let [phase, strain, tail, _] = self
+            .history
+            .advance_loop(t, speed, drive, drive, memory, 0.68, loop_period);
+        let phase_period = if loop_period > 0.0 && speed > 0.0 {
+            loop_period * speed
+        } else {
+            0.0
+        };
+        let cycle_w = super::loop_freq(1.42, phase_period);
+        let stress = drive.max(cycle * (0.5 + 0.5 * (phase * cycle_w).sin()).powi(3));
         let goal = ((stress - threshold) / 0.14).clamp(0., 1.);
         // Integrate in short steps so a dropped frame cannot launch the slabs.
         if !(0.0..=0.5).contains(&dt) {
@@ -103,6 +115,7 @@ impl Engine {
         encoder: &mut wgpu::CommandEncoder,
         p: &Settings,
         t: f32,
+        loop_period: f32,
     ) -> (
         &super::gbuffer::GpuMesh,
         &super::gbuffer::GpuMesh,
@@ -112,7 +125,10 @@ impl Engine {
     ) {
         let previous = self.yaw;
         let dt = t - self.fault.last.unwrap_or(t);
-        if !(0.0..=0.5).contains(&dt) {
+        if loop_period > 0.0 {
+            let spin_w = super::loop_freq(p.spin, loop_period);
+            self.turn = (t * spin_w).rem_euclid(std::f32::consts::TAU);
+        } else if !(0.0..=0.5).contains(&dt) {
             self.turn = 0.;
         } else {
             self.turn = (self.turn + dt * p.spin).rem_euclid(std::f32::consts::TAU);
@@ -135,23 +151,33 @@ impl Engine {
         let drive = (p.pressure + p.audio * p.bands[0] + touch + p.conduct.shake).clamp(0., 1.);
         let motion = self
             .fault
-            .step(t, p.speed, drive, p.cleavage, p.cycle, p.memory);
+            .step(t, p.speed, drive, p.cleavage, p.cycle, p.memory, loop_period);
+        let phase_period = if loop_period > 0.0 && p.speed > 0.0 {
+            loop_period * p.speed
+        } else {
+            0.0
+        };
         let mut data = [
             motion,
             [p.spread, p.torque, p.spines, (p.bands[1] * p.audio).min(1.)],
             [0., p.columns as f32, p.rows as f32, p.banks as f32],
             [p.cut, p.silhouette, p.gap, p.bevel],
             [p.width, p.height, p.depth, pins as f32],
-            [p.shell as f32, p.tiles as f32, 0., 0.],
+            [p.shell as f32, p.tiles as f32, phase_period, 0.],
         ];
+        let src = if self.slabs.is_none() || self.needles.is_none() {
+            Some(shader_source())
+        } else {
+            None
+        };
         let slabs = self
             .slabs
-            .get_or_insert_with(|| KineticMesh::new(device, SHADER));
+            .get_or_insert_with(|| KineticMesh::new(device, src.as_deref().unwrap()));
         slabs.dispatch(queue, encoder, count, data);
         data[2][0] = 1.;
         let needles = self
             .needles
-            .get_or_insert_with(|| KineticMesh::new(device, SHADER));
+            .get_or_insert_with(|| KineticMesh::new(device, src.as_deref().unwrap()));
         if motion[1] * p.spread * p.spines > 0. {
             needles.dispatch(queue, encoder, count * pins, data);
         } else {
@@ -164,21 +190,22 @@ impl Engine {
 fn tectonic_lock() {
     let mut f = Fault::default();
     for i in 0..60 {
-        assert_eq!(f.step(i as f32 / 60., 1., 0.4, 0.5, 0., 0.4)[1], 0.);
+        assert_eq!(f.step(i as f32 / 60., 1., 0.4, 0.5, 0., 0.4, 0.)[1], 0.);
     }
     for i in 60..72 {
-        f.step(i as f32 / 60., 1., 1., 0.5, 0., 0.4);
+        f.step(i as f32 / 60., 1., 1., 0.5, 0., 0.4, 0.);
     }
     assert!(f.opening > 0.95);
     for i in 72..180 {
-        f.step(i as f32 / 60., 1., 0., 0.5, 0., 0.4);
+        f.step(i as f32 / 60., 1., 0., 0.5, 0., 0.4, 0.);
     }
     assert_eq!(f.opening, 0.);
 }
 #[test]
 fn tectonic_shader() {
-    let module = naga::front::wgsl::parse_str(SHADER)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
+    let src = shader_source();
+    let module = naga::front::wgsl::parse_str(&src)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::empty(),

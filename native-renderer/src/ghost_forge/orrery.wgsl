@@ -14,8 +14,10 @@ fn orient(v:vec3f,tilt:f32,roll:f32)->vec3f{
 struct Ring { center:vec3f, across:vec3f, depth:vec3f }
 fn ring(k:f32,theta:f32,rear:bool)->Ring{
     let t=m.motion.x;
+    let lp=m.part.y;
     let signum=select(1.,-1.,fract(k*0.5)>0.);
-    let spin=select(signum*t*(0.61+0.081*k),signum*t*(1.3+k*0.43),rear);
+    let spin_w=lf(select(0.61+0.081*k,1.3+k*0.43,rear),lp);
+    let spin=signum*t*spin_w;
     let u=theta+spin;
     let axis=vec3f(circle(u),0.);
     let teeth=select(64.-4.*k,32.+8.*k,rear);
@@ -25,18 +27,19 @@ fn ring(k:f32,theta:f32,rear:bool)->Ring{
     let radius=select(1.28-k*0.64/(count-1.),0.125+0.13*k,rear);
     let halfWidth=select(min(0.095,0.28/(count-1.)),0.026,rear)*m.profile.x;
     let flow=m.profile.w*(1.+m.motion.y*0.26);
-    let wave=sin(3.*theta+1.9*t+k)*0.64+sin(5.*theta-t*1.7-k)*0.36;
+    let wave=sin(3.*theta+lf(1.9,lp)*t+k)*0.64+sin(5.*theta-t*lf(1.7,lp)-k)*0.36;
     let swell=1.+flow*0.49*wave;
     let fluid=flow*select(0.075,0.018,rear);
     // Lock the bearing beneath the lamp while the surrounding band flows.
     let free=select(1.,smoothstep(0.,0.12,1.-cos(theta)),k==0. && !rear);
-    let shift=fluid*free*vec2f(wave,1.43*sin(2.*theta+t*1.6+k));
+    let shift=fluid*free*vec2f(wave,1.43*sin(2.*theta+t*lf(1.6,lp)+k));
     let lip=halfWidth*0.36*relief;
-    let offset=select(vec3f(0.),vec3f(0.08*circle(spin*0.37),-0.36-0.058*k),rear);
+    let orbit_a=signum*t*lf((1.3+k*0.43)*0.37,lp);
+    let offset=select(vec3f(0.),vec3f(0.08*circle(orbit_a),-0.36-0.058*k),rear);
     let center=axis*(radius+shift.x+lip)+vec3f(0.,0.,shift.y);
-    let roll=select(t*0.27+1.96*k+0.5*m.pose.z,0.,rear);
-    let tilt=select(m.pose.y*(0.48+0.44*sin(t*0.51+1.72*k))*signum+0.38*m.pose.w,0.,rear);
-    let crossAngle=flow*0.76*sin(3.*theta+k-1.3*t);
+    let roll=select(t*lf(0.27,lp)+1.96*k+0.5*m.pose.z,0.,rear);
+    let tilt=select(m.pose.y*(0.48+0.44*sin(t*lf(0.51,lp)+1.72*k))*signum+0.38*m.pose.w,0.,rear);
+    let crossAngle=flow*0.76*sin(3.*theta+k-lf(1.3,lp)*t);
     let upright=vec3f(0,0,1);
     let across=(axis*cos(crossAngle)+upright*sin(crossAngle))*(halfWidth*swell+lip);
     let depth=(upright*cos(crossAngle)-axis*sin(crossAngle))*halfWidth*mix(0.52,0.95,m.pose.x)*swell;
@@ -62,7 +65,7 @@ fn weave(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) row
         // One beacon support and two counterweighted hands behind the lens.
         let part=group.x%8u;
         let lamp=part==0u;
-        let angle=m.motion.x*select(0.5235988,-0.1308997,part==2u);
+        let angle=m.motion.x*lf(select(0.5235988,-0.1308997,part==2u),m.part.y);
         let axis=select(vec3f(circle(angle),0.),m.lamp.xyz,lamp);
         let anchor=select(vec3f(0.,0.,-0.32-0.022*f32(part)),axis*1.28,lamp);
         let side=normalize(cross(axis,vec3f(0.,0.,1.)));

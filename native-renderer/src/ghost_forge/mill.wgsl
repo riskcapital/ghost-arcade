@@ -1,6 +1,6 @@
 // Each invocation writes a cross-section of a continuously unspooling ribbon.
 // Nine lanes across the steel give a raised spine and two turned edges.
-struct Mill { motion: vec4f, skin: vec4f, dye: vec4f, core: vec4f, emitter: vec4f }
+struct Mill { motion: vec4f, skin: vec4f, dye: vec4f, core: vec4f, emitter: vec4f, loopInfo: vec4f }
 struct Vertex { position: vec3f, uv: u32, normal: vec3f, color: u32 }
 @group(0) @binding(0) var<uniform> m: Mill;
 @group(0) @binding(1) var<storage,read_write> vertices: array<Vertex>;
@@ -19,7 +19,7 @@ fn root(direction: vec3f) -> vec3f {
         let k=select(1.0,m.emitter.z,m.emitter.z>0.0);
         var r=0.74*k;
         for(var j=0;j<20;j++){
-            let d=k*millField(direction*r/k,m.core);
+            let d=k*millFieldLoop(direction*r/k,m.core,m.loopInfo.y);
             if(d<0.003 || r<0.04*k){break;}
             r-=max(0.008*k,d*0.78);
         }
@@ -38,13 +38,15 @@ fn root(direction: vec3f) -> vec3f {
 
 struct Strip { start: vec3f, dir: vec3f, seed: f32, phase: f32, peel: f32, family: f32, fly: f32 }
 
-fn familyWave(g:f32,t:f32,u:f32)->vec3f {
-    let phase=5.7*g+u*4.9-1.74*t;
-    return vec3f(0.26*cos(phase*0.7),0.49*sin(phase),0.46*cos(phase));
+fn familyWave(g:f32,t:f32,u:f32,lp:f32)->vec3f {
+    let phase=5.7*g+u*4.9-lf(1.74,lp)*t;
+    let phase07=5.7*g*0.7+u*4.9*0.7-lf(1.74*0.7,lp)*t;
+    return vec3f(0.26*cos(phase07),0.49*sin(phase),0.46*cos(phase));
 }
 
 fn spine(b: Strip, u: f32) -> vec3f {
     let t=m.motion.x;
+    let lp=m.loopInfo.x;
     let strain=m.motion.y;
     let h=b.phase;
     let g=b.family;
@@ -57,14 +59,15 @@ fn spine(b: Strip, u: f32) -> vec3f {
     let center=vec3f(0.0,0.8,0.0);
     let wound=center+d*(0.62+0.033*g+0.019*sin(9.0*u+h));
     let arc=free*(1.09+0.59*g+0.36*strain);
-    let curl=6.1*u+g*8.0-t*1.35+b.fly;
-    let roll=vec3f(0.14*sin(curl),0.29*cos(curl)+0.12*sin(2.1*curl+h),0.41*sin(curl));
-    let stream=vec3f(arc,arc*(0.38-g*0.43+0.23*sin(t*0.53+g*5.0)),0.0);
-    let fringe=(1.0-m.skin.x)*sin(15.0*u+t*2.0+h)*0.14;
-    let wave=familyWave(g,t,u);
+    let curl=6.1*u+g*8.0-lf(1.35,lp)*t+b.fly;
+    let curl2=(6.1*u+g*8.0+b.fly)*2.1-lf(1.35*2.1,lp)*t+h;
+    let roll=vec3f(0.14*sin(curl),0.29*cos(curl)+0.12*sin(curl2),0.41*sin(curl));
+    let stream=vec3f(arc,arc*(0.38-g*0.43+0.23*sin(lf(0.53,lp)*t+g*5.0)),0.0);
+    let fringe=(1.0-m.skin.x)*sin(15.0*u+lf(2.0,lp)*t+h)*0.14;
+    let wave=familyWave(g,t,u,lp);
     let outflow=stream+m.skin.w*free*wave+free*(roll+vec3f(0.0,fringe,fringe*0.68));
     return mix(b.start,wound,smoothstep(0.0,0.17,u))+outflow+
-        b.dir*arch*(0.027+strain*0.16)+vec3f(0.0,0.042*sin(h+u*12.0-t),0.0)*arch;
+        b.dir*arch*(0.027+strain*0.16)+vec3f(0.0,0.042*sin(h+u*12.0-lf(1.0,lp)*t),0.0)*arch;
 }
 
 // One group per strip. Project once, then share the anchor across the spine.
@@ -79,19 +82,20 @@ fn weave(@builtin(global_invocation_id) gid: vec3u) {
     let strand=hash(k+1.7);
     let family=floor(fract(k*0.618033989)*7.0)/6.0;
     let t=m.motion.x;
+    let lp=m.loopInfo.x;
     let h=6.2831853*hash(k+16.0);
     let fly=(strand-0.5)*(1.6-m.skin.x);
-    let yaw=family*3.7-1.65+fly+0.31*sin(t*0.38)+m.skin.w*0.48*sin(t*0.85+family*2.4);
+    let yaw=family*3.7-1.65+fly+0.31*sin(lf(0.38,lp)*t)+m.skin.w*0.48*sin(lf(0.85,lp)*t+family*2.4);
     let lat=(hash(k+7.3)-0.5)*1.97;
     let dir=vec3f(cos(lat)*cos(yaw),sin(lat),cos(lat)*sin(yaw));
-    let front=0.5+0.5*sin(t*0.71-family*4.6+fly+lat*0.72);
+    let front=0.5+0.5*sin(lf(0.71,lp)*t-family*4.6+fly+lat*0.72);
     let lift=smoothstep(0.1,1.08,front*0.58+m.motion.z*0.76+m.motion.y*0.29-m.motion.w*0.28);
     if(i%97u==0u && k<m.emitter.x){anchor=root(dir);}
     workgroupBarrier();
     if(k>=m.emitter.x){
         let id=k-m.emitter.x;
         let seed=hash(id+29.5);
-        let life=fract(m.motion.x*(0.13+0.13*seed)+hash(id+10.1));
+        let life=fract(m.motion.x*lrate(0.13+0.13*seed,lp)+hash(id+10.1));
         let az=6.283185*hash(id+2.3)+life*3.4;
         let radial=0.16+life*0.85;
         let center=vec3f(0.16+life*(1.3+seed),0.8+radial*sin(az),0.41+radial*cos(az));
@@ -108,13 +112,13 @@ fn weave(@builtin(global_invocation_id) gid: vec3u) {
     let p=spine(b,u);
     let tangent=normalize(spine(b,u+0.002)-spine(b,u-0.002)+vec3f(0.000001));
     let side=normalize(cross(tangent,vec3f(0.09,0.97,0.22))+vec3f(0.00001));
-    let twist=h+u*(3.4+4.0*strand)+1.54*sin(u*6.0-t+h)+lift*1.72;
+    let twist=h+u*(3.4+4.0*strand)+1.54*sin(u*6.0-lf(1.0,lp)*t+h)+lift*1.72;
     let across=side*cos(twist)+cross(tangent,side)*sin(twist);
     let n=cross(tangent,across);
     let taper=(0.44+0.56*sin(u*3.14159))*(1.0-smoothstep(0.73,1.0,u));
     let width=select((0.014+0.039*strand)*m.skin.y,(0.00086+0.00145*strand)*m.skin.z,fine)*taper;
     let hot=select(0.0,1.0,hash(k+61.0)>0.923);
-    let pulse=exp(-abs(fract(u*0.72-t*0.29+strand)-0.5)*19.0);
+    let pulse=exp(-abs(fract(u*0.72-t*lrate(0.29,lp)+strand)-0.5)*19.0);
     for(var j=0u;j<9u;j++){
         let x=f32(j)*0.25-1.0;
         let rim=abs(x);
