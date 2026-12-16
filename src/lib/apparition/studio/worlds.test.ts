@@ -73,33 +73,46 @@ describe('Mercurial Studio worlds', () => {
     expect(bundleProducer(b).stageCamera).toBe(true);
   });
 
-  it('replays diverse worlds with a working performance macro and bounded geometry', () => {
+  it('replays diverse multi-paradigm wild worlds, plus ocean & space worlds with bounded layout', () => {
     const topologies = new Set<string>();
-    const media = new Set<boolean>();
-    for (let i = 0; i < 128; ++i) {
-      const g = randomGraph(i);
-      expect(g).toEqual(randomGraph(i));
+    const paradigms = new Set<string>();
+    for (let i = 0; i < 64; ++i) {
+      const g = randomGraph(i, 'wild');
+      expect(g).toEqual(randomGraph(i, 'wild'));
       topologies.add(g.nodes.map(n => n.type).join('-'));
       const bundle = compile(g);
-      expect(bundle.manifest.controls.length).toBe(16);
-      const producers = apparitionParams(bundle, { surge: 1.83 }).forge.producers as any[];
-      const m = producers.find(p => p.kind === 'mercurial');
-      expect(m.turbulence).toBe(1.83);
-      expect(m.impact).toBe(1.83);
-      expect(m.nodes).toBeGreaterThan(0);
-      expect(m.medusae + m.mirrors).toBeGreaterThan(0);
-      expect(bundleProducer(bundle).kind).toBe(bundle.manifest.meshes.length ? 'apparition' : 'mercurial');
-      media.add(m.space);
+      expect(bundle.manifest.controls.length).toBeGreaterThanOrEqual(8);
+      expect(bundle.manifest.controls.length).toBeLessThanOrEqual(16);
+      const producers = apparitionParams(bundle).forge.producers as any[];
+      expect(producers.length).toBeGreaterThan(0);
+      const kinds = new Set(producers.map(p => p.kind));
+      if (kinds.has('mercurial')) paradigms.add('mercurial');
+      else if (kinds.has('cloth')) paradigms.add('cloth');
+      else if (kinds.has('matter') && g.nodes.some(n => n.type === 'matterSystem')) paradigms.add('matter');
+      else if (kinds.has('matter') && g.nodes.some(n => n.type === 'glassCore')) paradigms.add('glass');
+      else if (g.nodes.some(n => n.type === 'attractor')) paradigms.add('attractor');
+      else if (g.nodes.some(n => n.type === 'monolithArray')) paradigms.add('monolith');
+      else if (g.nodes.some(n => n.type === 'torusKnot')) paradigms.add('torusKnot');
+      else paradigms.add('botanical');
       for (const node of g.nodes) {
         const below = g.nodes.filter(n => n.x === node.x && n.y > node.y);
         if (below.length) expect(node.y + nodeHeight(node)).toBeLessThan(Math.min(...below.map(n => n.y)));
       }
     }
-    expect(media.size).toBe(2);
-    expect(topologies.size).toBeGreaterThan(20);
+    expect(paradigms.size).toBeGreaterThanOrEqual(7);
+    expect(topologies.size).toBeGreaterThan(24);
+
+    // Ocean and space modes stay Mercurial with live Surge macro.
     for (const mode of ['ocean', 'space'] as const) {
-      const scene = apparitionParams(compile(randomGraph(42, mode)));
-      expect((scene.forge.producers as any[]).find(p => p.kind === 'mercurial').space).toBe(mode === 'space');
+      const g = randomGraph(42, mode);
+      const bundle = compile(g);
+      const producers = apparitionParams(bundle, { surge: 1.83 }).forge.producers as any[];
+      const m = producers.find(p => p.kind === 'mercurial');
+      expect(m.space).toBe(mode === 'space');
+      expect(m.turbulence).toBe(1.83);
+      expect(m.impact).toBe(1.83);
+      expect(m.nodes).toBeGreaterThan(0);
+      expect(m.medusae + m.mirrors).toBeGreaterThan(0);
     }
   });
 });

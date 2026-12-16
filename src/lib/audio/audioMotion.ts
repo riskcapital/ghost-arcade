@@ -36,7 +36,7 @@ export interface AudioMotion {
 }
 
 /** Forge producer kinds that read `audioMotion`. */
-export const AUDIO_MOTION_PRODUCERS: ReadonlySet<string> = new Set(['mill', 'loom', 'flora', 'tectonic', 'orrery', 'mercurial', 'matter']);
+export const AUDIO_MOTION_PRODUCERS: ReadonlySet<string> = new Set(['mill', 'loom', 'flora', 'tectonic', 'orrery', 'mercurial', 'matter', 'blocks']);
 
 /**
  * Specter GPU shader ids that read audio motion: the Forge scenes (on their

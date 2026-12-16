@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { compileGraph } from '../compiler';
-import { randomGraph, suggestions, connect } from './creative';
+import { randomGraph, suggestions, connect, mutateTopology } from './creative';
 import { GRAPH_TEMPLATES } from './templates';
 
 const sculpture = (seed: number) => randomGraph(seed, 'sculpture');
@@ -86,4 +86,13 @@ it('keeps wired pins and disconnected nodes out of auto controls', () => {
   expect(result.issues).toEqual([]);
   expect(result.bundle?.manifest.controls[0].key).toBe('gain');
   expect(result.settings?.some(s => s.node === 'loose' || (s.node === 'flow' && s.param === 'amount'))).toBe(false);
+});
+
+it('mutates graph topology structurally without breaking compilation', () => {
+  for (const t of GRAPH_TEMPLATES.slice(0, 6)) {
+    const base = t.make();
+    const mutated = mutateTopology(base, 1337);
+    expect(compileGraph(mutated).issues).toEqual([]);
+    expect(JSON.stringify(mutated)).not.toBe(JSON.stringify(base));
+  }
 });

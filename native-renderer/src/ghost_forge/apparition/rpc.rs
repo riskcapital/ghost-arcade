@@ -131,6 +131,15 @@ impl crate::App {
             }
             return json!({ "ok": true, "diagnostics": [], "tested": false });
         }
+        // Pure engine-subsystem graphs (matter, cloth, primitives, particles)
+        // have no user WGSL kernel to compile.
+        if matches!(
+            params.get("kind").and_then(Value::as_str),
+            Some("matter" | "cloth" | "primitive" | "particles")
+        ) && params.get("meshes").is_none() && params.get("mesh").is_none()
+        {
+            return json!({ "ok": true, "diagnostics": [], "tested": false });
+        }
         let spec = Spec::parse(params);
         if spec.meshes.is_empty() {
             return json!({ "ok": false, "diagnostics": [manifest_error("declares no mesh")] });

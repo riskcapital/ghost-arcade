@@ -1,0 +1,348 @@
+{
+  "schemaVersion": 1,
+  "id": "wild-archetype-0",
+  "label": "Obsidian Ziggurat 0",
+  "author": "",
+  "description": "Brutalist monolith array parted by a warped SDF wave, tensile strands, and architectural gobo beams.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Monolith Field",
+      "kind": "blocks",
+      "maxStrips": 111,
+      "steps": 1,
+      "lanes": 1,
+      "count": "node_x7c1uz",
+      "castsShadow": true,
+      "material": {
+        "albedo": "$node_88hj8c",
+        "metallic": 0.49,
+        "roughness": 0.21,
+        "clearcoat": 0.29,
+        "glow": 5.31,
+        "finish": "porcelain",
+        "finishAmount": 0.58,
+        "coatingColor": [
+          0.4098,
+          0.3587,
+          0.4535
+        ],
+        "lightReach": 0.75
+      }
+    },
+    {
+      "name": "Hanging Cables",
+      "kind": "strip",
+      "maxStrips": 47,
+      "steps": 96,
+      "lanes": 9,
+      "count": "node_1vddi27",
+      "castsShadow": true,
+      "material": {
+        "albedo": "$node_x6keex",
+        "metallic": 0.95,
+        "roughness": 0.11,
+        "clearcoat": 0.7,
+        "glow": 4.46,
+        "finish": "mercury",
+        "finishAmount": 0.5,
+        "coatingColor": [
+          0.2674,
+          0.7667,
+          0.4535
+        ]
+      }
+    }
+  ],
+  "motion": {
+    "speed": "$node_nzweie",
+    "pressure": 0.66,
+    "fracture": "$fracture",
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "fracture",
+      "label": "Fracture",
+      "group": "Performance",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.42
+    },
+    {
+      "kind": "slider",
+      "key": "tide",
+      "label": "Tide",
+      "group": "Shape",
+      "min": 0,
+      "max": 1.5,
+      "step": 0.0075,
+      "default": 0.61
+    },
+    {
+      "key": "node_x7c1uz",
+      "group": "Monolith Field",
+      "label": "Monoliths",
+      "kind": "slider",
+      "min": 8,
+      "max": 111,
+      "step": 1,
+      "default": 111
+    },
+    {
+      "key": "node_nzweie",
+      "group": "Asymmetric Memory",
+      "label": "Speed",
+      "kind": "slider",
+      "min": 0,
+      "max": 4,
+      "step": 0.01,
+      "default": 0.77
+    },
+    {
+      "key": "node_1af05vn",
+      "group": "SDF Shape",
+      "label": "Size (m)",
+      "kind": "slider",
+      "min": 0.05,
+      "max": 3,
+      "step": 0.01,
+      "default": 0.8
+    },
+    {
+      "key": "node_1ayksfo",
+      "group": "LFO",
+      "label": "Rate (Hz)",
+      "kind": "slider",
+      "min": 0,
+      "max": 8,
+      "step": 0.01,
+      "default": 0.19
+    },
+    {
+      "key": "node_zwxxiw",
+      "group": "SDF Domain Warp",
+      "label": "Amount",
+      "kind": "slider",
+      "min": -3,
+      "max": 3,
+      "step": 0.01,
+      "default": 0.4
+    },
+    {
+      "key": "node_19pi15k",
+      "group": "Field Repel",
+      "label": "Push (m)",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.53
+    },
+    {
+      "key": "node_1kbm1y5",
+      "group": "Tectonic Shatter & C",
+      "label": "Distance (m)",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.19
+    },
+    {
+      "key": "node_1ck4toa",
+      "group": "Field Distance Probe",
+      "label": "Falloff",
+      "kind": "slider",
+      "min": 0.2,
+      "max": 20,
+      "step": 0.01,
+      "default": 5.63
+    },
+    {
+      "key": "node_umeuc",
+      "group": "Cosine Color Palette",
+      "label": "Phase shift",
+      "kind": "slider",
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "default": 0
+    },
+    {
+      "key": "node_88hj8c",
+      "group": "PBR Metal / Stone",
+      "label": "Base color",
+      "kind": "color",
+      "default": [
+        117,
+        86,
+        165
+      ]
+    },
+    {
+      "key": "node_1vddi27",
+      "group": "Hanging Cables",
+      "label": "Cables",
+      "kind": "slider",
+      "min": 1,
+      "max": 47,
+      "step": 1,
+      "default": 47
+    },
+    {
+      "key": "node_1dxltpp",
+      "group": "Standing-Wave Harmon",
+      "label": "Mode",
+      "kind": "slider",
+      "min": 1,
+      "max": 9,
+      "step": 1,
+      "default": 4
+    },
+    {
+      "key": "node_jkuktl",
+      "group": "Inner Reveal Glow",
+      "label": "Speed",
+      "kind": "slider",
+      "min": 0,
+      "max": 4,
+      "step": 0.01,
+      "default": 0.27
+    },
+    {
+      "key": "node_x6keex",
+      "group": "PBR Metal / Stone 2",
+      "label": "Base color",
+      "kind": "color",
+      "default": [
+        213,
+        247,
+        218
+      ]
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.21,
+      "distance": 3.94,
+      "height": 0.64,
+      "target": [
+        0,
+        0.95,
+        0
+      ],
+      "lens": 41,
+      "focus": 4.1,
+      "fStop": 4.44,
+      "orbitSpeed": 0.06,
+      "dolly": 0.42,
+      "dollyPeriod": 24,
+      "drift": 0.06
+    },
+    "environment": {
+      "kind": "dusk",
+      "azimuth": -2.38,
+      "elevation": 0.17,
+      "sunIntensity": 319.53,
+      "strips": 12.22
+    },
+    "lights": [
+      {
+        "position": [
+          -3.01,
+          4.67,
+          1.68
+        ],
+        "color": [
+          1,
+          0.7667436168621613,
+          0.4995052766030301
+        ],
+        "intensity": 3117,
+        "angle": 0.5,
+        "gobo": 0.8,
+        "goboScale": 4.65
+      },
+      {
+        "position": [
+          2.11,
+          4.11,
+          -2.35
+        ],
+        "color": [
+          0.15105804687051058,
+          0.5731588750675233,
+          1
+        ],
+        "intensity": 1781,
+        "angle": 0.44
+      },
+      {
+        "position": [
+          0.44,
+          5.73,
+          -3.2
+        ],
+        "color": [
+          1,
+          0.1061560678127439,
+          0.25902733248960613
+        ],
+        "intensity": 1235,
+        "angle": 0.38
+      }
+    ],
+    "surfaces": [
+      {
+        "shape": "plane",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          32,
+          1,
+          32
+        ],
+        "spin": 0,
+        "material": {
+          "albedo": [
+            0.0023,
+            0.0029,
+            0.0046
+          ],
+          "metallic": 0.2,
+          "roughness": 0.13,
+          "clearcoat": 0.92,
+          "glow": 0,
+          "finish": "wet-rock",
+          "finishAmount": 0.45
+        }
+      }
+    ],
+    "fog": {
+      "density": 0.02
+    },
+    "optics": {
+      "bloom": 0.05,
+      "exposure": 1.15,
+      "ssr": 0.96,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.01,
+      "dispersion": 0,
+      "vignette": 0.28,
+      "shutter": 0
+    }
+  }
+}

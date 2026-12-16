@@ -5,7 +5,8 @@ import { tectonicParams } from '$lib/forge/fractureEngine';
 import { loomParams } from '$lib/forge/cathedralLoom';
 import { millParams } from '$lib/forge/moltingMill';
 import { mercurialParams } from '$lib/forge/mercurial';
-import { specterAudioMotion, withAudioMotion } from '$lib/audio/audioMotion';
+import { showAudioMotion, specterAudioMotion, withAudioMotion } from '$lib/audio/audioMotion';
+import { getVisualAudioSnapshot } from '$lib/audio/visualAudio';
 import { apparitionLayerParams } from '$lib/apparition/registry';
 // Native compute graphs: route requirements, buffers, plugin graphs and graph params.
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
@@ -854,8 +855,12 @@ export function nativeGraphParamsForLayer(
     }
     return withQualityTier(withAudioMotion(forgeMatterParams(layer.gpuLayerContent?.params, forgeLayerBelow(layer.id, layers), layers, liveEmittersFor(layer.id)), motion), quality);
   }
-  // A Map Blocks wall: its scene, its room a layer's frame (mapBlocks.ts).
-  if (kind === 'forge' && layer.type === 'map-blocks') return mapBlocksForgeParams(layer, layers ?? []);
+  // A Map Blocks wall: its scene, its room a layer's frame (mapBlocks.ts), with optional smooth Music motion.
+  if (kind === 'forge' && layer.type === 'map-blocks') {
+    const mm = layer.mapBlocksContent?.musicMotion;
+    const motion = mm?.on ? showAudioMotion(getVisualAudioSnapshot(), mm.amount) : null;
+    return withAudioMotion(mapBlocksForgeParams(layer, layers ?? []), motion);
+  }
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {
     const path = layer.splatContent ? splatForgeLayerPath(layer.splatContent) : null;

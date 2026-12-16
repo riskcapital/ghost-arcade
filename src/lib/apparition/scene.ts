@@ -4,11 +4,12 @@
  * producer, like Molting Mill's) and the `apparition` producer carrying the
  * kernels and their packed params.
  */
+import { apparitionFinish } from '../forge/apparitionLook';
 import { mercurialParams, SPECIES_OPTIONS } from '../forge/mercurial';
 import { plankton, thermocline } from '../forge/pelagic';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
-import { PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type Ref } from './schema';
+import { PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
 /** The stage controls every Apparition system gets after its own. */
 export function stageControls(manifest: ApparitionManifest): ParamControl[] {
@@ -101,6 +102,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
   const orbit = n('orbit', cam.orbit ?? 0.2);
   const distance = cam.distance ?? 3.3;
   const height = cam.height ?? 0.25;
+  const hasCamMotion = Boolean(cam.orbitSpeed || cam.dolly || cam.drift);
   const camera = {
     roll: n('cameraRoll', 0),
     position: [target[0] + distance * Math.sin(orbit), target[1] + height, target[2] + distance * Math.cos(orbit)],
@@ -108,16 +110,45 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     focalLength: n('lens', cam.lens ?? 50),
     focusDistance: n('focus', cam.focus ?? distance),
     fStop: n('aperture', cam.fStop ?? 4),
+    ...(hasCamMotion ? { motion: { orbit: cam.orbitSpeed ?? 0, dolly: cam.dolly ?? 0, period: cam.dollyPeriod ?? 24, drift: cam.drift ?? 0 } } : {}),
   };
-  const spot = (position: number[], targetAt: number[], color: number[], intensity: number, angle: number) =>
-    ({ position, target: targetAt, color, intensity, angle, innerAngle: angle * 0.47, softness: 1.4, shadow: true });
+  const spot = (l: LightDecl) => {
+    const angle = l.angle ?? 0.47;
+    return {
+      position: l.position,
+      target: l.target ?? target,
+      color: l.color ?? [1, 1, 1],
+      intensity: Math.max(0, num(l.intensity, 1000)),
+      angle,
+      innerAngle: angle * 0.47,
+      softness: l.softness ?? 1.4,
+      shadow: l.shadow ?? true,
+      ...(l.gobo && l.gobo > 0 ? { gobo: l.gobo, goboScale: l.goboScale ?? 2.4 } : {}),
+    };
+  };
   const lights = (manifest.stage.lights?.length ? manifest.stage.lights : [
     { position: [-2, 3.9, 1.4] as [number, number, number], color: [1, 0.94, 0.83] as [number, number, number], intensity: 1100 },
     { position: [1.8, 2.6, -2.3] as [number, number, number], color: [0.64, 0.81, 1] as [number, number, number], intensity: 1500 },
-  ]).map((l) => spot(l.position, l.target ?? target, l.color ?? [1, 1, 1], Math.max(0, num(l.intensity, 1000)), l.angle ?? 0.47));
+  ]).map(spot);
+
+  const linearToSrgb255 = (rgb: unknown): [number, number, number] => {
+    if (!Array.isArray(rgb) || rgb.length < 3) return [255, 255, 255];
+    return [0, 1, 2].map((i) => Math.round(Math.pow(Math.min(1, Math.max(0, Number(rgb[i]) || 0)), 1 / 2.2) * 255)) as [number, number, number];
+  };
+  const finishOf = (mat?: MeshMaterial): Record<string, unknown> => {
+    if (!mat?.finish || mat.finish === 'polished') return {};
+    const coating = mat.coatingColor ? linearToSrgb255(resolve<unknown>(mat.coatingColor, [1, 1, 1])) : [255, 255, 255];
+    return apparitionFinish({
+      finish: mat.finish,
+      finishAmount: num(mat.finishAmount, 0.65),
+      coatingColor: coating,
+      lightReach: num(mat.lightReach, 0.5),
+    }) ?? {};
+  };
 
   const producers: Record<string, unknown>[] = [];
   const g = manifest.glass;
+  const matter = manifest.stage.matter;
   if (g && resolve<unknown>(g.enabled, true) !== false) {
     const core = String(resolve<unknown>(g.core, 'lattice'));
     producers.push({
@@ -126,6 +157,30 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       millCore: core === 'still' ? 0 : core === 'blobs' ? 2 : core === 'fold' ? 3 : 1,
       rotation: num(g.rotation, 0.4), evolution: num(g.evolution, 0.6), morphSpeed: num(manifest.motion.speed, 1),
       ior: num(g.ior, 1.49), dispersion: num(g.dispersion, 0.016), frost: num(g.frost, 0.035),
+    });
+  } else if (matter) {
+    const tint = matter.tint ? resolve<unknown>(matter.tint, [1, 1, 1]) : undefined;
+    const liquidColour = matter.liquidColour ? resolve<unknown>(matter.liquidColour, [0.95, 0.72, 0.25]) : undefined;
+    producers.push({
+      kind: 'matter',
+      preset: matter.preset,
+      ...(matter.material ? { material: matter.material } : {}),
+      ...(matter.style ? { style: matter.style } : {}),
+      viscosity: num(matter.viscosity, 1),
+      pour: num(matter.pour, 1),
+      morphSpeed: num(matter.morphSpeed, num(manifest.motion.speed, 1)),
+      ...(matter.ior !== undefined ? { ior: num(matter.ior, 1.5) } : {}),
+      ...(matter.dispersion !== undefined ? { dispersion: num(matter.dispersion, 0.02) } : {}),
+      ...(matter.frost !== undefined ? { frost: num(matter.frost, 0.02) } : {}),
+      ...(matter.size !== undefined ? { size: num(matter.size, 1) } : {}),
+      ...(matter.deform !== undefined ? { deform: num(matter.deform, 0) } : {}),
+      ...(matter.goo !== undefined ? { goo: num(matter.goo, 1) } : {}),
+      ...(matter.twist !== undefined ? { twist: num(matter.twist, 1) } : {}),
+      ...(matter.clarity !== undefined ? { clarity: num(matter.clarity, 0) } : {}),
+      ...(tint ? { tint, tintAmount: num(matter.tintAmount, 0.45) } : {}),
+      ...(liquidColour ? { liquidColour } : {}),
+      ...(matter.backdrop && matter.backdrop !== 'room' ? { backdrop: matter.backdrop } : {}),
+      ...(matter.floor !== undefined ? { floor: matter.floor } : {}),
     });
   }
   if (manifest.meshes.length) producers.push({
@@ -148,6 +203,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
           albedo: resolve<unknown>(m.material.albedo, [0.7, 0.72, 0.75]),
           metallic: num(m.material.metallic, 1), roughness: num(m.material.roughness, 0.12),
           clearcoat: num(m.material.clearcoat, 0.25), glow: num(m.material.glow, 4),
+          ...finishOf(m.material),
         },
       };
     }),
@@ -161,6 +217,45 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       memory: num(manifest.motion.memory, 0.5), regrowth: num(manifest.motion.regrowth, 0.5),
     },
   });
+  for (const sf of manifest.stage.surfaces ?? []) {
+    const mat = sf.material;
+    const glow = mat ? num(mat.glow, 0) : 0;
+    producers.push({
+      kind: 'primitive',
+      shape: sf.shape,
+      position: sf.position,
+      scale: sf.scale ?? [1, 1, 1],
+      ...(sf.rotation ? { rotationX: sf.rotation[0], rotationY: sf.rotation[1], rotationZ: sf.rotation[2] } : {}),
+      ...(sf.spin !== undefined ? { spin: num(sf.spin, 0) } : {}),
+      shadow: sf.shadow ?? true,
+      ...(mat ? {
+        material: {
+          albedo: resolve<unknown>(mat.albedo, [0.05, 0.052, 0.06]),
+          metallic: num(mat.metallic, 0),
+          roughness: num(mat.roughness, 0.14),
+          clearcoat: num(mat.clearcoat, 0.6),
+          ...(glow > 0 ? { emissive: [glow, glow, glow] } : {}),
+          ...finishOf(mat),
+        },
+      } : {}),
+    });
+  }
+  if (manifest.stage.particles) {
+    const pt = manifest.stage.particles;
+    producers.push({
+      kind: 'particles',
+      count: Math.round(Math.min(4_000_000, Math.max(0, num(pt.count, 180_000)))),
+      center: pt.center ?? [0, 1.4, 0],
+      extent: pt.extent ?? [3.5, 2.4, 3.5],
+      size: num(pt.size, 0.005),
+      color: resolve<unknown>(pt.color, [0.75, 0.82, 0.95]),
+      flow: num(pt.flow, 0.25),
+      conduct: {
+        forces: (live?.emitters ?? []).slice(0, 4).map((e) => ({ position: [e.x, e.y, 0], strength: Math.min(40, Math.max(0.001, e.force)) })),
+        shake: live?.shake ?? 0,
+      },
+    });
+  }
 
   // Engine services the bundle declared (capabilities): the shared fluid's
   // smoke, stirred by Conduct fingers, and cloth sheets.
@@ -231,22 +326,56 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
   } : undefined;
   if (caps.includes('cloth')) {
     for (const c of manifest.stage.cloth ?? []) {
+      const mat = c.material;
       producers.push({
         kind: 'cloth', position: c.position, size: c.size ?? [2, 2], cols: c.cols ?? 48, rows: c.rows ?? 48, pin: c.pin ?? 'top',
-        wind: c.wind ?? [0, 0, 0], stretch: c.stretch ?? 0.05, bend: c.bend ?? 0.6,
-        ...(c.material ? { material: c.material } : {}),
+        wind: c.wind ?? [0, 0, 0], stretch: num(c.stretch, 0.05), bend: num(c.bend, 0.6),
+        ...(c.spheres?.length ? { spheres: c.spheres } : {}),
+        ...(mat ? {
+          material: {
+            ...(mat.albedo !== undefined ? { albedo: resolve<unknown>(mat.albedo, [0.65, 0.16, 0.22]) } : {}),
+            ...(mat.roughness !== undefined ? { roughness: num(mat.roughness, 0.55) } : {}),
+            ...(mat.metallic !== undefined ? { metallic: num(mat.metallic, 0) } : {}),
+            ...(mat.sss !== undefined ? { sss: num(mat.sss, 0.35) } : {}),
+            ...(mat.finish && mat.finish !== 'polished' ? apparitionFinish({ finish: mat.finish, finishAmount: num(mat.finishAmount, 0.65) }) ?? {} : {}),
+          },
+        } : {}),
       });
     }
   }
 
   if (worldScene) return { forge: { ...worldScene, ...(fluid ? { smoke: fluid } : {}), producers } };
+  const env = manifest.stage.environment;
+  const opt = manifest.stage.optics;
+  const hasAmbient = !!(env?.ambientSky || env?.ambientGround || env?.ambientStrips !== undefined);
   return { forge: {
     camera,
-    environment: { kind: 'studio', sun: [1.12, 0.35, 40, 6] },
+    environment: env
+      ? { kind: env.kind ?? 'studio', sun: [env.azimuth ?? 1.12, env.elevation ?? 0.35, env.sunIntensity ?? 40, env.strips ?? 6] }
+      : { kind: 'studio', sun: [1.12, 0.35, 40, 6] },
+    ...(hasAmbient ? {
+      ambient: {
+        ...(env?.ambientSky ? { sky: env.ambientSky } : {}),
+        ...(env?.ambientGround ? { ground: env.ambientGround } : {}),
+        ...(env?.ambientStrips !== undefined ? { strips: env.ambientStrips } : {}),
+      },
+    } : {}),
     lights,
     ...(fluid ? { smoke: fluid } : {}),
     fog: { density: n('haze', 0.01) * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1 },
-    optics: { maxCoc: 13, bloom: n('bloom', 0.03), exposure: n('exposure', 1), streak: 0.002, dispersion: 0.001, vignette: 0.32 },
+    optics: {
+      maxCoc: 13,
+      bloom: n('bloom', 0.03),
+      exposure: n('exposure', 1),
+      streak: opt?.streak ?? 0.002,
+      dispersion: opt?.dispersion ?? 0.001,
+      vignette: opt?.vignette ?? 0.32,
+      ...(opt?.taa !== undefined ? { taa: opt.taa } : {}),
+      ...(opt?.ssr !== undefined ? { ssr: opt.ssr } : {}),
+      ...(opt?.shutter !== undefined ? { shutter: opt.shutter } : {}),
+      ...(opt?.caustics !== undefined ? { caustics: opt.caustics } : {}),
+      ...(opt?.causticStrength !== undefined ? { causticStrength: opt.causticStrength } : {}),
+    },
     producers,
   } };
 }

@@ -203,6 +203,9 @@ fn studio_graphs_compile_to_valid_kernels() {
     }
     let fixtures = [
         fixture!("anchored-halo"), fixture!("parting-wall"), fixture!("hanging-garden"), fixture!("porcelain-tide"), fixture!("pelagic-observatory"),
+        fixture!("strange-attractor"), fixture!("alchemical-sanctuary"),
+        fixture!("wild-archetype-0"), fixture!("wild-archetype-1"), fixture!("wild-archetype-2"), fixture!("wild-archetype-3"),
+        fixture!("wild-archetype-4"), fixture!("wild-archetype-5"), fixture!("wild-archetype-6"),
         fixture!("kitchen-sink-1"), fixture!("kitchen-sink-2"), fixture!("kitchen-sink-3"), fixture!("kitchen-sink-4"), fixture!("kitchen-sink-5"),
     ];
     for (id, manifest, mesh, field) in fixtures {

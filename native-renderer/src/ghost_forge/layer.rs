@@ -599,9 +599,6 @@ impl ForgeSceneDesc {
             if let Producer::Apparition(a) = producer {
                 a.audio = [audio0, [audio2[1], audio2[2], audio1[2], audio1[3]]];
             }
-            if let Producer::Blocks(p) = producer {
-                p.bands = [audio0[1], audio2[1].max(audio0[3])];
-            }
         }
         self
     }
