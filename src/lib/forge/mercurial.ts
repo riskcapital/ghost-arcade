@@ -32,6 +32,22 @@ const FLIGHT_MODES = [
 ];
 
 export const mercurialControls: ParamControl[] = [
+  { kind: 'select', group: 'World', key: 'world', label: 'Environment', default: 'ocean',
+    options: [{ value: 'ocean', label: 'Underwater' }, { value: 'space', label: 'Outer space' }] },
+  slider('World', 'hue', 'Hue shift', 0, 360, 0, 1),
+  slider('World', 'spectrum', 'Color spread', 0, 1, 0.78),
+  slider('World', 'electric', 'Electric glow', 0, 3, 1.24),
+  slider('World', 'turbulence', 'Turbulence', 0, 2, 0.68),
+  slider('World', 'noiseScale', 'Noise scale', 0.1, 3, 1),
+  slider('World', 'shadow', 'Shadow depth', 0, 1, 0.82),
+  slider('Sound', 'audioDrive', 'Audio drive', 0, 3, 1.55),
+  slider('Sound', 'bassForce', 'Bass fusion', 0, 2, 1),
+  slider('Sound', 'impact', 'Beat impact', 0, 2, 1),
+  slider('Sound', 'spark', 'Treble sparks', 0, 2, 1),
+  slider('Sound', 'release', 'Release (s)', 0.08, 3, 0.65),
+  slider('Plankton', 'nodes', 'Linked particles', 0, 1536, 640, 32),
+  slider('Plankton', 'reach', 'Connection radius', 0.2, 4, 1.7),
+  slider('Plankton', 'lineWidth', 'Line thickness', 0.1, 4, 1),
   { kind: 'select', group: 'Ecology', key: 'species', label: 'Creature', default: 'ribbonfish', options: SPECIES_OPTIONS },
   slider('Ecology', 'lifeSpeed', 'Life speed', 0, 3, 1, 0.05),
   slider('Ecology', 'wakeStrength', 'Wake impulse', 0, 2.5, 1.1, 0.05),
@@ -78,27 +94,47 @@ export const mercurialControls: ParamControl[] = [
   { ...slider('Camera', 'freeYaw', 'Free yaw (°)', -180, 180, 0, 1), showWhen: { flightMode: 'free' } },
   { ...slider('Camera', 'freePitch', 'Free pitch (°)', -60, 60, -8, 1), showWhen: { flightMode: 'free' } },
   slider('Camera', 'exposure', 'Exposure', 0.2, 2.5, 1.05, 0.02),
-  slider('Camera', 'fog', 'Atmosphere haze', 0, 0.18, 0.008, 0.002),
+  slider('Camera', 'fog', 'Atmosphere haze', 0, 0.18, 0.004, 0.002),
 
   ...apparitionControlsFor({ taa: true, reflections: 1, caustics: 'off' }),
   ...goboControls(['Rim sun', 'Ice key', 'Flank amber']),
 ];
 
+const live = { species: 'ribbonfish', flightMode: 'spline', loopPeriod: 0, smokeEnabled: false, water: 1,
+  grains: 160000, spores: 0.68, travelSpeed: 2.2, lifeSpeed: 1, audioDrive: 1.55, shadow: 0.82,
+  impact: 1, bassForce: 1, spark: 1, release: 0.65, filament: 1, thickness: 1, lineWidth: 1,
+  glassShare: 0.23, seed: 407, noiseScale: 1, scale: 1, fog: 0.004, rays: 32, anemoneGlow: 1.1 };
+
 export const mercurialLooks: GpuShaderLook[] = [
+  { id: 'mercurial-electric', label: 'Electric Reef', params: { ...live, world: 'ocean', hue: 0,
+    mirrors: 72, medusae: 39, crystals: 20, nodes: 640, reach: 1.7, fusion: 0.95,
+    turbulence: 0.76, spectrum: 0.82, electric: 1.4, filament: 1.24 } },
+  { id: 'mercurial-abyss', label: 'Abyssal Choir', params: { ...live, world: 'ocean', hue: 92, species: 'bloom',
+    seed: 927, mirrors: 24, medusae: 48, crystals: 0, nodes: 352, reach: 1.48, fusion: 0.8,
+    water: 0.34, turbulence: 0.52, spectrum: 0.5, electric: 1.7, travelSpeed: 1.15,
+    thickness: 1.42, filament: 1.68, rays: 128, release: 1.4 } },
+  { id: 'mercurial-orbit', label: 'Pulsar Web', params: { ...live, world: 'space', hue: 55, species: 'crown',
+    seed: 251, mirrors: 42, medusae: 12, crystals: 36, nodes: 1280, reach: 1.58,
+    turbulence: 0.87, spectrum: 0.7, electric: 1.52, rays: 0, fog: 0.002,
+    fusion: 1, audioDrive: 2.1, spark: 1.5, spores: 0.36 } },
+  { id: 'mercurial-flare', label: 'Solar Melt', params: { ...live, world: 'space', hue: 134,
+    seed: 1871, mirrors: 104, medusae: 0, crystals: 0, nodes: 384, reach: 2.15,
+    turbulence: 1.04, spectrum: 0.29, electric: 1.42, rays: 0, fog: 0.001, fusion: 1,
+    bassForce: 1.7, impact: 1.32, glassShare: 0.08, spores: 0, scale: 1.13 } },
   {
     id: 'mercurial-passage',
     label: 'Silver Migration',
-    params: { species: 'ribbonfish', travelSpeed: 2.2, lifeSpeed: 1, rays: 32, mirrors: 108, crystals: 56, flightMode: 'spline', loopPeriod: 0, water: 1.15, fusion: 0.96, anemoneGlow: 1.1, lavaGlow: 1.15 },
+    params: { ...live, world: 'ocean', nodes: 0, hue: 0, electric: 0.45, spectrum: 0.55, turbulence: 0.35, species: 'ribbonfish', travelSpeed: 2.2, lifeSpeed: 1, rays: 32, mirrors: 108, crystals: 56, flightMode: 'spline', loopPeriod: 0, water: 1.15, fusion: 0.96, anemoneGlow: 1.1, lavaGlow: 1.15 },
   },
   {
     id: 'mercurial-choir',
     label: 'Obsidian Choir',
-    params: { species: 'choir', travelSpeed: 1.4, lifeSpeed: 0.85, mirrors: 84, crystals: 13, glassShare: 0.08, water: 0.35, flightMode: 'spline', medusae: 8, spores: 0, rays: 0, loopPeriod: 0, anemoneGlow: 1.4, lavaGlow: 0.7 },
+    params: { ...live, world: 'ocean', nodes: 0, hue: 0, electric: 0.45, spectrum: 0.55, turbulence: 0.35, species: 'choir', travelSpeed: 1.4, lifeSpeed: 0.85, mirrors: 84, crystals: 13, glassShare: 0.08, water: 0.35, flightMode: 'spline', medusae: 8, spores: 0, rays: 0, loopPeriod: 0, anemoneGlow: 1.4, lavaGlow: 0.7 },
   },
   {
     id: 'mercurial-still-tide',
     label: 'Paused Flight · Living Tide',
-    params: { species: 'bloom', travelSpeed: 0, lifeSpeed: 1.2, flightMode: 'recall', recallSlot: '0', wakeStrength: 1.6, filament: 1.55, smokeEnabled: true, smokeDensity: 0.21, thickness: 1.6 },
+    params: { ...live, world: 'ocean', nodes: 0, hue: 0, electric: 0.45, spectrum: 0.55, turbulence: 0.35, species: 'bloom', travelSpeed: 0, lifeSpeed: 1.2, flightMode: 'recall', recallSlot: '0', wakeStrength: 1.6, filament: 1.55, smokeEnabled: true, smokeDensity: 0.21, thickness: 1.6 },
   },
 ];
 
@@ -127,10 +163,13 @@ const num = (v: unknown, fallback: number, lo: number, hi: number) => {
 export function mercurialParams(values?: Record<string, unknown> | null): { forge: Record<string, any> } {
   const p: Record<string, unknown> = { ...mercurialDef.defaultParams, ...values };
   const finish = apparitionFinish(p);
+  const space = p.world === 'space';
+  const shadow = num(p.shadow, 0.82, 0, 1) > 0;
+  const hue = num(p.hue, 0, 0, 360) / 360;
   const lights = withGobos(p, [
-    { position: [1, 11, -13], target: [0.5, 0.8, -5], color: [0.45, 0.89, 1.0], intensity: 1550, angle: 0.95, innerAngle: 0.45, softness: 2.0, shadow: true },
-    { position: [12, 8.5, 9], target: [-1.5, 1.0, -7], color: [0.35, 0.78, 1.0], intensity: 420, angle: 1.05, innerAngle: 0.5, softness: 2.2, shadow: true },
-    { position: [-9, 4.2, 6], target: [2.5, 1.2, -9], color: [1.0, 0.44, 0.2], intensity: 310, angle: 0.9, innerAngle: 0.4, softness: 1.8, shadow: true },
+    { position: [1, 11, -13], target: [0.5, 0.8, -5], color: space ? [0.57, 0.29, 1] : [0.12, 0.86, 1], intensity: 1550, angle: 0.95, innerAngle: 0.45, softness: 2.0, shadow },
+    { position: [12, 8.5, 9], target: [-1.5, 1.0, -7], color: [0.04, 0.32, 1.0], intensity: 420, angle: 1.05, innerAngle: 0.5, softness: 2.2, shadow },
+    { position: [-9, 4.2, 6], target: [2.5, 1.2, -9], color: [1.0, 0.028, 0.32], intensity: 310, angle: 0.9, innerAngle: 0.4, softness: 1.8, shadow },
   ]);
 
   return {
@@ -148,7 +187,7 @@ export function mercurialParams(values?: Record<string, unknown> | null): { forg
       smoke: forgeSmoke(p, key => Number(p[key])),
       ambient: { sky: [0.008, 0.014, 0.024], ground: [0.006, 0.004, 0.005], strips: 0.42 },
       fog: {
-        density: num(p.fog, 0.045, 0, 0.18),
+        density: num(p.fog, 0.004, 0, 0.18) * (space ? 0.26 : 1),
         heightFalloff: 0.015,
         anisotropy: 0.72,
         noise: 0.35,
@@ -159,7 +198,7 @@ export function mercurialParams(values?: Record<string, unknown> | null): { forg
       },
       optics: {
         exposure: num(p.exposure, 1.05, 0.2, 2.5),
-        bloom: 0.056,
+        bloom: 0.095,
         streak: 0.012,
         dispersion: 0.0022,
         shutter: 0.35,
@@ -170,7 +209,14 @@ export function mercurialParams(values?: Record<string, unknown> | null): { forg
       lights,
       producers: [
         {
-          kind: 'mercurial',
+          kind: 'mercurial', space, hue,
+          spectrum: num(p.spectrum, 0.78, 0, 1), electric: num(p.electric, 1.24, 0, 3),
+          turbulence: num(p.turbulence, 0.68, 0, 2), noiseScale: num(p.noiseScale, 1, 0.1, 3),
+          shadow: num(p.shadow, 0.82, 0, 1), audioDrive: num(p.audioDrive, 1.55, 0, 3),
+          bassForce: num(p.bassForce, 1, 0, 2), impact: num(p.impact, 1, 0, 2),
+          spark: num(p.spark, 1, 0, 2), release: num(p.release, 0.65, 0.08, 3),
+          nodes: Math.round(num(p.nodes, 640, 0, 1536)), reach: num(p.reach, 1.7, 0.2, 4),
+          lineWidth: num(p.lineWidth, 1, 0.1, 4),
           seed: Math.round(num(p.seed, 407, 0, 65535)),
           species: String(p.species ?? 'ribbonfish'),
           travelSpeed: num(p.travelSpeed, 2.2, 0, 12),

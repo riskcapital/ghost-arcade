@@ -60,6 +60,7 @@ pub(crate) mod world;
 pub(crate) mod ecology;
 pub(crate) mod flight_camera;
 pub(crate) mod mercurial;
+mod mercurial_links;
 mod radiance_wgsl;
 pub(crate) mod sdf_volume;
 pub(crate) mod volumetrics;

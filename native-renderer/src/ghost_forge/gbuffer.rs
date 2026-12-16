@@ -438,14 +438,32 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     var cc = draw.params.x;
     var glow = vec3f(0.0);
     let mode = i32(draw.look0.x + 0.5) - 1;
+    let uvWidth=fwidth(in.uv);
     let t = frame.cam_params.w;
+    if (mode == 44) {
+        let disc=in.uv.x>1.5;
+        let rho=select(abs(in.uv.y), length(vec2f((in.uv.x-2.5)*2.,in.uv.y)),disc);
+        if rho>1. || in.color.a<.14 { discard; }
+        let chase=pow(.5+.5*cos(6.2831853*(in.uv.x-.83*t+in.color.r)),12.);
+        let power=select(.84+chase*(1.6+draw.look1.y),2.8+draw.look1.z*2.5,disc);
+        let core=1.-smoothstep(.18,1.1,rho);
+        let rgb=(in.color.rgb+select(.075,.53*core*core,disc))*sqrt(in.color.a)*draw.look1.x*power*(.44+.56*core);
+        return GOut(vec4f(rgb,1.),vec4f(n,1.),vec2f(0.));
+    }
     if (mode == 43) {
-        let water=sea_water(-v,draw.look1.x,draw.look1.y)*draw.look1.z;
+        var water:vec3f;
+        if draw.look2.w>.5 {
+            water=sea_cosmos(-v,draw.look1.x,draw.look1.y,draw.look2.x,draw.look3.z);
+        } else {
+            let tint=sea_electric(.52+draw.look2.x);
+            water=sea_water(-v,draw.look1.x,draw.look1.y)*(.6+.8*tint)*vec3f(.72,.92,1.46);
+        }
+        water*=draw.look1.z;
         let motion=(in.cur.xy/in.cur.w-in.prev.xy/in.prev.w)*vec2f(.5,-.5);
         return GOut(vec4f(water,1.),vec4f(n,1.),motion);
     }
     if (mode == 42) { n=normalize(cross(dp1,dp2)); }
-    if ((mode == 41 || mode == 42) && dot(n,v)<0.) { n=-n; }
+    if ((mode == 41 || mode == 42 || mode == 45) && dot(n,v)<0.) { n=-n; }
     let fres_raw = 1.0 - clamp(abs(dot(n, v)), 0.0, 1.0);
     var toon = 0.0;
     // A 3D model layer's own material, on the forge's lights.
@@ -514,6 +532,16 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         } else if (mode == 16) { // depth
             albedo = vec3f(0.0);
             glow = vec3f(1.0 - clamp(length(frame.cam_pos.xyz - in.world) / 8.0, 0.0, 1.0));
+        } else if (mode == 45) {
+            // Fine branching luminescent canals across a smoky translucent bell.
+            let angle=in.uv.x*6.2831853;
+            let u=in.uv.y;
+            let ribs=12.*angle+1.4*sin(3.*u+angle+draw.look1.y);
+            let forks=abs(fract(ribs*.15915494)-.5);
+            let line=abs(forks-.21*smoothstep(.44,.93,u));
+            let canal=1.-smoothstep(.003,.032+min(.15,12.*uvWidth.x),line);
+            glow=draw.emissive_metal.rgb*in.color.rgb*(.14+canal+.92*pow(fres_raw,3.));
+            albedo*=.25;
         } else if (mode == 40) { // Map Blocks (blocks.rs)
             let blocks = map_blocks_surface(in.world, n, in.uv, in.color);
             albedo = blocks.albedo;
@@ -545,6 +573,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     // Every spot light active in this frustum cluster, through its shadow map,
     // gobo and short-range screen-space contact shadow.
     var color = vec3f(0.0);
+    var keyVisibility=1.;
     var lmask = cluster_light_mask(in.cur, in.world);
     while (lmask != 0u) {
         let i = countTrailingZeros(lmask);
@@ -563,6 +592,12 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         if (n_l_wrap <= 0.0) { continue; }
         if (toon > 0.0) { n_l = max(floor(n_l * toon + 0.5) / toon, 0.0); }
         var radiance = spot_radiance(i, in.world, n, 12);
+        if (i==0u && (mode==41 || mode==42) && lights[i].pos.w>=0.) {
+            let direct=lights[i].pos.xyz-in.world;
+            let normalised=length(radiance)*dot(direct,direct)/max(length(lights[i].color.xyz),.001);
+            let cone=smoothstep(lights[i].dir.w,lights[i].color.w,dot(-l,lights[i].dir.xyz));
+            keyVisibility=1.-draw.look3.x*max(0.,cone-normalised)*smoothstep(0.,.24,n_l);
+        }
         if (dot(radiance, vec3f(1.0)) <= 0.0) { continue; }
         if (lights[i].pos.w >= 0.0 && raw_n_l > 0.02) {
             radiance *= contact_shadow(in.world, n, l);
@@ -627,9 +662,18 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         reflection += fibre * sheen * grazing * reflection_fallback(r, 0.65, emissive_bounce) * 0.6;
     }
     if (mode == 41 || mode == 42) {
-        let ocean=sea_reflector(r,in.world,draw.look1.y);
+        let hue=.53+draw.look2.x+draw.look2.y*(in.color.g-.38)+.08*draw.look3.w;
+        let charge=draw.look2.z*(1.+.72*draw.look3.z+.38*draw.look3.y);
+        let pigment=sea_electric(hue);
+        let arc=pow(max(0.,dot(r,normalize(vec3f(.84,.04,-.51)))),18.);
+        var ocean=sea_reflector(r,in.world,draw.look1.y)*mix(vec3f(1.),vec3f(.47,.34,.83),draw.look2.w);
+        ocean+=charge*(pigment*(.18+2.2*arc)+sea_electric(hue+.26)*.4)*pow(fres_raw,2.);
+        ocean+=charge*.31*pigment*exp(-19.*abs(r.y+.22+.18*sin(r.x*5.+draw.look1.y)));
         let glass=mode==42 || in.color.r>.5;
-        let shine=mix(ocean,traced.rgb,.57*traced.a);
+        let cut=r.y+.21*r.x+.22*sin(r.z*4.+in.world.y*.32+draw.look1.y*.36);
+        let streak=exp(-120.*abs(cut))+.28*exp(-56.*abs(cut-.069));
+        ocean+=charge*(pigment+.09)*streak*2.8;
+        let shine=mix(ocean,traced.rgb,.49*traced.a);
         if glass {
             let interior=sea_glass(v,n,in.world,in.uv,in.color.rgb,mode==42,draw.look1.y);
             var through=interior;
@@ -638,20 +682,30 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
                 let hit=ssr_trace(in.world+bent*.38,-n,bent);
                 through+=min(hit.rgb,vec3f(1.5))*.37*hit.a;
             }
-            reflection=through+shine*(.13+.76*pow(fres_raw,3.));
+            reflection=through+shine*(.24+.8*pow(fres_raw,3.));
             color*=.14;
         } else {
-            reflection=mix(shine,reflection,.075)*spec_env;
+            reflection=mix(shine,reflection,.038)*spec_env;
         }
+        reflection*=.24+.76*keyVisibility;
+        reflection+=pigment*charge*(.007+.68*pow(fres_raw,5.));
     }
     color += reflection * occlusion;
     // Non-model draws (data room caps) tint their glow by the vertex colour
     // (0 = untinted); a model's vertex colour is its albedo, above.
-    let tint = select(vec3f(1.0), in.color.rgb, mode < 0 && any(in.color != vec4f(0.0)));
+    let tint = select(select(vec3f(1.),vec3f(0.),mode==45), in.color.rgb, mode < 0 && any(in.color != vec4f(0.0)));
     color += draw.emissive_metal.rgb * tint + glow;
     if (mode == 41 || mode == 42) {
         let absorption=smoothstep(6.,37.,length(in.world-frame.cam_pos.xyz));
-        color=mix(color,vec3f(.005,.067,.105),.79*absorption);
+        let mist=mix(vec3f(.004,.046,.1),vec3f(.005,.001,.02),draw.look2.w);
+        color=mix(color,mist,.79*absorption);
+    }
+    // A grazing mirror glint driven by a kick can overflow the half-float
+    // bloom pyramid. Retain its hue with a soft shoulder above display white.
+    if (mode == 41 || mode == 42 || mode == 45) {
+        let peak=max(max(color.r,color.g),color.b);
+        let safePeak=min(peak,8.)+32.*(1.-exp(-max(0.,peak-8.)/32.));
+        color*=safePeak/max(peak,1e-6);
     }
     // A fading floor fades out (over whatever is behind it: the backdrop
     // picture or black), past its radius nothing at all.
