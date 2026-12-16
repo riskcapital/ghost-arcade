@@ -13,6 +13,7 @@
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { BundleFiles } from './api';
 import { STAGE_CONTROL_KEYS, PARAM_SLOTS, MAX_VERTICES, meshVertices, parseBundle, type ApparitionBundle, type ApparitionCapability, type MeshMaterial } from './schema';
+import { PARTICLE_BUDGET, mergeField } from './studio/particleNodes';
 import { compatible, type ApparitionGraph, type GraphNode, type ParamValue, type PortType } from './studio/graph';
 import { CONTROL_NODE_TYPES, NODE_BY_TYPE, inputPins, type EmitContext, type FieldAccess, type MeshShape, type NodeDef } from './studio/nodes';
 
@@ -333,7 +334,7 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     meshes.push({ shape, chain, material, name: headDef.label });
   }
   const hasSubsystem = !!(source(out.id, 'pelagic') || source(out.id, 'matter') || source(out.id, 'glass') ||
-    (into.get(`${out.id}:cloth`)?.length) || (into.get(`${out.id}:surfaces`)?.length) || source(out.id, 'particles'));
+    (into.get(`${out.id}:cloth`)?.length) || (into.get(`${out.id}:surfaces`)?.length) || source(out.id, 'particles') || source(out.id, 'field'));
   if (!meshes.length && !hasSubsystem)
     issues.push({ node: out.id, message: 'wire a mesh into the output or connect Mercurial World to Life' });
   const vertices = meshes.reduce((sum, m) => sum + meshVertices(m.shape.kind, m.shape.maxStrips, m.shape.steps, m.shape.lanes), 0);
@@ -465,6 +466,42 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const envData = envNode?.def.environment?.(ctx(envNode.node));
   const matter = matterNode?.def.matter?.(ctx(matterNode.node));
   const particles = particlesNode?.def.particles?.(ctx(particlesNode.node));
+  // A particle field: the hub's settings, then its render modes, finishes,
+  // forces and emitter, merged into one description (particleNodes.ts).
+  const fieldEntry = one('field');
+  let pfield: Record<string, unknown> | undefined;
+  if (fieldEntry) {
+    pfield = {};
+    const hub = fieldEntry.node;
+    const part = (node: GraphNode) => {
+      stageNodes.add(node.id);
+      const p = defs.get(node.id)?.fieldPart?.(ctx(node));
+      if (p) mergeField(pfield!, p);
+      return p;
+    };
+    const wired = (port: string) => (into.get(`${hub.id}:${port}`) ?? []).map((f) => nodes.get(f.node)!).filter(Boolean);
+    part(hub);
+    const renders = wired('render');
+    for (const n of renders) part(n);
+    if (renders.some((n) => n.type === 'pGrains')) mergeField(pfield, { modes: { grains: true } });
+    for (const n of [...wired('finish'), ...wired('quality'), ...wired('forces')]) part(n);
+    const emitter = wired('emitter')[0];
+    const born = emitter ? part(emitter) : undefined;
+    if (born?.picture) {
+      const t = (pfield.target as unknown[] | undefined) ?? [];
+      pfield.target = [3, t[1] ?? 6, t[2] ?? 0.45, t[3] ?? 8];
+      delete pfield.picture;
+    }
+    if (!emitter) issues.push({ node: hub.id, message: 'Particle Field has no emitter: wire a Point Set, Ball or Ring Emitter into it' });
+    // Keep every mode within what the render core holds at its measured cost.
+    const count = Math.min(PARTICLE_BUDGET.grains, Math.max(1000, Number(pfield.count) || 400_000));
+    if (typeof pfield.count === 'number') pfield.count = count;
+    const modes = (pfield.modes ?? {}) as Record<string, unknown>;
+    for (const k of ['spheres', 'meshes', 'wires', 'puffs', 'links'] as const) {
+      if (typeof modes[k] === 'number') modes[k] = Math.min(modes[k] as number, PARTICLE_BUDGET[k] / count);
+    }
+    pfield.modes = modes;
+  }
   const motion = memoryNode ? NODE_BY_TYPE.get('memory')!.motion!(ctx(memoryNode)) : { speed: 1, pressure: 0.3, fracture: 0.3, memory: 0.5, regrowth: 0.5 };
   const capabilities: ApparitionCapability[] = [];
   if (fluid) capabilities.push('fluid');
@@ -505,6 +542,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       ...(cloths.length ? { cloth: cloths } : {}),
       ...(surfaces.length ? { surfaces } : {}),
       ...(particles ? { particles } : {}),
+      ...(pfield ? { field: pfield } : {}),
       fog: { density: smokeNode?.def.smoke?.(ctx(smokeNode.node)) ?? (world ? 0.004 : 0.008) },
       optics: {
         bloom: cam?.bloom ?? flight?.bloom ?? (world ? 0.095 : 0.04),

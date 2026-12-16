@@ -14,7 +14,8 @@ describe('layer controls for saved systems', () => {
       const controls = allControls(r.bundle!.manifest);
       const groups = new Set(controls.map((c) => c.group));
       const world = !r.bundle!.manifest.meshes.length;
-      for (const group of world ? ['World', 'Camera'] : ['Color', 'Shape', 'Camera', 'Lighting']) expect(groups, `${t.id}: ${group}`).toContain(group);
+      const particles = !!r.bundle!.manifest.stage.field;
+      for (const group of particles ? ['Particles', 'Camera'] : world ? ['World', 'Camera'] : ['Color', 'Shape', 'Camera', 'Lighting']) expect(groups, `${t.id}: ${group}`).toContain(group);
       if (!world) expect(controls.some((c) => c.kind === 'color')).toBe(true);
     }
   });

@@ -36,6 +36,7 @@ pub(crate) mod particles;
 pub(crate) mod pathtrace;
 pub(crate) mod swarm;
 pub(crate) mod particle_field;
+pub(crate) mod particle_field_scene;
 pub(crate) mod data_sculpture;
 pub(crate) mod data_room;
 mod kinetic;
@@ -1446,7 +1447,7 @@ pub(crate) fn half_to_f32(bits: u16) -> f32 {
 }
 
 /// A 5x7 debug font, A-Z, 0-9 and a little punctuation (stills captions).
-#[cfg(test)]
+// Also the particle field's text point sets.
 pub(crate) fn glyph(c: char) -> [u8; 7] {
     match c.to_ascii_uppercase() {
         '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],

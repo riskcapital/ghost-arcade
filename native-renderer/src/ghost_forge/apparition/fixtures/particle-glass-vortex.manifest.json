@@ -1,0 +1,244 @@
+{
+  "schemaVersion": 1,
+  "id": "particle-glass-vortex",
+  "label": "Glass Vortex",
+  "author": "",
+  "description": "Glass cubes rising in a vortex on black under one hard spot, their shadows letting light through.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.536,
+      "distance": 7.44,
+      "height": -0.45,
+      "target": [
+        0,
+        1.55,
+        0
+      ],
+      "lens": 35,
+      "focus": 7.44,
+      "fStop": 4
+    },
+    "lights": [
+      {
+        "position": [
+          0.3,
+          7.5,
+          0.4
+        ],
+        "color": [
+          1,
+          0.9489649381781952,
+          0.8751375823652049
+        ],
+        "intensity": 3400,
+        "angle": 0.3,
+        "softness": 1.6
+      },
+      {
+        "position": [
+          -2.5,
+          2.8,
+          -5
+        ],
+        "color": [
+          0.40982573843632336,
+          0.6054842999109071,
+          1
+        ],
+        "intensity": 2400,
+        "angle": 0.4,
+        "softness": 1.6
+      },
+      {
+        "position": [
+          5,
+          1.8,
+          1
+        ],
+        "color": [
+          1,
+          0.7154654323350483,
+          0.45907989242416014
+        ],
+        "intensity": 900,
+        "angle": 0.35,
+        "softness": 1.6
+      }
+    ],
+    "surfaces": [
+      {
+        "shape": "plane",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          10,
+          1,
+          10
+        ],
+        "spin": 0,
+        "material": {
+          "albedo": [
+            0.0055,
+            0.0055,
+            0.006
+          ],
+          "metallic": 0,
+          "roughness": 0.07,
+          "clearcoat": 1,
+          "glow": 0
+        }
+      }
+    ],
+    "field": {
+      "count": 3200,
+      "seed": 1,
+      "speed": 1,
+      "volumeCenter": [
+        0,
+        1.7,
+        0
+      ],
+      "volumeHalf": 2.2,
+      "modes": {
+        "meshes": 1,
+        "meshSize": [
+          0.05,
+          0.13
+        ],
+        "grains": false
+      },
+      "meshShape": "cube",
+      "mesh": [
+        0,
+        0.02,
+        1,
+        1.1
+      ],
+      "mesh2": [
+        1,
+        0,
+        null,
+        0.2
+      ],
+      "density": 0,
+      "extinction": 0,
+      "occlusion": 1,
+      "glassShadow": 0.6,
+      "sphere": [
+        0,
+        0.02,
+        0,
+        2
+      ],
+      "sphere2": [
+        1.5,
+        0.6,
+        null,
+        null
+      ],
+      "palette": {
+        "a": [
+          0.7226724536002546,
+          0.8433697303921693,
+          0.8912620368134188,
+          0
+        ],
+        "b": [
+          0,
+          0,
+          0,
+          null
+        ],
+        "c": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "d": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "volumeRes": 32,
+      "loopBlend": 0.25,
+      "swirl": [
+        0,
+        1,
+        0,
+        0.9
+      ],
+      "swirlCenter": [
+        0,
+        0,
+        0,
+        -0.08
+      ],
+      "curl": [
+        0.12,
+        0.9,
+        0.12,
+        0.3
+      ],
+      "drift": [
+        null,
+        null,
+        null,
+        1
+      ],
+      "phys": [
+        -0.32,
+        0.05,
+        0,
+        0.05
+      ],
+      "start": {
+        "shape": "funnel",
+        "size": 1.6,
+        "center": [
+          0,
+          1.7,
+          0
+        ]
+      },
+      "emit": [
+        3,
+        5,
+        8,
+        0.25
+      ],
+      "emitCenter": [
+        0,
+        0.15,
+        0,
+        0.4
+      ]
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.06,
+      "exposure": 1
+    }
+  }
+}

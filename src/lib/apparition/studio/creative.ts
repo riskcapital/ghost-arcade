@@ -1,3 +1,4 @@
+import { randomParticles } from './particleTemplates';
 import { compileGraph } from '../compiler';
 import { compatible, newNodeId, type ApparitionGraph, type GraphWire, type GraphNode, type ParamValue, type PortType } from './graph';
 import { NODE_BY_TYPE, inputPins, defaultValues, type NodeDef } from './nodes';
@@ -664,7 +665,7 @@ function buildKineticOrrery(seed: number, r: Rng, tag: string): ApparitionGraph 
   return layoutGraph(g);
 }
 
-export type RandomMode = 'wild' | 'ocean' | 'space' | 'sculpture';
+export type RandomMode = 'wild' | 'ocean' | 'space' | 'sculpture' | 'particles';
 
 /** Generate a complete, compilable Apparition world.
  *  - `wild`: synthesizes across 8 structurally distinct 3D world archetypes (refractive glass,
@@ -674,6 +675,7 @@ export type RandomMode = 'wild' | 'ocean' | 'space' | 'sculpture';
  *  - `sculpture`: standalone sculptural form with live auto-published controls. */
 export function randomGraph(seed: number, mode: RandomMode = 'wild'): ApparitionGraph {
   if (mode === 'sculpture') return randomSculpture(seed);
+  if (mode === 'particles') return randomParticles(seed);
   const r = makeRng(seed);
   const tag = (seed >>> 0).toString(36).toUpperCase();
   if (mode === 'ocean' || mode === 'space') return buildMercurialWorld(seed, mode, r, tag);
