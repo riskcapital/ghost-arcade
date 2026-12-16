@@ -1,35 +1,60 @@
+<!--
+  The Studio's private native preview. It asks the render core's private
+  monitor session (ghost_forge/apparition/preview.rs) for frames of `scene`;
+  that session is never composited into program output, capture or export.
+  A frame is shown only if it belongs to the scene revision it was asked for.
+-->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke } from '$lib/bridge';
-  export let scene: string;
-  const session = crypto.randomUUID();
-  let image = '',
-    message = 'Starting preview',
-    paused = false;
-  let revision = 0,
-    sent = -1,
-    closed = false;
-  $: refresh(scene);
-  function refresh(value: string) {
-    revision++;
-    message = value ? 'Updating…' : 'Incomplete graph · last valid view';
+
+  interface Props {
+    /** The scene JSON to render, or '' when there is nothing to show. */
+    scene: string;
+    /** Badge text, e.g. "Result · rev 14". */
+    label: string;
+    /** Amber warning when the picture is older than the draft. */
+    warning?: string;
+    onwarning?: () => void;
   }
+  let { scene, label, warning = '', onwarning }: Props = $props();
+
+  let session = crypto.randomUUID();
+  let image = $state('');
+  let message = $state('Starting preview');
+  let paused = $state(false);
+  let native = $state(false);
+  let fps = $state(0);
+  let full = $state(false);
+  let revision = 0;
+  let sent = -1;
+  let closed = false;
+  let frames: number[] = [];
+
+  $effect(() => {
+    void scene;
+    revision++;
+    if (!scene) message = 'Nothing to show yet';
+  });
+
   type Frame = { accepted?: boolean; restart?: boolean; jpeg?: string; revision?: number; error?: string };
   const request = (data: Record<string, unknown>) =>
     invoke<Frame | null>('native_renderer_apparition_validate', { studioPreview: { session, ...data } });
+
   onMount(() => {
     let timer: ReturnType<typeof setTimeout>;
     let idle = 0;
     async function poll() {
       if (closed) return;
       const current = revision;
-      if (!paused && scene) {
+      const value = scene;
+      if (!paused && value) {
         try {
-          const reply = await request({ revision: current, ...(sent === current ? {} : { scene: JSON.parse(scene) }) });
+          const reply = await request({ revision: current, ...(sent === current ? {} : { scene: JSON.parse(value) }) });
           if (!closed && current === revision) {
             if (!reply || reply.restart) {
               sent = -1;
-              message = 'Waiting for native renderer';
+              message = 'Waiting for the native renderer';
             } else {
               if (reply.accepted) sent = current;
               if (++idle > 65) {
@@ -41,7 +66,10 @@
                 if (reply.jpeg) {
                   idle = 0;
                   image = 'data:image/jpeg;base64,' + reply.jpeg;
-                  message = 'Live · draft';
+                  message = '';
+                  const now = performance.now();
+                  frames = [...frames.filter((t) => now - t < 1000), now];
+                  fps = frames.length;
                 }
               }
             }
@@ -51,7 +79,7 @@
           message = 'Preview unavailable';
         }
       }
-      if (!closed) timer = setTimeout(poll, paused || !scene || sent < 0 ? 180 : 36);
+      if (!closed) timer = setTimeout(poll, paused || !scene || sent < 0 ? 180 : 33);
     }
     void poll();
     return () => {
@@ -60,58 +88,126 @@
       void request({ close: true }).catch(() => {});
     };
   });
-  function toggle() {
-    paused = !paused;
+
+  function restart() {
+    void request({ close: true }).catch(() => {});
+    session = crypto.randomUUID();
     sent = -1;
+    frames = [];
   }
 </script>
 
-<section>
-  <div>
-    {#if image}<img src={image} alt="Draft preview" />{:else}<span>APPARITION</span>{/if}
+<div class="monitor" class:full>
+  <div class="frame" class:native>
+    {#if image}<img src={image} alt="Draft preview" />{:else}<span class="empty">{message}</span>{/if}
+    <span class="badge">{label}{paused ? ' · paused' : ''}</span>
+    {#if warning}<button class="amber" onclick={() => onwarning?.()}>{warning}</button>{/if}
+    <span class="meta">640×360 · {fps} fps preview{message && image ? ' · ' + message : ''}</span>
   </div>
-  <button onclick={toggle}>{paused ? 'Resume' : 'Pause'}</button>
-  <small>{paused ? 'Paused' : message}</small>
-</section>
+  <div class="bar">
+    <button onclick={() => ((paused = !paused), (sent = -1))} title={paused ? 'Resume' : 'Pause'}>{paused ? '▶' : '❚❚'}</button>
+    <button onclick={restart} title="Restart the clock">⟲</button>
+    <button class:on={native} onclick={() => (native = !native)} title="Native resolution (1:1)">1:1</button>
+    <button class:on={full} onclick={() => (full = !full)} title="Large view">⤢</button>
+  </div>
+</div>
 
 <style>
-  section {
-    position: sticky;
-    top: -8px;
-    background: #15171e;
-    z-index: 3;
-    padding: 8px 0 12px;
-    overflow-wrap: anywhere;
+  .monitor {
+    display: grid;
+    gap: 6px;
   }
-  div {
-    aspect-ratio: 16/9;
+  .monitor.full {
+    position: fixed;
+    inset: 40px;
+    z-index: 10000;
+    background: var(--ga-slot);
+    padding: 12px;
+    border-radius: var(--ga-r-hard);
+    border: 1px solid var(--ga-line-2);
+    grid-template-rows: 1fr auto;
+  }
+  .frame {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--ga-r-hard);
+    overflow: hidden;
+    background: var(--ga-slot);
     display: grid;
     place-items: center;
-    background: #050608;
-    margin-bottom: 8px;
-    border-radius: 7px;
-    overflow: hidden;
+  }
+  .full .frame {
+    aspect-ratio: auto;
   }
   img {
     width: 100%;
+    height: 100%;
+    object-fit: contain;
     display: block;
   }
-  span {
-    letter-spacing: 0.25em;
-    color: #657080;
-    font-size: 11px;
+  .native img {
+    width: 640px;
+    height: 360px;
+    max-width: none;
+    object-fit: none;
   }
-  small {
-    color: #87eed4;
+  .native {
+    overflow: auto;
   }
-  button {
-    float: right;
-    background: #292e38;
-    border: none;
+  .empty {
+    color: var(--ga-ink-2);
+    font-size: var(--ga-text-control);
+  }
+  .badge,
+  .meta {
+    position: absolute;
+    background: #000a;
     border-radius: 5px;
-    color: white;
-    font-size: 11px;
-    padding: 3px 10px;
+    padding: 3px 7px;
+    font-size: var(--ga-text-meta);
+    color: var(--ga-ink-1);
+  }
+  .badge {
+    left: 8px;
+    top: 8px;
+  }
+  .meta {
+    right: 8px;
+    bottom: 8px;
+    color: var(--ga-ink-1);
+    font-size: var(--ga-text-eyebrow);
+    font-variant-numeric: tabular-nums;
+  }
+  .amber {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    background: rgba(251, 191, 36, 0.10);
+    color: var(--ga-amber, #e0a63a);
+    border: 1px solid rgba(251, 191, 36, 0.28);
+    border-radius: 5px;
+    padding: 3px 7px;
+    font-size: var(--ga-text-meta);
     cursor: pointer;
+    max-width: 70%;
+    text-align: left;
+  }
+  .bar {
+    display: flex;
+    gap: 4px;
+    justify-content: flex-end;
+  }
+  .bar button {
+    font: inherit;
+    font-size: var(--ga-text-meta);
+    color: var(--ga-ink-1);
+    background: var(--ga-sub);
+    border: 1px solid var(--ga-line-2);
+    border-radius: var(--ga-r-hard);
+    padding: 3px 8px;
+    cursor: pointer;
+  }
+  .bar button.on {
+    border-color: var(--ga-selection-line);
   }
 </style>
