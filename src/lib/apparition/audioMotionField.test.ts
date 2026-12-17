@@ -1,0 +1,80 @@
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { compileGraph } from './compiler';
+import { PARTICLE_LOOKS } from './studio/particleTemplates';
+import { GRAPH_TEMPLATES } from './studio/templates';
+
+// Two installed systems: a particle field and one with no producer that reads music.
+const field = compileGraph(PARTICLE_LOOKS.glass());
+// 'wall' draws only an apparition producer, which reads the raw bands.
+const plainTemplate = GRAPH_TEMPLATES.find((t) => t.id === 'wall')!;
+const plain = compileGraph(plainTemplate.make());
+
+vi.mock('./api', () => ({
+  listBundles: async () => ({
+    root: '/systems',
+    bundles: [
+      { id: field.bundle!.manifest.id, files: field.files },
+      { id: plain.bundle!.manifest.id, files: plain.files },
+    ],
+  }),
+  readBundle: async () => ({ id: 'missing', error: 'ENOENT' }),
+  validateInCore: async () => null,
+}));
+
+// The sync layer pulls in the settings store, which touches the page.
+function installDomShim(): void {
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => void storage.set(k, String(v)),
+    removeItem: (k: string) => void storage.delete(k),
+    clear: () => storage.clear(),
+    key: () => null,
+    length: 0,
+  });
+  const el = (): any => ({
+    style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => '' },
+    dataset: {}, classList: { add() {}, remove() {}, contains: () => false, toggle() {} },
+    setAttribute() {}, removeAttribute() {}, getAttribute: () => null,
+    appendChild: (c: any) => c, removeChild: (c: any) => c,
+    addEventListener() {}, removeEventListener() {},
+    querySelector: () => null, querySelectorAll: () => [], getContext: () => null,
+  });
+  vi.stubGlobal('document', {
+    documentElement: el(), body: el(), head: el(), createElement: () => el(),
+    querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+    addEventListener() {}, removeEventListener() {}, visibilityState: 'visible',
+  });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  vi.stubGlobal('requestAnimationFrame', () => 1);
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+}
+
+describe('Music motion on an Apparition particle field', () => {
+  beforeAll(installDomShim);
+
+  it('reaches the particle field producer end to end', async () => {
+    const { refreshApparitionSystems, apparitionShaderId } = await import('./registry');
+    const { isAudioMotionSpecter } = await import('$lib/audio/audioMotion');
+    const { nativeGraphParamsForLayer } = await import('$lib/sync/native/graphs');
+    await refreshApparitionSystems();
+    const fieldId = apparitionShaderId(field.bundle!.manifest.id);
+    const plainId = apparitionShaderId(plain.bundle!.manifest.id);
+
+    // The layer panel offers Music motion only where something reads it.
+    expect(isAudioMotionSpecter(fieldId)).toBe(true);
+    expect(isAudioMotionSpecter(plainId)).toBe(false);
+
+    const layer = (shaderId: string, on: boolean) => ({
+      id: 'l1',
+      type: 'gpu',
+      gpuLayerContent: { shaderId, params: {}, musicMotion: { on, amount: 1 } },
+    }) as any;
+    const producer = (shaderId: string, on: boolean) =>
+      ((nativeGraphParamsForLayer(layer(shaderId, on), 'forge') as any).forge.producers as Array<Record<string, any>>).find((p) => p.kind === 'particleField');
+
+    expect(producer(fieldId, true)?.audioMotion).toMatchObject({ active: true });
+    // Off: the field runs as authored.
+    expect(producer(fieldId, false)?.audioMotion).toBeUndefined();
+  });
+});

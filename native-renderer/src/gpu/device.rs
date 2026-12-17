@@ -443,6 +443,12 @@ impl RenderState {
                     max_texture_array_layers: adapter_limits.max_texture_array_layers,
                     max_binding_array_elements_per_shader_stage:
                         if source_frame_mode == SourceFrameMode::PerSource { source_frame_bindings as u32 } else { 0 },
+                    // Large outputs (above 4K) need per-pixel storage past the
+                    // 128 MiB default; take what the adapter offers, up to 1 GiB.
+                    max_storage_buffer_binding_size: adapter_limits
+                        .max_storage_buffer_binding_size
+                        .clamp(wgpu::Limits::default().max_storage_buffer_binding_size, 1 << 30),
+                    max_buffer_size: adapter_limits.max_buffer_size.clamp(wgpu::Limits::default().max_buffer_size, 1 << 30),
                     ..wgpu::Limits::default()
                 },
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),

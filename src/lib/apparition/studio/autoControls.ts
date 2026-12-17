@@ -41,7 +41,9 @@ const WORLD_PICKS: Record<string, [string, number][]> = {
 
 /** Particle field nodes: the settings worth a fader on the layer. */
 const PARTICLE_PICKS: Record<string, [string, string, number][]> = {
-  particleField: [['count', 'Particles', 1], ['speed', 'Speed', 6]],
+  // Not the count: it sizes the field's buffers and mode budgets, so it is
+  // set in the Studio, not on a live fader.
+  particleField: [['speed', 'Speed', 6]],
   pFlow: [['amount', 'Flow', 2], ['scale', 'Flow scale', 7]],
   pSwirl: [['strength', 'Swirl', 3]],
   pCores: [['color', 'Glow color', 0], ['intensity', 'Glow', 3]],
