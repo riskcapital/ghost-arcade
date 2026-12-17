@@ -111,7 +111,7 @@ import {
   type PlanetNativeGraphState,
 } from '$lib/renderer/shaders/webgpuPlanet';
 import { livePatternStates } from '../patterns/patternPlayback';
-import { creative3dOn } from '$lib/forge/creative3d';
+import { creative3dEmissionSourceId, creative3dLitByFrame, creative3dOn } from '$lib/forge/creative3d';
 import { timelinePatternStates } from '../patterns/patternTimeline';
 import { paintPatternStates } from '../patterns/paintPatternStates';
 import { showCopyPieceId } from '../show/tracks/showTrackScene';
@@ -1919,6 +1919,17 @@ export class NativeRendererSync {
   // the instrument renders into its base source frame, and any layer
   // effects chain from that frame into a distinct display source — the
   // same instrument-vs-display split the GPU graph kinds use.
+  /** A 3D Lines or Light Painting layer's 2D graph, rendering into its
+   *  emission source instead of the layer (creative3d.ts). */
+  private creativeEmissionRoute(layer: Layer): NativeGraphLayerRoute | null {
+    if (!creative3dLitByFrame(layer)) return null;
+    const kind = layer.type === 'lines' ? 'lines' : 'light-painting';
+    if (!this.supportsNativeGraphRoute(kind) || !this.supportsNativeGraphRoute('forge')) return null;
+    const id = creative3dEmissionSourceId(layer.id);
+    const source = { ...nativeGraphOutputSource(layer, kind), id, uri: `native-graph://${kind}-emission/${layer.id}` };
+    return { kind, key: this.nativeGraphRouteKey(kind, id), source, inputSource: null };
+  }
+
   private nativeInstrumentGraphRoute(
     layer: Layer,
     kind: 'lines' | 'svg' | 'light-painting' | 'text' | 'splat' | 'model3d' | 'forge',
@@ -2567,8 +2578,16 @@ export class NativeRendererSync {
       this.nativePointCloudDataCache.delete(key);
       this.nativePointCloudBytes.delete(key);
     });
+    // A 3D Lines or Light Painting layer runs two routes: its Forge scene
+    // (the layer's picture) and its own 2D graph, unchanged, rendering every
+    // animation into the emission source that lights the scene.
+    const routeItems: Array<{ layer: Layer; routePair: NativeGraphRoutePair }> = [];
     for (const layer of layers) {
-      const routePair = routesFor(layer);
+      routeItems.push({ layer, routePair: routesFor(layer) });
+      const emission = this.creativeEmissionRoute(layer);
+      if (emission) routeItems.push({ layer, routePair: { possible: emission, active: emission } });
+    }
+    for (const { layer, routePair } of routeItems) {
       const possibleRoute = routePair.possible;
       if (!possibleRoute) continue;
       if (NATIVE_CORE_OWNED_GRAPH_KINDS.has(possibleRoute.kind)) {

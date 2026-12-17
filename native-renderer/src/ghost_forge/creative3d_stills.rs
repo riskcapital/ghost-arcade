@@ -286,3 +286,228 @@ fn creative3d_stills_and_budget() {
     let scoped = pollster::block_on(scope.pop());
     assert!(scoped.is_none(), "validation error: {scoped:?}");
 }
+
+/// A 2D Lines or Light Painting frame as the app's graph leaves it (sRGB,
+/// every mip level): each path with its colour running from `a` to `b`
+/// along it, drawn on from `from` to `to`, dashed every `dash` of its length.
+struct Drawn { pts: Vec<[f32; 2]>, width_px: f32, a: [f32; 3], b: [f32; 3], from: f32, to: f32, dash: Option<f32> }
+
+fn emission_frame(gpu: &TestGpu, paths: &[Drawn]) -> (wgpu::Texture, wgpu::TextureView) {
+    let (w, h) = (960u32, 540u32);
+    let mut px = vec![[0f32; 4]; (w * h) as usize];
+    for d in paths {
+        let pts: Vec<[f32; 2]> = d.pts.iter().map(|p| [p[0] * w as f32, p[1] * h as f32]).collect();
+        let lens: Vec<f32> = pts.windows(2).map(|s| ((s[1][0] - s[0][0]).powi(2) + (s[1][1] - s[0][1]).powi(2)).sqrt()).collect();
+        let total: f32 = lens.iter().sum::<f32>().max(1e-3);
+        let r = d.width_px * 0.5;
+        let reach = r * 4.0;
+        let mut walked = 0.0;
+        for (k, seg) in pts.windows(2).enumerate() {
+            let (p, q) = (seg[0], seg[1]);
+            let len = lens[k].max(1e-6);
+            let (x0, x1) = ((p[0].min(q[0]) - reach).max(0.0) as u32, (p[0].max(q[0]) + reach).min(w as f32 - 1.0) as u32);
+            let (y0, y1) = ((p[1].min(q[1]) - reach).max(0.0) as u32, (p[1].max(q[1]) + reach).min(h as f32 - 1.0) as u32);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let (dx, dy) = (x as f32 + 0.5 - p[0], y as f32 + 0.5 - p[1]);
+                    let t = ((dx * (q[0] - p[0]) + dy * (q[1] - p[1])) / (len * len)).clamp(0.0, 1.0);
+                    let dist = ((dx - t * (q[0] - p[0])).powi(2) + (dy - t * (q[1] - p[1])).powi(2)).sqrt();
+                    let u = (walked + t * len) / total;
+                    if u < d.from || u > d.to { continue; }
+                    if let Some(dash) = d.dash && ((u / dash).fract() > 0.55) { continue; }
+                    let core = 1.0 - ((dist - r * 0.7) / (r * 0.6)).clamp(0.0, 1.0);
+                    let halo = (-dist / (r * 1.6)).exp() * 0.35;
+                    let a = (core + halo).min(1.0);
+                    if a <= 0.004 { continue; }
+                    let c: [f32; 3] = std::array::from_fn(|i| d.a[i] + (d.b[i] - d.a[i]) * u);
+                    let o = &mut px[(y * w + x) as usize];
+                    for i in 0..3 { o[i] = o[i].max(c[i] * a); }
+                    o[3] = o[3].max(a);
+                }
+            }
+            walked += len;
+        }
+    }
+    let to8 = |v: f32| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+    // Rows bottom up, as the core's graph source frames hold them.
+    let mut level: Vec<[u8; 4]> = (0..w * h).map(|i| {
+        let p = px[((h - 1 - i / w) * w + i % w) as usize];
+        [to8(p[0]), to8(p[1]), to8(p[2]), (p[3].clamp(0.0, 1.0) * 255.0) as u8]
+    }).collect();
+    let mips = 1 + w.max(h).ilog2();
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Creative Light Test Emission"),
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: mips, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let (mut lw, mut lh) = (w, h);
+    for mip in 0..mips {
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            bytemuck::cast_slice(&level),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(lw * 4), rows_per_image: Some(lh) },
+            wgpu::Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
+        );
+        let (nw, nh) = ((lw / 2).max(1), (lh / 2).max(1));
+        level = (0..nw * nh).map(|i| {
+            let (x, y) = (i % nw, i / nw);
+            let at = |dx: u32, dy: u32| level[((y * 2 + dy).min(lh - 1) * lw + (x * 2 + dx).min(lw - 1)) as usize];
+            std::array::from_fn(|k| ((at(0, 0)[k] as u32 + at(1, 0)[k] as u32 + at(0, 1)[k] as u32 + at(1, 1)[k] as u32) / 4) as u8)
+        }).collect();
+        (lw, lh) = (nw, nh);
+    }
+    let view = texture.create_view(&Default::default());
+    (texture, view)
+}
+
+/// The scene for light: the fixtures light the stage; a dim key and the
+/// studio's strips only shape the housings (creative3d.ts `creative3dScene`).
+fn light_scene(producer: Value, haze: f32) -> ForgeSceneDesc {
+    let (position, target, focal) = surface_camera(16.0 / 9.0);
+    let mut forge = json!({
+        "camera": { "position": position, "target": target, "focalLength": focal, "fStop": 2.8, "focusDistance": position[2] },
+        "lights": [{ "position": [-2.6, SURFACE_Y + 1.9, 2.6], "target": [0.1, SURFACE_Y - 0.1, 0.0], "angle": 0.85, "innerAngle": 0.4, "intensity": 170, "color": [1.0, 0.93, 0.84], "softness": 1.2 }],
+        "ambient": { "sky": [0.002, 0.002, 0.0025], "ground": [0.001, 0.001, 0.001], "strips": 0.0 },
+        "fog": { "density": haze * 0.012, "heightFalloff": 0.04, "anisotropy": 0.62, "noise": 0.55, "albedo": [0.9, 0.92, 0.96], "ambient": 0.0, "far": position[2] + 8.0 },
+        "smoke": { "density": 0 },
+        "optics": { "taa": true, "ssr": 0.8, "bloom": 0.55, "streak": 0.02, "dispersion": 0, "vignette": 0.15, "maxCoc": 4, "shutter": 0, "exposure": 1.0 },
+        "producers": [producer],
+    });
+    if let Ok(extra) = std::env::var("GA_CREATIVE_SCENE")
+        && let Ok(Value::Object(extra)) = serde_json::from_str::<Value>(&extra)
+        && let Some(f) = forge.as_object_mut()
+    {
+        for (k, v) in extra { f.insert(k, v); }
+    }
+    ForgeSceneDesc::from_params(&json!({ "forge": forge }))
+}
+
+/// A mapped-sign design: a frame, a lattice drawing on, a dashed run and a
+/// rainbow sweep, as the 2D lines would show them mid-animation.
+fn light_lines() -> Vec<Drawn> {
+    let mut d = vec![
+        Drawn { pts: vec![[0.08, 0.12], [0.92, 0.12], [0.92, 0.88], [0.08, 0.88], [0.08, 0.12]], width_px: 5.0, a: [1.0, 0.18, 0.05], b: [1.0, 0.55, 0.1], from: 0.0, to: 1.0, dash: None },
+        Drawn { pts: vec![[0.14, 0.2], [0.86, 0.2], [0.86, 0.8], [0.14, 0.8], [0.14, 0.2]], width_px: 3.5, a: [0.05, 0.45, 1.0], b: [0.05, 0.45, 1.0], from: 0.0, to: 1.0, dash: Some(0.025) },
+        Drawn { pts: vec![[0.2, 0.5], [0.8, 0.5]], width_px: 4.0, a: [0.0, 1.0, 0.6], b: [0.9, 0.1, 1.0], from: 0.0, to: 1.0, dash: None },
+    ];
+    for i in 0..7 {
+        let x = 0.2 + i as f32 * 0.1;
+        d.push(Drawn { pts: vec![[x - 0.05, 0.72], [x, 0.3], [x + 0.05, 0.72]], width_px: 4.5, a: [1.0, 0.85, 0.6], b: [1.0, 0.5, 0.15], from: 0.0, to: (0.25 + 0.12 * i as f32).min(1.0), dash: None });
+    }
+    d
+}
+
+fn light_strokes() -> Vec<(Vec<[f32; 5]>, Drawn)> {
+    (0..3).map(|k| {
+        let mut p = Vec::new();
+        let mut pts = Vec::new();
+        for i in 0..=80 {
+            let t = i as f32 / 80.0;
+            let (x, y) = (0.12 + 0.76 * t, 0.3 + 0.2 * k as f32 + 0.09 * (t * 6.0 + k as f32).sin());
+            p.push([x, y, 0.35 + 0.65 * (t * 3.14).sin(), (t * 2.0 - 1.0) * 0.8, (0.6 * t).min(1.0)]);
+            pts.push([x, y]);
+        }
+        let c = [[[1.0, 0.25, 0.06], [1.0, 0.7, 0.1]], [[0.1, 0.55, 1.0], [0.4, 1.0, 0.9]], [[0.95, 0.15, 0.8], [0.5, 0.2, 1.0]]][k];
+        // A snake mid-run on the middle stroke; the others fully drawn.
+        let (from, to) = if k == 1 { (0.1, 0.7) } else { (0.0, 1.0) };
+        (p, Drawn { pts, width_px: 14.0, a: c[0], b: c[1], from, to, dash: None })
+    }).collect()
+}
+
+#[test]
+#[ignore = "benchmark: writes the light-emitting Lines and Light Painting stills"]
+fn creative_light_stills() {
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let dir = std::env::var("GA_FORGE_STILLS_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/forge-stills"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let only = std::env::var("GA_CREATIVE_ONLY").unwrap_or_default();
+    let (width, height) = (1920u32, 1080u32);
+    let (_out, view) = output(&gpu, width, height);
+    let lines = light_lines();
+    let lines_json: Vec<Value> = lines.iter().map(|d| json!({ "p": d.pts.iter().flatten().collect::<Vec<_>>(), "w": d.width_px / 1080.0 * 3.2 })).collect();
+    let (_lt, lines_view) = emission_frame(&gpu, &lines);
+    let strokes = light_strokes();
+    let strokes_json: Vec<Value> = strokes.iter().map(|(p, _)| json!({ "p": p.iter().flatten().collect::<Vec<_>>(), "w": 0.05 })).collect();
+    let drawn: Vec<Drawn> = strokes.into_iter().map(|(_, d)| d).collect();
+    let (_pt, paint_view) = emission_frame(&gpu, &drawn);
+    let mut cases: Vec<(String, Value, f32)> = Vec::new();
+    for (m, haze) in [("frosted-neon", 0.5), ("fluted-chrome", 0.3), ("brass", 0.3), ("laser", 1.0)] {
+        cases.push((format!("al3d-1-light-lines-{m}"), json!({ "kind": "creative", "mode": "lines", "material": m, "lines": lines_json, "wall": 0.02, "glow": 1.0, "flipY": true }), haze));
+    }
+    for (m, haze) in [("neon-filament", 0.5), ("liquid-chrome", 0.3), ("glass-beads", 0.3), ("gold-leaf", 0.3)] {
+        cases.push((format!("al3d-2-light-paint-{m}"), json!({ "kind": "creative", "mode": "paint", "material": m, "strokes": strokes_json, "wall": 0.02, "glow": 1.0, "flipY": true }), haze));
+    }
+    // The live app's test layer: a frame and a zig-zag, 6 px lines.
+    let repro = [
+        Drawn { pts: vec![[0.08, 0.12], [0.92, 0.12], [0.92, 0.88], [0.08, 0.88], [0.08, 0.12]], width_px: 6.0, a: [1.0, 0.35, 0.08], b: [1.0, 0.35, 0.08], from: 0.0, to: 1.0, dash: None },
+        Drawn { pts: vec![[0.15, 0.7], [0.3, 0.3], [0.45, 0.7], [0.6, 0.3], [0.75, 0.7], [0.85, 0.3]], width_px: 6.0, a: [0.1, 0.6, 1.0], b: [0.1, 0.6, 1.0], from: 0.0, to: 1.0, dash: None },
+    ];
+    let (_rt, repro_view) = emission_frame(&gpu, &repro);
+    cases.push(("al3d-9-repro-zigzag".into(), json!({ "kind": "creative", "mode": "lines", "material": "frosted-neon", "wall": 0.05, "glow": 1.0, "flipY": true,
+        "lines": [{ "p": [0.08, 0.12, 0.92, 0.12, 0.92, 0.88, 0.08, 0.88], "closed": true, "w": 0.0056 }, { "p": [0.15, 0.7, 0.3, 0.3, 0.45, 0.7, 0.6, 0.3, 0.75, 0.7, 0.85, 0.3], "w": 0.0056 }] }), 0.3));
+    for (name, producer, haze) in cases {
+        if !only.is_empty() && !name.contains(only.as_str()) { continue; }
+        let d = light_scene(producer, haze);
+        let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
+        layer.creative_emission = Some(if name.contains("paint") { paint_view.clone() } else if name.contains("repro") { repro_view.clone() } else { lines_view.clone() });
+        let gpu_ms = gpu_frame_ms(&gpu, &mut layer, &d, &view, 20).unwrap_or(f64::NAN);
+        for f in 0..10 { frame(&gpu, &mut layer, &d, 2.0 + f as f32 / 60.0, &view); }
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let mut pixels = read_texture(&gpu, &_out, 4);
+        caption(&mut pixels, width, height, &format!("{} - GPU {gpu_ms:.2} MS AT 1080P", name.to_uppercase()));
+        let path = dir.join(format!("{name}.png"));
+        image::save_buffer(&path, &pixels, width, height, image::ColorType::Rgba8).unwrap();
+        eprintln!("[creative-light] {name}: GPU {gpu_ms:.2} ms; wrote {}", path.display());
+    }
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    let scoped = pollster::block_on(scope.pop());
+    assert!(scoped.is_none(), "validation error: {scoped:?}");
+}
+
+/// Light fixtures carry no state of their own: a frame reached by stepping
+/// every frame (an offline render) matches the same time reached in one jump
+/// (scrubbing). And only the part of a line its 2D frame lights is drawn.
+#[test]
+fn creative_light_offline_matches_scrub_and_draws_only_what_is_lit() {
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let (w, h) = (480u32, 270u32);
+    // One line across the middle, its 2D frame lit on the left half only.
+    let drawn = [Drawn { pts: vec![[0.1, 0.5], [0.9, 0.5]], width_px: 8.0, a: [1.0, 0.3, 0.1], b: [1.0, 0.3, 0.1], from: 0.0, to: 0.5, dash: None }];
+    let (_t, emission) = emission_frame(&gpu, &drawn);
+    let producer = json!({ "kind": "creative", "mode": "lines", "material": "frosted-neon", "wall": 0.0, "music": 0.0, "flipY": true,
+        "lines": [{ "p": [0.1, 0.5, 0.9, 0.5], "w": 0.03 }] });
+    let mut d = light_scene(producer, 0.0);
+    d.optics.taa = false;
+    let hdr = |layer: &mut ForgeLayer| -> Vec<f32> {
+        let targets = layer.targets();
+        read_texture(&gpu, &targets.hdr_color.0, 8).chunks(8).map(|c| (0..3).map(|k| half_to_f32(u16::from_le_bytes([c[k * 2], c[k * 2 + 1]]))).sum::<f32>()).collect()
+    };
+    let (_out, view) = output(&gpu, w, h);
+    let mut stepped = ForgeLayer::new(&gpu.device, &gpu.queue, w, h, super::optics::OUTPUT_FORMAT);
+    stepped.creative_emission = Some(emission.clone());
+    for f in 0..=60 { frame(&gpu, &mut stepped, &d, f as f32 / 60.0, &view); }
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    let a = hdr(&mut stepped);
+    let mut jumped = ForgeLayer::new(&gpu.device, &gpu.queue, w, h, super::optics::OUTPUT_FORMAT);
+    jumped.creative_emission = Some(emission);
+    frame(&gpu, &mut jumped, &d, 1.0, &view);
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    let b = hdr(&mut jumped);
+    let worst = a.iter().zip(&b).map(|(x, y)| (x - y).abs() / (1.0 + x.abs())).fold(0.0f32, f32::max);
+    assert!(worst < 0.02, "stepped and jumped frames differ by {worst}");
+    let at = |img: &[f32], x: f32| img[(0.5 * h as f32) as usize * w as usize + (x * w as f32) as usize];
+    assert!(at(&a, 0.3) > 0.5, "the lit half glows: {}", at(&a, 0.3));
+    assert!(at(&a, 0.75) < 0.1 * at(&a, 0.3), "the unlit half is not drawn: {}", at(&a, 0.75));
+}

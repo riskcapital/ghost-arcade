@@ -1235,7 +1235,7 @@
       <div class="lp-header">
         <span class="lp-title">Light painting</span>
       </div>
-      {#if layer}<div class="c3d-wrap"><Creative3dControls {layer} /></div>{/if}
+      {#if layer}<Creative3dControls {layer} inset={12} />{/if}
 
       <!-- Draw / Edit toggle -->
       <div class="lp-row">
