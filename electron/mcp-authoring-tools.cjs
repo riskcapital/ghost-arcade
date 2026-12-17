@@ -148,7 +148,7 @@ const AUTHORING_TOOLS = [
   {
     name: 'set_layer_source',
     description:
-      'Put content on a layer: kind media (a video/image ref or file path), shader (ISF ref from '
+      'Put content on a layer: kind media (a video/image from list_media_library), shader (ISF ref from '
       + 'list_media_library), gpu (a GPU shader id), specter (an Apparition system id), map-blocks (a preset id '
       + 'and/or content params), threejs / p5 (a library ref), color (hue/saturation/lightness), or params '
       + 'only to change the current content\'s values. Values are range-checked. One undo step.',

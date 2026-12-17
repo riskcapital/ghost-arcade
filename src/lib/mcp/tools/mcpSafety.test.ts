@@ -23,6 +23,7 @@ vi.mock('../../renderer/js-animation', async (original) => ({
 }));
 
 import { project } from '../../stores/layers';
+import { mediaLibrary } from '../../stores/media';
 import { executeMcpTool } from '../mcpTools';
 import { mcpPolicy, setLiveOutputOverrideForTest } from '../mcpPolicy';
 import { jsAnimationWalled } from '../../renderer/js-animation';
@@ -48,5 +49,22 @@ describe('an agent’s sketches run walled', () => {
     expect(r.isError).toBeFalsy();
     const source = layer(json(r).layerId).source as unknown as { jsAnimation: JSAnimationSource };
     expect(jsAnimationWalled(source.jsAnimation)).toBe(true);
+  });
+});
+
+describe('media an agent can place', () => {
+  it('is what the person imported, never any file on the computer', async () => {
+    const { layerId } = json(await call('create_layer', { type: 'media', name: 'Media' }));
+    for (const ref of ['/Users/someone/Desktop/passport.jpg', 'C:\\Users\\someone\\secret.png', '/etc/hosts.png']) {
+      const r = await call('set_layer_source', { layerId, kind: 'media', ref });
+      expect(r.isError, ref).toBe(true);
+    }
+    expect(layer(layerId).source).toBeFalsy();
+    mediaLibrary.addItem({ id: 'clip-1', name: 'Clip one', type: 'image', src: 'file:///Users/me/Pictures/still.png', _assetRef: { kind: 'local-file', originalPath: '/Users/me/Pictures/still.png', name: 'still.png' } } as never);
+    const placed = await call('set_layer_source', { layerId, kind: 'media', ref: 'clip-1' });
+    expect(placed.isError, placed.text).toBeFalsy();
+    expect(layer(layerId).source?.name).toBe('Clip one');
+    // An imported file by its own path is the same item.
+    expect((await call('set_layer_source', { layerId, kind: 'media', ref: '/Users/me/Pictures/still.png' })).isError).toBeFalsy();
   });
 });
