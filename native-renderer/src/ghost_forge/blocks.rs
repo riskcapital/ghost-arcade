@@ -58,6 +58,9 @@ pub(crate) enum Behavior {
     /// Stones spiral inward toward a glowing portal chamber.
     Vortex,
     Gills,
+    Suture,
+    FaultChoir,
+    Vesper,
     SplitFlap,
     /// Pure Cinema-4D-grade kinetic architectural relief wave (no gaps).
     Sculpt,
@@ -234,6 +237,9 @@ impl Settings {
             "origami" => Behavior::Origami,
             "ripple" => Behavior::Ripple,
             "vortex" => Behavior::Vortex,
+            "suture" => Behavior::Suture,
+            "faultChoir" => Behavior::FaultChoir,
+            "vesper" => Behavior::Vesper,
             "gills" => Behavior::Gills,
             "splitFlap" => Behavior::SplitFlap,
             "sculpt" => Behavior::Sculpt,
@@ -1073,7 +1079,7 @@ impl Settings {
         }
         // Continuous travelling-wave behaviors keep full depth on Loop so the wave
         // flows endlessly without a sawtooth reset at the loop boundary.
-        let continuous_wave = matches!(self.behavior, Behavior::Sculpt | Behavior::Ripple | Behavior::Gills);
+        let continuous_wave = matches!(self.behavior, Behavior::Sculpt | Behavior::Ripple | Behavior::Gills | Behavior::Suture | Behavior::FaultChoir | Behavior::Vesper);
         if continuous_wave && self.play_mode == PlayMode::Loop {
             return if self.open > 0.05 { self.open } else { 0.85 };
         }
@@ -1266,6 +1272,28 @@ impl Settings {
                             ([1.0 - t * 0.25, s_axis, 1.0], [0.0, -slide, -t * unit * 0.35])
                         };
                         scale_about([cx, cy, -depth * 0.5], [0.0, 0.0, 1.0], 0.0, scale_v, off)
+                    }
+                    Behavior::Suture | Behavior::FaultChoir | Behavior::Vesper => {
+                        let phase = std::f32::consts::TAU * (time * loop_rate - arrival * (0.5 + 3.0 * spread));
+                        let power = open * free;
+                        let wave = 0.5 + 0.5 * phase.cos();
+                        let depth = self.extrusion * unit * power;
+                        if matches!(self.behavior, Behavior::Suture) {
+                            stress = wave.powi(12) * power;
+                            translation([0., 0., depth * wave.powi(3)])
+                        } else if matches!(self.behavior, Behavior::FaultChoir) {
+                            let fault = (fuv[0] - 0.5 - 0.17 * (fuv[1] * std::f32::consts::TAU + phase).sin()).abs();
+                            stress = (1. - fault * 16.).max(0.) * power;
+                            let step = wave * 4.;
+                            let shelf = (step.floor() + smooth((step.fract() * 3.).min(1.))) * 0.25;
+                            translation([0., 0., depth * shelf * (1. - fault)])
+                        } else {
+                            let side = if fuv[0] < 0.5 { sym_sx } else { -sym_sx };
+                            let edge = side * cell.poly.iter().map(|v| side * v[0]).fold(f32::INFINITY, f32::min);
+                            let lift = smooth(wave);
+                            stress = phase.sin().abs() * power;
+                            about([edge, cy, 0.], [0., -side, 0.], lift * power * self.turn.to_radians(), [0., 0., depth * lift])
+                        }
                     }
                     Behavior::Gills => {
                         // A travelling inhale opens the scales, followed by a
@@ -1963,7 +1991,7 @@ mod tests {
 
     #[test]
     fn blocks_rest_pose_is_identity_and_flush() {
-        for behavior in ["tiles", "crumble", "explode", "louvers", "pistons", "origami", "ripple", "vortex", "gills", "splitFlap", "sculpt", "dissolve", "curtain"] {
+        for behavior in ["tiles", "crumble", "explode", "louvers", "pistons", "origami", "ripple", "vortex", "gills", "suture", "faultChoir", "vesper", "splitFlap", "sculpt", "dissolve", "curtain"] {
             let s = settings(json!({ "behavior": behavior }));
             let topo = Topology::build(&s, 16.0 / 9.0);
             for pose in s.poses(&topo, 0.0, 3.0) {
@@ -1982,14 +2010,17 @@ mod tests {
 
     #[test]
     fn kinetic_facades_loop_and_reseat() {
-        let g = settings(json!({"behavior":"gills", "speed":0.63, "perimeterLock":0}));
-        let topo = Topology::build(&g, 9. / 16.);
-        let first = g.poses_loop(&topo, 0.8, 0.75, 8.);
-        assert!(first.iter().any(|p| p.moved() > 0.1));
-        for (a,b) in first.iter().zip(g.poses_loop(&topo, 0.8, 8.75, 8.)) {
-            for (x,y) in a.rows.iter().flatten().zip(b.rows.iter().flatten()) {
-                assert!((x-y).abs() < 1e-4);
+        for behavior in ["gills", "suture", "faultChoir", "vesper"] {
+            let g = settings(json!({"behavior":behavior, "speed":0.63, "perimeterLock":0}));
+            let topo = Topology::build(&g, 9. / 16.);
+            let first = g.poses_loop(&topo, 0.8, 0.75, 8.);
+            assert!(first.iter().any(|p| p.moved() > 0.1));
+            for (a,b) in first.iter().zip(g.poses_loop(&topo, 0.8, 8.75, 8.)) {
+                for (x,y) in a.rows.iter().flatten().zip(b.rows.iter().flatten()) {
+                    assert!((x-y).abs() < 1e-4);
+                }
             }
+            assert!(g.poses(&topo, 0., 1.).iter().all(|p| p.moved() < 1e-5));
         }
         let s = settings(json!({"behavior":"splitFlap", "perimeterLock":0}));
         let t = Topology::build(&s, 16. / 9.);

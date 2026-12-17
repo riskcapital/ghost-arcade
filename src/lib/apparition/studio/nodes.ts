@@ -823,6 +823,7 @@ const looks: NodeDef[] = [
       select('kind', 'Environment', [['studio', 'Dark studio'], ['dusk', 'Dusk horizon']]),
       num('azimuth', 'Sun azimuth', -3.14, 3.14, 0.95), num('elevation', 'Sun elevation', -0.1, 1.4, 0.28),
       num('sunIntensity', 'Sun power', 0, 600, 95, 1), num('strips', 'Softbox strips', 0, 30, 8, 0.5),
+      toggle('mirrorRoom', 'Mirror floor and ceiling controls', false),
       num('ssr', 'Mirror reflections', 0, 1, 0.85), toggle('taa', 'Temporal AA', true),
       select('caustics', 'Caustics', [['off', 'Off'], ['auto', 'Auto'], ['floor', 'Floor only'], ['full', 'Every surface']], 'auto'),
       num('causticStrength', 'Caustic strength', 0, 3, 1.25),
@@ -839,6 +840,7 @@ const looks: NodeDef[] = [
         strips: Number(c.v('strips')),
       },
       optics: {
+        ...(c.v('mirrorRoom') ? { mirrorRoom: true } : {}),
         ssr: Number(c.v('ssr')),
         taa: !!c.v('taa'),
         caustics: String(c.v('caustics')) as 'off' | 'auto' | 'floor' | 'full',

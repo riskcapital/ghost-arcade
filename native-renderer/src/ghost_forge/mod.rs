@@ -146,6 +146,7 @@ pub(crate) struct FrameUniforms {
     optics2: [f32; 4],
     plume: [[f32; 4]; 5],
     taa: [f32; 4],
+    mirrors: [f32; 4],
 }
 
 pub(crate) const FRAME_PRELUDE: &str = r#"
@@ -173,7 +174,8 @@ struct Frame {
     plume_source: vec4f, // source xyz, persistence
     plume_tint: vec4f,   // linear tint, turbulence
     plume_width: vec4f,   // source width in metres, reserved
-    taa: vec4f,           // subpixel jitter in uv (x, y), temporal AA on, _
+    taa: vec4f,           // jitter xy, temporal AA, SSR
+    mirrors: vec4f,       // floor, ceiling, reflection mode, wave strength
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -471,6 +473,8 @@ pub(crate) struct OpticsSettings {
     pub(crate) taa: bool,
     /// Screen-space reflections on glossy metal and lacquer, 0 (off)..1.
     pub(crate) ssr: f32,
+    // Floor Y, ceiling Y, mode (0 off, 1 floor, 2 ceiling, 2 + paired orders), wave strength.
+    pub(crate) mirrors: [f32; 4],
     /// Temporal AA takes mostly the current frame on glass marked reactive
     /// (a scene whose glass sparkles somewhere new each frame).
     pub(crate) reactive_glass: bool,
@@ -485,7 +489,7 @@ pub(crate) struct OpticsSettings {
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, reactive_glass: false, render_scale: 1.0, cutout: false }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, mirrors: [0.; 4], reactive_glass: false, render_scale: 1.0, cutout: false }
     }
 }
 
@@ -554,6 +558,7 @@ impl FrameUniforms {
             plume: [[0.0; 4]; 5],
             optics2: [o.shutter, o.vignette, o.dither, o.max_coc],
             taa: [0.0; 4],
+            mirrors: o.mirrors,
         }
     }
 }
@@ -1247,7 +1252,9 @@ impl GhostForge {
             .iter()
             .map(|field| self.field_pass.prepare(device, field, &self.targets.depth.1, ssr_views.as_ref(), tw, th))
             .collect();
-        PreparedFrame { lit_group, draws, shadow_groups, particles, swarm, particle_systems, splats, fields }
+        PreparedFrame { mirror_instances: match scene.optics.mirrors[2] as u32 {
+            0 => 1, 1 | 2 => 2, m => 1 + 2 * (m - 2).min(4),
+        }, lit_group, draws, shadow_groups, particles, swarm, particle_systems, splats, fields }
     }
 
     /// Shadow maps, then every surface lit into the shared G-buffer.
@@ -1273,7 +1280,7 @@ impl GhostForge {
         }
         self.splat_pass.encode_shade_sort(encoder, &frame.lit_group, &frame.splats);
         let mut pass = self.targets.begin_pass(encoder, true);
-        self.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws);
+        self.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws, frame.mirror_instances);
         for field in &frame.fields {
             self.field_pass.draw_surfaces(&mut pass, &frame.lit_group, field);
         }
@@ -1316,6 +1323,7 @@ impl GhostForge {
 
 /// One frame's uploads and bind groups, between `prepare` and the stages.
 pub(crate) struct PreparedFrame<'s> {
+    mirror_instances: u32,
     lit_group: wgpu::BindGroup,
     draws: Vec<(&'s gbuffer::MeshDraw<'s>, wgpu::BindGroup)>,
     shadow_groups: Vec<(usize, wgpu::BindGroup)>,

@@ -86,7 +86,7 @@ impl Matter {
         {
             let mut pass = targets.begin_pass_timed(encoder, true, "matter-opaque (meshes + SDF)");
             self.backdrop.draw(&mut pass);
-            forge.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws);
+            forge.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws, frame.mirror_instances);
             forge.particle_pass.draw_spheres(&mut pass, &frame.lit_group, &frame.particle_systems);
             forge.splat_pass.draw(&mut pass, &frame.lit_group, &frame.splats);
             for volume in volumes.iter().filter(|v| !v.is_glass()) {

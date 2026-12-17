@@ -409,8 +409,34 @@ fn spectrum(t: f32) -> vec3f {
     return vec3f(r, g, b);
 }
 
+// Distort only the virtual image behind the waterline. Reject foreground
+// samples at piers and stairs. Waves are anchored to the horizontal plane.
+fn mirror_position(uv: vec2f) -> vec3f {
+    let size = vec2i(textureDimensions(depth_tex));
+    let z = textureLoad(depth_tex, clamp(vec2i(uv*vec2f(size)), vec2i(0), size-1), 0);
+    let p = frame.inv_view_proj * vec4f(uv*vec2f(2.,-2.)+vec2f(-1.,1.), z, 1.);
+    return p.xyz / max(p.w, 1e-6);
+}
 @fragment
 fn fs_composite(in: FullOut) -> @location(0) vec4f {
+    var sample_uv = in.uv;
+    var water = 0.;
+    if (frame.mirrors.w > 0.) {
+        let floor_y = frame.mirrors.x;
+        let p = mirror_position(in.uv);
+        let eye = frame.cam_pos.xyz;
+        if (p.y < floor_y && eye.y > floor_y) {
+            let hit = mix(eye, p, (eye.y-floor_y)/(eye.y-p.y));
+            let t = frame.cam_params.w;
+            let a = sin(hit.x*3.4+hit.z*7.1+t*1.47);
+            let b = sin(hit.z*16.-hit.x*2.4-t*1.92+a);
+            let c = sin(hit.z*31.+hit.x*6.+t*3.2+b);
+            water = smoothstep(0., .45, floor_y-p.y);
+            let ripple = vec2f(.003*(a-b), .012*(a+.6*b+.23*c));
+            let uv = clamp(in.uv+ripple*frame.mirrors.w*water, vec2f(.001), vec2f(.999));
+            if (mirror_position(uv).y < floor_y) { sample_uv = uv; }
+        }
+    }
     let center = in.uv - 0.5;
     let aspect = vec2f(frame.cam_params.y / frame.cam_params.z, 1.0);
     let radial = center * length(center * aspect);
@@ -419,11 +445,12 @@ fn fs_composite(in: FullOut) -> @location(0) vec4f {
     for (var i = 0; i < 5; i++) {
         let t = f32(i) / 4.0;
         let w = spectrum(t);
-        let uv = in.uv - radial * frame.optics.z * (t - 0.5) * 2.0;
+        let uv = sample_uv - radial * frame.optics.z * (t - 0.5) * 2.0;
         scene += textureSampleLevel(tex_a, lin, uv, 0.0).rgb * w;
         norm += w;
     }
     scene /= norm;
+    scene *= mix(vec3f(1.), vec3f(.63,.87,.96), water);
     let bloom = textureSampleLevel(tex_b, lin, in.uv, 0.0).rgb / 6.0;
     let streak = textureSampleLevel(tex_c, lin, in.uv, 0.0).rgb;
     var color = mix(scene, bloom, frame.optics.x) + streak * frame.optics.y * vec3f(0.55, 0.72, 1.0);

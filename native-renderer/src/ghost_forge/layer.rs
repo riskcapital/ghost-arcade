@@ -746,6 +746,16 @@ impl ForgeSceneDesc {
             reactive_glass: o.get("reactiveGlass").and_then(Value::as_bool).unwrap_or(false),
             render_scale: f(o, "renderScale", 0.5, 1.0, 1.0),
             cutout: o.get("cutout").and_then(Value::as_bool).unwrap_or(false),
+            mirrors: {
+                let floor = o.get("mirrorFloor").and_then(Value::as_str).unwrap_or("off");
+                let ceiling = o.get("mirrorCeiling").and_then(Value::as_bool).unwrap_or(false);
+                let mode = match (matches!(floor, "water" | "mirror"), ceiling) {
+                    (false, false) => 0., (true, false) => 1., (false, true) => 2.,
+                    (true, true) => 2. + f(o, "mirrorOrders", 1., 4., 2.).round(),
+                };
+                [f(o, "mirrorLow", -5., 0., -1.2), f(o, "mirrorHigh", 3.5, 12., 5.8), mode,
+                 if floor == "water" { f(o, "mirrorWaves", 0., 2., 0.75) } else { 0. }]
+            },
             ssr: match o.get("ssr") {
                 Some(Value::Bool(on)) => if *on { 1.0 } else { 0.0 },
                 _ => f(o, "ssr", 0.0, 1.0, SSR_BY_DEFAULT),
@@ -2166,6 +2176,21 @@ mod tests {
         assert_eq!(desc.gobos[3].2, 0.75);
         let none = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "lights": [{ "goboSource": "nope" }, { "goboSource": "layer-frame:" }] } }));
         assert!(none.gobos.is_empty());
+    }
+
+    #[test]
+    fn mirror_room_bounds_the_repeat_count_and_only_ripples_water() {
+        let settings = |floor: &str, ceiling: bool| {
+            ForgeSceneDesc::from_params(&serde_json::json!({"forge":{"optics":{
+                "mirrorFloor":floor, "mirrorCeiling":ceiling, "mirrorOrders":20,
+                "mirrorLow":1, "mirrorHigh":0, "mirrorWaves":3
+            }}})).optics.mirrors
+        };
+        assert_eq!(settings("off", false), [0., 3.5, 0., 0.]);
+        assert_eq!(settings("water", false), [0., 3.5, 1., 2.]);
+        assert_eq!(settings("off", true), [0., 3.5, 2., 0.]);
+        assert_eq!(settings("mirror", true), [0., 3.5, 6., 0.]);
+        assert_eq!(settings("water", true), [0., 3.5, 6., 2.]);
     }
 
     #[test]
