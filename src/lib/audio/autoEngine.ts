@@ -30,6 +30,7 @@
  *     plays into it.
  */
 
+import { model3dParamPatch } from '../model3d/model3dParamSchema';
 import { engineNowMs, renderClockActive } from '../recording/renderClock';
 import { get } from 'svelte/store';
 import { launchClockPosition } from '../stores/launchClock';
@@ -239,6 +240,19 @@ function autoStep(now: number) {
       const key = `svg:${paramKey}`;
       const value = autoValue(`${base}:${key}`, auto, clock, clipPosition,
         v => pauses.push(() => project.updateSVGContent(layer.id, { [paramKey]: v })));
+      if (value === null) continue;
+      emit(key, value);
+      record(layer.id, key, paramKey, value);
+    }
+    // 3D model params: dotted keys (`camera.distance`) into model3dContent.
+    for (const [paramKey, auto] of Object.entries(layer.model3dContent?.paramAuto ?? {})) {
+      if (!auto) continue;
+      const key = `model3d:${paramKey}`;
+      const value = autoValue(`${base}:${key}`, auto, clock, clipPosition,
+        v => pauses.push(() => {
+          const content = layer.model3dContent as unknown as Record<string, unknown> | undefined;
+          if (content) project.updateModel3DContent(layer.id, model3dParamPatch(content, paramKey, v));
+        }));
       if (value === null) continue;
       emit(key, value);
       record(layer.id, key, paramKey, value);

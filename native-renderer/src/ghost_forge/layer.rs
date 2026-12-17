@@ -84,7 +84,9 @@ pub(crate) enum Producer {
     Mesh { id: String, transform: Transform, material: Material, casts_shadow: bool },
     /// `look`: the model layer's own material (mode and settings), drawn
     /// with its texture when it has one.
-    Model { source_id: String, transform: Transform, material: Material, casts_shadow: bool, look: Option<ModelLook> },
+    /// `deform`: the classic model3d shader's deformation (type, intensity,
+    /// speed, scale, spread, to canonical, axis), run by `model_deform.rs`.
+    Model { source_id: String, transform: Transform, material: Material, casts_shadow: bool, look: Option<ModelLook>, deform: Option<[f32; 7]> },
     Depth { id: String, transform: Transform, material: Material, casts_shadow: bool },
     /// Dust in the beams. `conduct` is the Touch Stage's fingers (`swarm::Conduct`).
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
@@ -279,6 +281,10 @@ impl Producer {
                         std::array::from_fn(|i| a.and_then(|a| a.get(i)).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(0.0))
                     };
                     ModelLook { mode: l.get("mode").and_then(Value::as_u64).unwrap_or(0).min(16) as u32, p: v4("p"), rim: v4("rim"), aux: v4("aux") }
+                }),
+                deform: v.get("deform").and_then(Value::as_array).filter(|a| a.len() >= 7).and_then(|a| {
+                    let d: Vec<f32> = a.iter().take(7).filter_map(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).collect();
+                    (d.len() == 7 && d[0] >= 1.0).then(|| std::array::from_fn(|i| d[i]))
                 }),
             },
             "depth" | "lidar" => Producer::Depth { id: s(v, "id", "").to_string(), transform, material: material(v, PERFORMER), casts_shadow },
@@ -912,6 +918,9 @@ pub(crate) struct ForgeLayer {
     pub(crate) model_texture: Option<wgpu::TextureView>,
     /// The `forge_models` upload each model mesh was last built from.
     model_generations: HashMap<String, u64>,
+    /// Deforming models' posed copies (`model_deform.rs`), by mesh key.
+    deformed: HashMap<String, Option<super::model_deform::Deformed>>,
+    deform_pipe: Option<super::model_deform::DeformPipeline>,
     /// Each uploaded model's part starts (`upload_forge_model` `parts`).
     model_parts: HashMap<String, Vec<u32>>,
     /// A logo pour's flat layer: its frame, size in pixels and source rect.
@@ -1045,6 +1054,8 @@ impl ForgeLayer {
             splat_error: None,
             model_texture: None,
             model_generations: HashMap::new(),
+            deformed: HashMap::new(),
+            deform_pipe: None,
             model_parts: HashMap::new(),
             logo_frame: None,
             stages: 3,
@@ -1366,6 +1377,19 @@ impl ForgeLayer {
             let model = desc.places.matrix("cloth", &id);
             meshes.push(MeshDraw { mesh: &cloth.mesh, model, prev_model: model, material: settings.material, casts_shadow: settings.casts_shadow, look: None, texture: None });
         }
+        // Deforming models: pose each one's rest vertices into its copy.
+        self.deformed.retain(|key, _| desc.producers.iter().any(|p| matches!(p, Producer::Model { source_id, deform: Some(_), .. } if format!("model:{source_id}") == *key)));
+        for producer in &desc.producers {
+            let Producer::Model { source_id, deform: Some(deform), .. } = producer else { continue };
+            let key = format!("model:{source_id}");
+            let Some(rest) = self.meshes.get(&key) else { continue };
+            let pipe = self.deform_pipe.get_or_insert_with(|| super::model_deform::DeformPipeline::new(device));
+            let slot = self.deformed.entry(key).or_default();
+            super::model_deform::Deformed::ensure(slot, device, pipe, rest);
+            if let Some(posed) = slot.as_ref() {
+                posed.encode(queue, encoder, pipe, deform, time);
+            }
+        }
         // A model being filled draws as its glass shell (the matter's), not itself.
         let filled = desc.producers.iter().find_map(|p| match p {
             Producer::Matter(m) if m.fill => m.collider.as_deref(),
@@ -1393,7 +1417,12 @@ impl ForgeLayer {
                     Some(mesh) => (mesh, *transform, *material, *casts_shadow),
                     None => continue,
                 },
-                Producer::Model { source_id, transform, material, casts_shadow, look } => match self.meshes.get(&format!("model:{source_id}")) {
+                Producer::Model { source_id, transform, material, casts_shadow, look, deform } => match deform
+                    .and_then(|_| self.deformed.get(&format!("model:{source_id}")))
+                    .and_then(Option::as_ref)
+                    .map(|posed| &posed.mesh)
+                    .or_else(|| self.meshes.get(&format!("model:{source_id}")))
+                {
                     Some(mesh) => {
                         model_look = (*look, if look.is_some_and(|l| l.mode == 0) { self.model_texture.as_ref() } else { None });
                         (mesh, *transform, *material, *casts_shadow)

@@ -22,7 +22,7 @@
    * in both editor and projector output windows (the engine ticks in
    * both via modulationBroadcast).
    */
-  import { modKeyCompositionEffect, modKeyClipEffect, modulationStore, registerEffectParamRange, registerEdgeEffectParamRange, registerGPUParamRange, registerSplatParamRange, registerSvgParamRange, defaultModRange, hasModRange, rangeWithRestAt, setModulationBase, getModulationBase, type ModSource, type ParamModulation } from '../audio/modulation';
+  import { modKeyCompositionEffect, modKeyClipEffect, modulationStore, registerEffectParamRange, registerEdgeEffectParamRange, registerGPUParamRange, registerSplatParamRange, registerSvgParamRange, registerModel3dParamRange, defaultModRange, hasModRange, rangeWithRestAt, setModulationBase, getModulationBase, type ModSource, type ParamModulation } from '../audio/modulation';
   import { project, layers } from '../stores/layers';
   import { vjClipLauncher } from '../stores/vjClipLauncher';
   import { defaultAutoFor } from '../audio/autoEngine';
@@ -47,10 +47,11 @@
    *    'gpu'  — `layer.gpuLayerContent.params[paramName]` (mapping-only)
    *    'splat' — `layer.splatContent[paramName]` (mapping-only)
    *    'svg'   — `layer.svgContent[paramName]` (mapping-only)
+   *    'model3d' — `layer.model3dContent` at the dotted `paramName` (mapping-only)
    *  Defaults to 'fx' so existing call sites don't need updates. For
    *  'gpu' the `effectId` prop is unused (every GPU layer has exactly
    *  one shader at a time, so addressing is just layerIndex + paramKey). */
-  export let effectKind: 'fx' | 'edge' | 'gpu' | 'splat' | 'svg' = 'fx';
+  export let effectKind: 'fx' | 'edge' | 'gpu' | 'splat' | 'svg' | 'model3d' = 'fx';
   /** Which render graph this row writes to:
    *    'mapping' — project.layers (LayerPanel, EdgeEffectsPanel)
    *    'vj'      — vjClipLauncher.layerStates (VJ Mode performer panel)
@@ -90,11 +91,12 @@
 
   // GPU, splat and SVG params live on the layer's own content: mapping-only,
   // addressed by layer index and field, with no effect to look up.
-  $: isContentKind = effectKind === 'gpu' || effectKind === 'splat' || effectKind === 'svg';
+  $: isContentKind = effectKind === 'gpu' || effectKind === 'splat' || effectKind === 'svg' || effectKind === 'model3d';
   $: midiPath = effectKind === 'edge' ? `map:edge:${effectId}:${paramName}`
     : effectKind === 'gpu' ? `map:gpu:${paramName}`
     : effectKind === 'splat' ? `map:splat:${paramName}`
     : effectKind === 'svg' ? `map:svg:${paramName}`
+    : effectKind === 'model3d' ? `map:model3d:${paramName}`
     : `map:effect:${effectId}:${paramName}`;
 
   // ---- Range registration so engine clamps modulated output ----
@@ -108,6 +110,8 @@
     registerSplatParamRange(layerIndex, paramName, min, max);
   } else if (effectKind === 'svg') {
     registerSvgParamRange(layerIndex, paramName, min, max);
+  } else if (effectKind === 'model3d') {
+    registerModel3dParamRange(layerIndex, paramName, min, max);
   } else {
     registerEffectParamRange(layerIndex, effectId, paramName, min, max, target === 'vj' && vjEffectScope === 'clip' ? currentVjLayerState?.activeClip?.id : undefined);
   }
@@ -150,6 +154,7 @@
     : effectKind === 'gpu' ? `gpu:${paramName}`
     : effectKind === 'splat' ? `splat:${paramName}`
     : effectKind === 'svg' ? `svg:${paramName}`
+    : effectKind === 'model3d' ? `model3d:${paramName}`
     : `fx:${effectId}:${paramName}`;
   // `_tick` is the live tick, passed so this re-reads when it moves.
   function readLive(_tick: number, key: string): number | undefined {
@@ -213,6 +218,8 @@
         ? `map:${layerIndex}:splat:${paramName}`
       : effectKind === 'svg'
         ? `map:${layerIndex}:svg:${paramName}`
+      : effectKind === 'model3d'
+        ? `map:${layerIndex}:model3d:${paramName}`
       : target === 'vj'
         ? `${vjBank === 'B' ? 'B:' : ''}${layerIndex}:fx:${effectId}:${paramName}`
         : `map:${layerIndex}:fx:${effectId}:${paramName}`;
@@ -239,6 +246,8 @@
       ? (currentMappingLayer?.splatContent?.paramAuto as Record<string, AutoConfig> | undefined)?.[paramName]
     : effectKind === 'svg'
       ? (currentMappingLayer?.svgContent?.paramAuto as Record<string, AutoConfig> | undefined)?.[paramName]
+    : effectKind === 'model3d'
+      ? currentMappingLayer?.model3dContent?.paramAuto?.[paramName]
     : (currentEffect?.paramAuto as Record<string, AutoConfig> | undefined)?.[paramName];
 
   $: currentSource = existingAuto
@@ -264,6 +273,8 @@
       modulationStore.setSplatParamModulation(layerIndex, paramName, mod);
     } else if (effectKind === 'svg') {
       modulationStore.setSvgParamModulation(layerIndex, paramName, mod);
+    } else if (effectKind === 'model3d') {
+      modulationStore.setModel3dParamModulation(layerIndex, paramName, mod);
     } else if (target === 'vj') {
       modulationStore.setEffectModulation(layerIndex, effectId, paramName, mod, vjBank, 'vj');
     } else {
@@ -300,6 +311,10 @@
       if (currentMappingLayer) {
         project.setSvgParamAuto(currentMappingLayer.id, paramName, auto);
       }
+      return;
+    }
+    if (effectKind === 'model3d') {
+      if (currentMappingLayer) project.setModel3dParamAuto(currentMappingLayer.id, paramName, auto);
       return;
     }
     if (target === 'vj') {

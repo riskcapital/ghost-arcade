@@ -36,6 +36,9 @@ export const modulationHandlers: {
   /** SVG layer params, written into layer.svgContent. */
   mappingSvgUpdater: LayerValues | null;
   mappingSvgReader: LayerValue | null;
+  /** 3D model params (dotted paths), written into layer.model3dContent. */
+  mappingModel3dUpdater: LayerValues | null;
+  mappingModel3dReader: LayerValue | null;
   /** The mapping layers by index, read once per frame for their live values. */
   mappingLayers: (() => ReadonlyArray<{ id: string; source?: { id?: string; shaderValues?: unknown } | null }>) | null;
   /** Keyframe tracks armed to record, by `<owner>:<trackKey>`. */
@@ -58,6 +61,8 @@ export const modulationHandlers: {
   mappingSplatReader: null,
   mappingSvgUpdater: null,
   mappingSvgReader: null,
+  mappingModel3dUpdater: null,
+  mappingModel3dReader: null,
   mappingLayers: null,
   armedTracks: null,
   recordArmed: null,
@@ -112,4 +117,10 @@ export function registerMappingLayerCallbacks(
   if (splatReader) h.mappingSplatReader = splatReader;
   if (svgUpdater) h.mappingSvgUpdater = svgUpdater;
   if (svgReader) h.mappingSvgReader = svgReader;
+}
+
+/** 3D model layer params (dotted paths into layer.model3dContent). */
+export function registerModel3dModulationHandlers(updater: LayerValues, reader: LayerValue) {
+  modulationHandlers.mappingModel3dUpdater = updater;
+  modulationHandlers.mappingModel3dReader = reader;
 }

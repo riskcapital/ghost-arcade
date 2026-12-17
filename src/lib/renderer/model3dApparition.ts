@@ -10,14 +10,18 @@
  * stage, camera included, so a model frames exactly as it did: the same
  * orbit, field of view, roll and pan.
  *
- * Effects only the classic graph draws (deformations, echo copies, the
- * wireframe overlay, vertex decorations, keyframed animations other than
- * Rotate) keep the layer on the classic graph (`model3dClassicReason`).
+ * Animations (the classic graph's own transform, model3dNative.ts
+ * `animatedTransform`) and deformations (the core's `model_deform.rs`, the
+ * classic shader's `m_deform`) run in Apparition too. Echo copies, the
+ * wireframe overlay and vertex decorations, which only the classic graph
+ * draws, keep the layer there (`model3dClassicReason`).
  * Compatibility Mode keeps Model3DRenderer.ts (Three.js).
  */
 import type { Layer, Model3DApparitionFinish, Model3DContent } from '$lib/types';
 import { MUSIC_BAND, musicBandSignals } from '$lib/audio/audioMotion';
 import { apparitionFinish } from '$lib/forge/apparitionLook';
+import { MODEL3D_DEFORM_ORDER, model3dDeformAxisIndex } from '$lib/model3d/model3dDeforms';
+import { animatedTransform } from './model3dNative';
 import { modelLayerLook } from '$lib/forge/forgeMatter';
 import { mul, rotX, rotY, rotZ, scale3, translate, type Mat4 } from './forgeMatrix';
 
@@ -50,11 +54,9 @@ export function model3dApparitionSourceId(layerId: string): string {
 /** Why this layer stays on the classic graph (an effect only it draws), or null. */
 export function model3dClassicReason(c: Partial<Model3DContent> | null | undefined): string | null {
   if (!c) return 'no model';
-  if (c.deformationType && c.deformationType !== 'none') return 'deformation';
   if (c.echo?.enabled && c.echo.type !== 'none') return 'echo';
   if (c.wireframeMode && c.wireframeMode !== 'none') return 'wireframe';
   if (c.vertexDecoration && c.vertexDecoration !== 'none') return 'vertex decoration';
-  if (c.animationType && c.animationType !== 'none' && c.animationType !== 'rotate') return 'animation';
   return null;
 }
 
@@ -66,14 +68,23 @@ export function model3dUsesApparition(c: Partial<Model3DContent> | null | undefi
 /**
  * The classic graph's model matrix (model3dNative.ts WGSL: scale, then X by
  * the Y slider, Y by the X slider — the gizmo's calibrated exchange — then
- * Z, then position) with `boost` the audio scale.
+ * Z, then position), animated as it animates it at `time` (seconds), with
+ * `boost` the audio scale and `turn` extra radians about Y (audio, beat).
  */
-export function model3dClassicModel(c: Model3DContent, boost = 1): Mat4 {
-  const s = Math.max(0.01, finite(c.scaleUniform, 1)) * boost;
+export function model3dClassicModel(c: Model3DContent, boost = 1, time = 0, turn = 0): Mat4 {
+  const xf = animatedTransform(c, Math.max(0, time));
   return mul(
-    translate(finite(c.positionX, 0), finite(c.positionY, 0), finite(c.positionZ, 0)),
-    mul(rotZ(deg(finite(c.rotationZ, 0))), mul(rotY(deg(finite(c.rotationX, 0))), mul(rotX(deg(finite(c.rotationY, 0))), scale3(s, s, s)))),
+    translate(xf.px, xf.py, xf.pz),
+    mul(rotZ(xf.rz), mul(rotY(xf.ry + turn), mul(rotX(xf.rx), scale3(xf.scaleX * boost, xf.scaleY * boost, xf.scaleZ * boost)))),
   );
+}
+
+/** Each model layer's mesh diagonal (normalized units), from the loader:
+ *  deformations work in the classic graph's space, where it is 2. */
+const meshDiagonals = new Map<string, number>();
+export function setModel3dMeshDiagonal(layerId: string, diagonal: number | undefined) {
+  if (typeof diagonal === 'number' && Number.isFinite(diagonal) && diagonal > 0) meshDiagonals.set(layerId, diagonal);
+  else meshDiagonals.delete(layerId);
 }
 
 /** The classic graph's camera (model3dViewProjection) carried onto the stage. */
@@ -124,6 +135,8 @@ export interface Model3DApparitionAudio {
   /** Band level 0..1.5 (already the band the layer picked). */
   level?: number;
   beat?: number;
+  /** The show clock (seconds): animations play on it. */
+  time?: number;
 }
 
 /**
@@ -150,8 +163,20 @@ export function model3dApparitionParams(layer: Layer, audio: Model3DApparitionAu
 
   // Spins: the camera's auto-orbit (radians per second, as the classic graph)
   // is the scene turning the other way; Rotate turns the model.
-  const spin = (c.camera?.autoRotate ? finite(c.camera.rotateSpeed, 30) * 0.3 : 0)
-    + (c.animationType === 'rotate' ? Math.max(0.05, finite(c.animationSpeed, 1)) : 0);
+  const spin = c.camera?.autoRotate ? finite(c.camera.rotateSpeed, 30) * 0.3 : 0;
+  // The classic graph's audio and beat turns (radians), eased by the music signals.
+  const turn = level * clamp(finite(au?.rotationResponse, 0), 0, 4) * 0.05 + clamp(finite(c.beatRotate, 0), 0, 4) * beat * Math.PI * 0.1;
+  // Deformation: the classic shader's, run by the core on the mesh each frame.
+  const deformType = Math.max(0, MODEL3D_DEFORM_ORDER.indexOf(c.deformationType ?? 'none'));
+  const deform = deformType > 0 ? [
+    deformType,
+    clamp(finite(c.deformationIntensity, 0.5) + level * clamp(finite(au?.deformResponse, 0), 0, 4) + clamp(finite(c.beatExplode, 0), 0, 4) * beat * 0.5, 0, 4),
+    Math.max(0, finite(c.deformationSpeed, 1)),
+    Math.max(0.1, finite(c.deformationScale, 2)),
+    clamp(finite(c.deformationSpread, 1), 0, 6),
+    2 / Math.max(1e-3, meshDiagonals.get(layer.id) ?? 4 * Math.sqrt(3)),
+    model3dDeformAxisIndex(c.deformationType, c.deformationAxis),
+  ] : undefined;
 
   // Lights: the classic key / fill / rim directions and colours as shadowed spots.
   const az = deg(finite(c.keyLightAzimuth, 45));
@@ -187,7 +212,8 @@ export function model3dApparitionParams(layer: Layer, audio: Model3DApparitionAu
     kind: 'model',
     sourceId: model3dApparitionSourceId(layer.id),
     position: CENTER,
-    matrix: mul(scale3(k, k, k), model3dClassicModel(c, boost)),
+    matrix: mul(scale3(k, k, k), model3dClassicModel(c, boost, finite(audio.time, 0), turn)),
+    ...(deform ? { deform } : {}),
     spin,
     shadow: true,
     ...surface(layer, finish),

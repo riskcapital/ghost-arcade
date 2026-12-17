@@ -3056,6 +3056,8 @@ export interface Model3DContent {
   apparitionFocus?: number;
   /** Screen-space reflections 0..1. */
   apparitionReflections?: number;
+  /** Auto playhead per param (dotted keys, `model3dParamSchema`). */
+  paramAuto?: Record<string, AutoConfig>;
 }
 
 /** A model's surface in Apparition: its own materials, or one of the engine's finishes. */
