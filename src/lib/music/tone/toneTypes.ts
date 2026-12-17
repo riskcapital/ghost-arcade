@@ -94,6 +94,8 @@ export interface TonePatch {
 }
 
 export interface ToneFx {
+  /** Dispersive short-tank return level. */
+  spring?: number;
   drive?: number;
   /** Envelope filter: how far it opens and how fast it follows. */
   wah?: { amount: number; base: number; res: number };
@@ -141,6 +143,8 @@ export interface DrumSound {
 }
 
 export interface DrumKit {
+  /** Acoustic excitation, stereo room, parallel compression and optional tape sends. */
+  live?: { room: number; crush: number; echo?: boolean };
   id: string;
   name: string;
   blurb: string;

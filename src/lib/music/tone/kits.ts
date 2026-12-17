@@ -91,6 +91,24 @@ export const DRUM_KITS: DrumKit[] = [
   ...PRISM_KITS.map(({id,name,blurb,gain,pads}) => ({
     id: id.replace(/^mk\./,'kit.'), name, blurb, gain, sounds: pads.slice(0,8).map(p => p.sound),
   })),
+  {
+    id:'kit.splice',name:'Splice Room',blurb:'Tight beater, snare wires, half-open brass and crushed room reflections',
+    sounds:[kick(63,.18,1.52,.51,{drive:.23}),snare(203,.155,.68,{level:.95,drive:.14}),clap(1340,.12,{level:.52}),
+      hat(399,.059,.63,false,{level:.5}),hat(395,.28,.6,true,{level:.47}),tom(133,.18,.61),rim(1310,.08,{level:.62}),cymbal(371,.93,.47,{level:.36})],
+    live:{room:.24,crush:.49},gain:.84,
+  },
+  {
+    id:'kit.veranda',name:'Veranda',blurb:'Deep kick, maple cross-stick, soft brass and a tape send on tom and accented rim',
+    sounds:[kick(54,.34,.96,.24,{drive:.13}),snare(164,.24,.51,{level:.79}),clap(920,.23,{level:.61}),
+      hat(290,.105,.34,false,{level:.66}),hat(295,.37,.43,true,{level:.56}),tom(112,.39,.43),rim(970,.133,{level:.81}),cymbal(296,1.64,.34,{level:.35})],
+    live:{room:.31,crush:.41,echo:true},gain:.93,
+  },
+  {
+    id:'kit.baffle',name:'Baffle',blurb:'Damped live kick, loose snare skin and a short wood room',
+    sounds:[kick(71,.21,1.13,.43,{drive:.16}),snare(183,.188,.57,{level:.89,drive:.08}),clap(1100,.175,{level:.64}),
+      hat(346,.077,.54,false,{level:.51}),hat(340,.30,.48,true,{level:.45}),tom(154,.31,.39),rim(1150,.115,{level:.74}),cymbal(352,1.21,.45,{level:.33})],
+    live:{room:.19,crush:.39},gain:.9,
+  },
 ];
 
 const BY_ID = new Map(DRUM_KITS.map((k) => [k.id, k]));

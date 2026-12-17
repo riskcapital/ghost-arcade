@@ -186,7 +186,7 @@ const midiSustained: string[] = [];
 let sustainDown = false;
 
 /** `from`: a start set for a beat (a session start under Link): no step before it plays. */
-let sequencer: { scheduledBeat: number; usedInTake: boolean; from?: number } | null = null;
+let sequencer: { origin: number; scheduledBeat: number; usedInTake: boolean; from?: number } | null = null;
 let replay: { take: Take; origin: number; cursor: number; loop: boolean; held: Set<string> } | null = null;
 
 const heldKey = (instrument: InstrumentId, note: number) => `${instrument}:${note}`;
@@ -789,7 +789,7 @@ export function releaseBowl(note: number): void {
 
 // ── Sequencer ───────────────────────────────────────────────────────────
 
-export function startSequencer(atBeat?: number): void {
+export function startSequencer(atBeat?: number, origin = 0): void {
   ensureMusicRuntime();
   audio.now();
   // The pattern runs on the VJ launch clock's beats, so it stays in phase
@@ -798,18 +798,19 @@ export function startSequencer(atBeat?: number): void {
   const from = atBeat !== undefined && Number.isFinite(atBeat) ? atBeat : undefined;
   // From a beat just gone (a session start heard a moment late) its first
   // steps go out at once; from one to come, nothing plays before it.
-  sequencer = { scheduledBeat: from === undefined ? beat : Math.min(beat, Math.max(from, beat - START_CATCH_UP_BEATS)), usedInTake: get(musicStudio).recording, from };
+  sequencer = { origin, scheduledBeat: from === undefined ? beat : Math.min(beat, Math.max(from, beat - START_CATCH_UP_BEATS)), usedInTake: get(musicStudio).recording, from };
   musicStudio.setTransport({ sequencerPlaying: true });
   ensureScheduler();
   ensureFrameLoop();
 }
 
 export function stopSequencer(): void {
+  pendingBeat = null;
   sequencer = null;
   if (acidHeld !== null) sendCut(noteOff('acid', acidHeld, 'sequencer', audio.peekNow() ?? 0));
   acidHeld = null;
   musicStudio.setTransport({ sequencerPlaying: false });
-  musicTransport.update((s) => ({ ...s, step: -1, acidStep: -1 }));
+  musicTransport.update((s) => ({ ...s, step: -1, acidStep: -1, queuedBeat: null }));
 }
 
 function scheduleSequencer(): void {
@@ -827,12 +828,32 @@ function scheduleSequencer(): void {
   // One beat: while the drum machine plays, the step pattern's drums stay out (the acid line still plays).
   const machineBeat = machineHooks?.playing?.() ?? false;
   const from = sequencer.from ?? -Infinity;
-  for (const step of machineBeat ? [] : stepsBetween(s.pattern, sequencer.scheduledBeat, horizon)) {
-    if (step.beat < from - 1e-6) continue;
-    if (s.drumMutes.includes(step.voice)) continue;
-    // A hit just recorded onto this step was already heard live.
-    if (heardLive.delete(`${step.voice}:${beatTick(step.beat)}`)) continue;
-    send(noteOn('drums', step.note, step.velocity, 'sequencer', timeAt(step.beat)));
+  // Split the lookahead at the clip boundary. A wall timer close to the bar
+  // is too late: by then the outgoing pattern has submitted the next kick.
+  const drums = (pattern: DrumPattern, origin: number, start: number, end: number) => {
+    if (machineBeat) return;
+    for (const step of stepsBetween(pattern, Math.max(start, from) - origin, end - origin)) {
+      const at = step.beat + origin;
+      if (s.drumMutes.includes(step.voice)) continue;
+      if (heardLive.delete(`${step.voice}:${beatTick(at)}`)) continue;
+      send(noteOn('drums', step.note, step.velocity, 'sequencer', timeAt(at)));
+    }
+  };
+  const next = pendingBeat;
+  drums(s.pattern, sequencer.origin, sequencer.scheduledBeat, Math.min(horizon, next?.at ?? Infinity));
+  if (next && horizon > next.at) {
+    if (!next.clip) {
+      // Leave the transport running until the last scheduled notes are heard.
+      if (beat >= next.at) {
+        stopTrack('beats');
+        return;
+      }
+    } else {
+      pendingBeat = null;
+      sequencer.origin = next.at;
+      activateBeat(next.clip);
+      drums(next.clip.pattern, next.at, Math.max(sequencer.scheduledBeat, next.at), horizon);
+    }
   }
   // The acid line plays only when switched on, and comes in on a bar line.
   const acidLive = s.set === 'berlin' && s.acidOn;
@@ -1149,7 +1170,8 @@ interface LoopSlot {
 
 const loopSlots = new Map<LoopRole, LoopSlot>();
 const endingSlots: LoopSlot[] = [];
-let beatLoopTimer: ReturnType<typeof setTimeout> | null = null;
+type BeatLaunch = { id: string; kit?: string; pattern: DrumPattern };
+let pendingBeat: { at: number; clip: BeatLaunch | null } | null = null;
 
 /**
  * Launch a library loop. With music playing it starts on the next bar
@@ -1182,7 +1204,7 @@ export function clipPosition(id: string): number | null {
   }
   if (sequencer && get(musicTransport).beatLoop === id) {
     const pattern = get(musicStudio).pattern;
-    return ((beat % patternBeats(pattern)) + patternBeats(pattern)) % patternBeats(pattern);
+    return beat < sequencer.origin ? null : (beat - sequencer.origin) % patternBeats(pattern);
   }
   return null;
 }
@@ -1196,13 +1218,23 @@ export function launchClip(track: TrackId, row: number, now = false): void {
 }
 
 /** Launch a session row across every track; tracks with an empty slot in the row stop. */
-export function launchRow(row: number): void {
+export function launchRow(row: number, atBeat?: number): void {
   ensureMusicRuntime();
   const s = get(musicStudio);
+  // Capture once before starting the drums makes the other tracks see a
+  // running transport. All five parts share one downbeat, even after a break.
+  const beat = launchClockPosition().beat;
+  const busy = !!sequencer || !!replay || loopSlots.size > 0 || audioParts.size > 0;
+  const at = atBeat ?? (busy ? nextBar(beat) : Math.floor(beat / 4) * 4);
   for (const track of TRACK_IDS) {
     const clip = s.session[track][row];
-    if (clip) startClip(track, clip, false);
-    else stopTrack(track);
+    if (clip) startClip(track, clip, false, at);
+    else if (at > beat && track === 'beats' && sequencer) {
+      pendingBeat = { at, clip: null };
+      musicTransport.update(t => ({ ...t, queuedBeat: null }));
+    } else if (at > beat && track !== 'beats' && loopSlots.has(track)) {
+      loopSlots.get(track)!.stopBeat = at;
+    } else stopTrack(track);
   }
 }
 
@@ -1433,23 +1465,28 @@ function isRecorded(loop: MelodicLoop | RecordedLoop): loop is RecordedLoop {
   return 'kind' in loop && loop.kind === 'recorded';
 }
 
+function activateBeat(clip: BeatLaunch): void {
+  // Grid edits follow beatLoop. Detach the outgoing clip before replacing
+  // the grid or setPattern writes the incoming notes into the previous row.
+  musicTransport.update(t => ({ ...t, beatLoop: null, queuedBeat: null }));
+  if (clip.kit) musicStudio.setDrumKit(clip.kit);
+  musicStudio.setPattern(clip.pattern);
+  musicTransport.update(t => ({ ...t, beatLoop: clip.id }));
+}
+
 function launchBeatLoop(pattern: DrumPattern, id: string, now: boolean, kit?: string, atBeat?: number): void {
-  if (beatLoopTimer) clearTimeout(beatLoopTimer);
-  beatLoopTimer = null;
-  const apply = () => {
-    beatLoopTimer = null;
-    if (kit) musicStudio.setDrumKit(kit);
-    musicStudio.setPattern(pattern);
-    musicTransport.update((t) => ({ ...t, beatLoop: id, queuedBeat: null }));
-    if (!sequencer) startSequencer(atBeat);
-  };
-  if (!sequencer || now) {
-    apply();
+  const clip = { pattern, id, kit };
+  const beat = launchClockPosition().beat;
+  const origin = atBeat ?? (sequencer && !now ? nextBar(beat) : Math.floor(beat / 4) * 4);
+  if (sequencer && origin > beat) {
+    pendingBeat = { at: origin, clip };
+    musicTransport.update(t => ({ ...t, queuedBeat: id }));
     return;
   }
-  musicTransport.update((t) => ({ ...t, queuedBeat: id }));
-  const wait = Math.max(0, nextLaunchBoundary(4) - performance.now() - 10);
-  beatLoopTimer = setTimeout(apply, wait);
+  pendingBeat = null;
+  activateBeat(clip);
+  if (!sequencer) startSequencer(atBeat, origin);
+  else sequencer.origin = origin;
 }
 
 /** Stop the loop in a slot (and one handing over to it); notes they were holding let go now. */
@@ -1475,8 +1512,7 @@ export function stopLoop(role: LoopRole): void {
 export function stopAllLoops(): void {
   for (const role of [...new Set([...loopSlots.keys(), ...audioParts.keys()])]) stopLoop(role);
   for (const slot of endingSlots.splice(0)) endLoopSlot(slot, launchClockPosition().beat);
-  if (beatLoopTimer) clearTimeout(beatLoopTimer);
-  beatLoopTimer = null;
+  pendingBeat = null;
   musicTransport.update((t) => ({ ...t, queuedBeat: null }));
 }
 
@@ -1515,6 +1551,10 @@ function scheduleLoops(beat: number, horizon: number, timeAt: (b: number) => num
   };
   for (const [role, slot] of loopSlots) {
     schedule(slot);
+    if (slot.stopBeat !== null && beat >= slot.stopBeat) {
+      stopTrack(role);
+      continue;
+    }
     if (!slot.announced && beat >= slot.startBeat - 0.01) {
       slot.announced = true;
       announce[role] = slot.loop.id;
@@ -1526,9 +1566,9 @@ function scheduleLoops(beat: number, horizon: number, timeAt: (b: number) => num
     if (slot.stopBeat !== null && beat >= slot.stopBeat) endingSlots.splice(i, 1);
   }
   if (Object.keys(announce).length) {
-    const queued = { ...s.queuedLoops };
+    const queued = { ...get(musicStudio).queuedLoops };
     for (const role of Object.keys(announce) as LoopRole[]) delete queued[role];
-    musicStudio.setTransport({ playingLoops: { ...s.playingLoops, ...announce }, queuedLoops: queued });
+    musicStudio.setTransport({ playingLoops: { ...get(musicStudio).playingLoops, ...announce }, queuedLoops: queued });
   }
 }
 
@@ -1581,10 +1621,11 @@ function recordHit(voice: DrumVoice, velocity: number, beat: number): void {
   const beats = loopRec?.endBeat != null ? loopRec.endBeat - loopRec.startBeat : 0;
   const grid = s.quantize === 'off' || s.quantize === '1/64' ? 64 : s.quantize === '1/32' ? 32 : s.pattern.grid ?? 16;
   const pattern = changePatternGrid(s.pattern, Math.max(grid, s.pattern.grid ?? 16) as 16 | 32 | 64);
-  const snapped = quantizeDrumHit(pattern, beat, s.quantize);
+  const origin = sequencer?.origin ?? 0;
+  const snapped = quantizeDrumHit(pattern, beat - origin, s.quantize);
   musicStudio.setPattern(writeHits(pattern, [{ beat: snapped, voice, velocity }], beats));
   const step = nearestGridStep(snapped, pattern.grid, pattern.swing);
-  const at = swingBeat(step / stepsPerBeat(pattern.grid), pattern.swing);
+  const at = origin + swingBeat(step / stepsPerBeat(pattern.grid), pattern.swing);
   if (sequencer && at >= sequencer.scheduledBeat) heardLive.add(`${voice}:${beatTick(at)}`);
   if (!sequencer) startSequencer();
 }
@@ -2328,7 +2369,7 @@ function frame(): void {
 function publishTransport(now: number): void {
   const s = get(musicStudio);
   const beat = launchClockPosition().beat;
-  const step = sequencer ? stepAt(s.pattern, beat) : -1;
+  const step = sequencer && beat >= sequencer.origin ? stepAt(s.pattern, beat - sequencer.origin) : -1;
   const acidStep = sequencer && s.acidOn && beat >= acidFromBeat ? Math.floor(beat * stepsPerBeat(s.acidRate)) % ACID_STEPS : -1;
   const progress = replay && replay.take.length > 0
     ? Math.max(0, Math.min(1, (replay.loop ? (now - replay.origin) % replay.take.length : now - replay.origin) / replay.take.length))
