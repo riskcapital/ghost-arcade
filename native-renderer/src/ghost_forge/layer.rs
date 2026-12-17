@@ -1021,6 +1021,10 @@ pub(crate) struct ForgeLayer {
     goo: Option<super::goo::Engine>,
     /// The picture riding a goo: a layer's current frame (`gooSource`).
     pub(crate) goo_frame: Option<wgpu::TextureView>,
+    /// An Interactive layer's flat effects: its 2D graph's frame
+    /// (`interactiveStage.flatSource`), thrown onto the stage by a projector
+    /// at the eye, so they land on the blocks as light.
+    pub(crate) interactive_flat: Option<wgpu::TextureView>,
     mercurial: Option<(u64, super::mercurial::MercurialRuntime)>,
     /// Map Blocks' room: a layer's frame (every mip level) and source rect.
     pub(crate) reveal: Option<(wgpu::TextureView, [f32; 4])>,
@@ -1136,6 +1140,7 @@ impl ForgeLayer {
             interactive: None,
             goo: None,
             goo_frame: None,
+            interactive_flat: None,
             mercurial: None,
             reveal: None,
             gobo_frames: Vec::new(),
@@ -1763,6 +1768,8 @@ impl ForgeLayer {
             self.blocks = None;
         }
         let mut interactive_camera = None;
+        // The flat effects' projector: its light index this frame.
+        let mut flat_light: Option<usize> = None;
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Interactive(p) = p { Some(p) } else { None }) {
             let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
             let mut p = p.at_aspect(aspect);
@@ -1771,6 +1778,10 @@ impl ForgeLayer {
             let engine = self.interactive.as_ref().expect("interactive engine");
             interactive_camera = Some(p.camera());
             lights = p.rig();
+            if self.interactive_flat.is_some() && p.flat_light > 0.0 && lights.len() < super::MAX_LIGHTS {
+                flat_light = Some(lights.len());
+                lights.push(p.flat_projector());
+            }
             meshes.extend(engine.draws(&p));
         } else {
             self.interactive = None;
@@ -2058,7 +2069,16 @@ impl ForgeLayer {
         {
             self.forge.plume = desc.smoke;
             self.forge.loop_period = desc.loop_period;
-            let gobos: Vec<_> = self.gobo_frames.iter().map(|(light, view, rect, strength)| (*light, view, *rect, *strength)).collect();
+            let mut gobos: Vec<_> = self.gobo_frames.iter().map(|(light, view, rect, strength)| (*light, view, *rect, *strength)).collect();
+            // The Interactive stage's flat effects: a projector at the eye
+            // whose frustum is the camera's, so each effect lands on the
+            // surface seen under it, lit like any light.
+            self.forge.projector_frusta = [None; super::MAX_LIGHTS];
+            if let (Some(index), Some(view)) = (flat_light, self.interactive_flat.as_ref()) {
+                let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+                self.forge.projector_frusta[index] = Some(scene.camera.view_projection(aspect));
+                gobos.insert(0, (index, view, [0.0, 0.0, 1.0, 1.0], 1.0));
+            }
             self.forge.set_gobos(device, encoder, &gobos);
             // Caustics: the shadowed spots whose cone holds glass in view.
             let (mode, strength) = desc.caustics;
@@ -2330,6 +2350,10 @@ impl crate::App {
         layer.creative_emission = logo_params.get("emissionSource").and_then(serde_json::Value::as_str)
             .and_then(|id| self.source_frame_slots.get(id).copied())
             .map(|slot| renderer.slots.slot(slot).sample_view("Forge Creative Emission"));
+        // An Interactive stage's flat effects: its 2D graph's frame (`flatSource`).
+        layer.interactive_flat = logo_params.get("interactiveStage").and_then(|s| s.get("flatSource")).and_then(serde_json::Value::as_str)
+            .and_then(|id| self.source_frame_slots.get(id).copied())
+            .map(|slot| renderer.slots.slot(slot).view("Interactive Flat Effects", 0, 1));
         // Goo wears a layer's current frame (`gooSource`): a picture, a video, any layer.
         layer.goo_frame = logo_params.get("gooSource").and_then(serde_json::Value::as_str)
             .and_then(|id| id.strip_prefix("layer-frame:"))

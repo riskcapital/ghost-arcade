@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { interactiveStageBlockers, interactiveStageDescription, interactiveStageForgeParams, usesInteractiveStage } from './interactiveStage';
+import { interactiveFlatScene, interactiveStageBlockers, interactiveStageDescription, interactiveStageForgeParams, usesInteractiveStage, withInteractiveFlatCompanions } from './interactiveStage';
 import { makeEffect } from '$lib/mobile/studio/interactiveEffects';
 import { mappedFacade } from './interactiveStageFixture';
 import { reliefStarterScene } from '$lib/scene3d/reliefStarter';
@@ -17,22 +17,43 @@ describe('Apparition Interactive Stage', () => {
     expect(usesInteractiveStage(mappedFacade({ engine: 'classic' }))).toBe(false);
   });
 
-  it('leaves a scene with anything only Classic draws to Classic', () => {
-    // A scene saved before effects plays its flat style: Classic.
+  it('leaves only the older 3D world elements to the older renderer; flat effects play on the stage', () => {
+    // A scene saved before effects plays its flat style: on the stage, thrown as light.
     const legacy = { ...defaultInteractive(), world: defaultReliefWorld() };
-    expect(interactiveStageBlockers(legacy)).toEqual(['Living Architecture']);
-    expect(usesInteractiveStage(legacy)).toBe(false);
-    // Bouncing Balls plus a flat style, or a second Bouncing Balls.
+    expect(interactiveStageBlockers(legacy)).toEqual([]);
+    expect(interactiveFlatScene(legacy)?.world).toBeUndefined();
     const facade = mappedFacade();
-    for (const kind of ['smoke', 'drips', 'balls3d'] as const) {
+    // A flat style composites: no fallback, and a flat scene to throw.
+    const smoky = { ...facade, effects: [...facade.effects!, makeEffect('smoke')] };
+    expect(usesInteractiveStage(smoky)).toBe(true);
+    expect(interactiveFlatScene(smoky)!.effects!.map((e) => e.kind)).toEqual(['smoke']);
+    // Drips, or a second Bouncing Balls, still need the older renderer.
+    for (const kind of ['drips', 'balls3d'] as const) {
       const scene = { ...facade, effects: [...facade.effects!, makeEffect(kind)] };
       expect(usesInteractiveStage(scene)).toBe(false);
       expect(interactiveStageBlockers(scene)).toHaveLength(1);
     }
-    // A switched-off effect does not count, and tracked hands and bodies play on the stage.
+    // Nothing flat: no flat scene. Effects on the world Hidden: none either.
+    expect(interactiveFlatScene(facade)).toBeNull();
+    expect(interactiveFlatScene({ ...smoky, world: { ...smoky.world!, flat: 'off' } })).toBeNull();
     expect(usesInteractiveStage({ ...facade, effects: [...facade.effects!, { ...makeEffect('fire'), enabled: false }] })).toBe(true);
     for (const tracking of ['hands', 'body', 'both'] as const) expect(usesInteractiveStage({ ...facade, input: { tracking, force: 'attract', strength: 0.8 } })).toBe(true);
-    expect(usesInteractiveStage({ ...facade, input: { tracking: 'off', force: 'attract', strength: 0.8 } })).toBe(true);
+  });
+
+  it('gives a stage with flat effects an unseen companion right under it, which the stage throws', () => {
+    const facade = mappedFacade();
+    const smoky = { ...facade, effects: [...facade.effects!, makeEffect('smoke')] };
+    const layer = (id: string, scene: any) => ({ id, opacity: 1, effects: [{ id: 'bloom' }], source: { effectSource: { interactiveScene: scene } } });
+    const out = withInteractiveFlatCompanions([layer('a', facade), layer('b', smoky)]);
+    expect(out.map((l) => l.id)).toEqual(['a', 'b#flat', 'b']);
+    expect(out[1]).toMatchObject({ opacity: 0, effects: [] });
+    expect((out[1].source.effectSource.interactiveScene as any).world).toBeUndefined();
+    // Trigger zones are not thrown as outlines.
+    expect((out[1].source.effectSource.interactiveScene as any).surfaces.filter((s: any) => s.behavior === 'trigger').every((s: any) => s.look?.outline === 0 || s.look?.brightness === 0)).toBe(true);
+    const list = [layer('a', facade)];
+    expect(withInteractiveFlatCompanions(list)).toBe(list);
+    const p = interactiveStageForgeParams(smoky, null, null, { flatSource: 'src' }) as any;
+    expect(p.apparition.interactiveStage).toMatchObject({ flatSource: 'src', flatLight: 1 });
   });
 
   it('loads a world saved before the stage, and rejects an unknown preset', () => {

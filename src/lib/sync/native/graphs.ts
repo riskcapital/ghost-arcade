@@ -42,7 +42,7 @@ import { forgeLayerBelow, forgeMatterParams } from '$lib/forge/forgeMatter';
 import { forgeSculptureParams } from '$lib/forge/forgeSculpture';
 import { forgeRoomParams } from '$lib/forge/forgeRoom';
 import { mapBlocksForgeParams } from '$lib/forge/mapBlocks';
-import { interactiveStageForgeParams, stageMusic, usesInteractiveStage } from '$lib/forge/interactiveStage';
+import { interactiveFlatLayerId, interactiveFlatScene, interactiveStageForgeParams, stageMusic, usesInteractiveStage } from '$lib/forge/interactiveStage';
 import { liveWorldInput } from '$lib/interactive/interactiveLive';
 import { dataHubLayout } from '$lib/datahub/store';
 import { get } from 'svelte/store';
@@ -902,9 +902,12 @@ export function nativeGraphParamsForLayer(
   if (kind === 'forge' && interactiveScene && usesInteractiveStage(interactiveScene)) {
     const visual = getVisualAudioSnapshot();
     const music = stageMusic(interactiveScene);
+    const flat = interactiveFlatScene(interactiveScene);
     return interactiveStageForgeParams(interactiveScene, visual.isActive && music.on ? showAudioMotion(visual, music.amount) : null, liveWorldInput(layer.id), {
       qualityTier: quality.tier,
       loopPeriod: forgeLoopPeriodSeconds,
+      // The flat effects' frame: the companion's graph output (withInteractiveFlatCompanions).
+      ...(flat ? { flatSource: nativeGraphOutputSource({ ...layer, id: interactiveFlatLayerId(layer.id) } as Layer, 'performer-world').id } : {}),
     });
   }
   // A Lines, Light Painting, Text or SVG layer in Apparition 3D (creative3d.ts).

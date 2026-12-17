@@ -206,7 +206,7 @@ import {
 } from '$lib/renderer/shaders/webgpuVolumetricSpheresShader';
 import { customEffectErrorMessage } from '$lib/effects/customEffectNative';
 import { buildNativeEffectPassChainGraph, buildCompositeEffectPassChainGraph, buildNativeEffectPassPrecompileCommands, type NativeEffectPassId } from '$lib/renderer/nativeEffectPass';
-import { usesInteractiveStage } from '$lib/forge/interactiveStage';
+import { interactiveFlatOwnerId, isInteractiveFlatLayerId, usesInteractiveStage, withInteractiveFlatCompanions } from '$lib/forge/interactiveStage';
 import { buildNativePluginGraph, buildNativeHandInputUpdate, buildNativePluginPrecompileCommands, type NativePluginGraphState } from '$lib/renderer/nativePluginGraphs';
 import {
   nativePluginEffectType,
@@ -218,7 +218,7 @@ import { clearNativeRendererDecodePreviewCache, clearNativeRendererRuntimeCaches
 import { statusFrameRate } from './statusFrameRate';
 import { recordingScreenIds } from '$lib/recording/recordingSources';
 import { launchClockPosition } from '$lib/stores/launchClock';
-import { hasLiveBursts, liveBurstValues, livePointer, pruneLiveInteractiveInputs, setLiveInteractiveInputs, setLiveWorldInput, takeWorldActions } from '$lib/interactive/interactiveLive';
+import { hasLiveBursts, liveBurstValues, liveInteractiveInputs, livePointer, pruneLiveInteractiveInputs, setLiveInteractiveInputs, setLiveWorldInput, takeWorldActions } from '$lib/interactive/interactiveLive';
 import { WorldInput } from '$lib/interactive/worldInput';
 import { combineInputs, PointSmoother, trackedPoints, ZoneTriggers, type FiredZone } from '$lib/interactive/interactiveRuntime';
 import { defaultInteractiveInput, validateScene, type InteractiveScene, type Interaction } from '$lib/mobile/studio/interactive';
@@ -2473,6 +2473,8 @@ export class NativeRendererSync {
   private resolveNativeGroupLayers(layers: Layer[]): Layer[] {
     // A group that has come apart (a Timeline value) is drawn as its pieces alone.
     layers = withGroupsApart(layers);
+    // An Interactive stage with flat effects: their own unseen layer, whose frame the stage throws.
+    layers = withInteractiveFlatCompanions(layers);
     const { hasGroups, hasVjFeed } = groupResolveNeeds(layers);
     if (!hasGroups && !hasVjFeed) {
       this.vjFxOnScreens = false;
@@ -3484,6 +3486,12 @@ export class NativeRendererSync {
    * and fire the trigger zones they touch.
    */
   private stepInteractiveLayer(layer: Layer): void {
+    // A stage's flat companion plays its owner's points (a frame behind); the
+    // owner alone steps the input, the world and the zones, so nothing fires twice.
+    if (isInteractiveFlatLayerId(layer.id)) {
+      setLiveInteractiveInputs(layer.id, liveInteractiveInputs(interactiveFlatOwnerId(layer.id)) ?? null);
+      return;
+    }
     const source = layer.source?.effectSource;
     let runtime = this.interactiveRuntimes.get(layer.id);
     if (!runtime) {

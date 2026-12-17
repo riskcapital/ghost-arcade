@@ -249,6 +249,8 @@ pub(crate) struct Settings {
     pub(crate) beams: Beams,
     /// Seconds of the stage's clock (the beams' sweep), set each frame.
     pub(crate) time: f32,
+    /// How bright the flat effects' projector throws them (0: none sent).
+    pub(crate) flat_light: f32,
 }
 
 /// The stage's moving beams: narrow spots from above that sweep the stage
@@ -380,6 +382,7 @@ impl Settings {
                 }
             },
             time: 0.0,
+            flat_light: if v.get("flatSource").and_then(Value::as_str).is_some() { num(v, "flatLight", 0.0, 4.0, 1.0) } else { 0.0 },
         }
     }
 
@@ -522,6 +525,22 @@ impl Settings {
         lights
     }
 
+    /// The projector that throws the flat effects: at the eye, looking where
+    /// the camera looks (the forge layer gives it the camera's frustum), so a
+    /// full-white effect lights a surface about as the key does.
+    pub(crate) fn flat_projector(&self) -> SpotLight {
+        let camera = self.camera();
+        // Power per square metre at the world (the app's target is only a direction).
+        let reach = camera.focus_distance.max(0.5);
+        let catcher = self.look == Look::RealObjects;
+        SpotLight {
+            position: camera.position, target: camera.target, color: [1.0, 1.0, 1.0],
+            intensity: 9.0 * self.flat_light * if catcher { 1.3 } else { 1.0 } * reach * reach,
+            outer_angle: 1.4, inner_angle: 1.2,
+            gobo: 0.0, gobo_scale: 1.0, softness: 0.3, casts_shadow: false,
+        }
+    }
+
     /// The moving beams: hung in a row above the stage, each sweeping its own
     /// lissajous over the stage, or swung to a touch (in turn) when there are
     /// touches. The music opens them up and pulses them.
@@ -546,7 +565,7 @@ impl Settings {
             let d = sub(position, target);
             SpotLight {
                 position, target, color: b.color,
-                intensity: 22.0 * b.power * (1.0 + 0.5 * swell + 0.8 * pulse) * dot(d, d),
+                intensity: 55.0 * b.power * (1.0 + 0.5 * swell + 0.8 * pulse) * dot(d, d),
                 outer_angle: b.spread * (1.0 + 0.3 * swell), inner_angle: b.spread * 0.6,
                 gobo: 0.0, gobo_scale: 1.0, softness: 0.8, casts_shadow: true,
             }
@@ -1248,9 +1267,15 @@ impl Engine {
                 let band = Material { emissive: band.emissive.map(|c| c * glow), ..band };
                 out.push(MeshDraw { mesh: &orbs.ring, model: id, prev_model: id, material: band, casts_shadow: false, look: None, texture: None });
             }
-            // Wet marks: dark, glass-smooth, catching every highlight.
+            // Wet marks: the stage's own material, darkened and glass-smooth
+            // (wet stone darkens, wet metal only gets glossier), catching every highlight.
             if s.wet > 0.0 {
-                let wet = Material { albedo: [0.012, 0.012, 0.014], roughness: 0.035, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 0.0, finish: super::gbuffer::Finish::NONE };
+                let dry = s.surface.material();
+                let darken = if dry.metallic > 0.5 { 0.85 } else { 0.5 };
+                let wet = Material {
+                    albedo: dry.albedo.map(|c| c * darken), roughness: dry.roughness.min(0.06), metallic: dry.metallic,
+                    emissive: [0.0; 3], clearcoat: 1.0, fade: 0.0, finish: super::gbuffer::Finish::NONE,
+                };
                 out.push(MeshDraw { mesh: &self.trails, model: id, prev_model: id, material: wet, casts_shadow: false, look: None, texture: None });
             }
         }

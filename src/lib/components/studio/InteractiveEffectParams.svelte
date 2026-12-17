@@ -60,8 +60,10 @@
 
   /** The Bouncing Balls params the stage plays here: where the orbs fall from. */
   const STAGE_KEYS = ['x', 'y', 'radius'];
-  $: definitions = effect ? effectParams(effect.kind).filter((d) => !onStage || STAGE_KEYS.includes(d.key)) : [];
-  $: basicDefinitions = onStage ? definitions : definitions.filter((d) => essentialKeys.includes(d.key)).slice(0, 7);
+  /** The orbs on the stage: only what the stage plays of them. Flat effects keep all their controls (they play as before, thrown as light). */
+  $: stageOrbs = onStage && effect?.kind === 'balls3d';
+  $: definitions = effect ? effectParams(effect.kind).filter((d) => !stageOrbs || STAGE_KEYS.includes(d.key)) : [];
+  $: basicDefinitions = stageOrbs ? definitions : definitions.filter((d) => essentialKeys.includes(d.key)).slice(0, 7);
   $: advancedDefinitions = definitions.filter((d) => !basicDefinitions.includes(d));
   $: positionable = definitions.some((d) => d.key === 'x' || d.key === 'lightX');
 
@@ -81,7 +83,7 @@
         <button class="danger" onclick={onremove} aria-label="Remove effect">×</button>
       </div>
     </div>
-    {#if isEmitter(current.kind) && !onStage}
+    {#if isEmitter(current.kind) && !stageOrbs}
       <label>
         Emit from
         <select value={current.target} onchange={(e) => onpatch({ target: e.currentTarget.value })}>
@@ -119,7 +121,7 @@
           {advanced ? '−' : '＋'} Advanced controls <span>{section.defs.length}</span>
         </button>
       {:else}
-        <div class="group-label">{onStage ? 'Where they fall from' : 'Look & motion'}</div>
+        <div class="group-label">{stageOrbs ? 'Where they fall from' : 'Look & motion'}</div>
       {/if}
       {#if !section.extra || advanced}
         {#each section.defs.filter((d) => applies(d, current.emission)) as def}
@@ -133,7 +135,7 @@
             auto={current.paramAuto?.[def.key]}
             onauto={(v) => onauto(def.key, v)}
             {supportsCrossfader}
-            modulate={!onStage}
+            modulate={!stageOrbs}
             onkeyframe={keyframes ? () => onkeyframe(def) : undefined}
           />
         {/each}

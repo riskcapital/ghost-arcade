@@ -15,8 +15,8 @@
  * Compatibility Mode (no native Forge) keeps the Studio's own renderer, and a
  * scene saved without `world.apparition` plays with the defaults.
  */
-import type { InteractiveScene } from '$lib/mobile/studio/interactive';
-import { EFFECT_NAMES } from '$lib/mobile/studio/interactiveEffects';
+import { invisibleSurfaceLook, type InteractiveScene } from '$lib/mobile/studio/interactive';
+import { EFFECT_NAMES, isWorldEffect } from '$lib/mobile/studio/interactiveEffects';
 import { floorDepth, reliefFrame, WALL_HEIGHT } from '$lib/scene3d/relief';
 import { unprojectAt, worldGeometry, type WorldGeo } from '$lib/scene3d/worldGeometry';
 import { defaultApparitionStage, STAGE_LOOK_DEFAULTS, type ApparitionStage, type ReliefWorld, type SurfaceFinish } from '$lib/scene3d/worldModel';
@@ -26,25 +26,71 @@ import type { WorldInputState } from '$lib/interactive/worldInput';
 
 /**
  * What in this scene the Apparition stage cannot draw. The stage draws the
- * world and one Bouncing Balls effect, and feels touches and tracked hands
- * and bodies; anything else (the flat styles, the other world effects, a
- * second Bouncing Balls) only plays in Classic, so a scene with any of it
- * falls back to Classic rather than losing it. Empty: the stage draws the
+ * world and one Bouncing Balls effect, feels touches and tracked hands and
+ * bodies, and throws the flat effects (the 2D styles, a scene's preset
+ * style) onto the world as projector light (`interactiveFlatScene`). Only
+ * the older 3D world elements (drips, fluid, fire and smoke, a second
+ * Bouncing Balls) still need the older renderer. Empty: the stage draws the
  * whole scene.
  */
 export function interactiveStageBlockers(scene: InteractiveScene | undefined | null): string[] {
   if (!scene) return [];
   const out: string[] = [];
-  // A scene from before effects plays its style (and any surface materials) flat.
-  if (!scene.effects) out.push(EFFECT_NAMES[scene.preset] ?? 'its style');
   let balls = 0;
   for (const e of scene.effects ?? []) {
-    if (!e.enabled) continue;
+    if (!e.enabled || !isWorldEffect(e.kind)) continue;
     if (e.kind === 'balls3d' && balls++ === 0) continue;
     const name = e.kind === 'balls3d' ? `a second ${EFFECT_NAMES.balls3d}` : EFFECT_NAMES[e.kind] ?? e.kind;
     if (!out.includes(name)) out.push(name);
   }
   return out;
+}
+
+/**
+ * The flat part of a stage scene, for its own 2D graph: the scene without
+ * its world and without the world's elements. Its frame is thrown onto the
+ * stage by a projector at the eye. None when there is nothing flat to throw
+ * (no flat effect, no preset style, or effects on the world set to Hidden).
+ */
+export function interactiveFlatScene(scene: InteractiveScene | undefined | null): InteractiveScene | null {
+  if (!scene?.world?.enabled || scene.world.flat === 'off') return null;
+  // Touch zones keep working but are not thrown onto the stage as outlines.
+  const surfaces = scene.surfaces.map((s) => (s.behavior === 'trigger' ? { ...s, look: invisibleSurfaceLook() } : s));
+  if (!scene.effects) return { ...scene, surfaces, world: undefined };
+  const flat = scene.effects.filter((e) => e.enabled && !isWorldEffect(e.kind));
+  return flat.length ? { ...scene, surfaces, world: undefined, effects: flat } : null;
+}
+
+/** The id of an Interactive layer's flat companion (it renders the flat effects, unseen). */
+export const interactiveFlatLayerId = (layerId: string) => `${layerId}#flat`;
+export const isInteractiveFlatLayerId = (id: string) => id.endsWith('#flat');
+export const interactiveFlatOwnerId = (id: string) => id.slice(0, -'#flat'.length);
+
+/**
+ * A stage layer with flat effects gets a companion right under it: the same
+ * layer playing only its flat scene, at opacity 0, so the core renders its
+ * frame (the stage's `flatSource`) without it showing on its own.
+ */
+export function withInteractiveFlatCompanions<L extends { id: string; opacity?: number; effects?: unknown; source?: any }>(layers: L[]): L[] {
+  let out: L[] | null = null;
+  layers.forEach((layer, i) => {
+    const scene = layer.source?.effectSource?.interactiveScene as InteractiveScene | undefined;
+    const flat = scene && usesInteractiveStage(scene) ? interactiveFlatScene(scene) : null;
+    if (!flat) {
+      out?.push(layer);
+      return;
+    }
+    out ??= layers.slice(0, i);
+    out.push({
+      ...layer,
+      id: interactiveFlatLayerId(layer.id),
+      opacity: 0,
+      effects: [],
+      source: { ...layer.source, effectSource: { ...layer.source.effectSource, interactiveScene: flat } },
+    });
+    out.push(layer);
+  });
+  return out ?? layers;
 }
 
 /**
@@ -211,6 +257,8 @@ export function interactiveStageInput(input: WorldInputState | undefined | null)
 }
 
 export type StageFrameOptions = {
+  /** The flat companion's frame (its graph output source id): thrown onto the stage. */
+  flatSource?: string;
   /** The app's quality tier (nativeGraphQuality.ts): the core trims dust, SSR and blur below balanced. */
   qualityTier?: string;
   /** Perfect Loop export: the loop the camera, dust and haze snap to (seconds; 0 live). */
@@ -222,7 +270,11 @@ export function interactiveStageForgeParams(scene: InteractiveScene, motion?: Au
   const live = interactiveStageInput(input);
   return {
     apparition: {
-      interactiveStage: live ? { ...description, input: live } : description,
+      interactiveStage: {
+        ...description,
+        ...(live ? { input: live } : {}),
+        ...(options.flatSource ? { flatSource: options.flatSource, flatLight: scene.world?.flat === 'over' ? 1.6 : 1 } : {}),
+      },
       ...(options.qualityTier ? { qualityTier: options.qualityTier } : {}),
       ...(options.loopPeriod && options.loopPeriod > 0 ? { loopPeriod: options.loopPeriod } : {}),
     },
