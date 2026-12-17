@@ -32,6 +32,8 @@ const SHADER: &str = include_str!("interactive_stage.wgsl");
 pub(crate) const MAX_FACES: usize = 64;
 pub(crate) const MAX_POINTS: usize = 64;
 pub(crate) const MAX_ORBS: u32 = 1024;
+/// Grains the swarm holds at most.
+pub(crate) const MAX_SWARM: u32 = 16_384;
 const SUBSTEPS: u32 = 4;
 /// Wet marks kept at once (a ring), and vertices per mark (centre + rim).
 const STAMPS: u32 = 1536;
@@ -251,6 +253,30 @@ pub(crate) struct Settings {
     pub(crate) time: f32,
     /// How bright the flat effects' projector throws them (0: none sent).
     pub(crate) flat_light: f32,
+    /// The swarm: thousands of glowing grains on the orbs' kernels.
+    pub(crate) swarm: Swarm,
+    /// Embers: a swarm that rises (buoyant), born along the floor and the
+    /// blocks' feet, catching under every overhang; with a flickering firelight.
+    pub(crate) embers: Swarm,
+    /// Goo on the stage (goo.rs), its wells the touches: the raw `goo` object.
+    pub(crate) goo: Option<Value>,
+}
+
+/// The swarm: a cloud of tiny glowing grains that drift on a curling
+/// current, fall, bounce off and slide along the exact same beveled prisms
+/// as the orbs, and swirl round touches and tracked hands. Grains pass
+/// through each other (no pair collisions), so thousands stay cheap.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Swarm {
+    pub(crate) count: u32,
+    /// Grain radius, metres.
+    pub(crate) size: f32,
+    /// Emissive colour (linear, already times its glow).
+    pub(crate) color: Vec3,
+    pub(crate) drift: f32,
+    /// Share of the stage's gravity.
+    pub(crate) gravity: f32,
+    pub(crate) lifetime: f32,
 }
 
 /// The stage's moving beams: narrow spots from above that sweep the stage
@@ -382,6 +408,31 @@ impl Settings {
                 }
             },
             time: 0.0,
+            swarm: {
+                let w = v.get("swarm").unwrap_or(&null);
+                let glow = num(w, "glow", 0.0, 12.0, 3.0);
+                Swarm {
+                    count: num(w, "count", 0.0, MAX_SWARM as f32, 0.0) as u32,
+                    size: num(w, "size", 0.004, 0.06, 0.016),
+                    color: vec3(w.get("color"), [1.0, 0.55, 0.25]).map(|c| c.clamp(0.0, 4.0) * glow),
+                    drift: num(w, "drift", 0.0, 8.0, 2.0),
+                    gravity: num(w, "gravity", 0.0, 1.0, 0.25),
+                    lifetime: num(w, "lifetime", 1.0, 60.0, 12.0),
+                }
+            },
+            embers: {
+                let w = v.get("embers").unwrap_or(&null);
+                let glow = num(w, "glow", 0.0, 12.0, 5.0);
+                Swarm {
+                    count: num(w, "count", 0.0, MAX_SWARM as f32, 0.0) as u32,
+                    size: num(w, "size", 0.004, 0.06, 0.012),
+                    color: vec3(w.get("color"), [1.0, 0.42, 0.08]).map(|c| c.clamp(0.0, 4.0) * glow),
+                    drift: num(w, "drift", 0.0, 8.0, 3.0),
+                    gravity: num(w, "rise", 0.0, 1.0, 0.18),
+                    lifetime: num(w, "lifetime", 0.5, 20.0, 3.5),
+                }
+            },
+            goo: v.get("goo").filter(|g| g.get("count").and_then(Value::as_f64).unwrap_or(0.0) > 0.0).cloned(),
             flat_light: if v.get("flatSource").and_then(Value::as_str).is_some() { num(v, "flatLight", 0.0, 4.0, 1.0) } else { 0.0 },
         }
     }
@@ -522,6 +573,13 @@ impl Settings {
             lights.push(spot(at(0.35, 2.2, 0.75), at(0.2, -0.35, 0.0), [1.0, 0.9, 0.74], 14.0 * self.practical * (1.0 + 0.6 * pulse), 0.2, self.gobo, 3.0));
         }
         lights.extend(self.beam_lights(&at, swell, pulse));
+        // Embers bring their fire's light: low, warm, flickering up the blocks.
+        if self.embers.count > 0 {
+            let t = self.time;
+            let flicker = 0.78 + 0.12 * (t * 9.1).sin() + 0.07 * (t * 23.7 + 1.3).sin() + 0.05 * (t * 41.0).sin() + 0.4 * pulse;
+            let warm = self.embers.color.map(|c| (c / self.embers.color.iter().cloned().fold(1e-3, f32::max)).clamp(0.0, 1.0));
+            lights.push(spot(at(0.0, -1.35, 0.9), at(0.0, 0.4, 0.0), warm, 7.0 * flicker * (self.embers.count as f32 / 4000.0).sqrt().min(1.6), 0.75, 0.0, 1.0));
+        }
         lights
     }
 
@@ -539,6 +597,33 @@ impl Settings {
             outer_angle: 1.4, inner_angle: 1.2,
             gobo: 0.0, gobo_scale: 1.0, softness: 0.3, casts_shadow: false,
         }
+    }
+
+    /// Goo on the stage: its blobs drift round a home in the middle of the
+    /// world; a touch that pulls (attract, vortex, push) moves the home under
+    /// it, a touch that repels stands a collider there, so hands and fingers
+    /// gather the goo or part it. The floor ledge is its floor.
+    fn goo_producer(&self, centre: Vec3) -> Option<Value> {
+        let g = self.goo.as_ref()?;
+        let mut goo = g.clone();
+        let o = goo.as_object_mut()?;
+        o.insert("kind".into(), json!("goo"));
+        let mut home = centre;
+        let mut colliders: Vec<Value> = Vec::new();
+        for touch in self.touches.iter().take(MAX_TOUCHES) {
+            let (p, _) = self.output_to_world([touch[0], touch[1]], [0.0, 0.0]);
+            let p = self.lifted(p);
+            if touch[4] == 3.0 {
+                if colliders.len() < 4 { colliders.push(json!([p[0], p[1], p[2], 0.45])); }
+            } else if home == centre {
+                home = p;
+            }
+        }
+        o.insert("center".into(), json!(home));
+        if !colliders.is_empty() { o.insert("colliders".into(), json!(colliders)); }
+        if let Some((top, _)) = self.floor { o.entry("floor").or_insert(json!(top + self.lift())); }
+        o.entry("spread").or_insert(json!(if self.wall { 1.3 } else { 0.9 }));
+        Some(goo)
     }
 
     /// The moving beams: hung in a row above the stage, each sweeping its own
@@ -588,6 +673,9 @@ impl Settings {
         let dust = if catcher && producer.get("dust").is_none() { None } else { dust(c, e, catcher, dust_v) };
         let mut producers = vec![producer.clone()];
         producers.extend(dust);
+        if let Some(goo) = self.goo_producer(c) {
+            producers.push(goo);
+        }
         let haze = num(producer, "haze", 0.0, 1.0, if catcher { 0.25 } else { 0.65 });
         json!({
             "fog": {
@@ -944,6 +1032,20 @@ struct Params {
     drive: [f32; 4],
     input: [f32; 4],
     touch: [[f32; 4]; 16],
+    flags: [f32; 4],
+}
+
+/// A grain: the six tips of an octahedron, and its eight faces.
+const GRAIN: [[f32; 3]; 6] = [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]];
+const GRAIN_IDX: [u32; 24] = [0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5];
+
+struct SwarmBuffers {
+    count: u32,
+    balls: wgpu::Buffer,
+    prev: wgpu::Buffer,
+    step: wgpu::BindGroup,
+    skin: wgpu::BindGroup,
+    mesh: GpuMesh,
 }
 
 struct OrbBuffers {
@@ -988,6 +1090,13 @@ pub(crate) struct Engine {
     /// The beveled world: a mesh per surface preset (and the backdrop's own).
     pub(crate) world: Vec<(GpuMesh, Surface, bool)>,
     orbs: Option<OrbBuffers>,
+    /// The swarm's grains: their own population, params and mesh on the orbs' kernels.
+    /// The swarm and the embers (each its own population, params and mesh).
+    swarms: [Option<SwarmBuffers>; 2],
+    swarm_params: [wgpu::Buffer; 2],
+    /// A grain's shape: an octahedron (positions = normals), and its triangles.
+    grain_t: wgpu::Buffer,
+    grain_idx: Vec<u32>,
     /// The glass pass (in a cell: it runs while this frame's draws borrow the engine).
     glass: std::cell::RefCell<Option<super::interactive_glass::GlassPass>>,
     /// This frame's glass: lift, and whether the blocks and the orbs are crystal.
@@ -1051,6 +1160,13 @@ impl Engine {
             buffers_gen: 0,
             world: Vec::new(),
             orbs: None,
+            swarms: [None, None],
+            swarm_params: std::array::from_fn(|_| device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Interactive Swarm Params"), size: std::mem::size_of::<Params>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
+            })),
+            grain_t: storage("Interactive Swarm Grain", &GRAIN.iter().map(|p| [p[0], p[1], p[2], 0.0]).collect::<Vec<_>>()),
+            grain_idx: GRAIN_IDX.to_vec(),
             glass: std::cell::RefCell::new(None),
             glass_frame: None,
             last_time: None,
@@ -1065,6 +1181,7 @@ impl Engine {
             label: Some("Interactive Stage Blocks"), contents: bytemuck::cast_slice(&block_records(&s.faces)), usage: wgpu::BufferUsages::STORAGE,
         });
         self.orbs = None;
+        self.swarms = [None, None];
         self.buffers_gen += 1;
     }
 
@@ -1149,10 +1266,6 @@ impl Engine {
         self.glass_frame = Some((s.lift(), s.surface == Surface::CrystalGlass || s.faces.iter().any(|f| f.surface == Some(Surface::CrystalGlass)), s.orbs.finish == OrbFinish::Crystal));
         let dt = self.last_time.map_or(1.0 / 60.0, |t| time - t);
         self.last_time = Some(time);
-        let Some(orbs) = self.orbs.as_ref() else { return };
-        if count == 0 {
-            return;
-        }
         let dt = if (0.0..0.5).contains(&dt) { dt.min(1.0 / 30.0) } else { 0.0 };
         let h = dt / SUBSTEPS as f32;
         let (w, hgt) = (WALL_HEIGHT * s.aspect, WALL_HEIGHT);
@@ -1181,7 +1294,14 @@ impl Engine {
                 }
                 t
             },
+            flags: [0.0; 4],
         };
+        self.update_swarm(device, queue, encoder, s, &params, h, 0);
+        self.update_swarm(device, queue, encoder, s, &params, h, 1);
+        let Some(orbs) = self.orbs.as_ref() else { return };
+        if count == 0 {
+            return;
+        }
         // Throws: each new one takes an orb and sends it from the finger.
         for (number, [x, y, vx, vy]) in s.throws.iter().copied() {
             if number <= self.last_throw {
@@ -1221,6 +1341,91 @@ impl Engine {
         }
     }
 
+    /// The swarm: its own copy of the stage's params (its count, grain
+    /// size and spawn over the whole stage, no hero, no wet marks, no pair
+    /// collisions, the curl drift), stepped and skinned like the orbs.
+    fn update_swarm(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, s: &Settings, base: &Params, h: f32, which: usize) {
+        let embers = which == 1;
+        let w = if embers { &s.embers } else { &s.swarm };
+        let count = w.count.min(MAX_SWARM);
+        if count == 0 {
+            self.swarms[which] = None;
+            return;
+        }
+        if self.swarms[which].as_ref().map(|b| b.count) != Some(count) {
+            use wgpu::util::DeviceExt;
+            let mut init = vec![[0.0f32; 16]; count as usize];
+            for (i, b) in init.iter_mut().enumerate() {
+                b[7] = -(i as f32 / count as f32) * 4.0 - 0.001;
+            }
+            let balls = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Interactive Swarm"), contents: bytemuck::cast_slice(&init),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            });
+            let prev = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Interactive Swarm Prev"), size: count as u64 * 64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
+            });
+            let per = GRAIN.len() as u32;
+            let idx: Vec<u32> = (0..count).flat_map(|o| self.grain_idx.iter().map(move |k| k + o * per)).collect();
+            let mesh = GpuMesh {
+                vertices: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Interactive Swarm Grains"), size: (count * per) as u64 * VERTEX_BYTES,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false,
+                }),
+                indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("Interactive Swarm Grains"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX }),
+                index_count: idx.len() as u32,
+                generation: 0,
+            };
+            let group = |pipeline: &wgpu::ComputePipeline, entries: &[(u32, &wgpu::Buffer)]| device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None, layout: &pipeline.get_bind_group_layout(0),
+                entries: &entries.iter().map(|(b, buf)| wgpu::BindGroupEntry { binding: *b, resource: buf.as_entire_binding() }).collect::<Vec<_>>(),
+            });
+            let params = &self.swarm_params[which];
+            let step = group(&self.step, &[(0, params), (1, &balls), (2, &prev), (3, &self.blocks), (8, &self.stamps), (9, &self.stamp_head)]);
+            let skin = group(&self.skin_shell, &[(0, params), (1, &balls), (4, &self.grain_t), (6, &mesh.vertices)]);
+            self.swarms[which] = Some(SwarmBuffers { count, balls, prev, step, skin, mesh });
+        }
+        let Some(swarm) = self.swarms[which].as_ref() else { return };
+        let (c, e) = (s.orbs.spawn.0, s.orbs.spawn.1);
+        let wide = if s.wall { WALL_HEIGHT * s.aspect * 0.48 } else { e[0].max(s.radius * 0.5) };
+        let mut p = *base;
+        p.counts[0] = count as f32;
+        p.kill[3] = 0.0;
+        if embers {
+            // Born along the bottom of the stage (the floor ledge, the blocks'
+            // feet), rising: gravity turned round, so they gather under overhangs.
+            let floor = s.floor.map_or(-WALL_HEIGHT * 0.45, |(top, _)| top + 0.1);
+            let (bottom, depth) = if s.wall { (floor, 0.45) } else { (s.center[1] - s.radius * 0.3, s.radius * 0.3) };
+            p.down = [-s.down[0], -s.down[1], -s.down[2], s.gravity.max(1.0) * w.gravity];
+            p.spawn_c = [0.0, bottom, depth, 0.2];
+            p.spawn_e = [wide, 0.05, 0.35, 0.05];
+        } else {
+            // Spawn over the whole stage, high up, a little in front of the blocks.
+            p.down[3] = s.gravity * w.gravity;
+            p.spawn_c = [c[0] * 0.2, c[1], c[2], 0.35];
+            p.spawn_e = [wide, e[1] + 0.4, e[2] + 0.25, 0.1];
+        }
+        p.look = [s.lift(), GRAIN.len() as f32, 0.0, w.size];
+        p.drive = [base.drive[0] * 0.6, 0.6, 0.0, w.lifetime];
+        p.input[3] = 0.0;
+        p.flags = [1.0, w.drift, 0.4, 0.0];
+        queue.write_buffer(&self.swarm_params[which], 0, bytemuck::bytes_of(&p));
+        if h > 0.0 {
+            for _ in 0..SUBSTEPS {
+                encoder.copy_buffer_to_buffer(&swarm.balls, 0, &swarm.prev, 0, count as u64 * 64);
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Interactive Swarm Step"), timestamp_writes: None });
+                pass.set_pipeline(&self.step);
+                pass.set_bind_group(0, &swarm.step, &[]);
+                pass.dispatch_workgroups(count.div_ceil(64), 1, 1);
+            }
+        }
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Interactive Swarm Skin"), timestamp_writes: None });
+        pass.set_pipeline(&self.skin_shell);
+        pass.set_bind_group(0, &swarm.skin, &[]);
+        pass.dispatch_workgroups((count * GRAIN.len() as u32).div_ceil(64), 1, 1);
+    }
+
     /// Crystal blocks and orbs, refracting the lit frame: after the opaque
     /// surfaces, before the fog (`interactive_glass.rs`).
     pub(crate) fn encode_glass(&self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, forge: &super::GhostForge, prepared: &super::PreparedFrame) {
@@ -1257,6 +1462,13 @@ impl Engine {
             }
             MeshDraw { mesh, model: lift, prev_model: lift, material, casts_shadow: true, look: None, texture: None }
         }).collect();
+        for (swarm, color) in self.swarms.iter().zip([s.swarm.color, s.embers.color]) {
+            let Some(swarm) = swarm.as_ref() else { continue };
+            // Glowing grains: dark bodies, their light all emission (no shadows: thousands of specks).
+            let glow = if s.motion.active { 0.8 + 0.4 * s.motion.swell + 0.5 * s.motion.pulse } else { 1.0 };
+            let grain = Material { albedo: [0.02; 3], roughness: 0.5, metallic: 0.0, emissive: color.map(|c| c * glow), clearcoat: 0.0, fade: 0.0, finish: super::gbuffer::Finish::NONE };
+            out.push(MeshDraw { mesh: &swarm.mesh, model: id, prev_model: id, material: grain, casts_shadow: false, look: None, texture: None });
+        }
         if let Some(orbs) = self.orbs.as_ref().filter(|o| o.count > 0) {
             let (shell, band) = s.orbs.finish.materials(s.orbs.glow);
             let glow = if s.motion.active { 0.75 + 0.5 * s.motion.swell + 0.4 * s.motion.pulse } else { 1.0 };
@@ -1286,6 +1498,21 @@ impl Engine {
     #[cfg(test)]
     pub(crate) fn glass_copies(&self) -> bool {
         self.glass.borrow().as_ref().is_some_and(|g| g.holds_copies())
+    }
+
+    /// Read the swarm back (tests).
+    #[cfg(test)]
+    pub(crate) fn read_swarm(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<[f32; 16]> {
+        let Some(swarm) = self.swarms[0].as_ref() else { return Vec::new() };
+        let size = swarm.count as u64 * 64;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&swarm.balls, 0, &staging, 0, size);
+        queue.submit([encoder.finish()]);
+        staging.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let mapped = staging.slice(..).get_mapped_range().expect("mapped swarm");
+        bytemuck::cast_slice::<u8, [f32; 16]>(&mapped).to_vec()
     }
 
     /// Read the orbs back (tests): position and radius of each.
@@ -1515,5 +1742,55 @@ mod tests {
         let (at, _) = touched.output_to_world([0.5, 0.5], [0.0, 0.0]);
         let aim = touched.rig().last().unwrap().target;
         assert!((aim[0] - at[0]).abs() < 1e-3 && (aim[1] - at[1] - touched.lift()).abs() < 1e-3, "a beam swings to the finger");
+    }
+
+    #[test]
+    fn the_swarm_lands_on_the_blocks_and_passes_through_itself() {
+        let Some(gpu) = super::super::test_gpu() else { eprintln!("no GPU adapter: skipped"); return };
+        let s = Settings::parse(&json!({
+            "faces": [{ "origin": [0, 0, 0.6], "u": [1, 0, 0], "v": [0, 1, 0], "depth": 0.6, "points": [[-3.0, -0.2], [3.0, -0.2], [3.0, 0.0], [-3.0, 0.0]] }],
+            "orbs": { "count": 0, "spawn": { "center": [0, 1.5, 0.3], "extent": [1.5, 0.1, 0.2] } },
+            "swarm": { "count": 2048, "size": 0.02, "gravity": 1.0, "drift": 0.0 },
+        }));
+        assert_eq!(s.swarm.count, 2048);
+        let mut engine = Engine::new(&gpu.device);
+        for f in 0..360 {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            engine.update(&gpu.device, &gpu.queue, &mut encoder, &s, f as f32 / 60.0);
+            gpu.queue.submit([encoder.finish()]);
+        }
+        let grains = engine.read_swarm(&gpu.device, &gpu.queue);
+        assert_eq!(grains.len(), 2048);
+        assert!(grains.iter().all(|b| b.iter().all(|x| x.is_finite())));
+        let on_ledge = grains.iter().filter(|b| b[3] > 0.0 && b[7] >= 0.0 && b[2] > 0.05 && b[2] < 0.55 && b[0].abs() < 2.9 && b[1] > -0.02 && b[1] < 0.15).count();
+        assert!(on_ledge > 200, "grains resting on the ledge: {on_ledge}");
+        let inside = grains.iter().filter(|b| b[3] > 0.0 && b[2] > 0.05 && b[2] < 0.55 && b[0].abs() < 2.9 && b[1] < -0.03 && b[1] > -0.17).count();
+        assert!(inside < 20, "grains inside the ledge: {inside}");
+    }
+
+    #[test]
+    fn embers_rise_and_goo_wells_follow_the_touches() {
+        let s = Settings::parse(&json!({ "aspectFree": true, "embers": { "count": 3000 },
+            "goo": { "count": 40, "finish": "chrome" },
+            "input": { "pointers": [{ "x": 0.25, "y": 0.5, "tool": "attract" }, { "x": 0.75, "y": 0.5, "tool": "repel" }] } })).at_aspect(16.0 / 9.0);
+        assert_eq!(s.embers.count, 3000);
+        // A firelight joins the rig.
+        let plain = Settings::parse(&json!({})).rig().len();
+        assert_eq!(Settings::parse(&json!({ "embers": { "count": 100 } })).rig().len(), plain + 1);
+        let scene = s.scene(&json!({}), None);
+        let goo = scene["producers"].as_array().unwrap().iter().find(|p| p["kind"] == "goo").expect("goo on the stage");
+        let (well, _) = s.output_to_world([0.25, 0.5], [0.0, 0.0]);
+        assert!((goo["center"][0].as_f64().unwrap() as f32 - well[0]).abs() < 1e-3, "the home follows the pulling touch");
+        assert_eq!(goo["colliders"].as_array().unwrap().len(), 1, "the repelling touch parts it");
+        assert!(Settings::parse(&json!({ "goo": { "count": 0 } })).goo.is_none());
+        let Some(gpu) = super::super::test_gpu() else { return };
+        let rising = Settings::parse(&json!({ "orbs": { "count": 0 }, "embers": { "count": 1024, "drift": 0.0, "rise": 0.5 } }));
+        let mut engine = Engine::new(&gpu.device);
+        for f in 0..90 {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            engine.update(&gpu.device, &gpu.queue, &mut encoder, &rising, f as f32 / 60.0);
+            gpu.queue.submit([encoder.finish()]);
+        }
+        assert!(engine.swarms[1].is_some() && engine.swarms[0].is_none());
     }
 }

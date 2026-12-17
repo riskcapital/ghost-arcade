@@ -22,6 +22,9 @@ struct Params {
     input: vec4f,    // touches, wet trail seconds, trail verts per stamp, stamps
     // Touches (Studio frame): position + tool (1 push, 2 attract, 3 repel, 4 vortex), velocity + strength.
     touch: array<vec4f, 16>,
+    // The swarm (its own population on the same kernels): x 1 = no pair
+    // collisions (grains pass through each other), y curl drift, z drag a second.
+    flags: vec4f,
 }
 struct Ball { pos: vec4f, vel: vec4f, info: vec4f, extra: vec4f }
 struct Block { box: vec4f, info: vec4f, o: vec4f, u: vec4f, v: vec4f, n: vec4f, pts: array<vec4f, 32> }
@@ -181,7 +184,15 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
     // The others, as they were: each pair is pushed apart half each way.
     var shift = vec3f(0.0);
     var dv = vec3f(0.0);
-    for (var j = 0u; j < count; j++) {
+    if (P.flags.y > 0.0) {
+        // A slow curling current: the swarm drifts and eddies between hits.
+        let q = b.pos.xyz * 0.9;
+        let t = P.counts.w * 0.35;
+        let curl = vec3f(sin(q.y * 1.7 + t) - cos(q.z * 1.3 - t * 0.6), sin(q.z * 1.5 + t * 0.8) - cos(q.x * 1.1 + t), sin(q.x * 1.3 - t * 0.7) - cos(q.y * 1.6 + t * 0.5));
+        v += curl * P.flags.y * h;
+    }
+    v *= 1.0 - min(1.0, P.flags.z * h);
+    for (var j = 0u; j < select(count, 0u, P.flags.x > 0.5); j++) {
         if (j == i) { continue; }
         let o = prev[j];
         if (o.pos.w <= 0.0 || o.vel.w < 0.0) { continue; }
@@ -264,6 +275,12 @@ fn skin_shell(@builtin(global_invocation_id) gid: vec3u) {
     // The orb's index, for the glass pass (interactive_glass.wgsl).
     o.uv = k / per;
     o.color = pack_unorm(vec4f(b.info.x, b.extra.x, 0.0, 1.0));
+    if (P.flags.x > 0.5) {
+        // A swarm grain glows in its own colour (the forge tints a glow by
+        // the vertex colour): grey, a little brighter per grain.
+        let lum = mix(0.6, 1.0, b.info.x);
+        o.color = pack_unorm(vec4f(lum, lum, lum, 1.0));
+    }
     if (!alive(b)) { o.p = vec3f(0.0, -100.0, 0.0); shell_out[k] = o; return; }
     o.p = b.pos.xyz + t.xyz * shown_radius(b) + vec3f(0.0, P.look.x, 0.0);
     shell_out[k] = o;
