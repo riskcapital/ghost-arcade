@@ -159,12 +159,18 @@ var<private> g_age: f32 = 0.0;
 fn curtain_target(s: u32) -> vec4f {
     let n = min(u32(field.atoms.x), 48u);
     if (n < 2u) { return vec4f(0.0, 0.0, 0.0, -1.0); }
-    var k = pcg(s ^ 0x6a09e667u) % (n - 1u);
-    // A break between two lines: take the segment two along instead.
-    if (field.nuclei[k].w < 0.0 || field.nuclei[k + 1u].w < 0.0) { k = (k + 2u) % (n - 1u); }
+    // A segment, every whole one as likely: one across a break (a height
+    // below 0 at either end) is drawn again (taking the next one along would
+    // double the segments after each break).
+    var k = 0u;
+    var found = false;
+    for (var tries = 0u; tries < 8u; tries++) {
+        k = pcg(s ^ (0x6a09e667u + tries * 0x9e3779b9u)) % (n - 1u);
+        if (field.nuclei[k].w >= 0.0 && field.nuclei[k + 1u].w >= 0.0) { found = true; break; }
+    }
+    if (!found) { return vec4f(0.0, 0.0, 0.0, -1.0); }
     let a = field.nuclei[k];
     let b = field.nuclei[k + 1u];
-    if (a.w < 0.0 || b.w < 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
     // Rays: most particles gather on eight lines a segment, the rest between.
     var t = rnd(s ^ 0x3c6ef372u);
     if (rnd(s ^ 0x9b05688cu) < 0.85) {
@@ -172,7 +178,7 @@ fn curtain_target(s: u32) -> vec4f {
     }
     let base = mix(a.xyz, b.xyz, t);
     let height = mix(a.w, b.w, t) * field.goal.z;
-    let h = pow(rnd(s ^ 0x5be0cd19u), 2.2);
+    let h = pow(max(rnd(s ^ 0x5be0cd19u), 1e-6), 2.2);
     let j = rand_dir(s ^ 0xa54ff53au) * field.atoms.w * (0.3 + 0.7 * rnd(s ^ 0x510e527fu));
     return vec4f(base + vec3f(0.0, h * height, 0.0) + j, field.goal.y * field.goal2.y);
 }
@@ -191,7 +197,7 @@ fn disc_target(s: u32) -> vec4f {
     let f = clamp(g_age / life, 0.0, 1.0);
     let r0 = c.w * (0.8 + 0.2 * rnd(s ^ 0x2545f491u));
     let ri = max(ax.w, 0.01);
-    let r = mix(r0, ri, pow(f, 0.8));
+    let r = mix(r0, ri, pow(max(f, 1e-6), 0.8));
     // Angle swept so far: the integral of a Kepler rate along the fall.
     let spin = field.goal.z * 2.4;
     let angle = rnd(s ^ 0x7feb352du) * 6.2831853 + spin * life * (pow(r0 / r, 1.5) * f * 0.6 + f);
@@ -263,7 +269,7 @@ fn target_of(i: u32, seed: f32, p: vec3f) -> vec4f {
         if (i >= field.r_splat.z && i < field.r_splat.w) {
             // The nucleus: a packed ball of spheres that breathes.
             let d = rand_dir(s ^ 0x1b873593u);
-            let rr = pow(rnd(s ^ 0xcc9e2d51u), 0.33) * field.atoms2.z;
+            let rr = pow(max(rnd(s ^ 0xcc9e2d51u), 1e-6), 0.33) * field.atoms2.z;
             let breath = 1.0 + 0.06 * sin(lf(1.7, period) * t + f32(k) * 1.3);
             return vec4f(nuc.xyz + d * rr * nuc.w * breath, field.goal.y * 2.0);
         }
@@ -327,7 +333,7 @@ fn respawn(i: u32, s: u32) -> array<vec3f, 2> {
     var p = field.emit_c.xyz;
     var v = d * field.emit_c.w;
     if (mode == 2u) {
-        p += d * field.emit.w * pow(rnd(s ^ 0x1234567u), 0.333);
+        p += d * field.emit.w * pow(max(rnd(s ^ 0x1234567u), 1e-6), 0.333);
     } else if (mode == 3u) {
         let a = rnd(s ^ 0x7654321u) * 6.2831853;
         p += vec3f(cos(a), 0.0, sin(a)) * field.emit.w + d * 0.05;

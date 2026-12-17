@@ -30,7 +30,9 @@ fn fs(in: Out) -> @location(0) vec4f {
     var uv = in.uv;
     if (u.p.y > 0.5) { uv.x = 1.0 - uv.x; }
     let c = textureSampleLevel(picture, samp, uv, 0.0).rgb;
-    return vec4f(c * u.p.x, u.p.x);
+    // The frame is straight alpha: the colour stays whole and the opacity
+    // goes in alpha (premultiplying here darkened it by opacity twice).
+    return vec4f(c, u.p.x);
 }
 "#;
 
@@ -184,4 +186,44 @@ mod tests {
         assert!(UnderlaySettings::parse(&serde_json::json!({ "underlay": { "opacity": 0 } })).is_none());
         assert!(UnderlaySettings::parse(&serde_json::json!({})).is_none());
     }
+    #[test]
+    fn a_see_through_frame_shows_the_picture_at_full_colour_and_its_opacity_in_alpha() {
+        let Some(gpu) = super::super::test_gpu() else { return };
+        let (device, queue) = (&gpu.device, &gpu.queue);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let texture = |usage| device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        });
+        let picture = texture(wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+        let texels: Vec<u8> = (0..16).flat_map(|_| [200u8, 100, 50, 255]).collect();
+        queue.write_texture(picture.as_image_copy(), &texels, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(16), rows_per_image: Some(4) }, picture.size());
+        // The frame: keyed away entirely (empty background).
+        let target = texture(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
+        let view = target.create_view(&Default::default());
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store } })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        let underlay = Underlay::new(device, format);
+        underlay.draw(device, queue, &mut encoder, &view, &picture.create_view(&Default::default()), UnderlaySettings { opacity: 0.5, mirror: false });
+        queue.submit([encoder.finish()]);
+        let px = super::super::read_texture(&gpu, &target, 4);
+        let (r, g, b, a) = (px[0] as i32, px[1] as i32, px[2] as i32, px[3] as i32);
+        assert!((r - 200).abs() <= 2 && (g - 100).abs() <= 2 && (b - 50).abs() <= 2, "colour {r},{g},{b} (straight, not darkened by opacity)");
+        assert!((a - 128).abs() <= 2, "alpha {a}");
+        assert!(gpu.errors.lock().unwrap().is_empty());
+    }
 }
+

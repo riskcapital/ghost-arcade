@@ -1912,6 +1912,77 @@ mod tests {
     }
 
     #[test]
+    fn a_curtain_spreads_evenly_over_the_segments_around_a_break() {
+        use super::super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, camera::Camera, test_gpu_core_limits};
+        let Some(gpu) = test_gpu_core_limits() else { return };
+        let (w, h) = (64u32, 36u32);
+        let mut forge = GhostForge::new(&gpu.device, &gpu.queue, w, h);
+        let n = 8192u32;
+        let mut init = FieldInit::default();
+        let mut rng = Rng(3);
+        for _ in 0..n {
+            let b = rng.ball();
+            init.pos.push([2.5 + b[0], 1.0 + b[1], b[2], 0.004]);
+        }
+        // A filament (height 0) along x = 0..5, broken at point 2: whole
+        // segments 0-1, 3-4 and 4-5.
+        let nuclei: Vec<[f32; 4]> = (0..6).map(|k| [k as f32, 1.0, 0.0, if k == 2 { -1.0 } else { 0.0 }]).collect();
+        let spec = FieldSpec {
+            count: n, splat: 0..n, volume_res: 16,
+            curl: [0.0; 4], drift: [0.0; 4], phys: [0.0, -100.0, 0.0, 0.0],
+            target: [4.0, 40.0, 1.0, 2.0], target2: [12.0, 1.0, 0.0, 0.0], atoms: [6.0, 0.0, 0.0, 0.01],
+            nuclei,
+            ..FieldSpec::default()
+        };
+        let mut field = ParticleField::new(&gpu.device, &gpu.queue, forge.field_pass(), spec, init);
+        let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: super::super::optics::OUTPUT_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        let cam = Camera { position: [2.5, 1.0, 6.0], target: [2.5, 1.0, 0.0], ..Camera::default() };
+        for _ in 0..180 {
+            field.update(&gpu.queue, 1.0 / 60.0);
+            let scene = ForgeScene {
+                camera: cam,
+                prev_camera: cam,
+                lights: Vec::new(),
+                fog: FogSettings { density: 0.0, height_falloff: 0.2, anisotropy: 0.3, noise: 0.0, albedo: [1.0; 3], ambient: 0.0, ground: 0.0, far: 30.0 },
+                optics: OpticsSettings::default(),
+                ambient: Ambient { sky: [0.02; 3], ground: [0.01; 3], strips: 0.2 },
+                meshes: Vec::new(),
+                particles: None,
+                swarm: None,
+                particle_systems: Vec::new(),
+                splats: Vec::new(),
+                fields: vec![&field],
+                time: 1.0,
+            };
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            forge.render(&gpu.device, &gpu.queue, &mut encoder, &scene, &view);
+            gpu.queue.submit([encoder.finish()]);
+        }
+        let pos = read_positions(&gpu, &field);
+        let mut counts = [0u32; 5];
+        for p in &pos {
+            if (p[1] - 1.0).abs() < 0.1 && (0.0..5.0).contains(&p[0]) { counts[p[0] as usize] += 1; }
+        }
+        // (A few may still be on their way across.)
+        assert!(counts[1] + counts[2] < n / 200, "nothing settles on the broken segments: {counts:?}");
+        let whole = [counts[0], counts[3], counts[4]];
+        let (lo, hi) = (*whole.iter().min().unwrap() as f32, *whole.iter().max().unwrap() as f32);
+        assert!(lo > n as f32 * 0.25, "every whole segment holds its share: {counts:?}");
+        assert!(hi / lo < 1.25, "no segment after the break holds double: {counts:?}");
+        assert!(gpu.errors.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn matched_assignment_is_a_permutation_and_keeps_order() {
         let mut rng = Rng(7);
         let src: Vec<Vec3> = (0..1000).map(|_| [rng.next(), rng.next(), 0.0]).collect();
