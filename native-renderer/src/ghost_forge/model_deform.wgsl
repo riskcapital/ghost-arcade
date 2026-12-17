@@ -166,7 +166,31 @@ fn m_deform(p: vec3<f32>, nrm: vec3<f32>) -> vec3<f32> {
 }
 
 
-// One vertex (8 words: position, uv, normal, colour): its rest position deformed.
+// One vertex (8 words: position, uv, normal, colour): its rest position
+// deformed, and its normal carried through the same deformation.
+
+// The deformed normal: the rest tangent plane pushed through m_deform by
+// finite differences (a step 1/200 of the canonical half-diagonal). Where
+// the deformation is off, singular or breaks apart between the samples
+// (shatter, fracture and voxelize chunks), the rest normal stays.
+fn m_deform_normal(p: vec3<f32>, n: vec3<f32>, q: vec3<f32>) -> vec3<f32> {
+  if (i32(dp.a.x + 0.5) <= 0 || dp.a.y < 0.001) { return n; }
+  let nl = length(n);
+  if (nl < 1e-6) { return n; }
+  let nu = n / nl;
+  let helper = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(nu.y) > 0.9);
+  let t1 = normalize(cross(nu, helper));
+  let t2 = cross(nu, t1); // cross(t1, t2) == nu, so the winding is kept
+  let eps = 0.005 / max(dp.b.y, 1e-6);
+  let d1 = m_deform(p + t1 * eps, n) - q;
+  let d2 = m_deform(p + t2 * eps, n) - q;
+  let tear = 64.0 * eps;
+  let c = cross(d1, d2);
+  let cl = length(c);
+  if (!(cl > 1e-10 * eps * eps) || length(d1) > tear || length(d2) > tear) { return n; }
+  return c / cl * nl;
+}
+
 @compute @workgroup_size(64)
 fn deform_vertices(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
   let v = gid.x + gid.y * groups.x * 64u;
@@ -175,12 +199,13 @@ fn deform_vertices(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_w
   let p = vec3<f32>(bitcast<f32>(rest[o]), bitcast<f32>(rest[o + 1u]), bitcast<f32>(rest[o + 2u]));
   let n = vec3<f32>(bitcast<f32>(rest[o + 4u]), bitcast<f32>(rest[o + 5u]), bitcast<f32>(rest[o + 6u]));
   let q = m_deform(p, n);
+  let m = m_deform_normal(p, n, q);
   posed[o] = bitcast<u32>(q.x);
   posed[o + 1u] = bitcast<u32>(q.y);
   posed[o + 2u] = bitcast<u32>(q.z);
   posed[o + 3u] = rest[o + 3u];
-  posed[o + 4u] = rest[o + 4u];
-  posed[o + 5u] = rest[o + 5u];
-  posed[o + 6u] = rest[o + 6u];
+  posed[o + 4u] = bitcast<u32>(m.x);
+  posed[o + 5u] = bitcast<u32>(m.y);
+  posed[o + 6u] = bitcast<u32>(m.z);
   posed[o + 7u] = rest[o + 7u];
 }
