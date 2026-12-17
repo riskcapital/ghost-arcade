@@ -20,6 +20,17 @@ export interface Tone {
 
 const env = (a: number, d: number, s: number, r: number): Env => ({ a, d, s, r });
 
+// Keep the upstroke and its return identical before the effects so the
+// transition into a dub section sounds like opening a send on the same desk.
+const upstroke: TonePatch = {
+  osc1: { wave: 'square', pw: 0.23, level: 0.46 },
+  partials: [[2, 0.28, 0.07], [3.02, 0.18, 0.028], [6.1, 0.12, 0.012]],
+  noise: 0.046,
+  filter: { mode: 'lp', cutoff: 970, res: 0.16, env: 1.65, keyTrack: 0.5, vel: 0.6 },
+  fenv: env(0.002, 0.085, 0.1, 0.03), aenv: env(0.002, 0.15, 0.12, 0.045),
+  poly: 8, vel: 0.83, gain: 0.57,
+};
+
 export const TONES: Tone[] = [
   ...FLOOR_TONES,
   ...EXPANSION_TONES,
@@ -561,6 +572,25 @@ export const TONES: Tone[] = [
     },
   },
   ...PRISM_TONES,
+  {
+    id: 'bass.sound-system', name: 'Sound System', family: 'bass',
+    blurb: 'Single sine fundamental with a short upper knock and a warm sustained edge',
+    patch: {
+      osc1: { wave: 'sine', level: 0.84 }, partials: [[2, 0.19, 0.19], [3, 0.1, 0.075], [5, 0.06, 0.02]],
+      filter: { mode: 'lp', cutoff: 365, res: 0.04, env: 1.2, keyTrack: 0.36 },
+      fenv: env(0.006, 0.13, 0.15, 0.08), aenv: env(0.007, 0.43, 0.79, 0.085),
+      mono: true, glide: 0.016, vel: 0.78, fx: { drive: 0.12 }, gain: 0.56,
+    },
+  },
+  {
+    id: 'keys.sound-chop', name: 'Sound Chop', family: 'lead',
+    blurb: 'Dry muted upstroke with a sharp pick attack', patch: upstroke,
+  },
+  {
+    id: 'keys.sound-return', name: 'Sound Return', family: 'lead',
+    blurb: 'The same upstroke with a dark dotted-eighth return',
+    patch: { ...upstroke, fx: { delay: { beats: 0.75, mix: 0.47, fb: 0.59, tone: 0.35 } } },
+  },
 ];
 
 const BY_ID = new Map(TONES.map((t) => [t.id, t]));
