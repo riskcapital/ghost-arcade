@@ -800,7 +800,18 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     let emissive_bounce = frame.plume_width.yzw;
     let spec_env = env_brdf(f0, rough, n_v);
     let bounce_dir = 0.35 + 0.65 * clamp(0.5 - 0.5 * n.y, 0.0, 1.0);
-    color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * (env_diffuse(n) + emissive_bounce * bounce_dir) * occlusion;
+    // Ambient occlusion (gtao.rs): the environment's light reaches a crease,
+    // a contact or an underside less, from the direction least blocked.
+    var ao = 1.0;
+    var ambient_n = n;
+    let gtao = gtao_at(in.prev);
+    if (gtao.w >= 0.0) {
+        ao = mix(1.0, gtao.w, frame.cinema.x);
+        if (in.reflected.z <= 0.0 && dot(gtao.xyz, n) > 0.1) { ambient_n = normalize(mix(n, gtao.xyz, 0.6 * frame.cinema.x)); }
+    }
+    let ao_diffuse = gtao_multibounce(ao, albedo);
+    let spec_ao = gtao_specular(n_v, ao, rough);
+    color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * (env_diffuse(ambient_n) + emissive_bounce * bounce_dir) * occlusion * ao_diffuse;
     // Glossy metal and lacquer reflect what is really around them (last
     // frame's picture) where the screen-space trace finds it, with a smooth
     // emissive-tinted horizon fallback when rays leave the frame.
@@ -809,16 +820,16 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         traced = ssr_trace(in.world, n, r);
     }
     let base_gloss = 1.0 - smoothstep(0.22, 0.45, rough);
-    let env_ref = reflection_fallback(r, rough, emissive_bounce);
+    let env_ref = reflection_fallback(r, rough, emissive_bounce) * spec_ao;
     var reflection = mix(env_ref, traced.rgb, traced.a * select(0.0, base_gloss, metal > 0.3)) * spec_env;
     if (cc > 0.0) {
         let fc = env_brdf(vec3f(0.04), 0.03, n_v);
-        let coat_env = reflection_fallback(r, 0.03, emissive_bounce);
+        let coat_env = reflection_fallback(r, 0.03, emissive_bounce) * gtao_specular(n_v, ao, 0.03);
         reflection = reflection * (1.0 - cc * fc) + mix(coat_env, traced.rgb, traced.a) * cc * fc;
     }
     if (sheen > 0.0) {
         let grazing = pow(1.0 - clamp(n_v, 0.0, 1.0), 4.0);
-        reflection += fibre * sheen * grazing * reflection_fallback(r, 0.65, emissive_bounce) * 0.6;
+        reflection += fibre * sheen * grazing * reflection_fallback(r, 0.65, emissive_bounce) * 0.6 * spec_ao;
     }
     if (mode == 41 || mode == 42) {
         let hue=.53+draw.look2.x+draw.look2.y*(in.color.g-.38)+.08*draw.look3.w;
@@ -890,7 +901,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
 
 /// The mesh pass's own WGSL (with Map Blocks, SSR, clustered lighting and finishes).
 fn mesh_shader_body() -> String {
-    format!("{}{}{}{}{}{MESH_SHADER}", include_str!("pelagic.wgsl"), super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::lighting::LIGHTING_WGSL, super::finish::FINISH_WGSL)
+    format!("{}{}{}{}{}{}{MESH_SHADER}", include_str!("pelagic.wgsl"), super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::lighting::LIGHTING_WGSL, super::gtao::GTAO_WGSL, super::finish::FINISH_WGSL)
 }
 
 /// The whole mesh pass as compiled, for validation tests.
@@ -1215,6 +1226,8 @@ pub(crate) fn lit_frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             entry(8, float(wgpu::TextureViewDimension::D2Array)),
             // Frustum-clustered light bitmasks (16x12x8 packed as 384 vec4u, lighting.rs).
             uniform_layout_entry(9, wgpu::ShaderStages::FRAGMENT),
+            // Last frame's ambient occlusion and bent normals (gtao.rs).
+            entry(10, float(wgpu::TextureViewDimension::D2)),
         ],
     })
 }
@@ -1541,6 +1554,12 @@ impl GeometryPasses {
     /// pyramid (none: the placeholders, and `frame.taa.w` stays 0).
     pub(crate) fn set_ssr_inputs(&mut self, inputs: Option<(wgpu::TextureView, wgpu::TextureView)>) {
         self.ssr = inputs;
+    }
+
+    /// Last frame's depth without its picture (contact shadows with
+    /// reflections off).
+    pub(crate) fn set_depth_only_input(&mut self, depth: wgpu::TextureView) {
+        self.ssr = Some((self.ssr_none.0.clone(), depth));
     }
 
     pub(super) fn prepare_motion(&mut self, draws: &[MeshDraw], reset: bool) -> bool {

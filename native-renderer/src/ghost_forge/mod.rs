@@ -60,6 +60,7 @@ pub(crate) mod splat_fx;
 pub(crate) mod forge_models;
 pub(crate) mod model_deform;
 pub(crate) mod ssr;
+pub(crate) mod gtao;
 pub(crate) mod taa;
 pub(crate) mod finish;
 pub(crate) mod gobo;
@@ -162,6 +163,7 @@ pub(crate) struct FrameUniforms {
     mirrors: [f32; 4],
     key: [f32; 4],
     key_color: [f32; 4],
+    cinema: [f32; 4],
 }
 
 pub(crate) const FRAME_PRELUDE: &str = r#"
@@ -193,6 +195,7 @@ struct Frame {
     mirrors: vec4f,       // floor, ceiling, reflection mode, wave strength
     key: vec4f,           // keyed background on, glow gain, fill opacity, _
     key_color: vec4f,     // the fill colour, display space
+    cinema: vec4f,        // ambient occlusion strength (0 off), contact shadows (0: with reflections only), occlusion slices, steps
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -521,11 +524,18 @@ pub(crate) struct OpticsSettings {
     /// Rack focus: seconds for the focus distance to ease to a new mark
     /// (0 = it jumps, as before).
     pub(crate) rack_time: f32,
+    /// Ambient occlusion (`gtao.rs`), 0 (off)..1, and how much work a pixel
+    /// takes. Off by default; a Forge layer's quality tier turns it on.
+    pub(crate) ambient_occlusion: f32,
+    pub(crate) ao_quality: gtao::GtaoQuality,
+    /// Short screen-space contact shadows on every shadowed spot, whether
+    /// or not reflections are on (off: only with reflections, as before).
+    pub(crate) contact_shadows: bool,
 }
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, mirrors: [0.; 4], reactive_glass: false, render_scale: 1.0, cutout: false, clear_color: None, background: [0.0; 8], cinematic: false, grain: 0.0, tone: optics::ToneLook::Punchy, rack_time: 0.0 }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, mirrors: [0.; 4], reactive_glass: false, render_scale: 1.0, cutout: false, clear_color: None, background: [0.0; 8], cinematic: false, grain: 0.0, tone: optics::ToneLook::Punchy, rack_time: 0.0, ambient_occlusion: 0.0, ao_quality: gtao::GtaoQuality::Balanced, contact_shadows: false }
     }
 }
 
@@ -597,6 +607,7 @@ impl FrameUniforms {
             mirrors: o.mirrors,
             key: [o.background[0], o.background[1], o.background[2], 0.0],
             key_color: [o.background[4], o.background[5], o.background[6], 0.0],
+            cinema: [0.0; 4],
         }
     }
 }
@@ -975,8 +986,10 @@ pub(crate) struct GhostForge {
     /// The last prepared scene time: a step back or a jump resets the
     /// temporal antialiasing history (a seek).
     last_time: Option<f32>,
-    /// Last frame's depth pyramid, while reflections are on.
+    /// Last frame's depth pyramid, while reflections or contact shadows are on.
     hiz: Option<ssr::HiZ>,
+    /// Last frame's ambient occlusion, while it is on.
+    gtao: Option<gtao::Gtao>,
     /// The display aspect when it differs from the targets' (a Forge layer
     /// in a square shared source frame, stretched back to the output).
     pub(crate) display_aspect: Option<f32>,
@@ -1045,6 +1058,7 @@ impl GhostForge {
                 })
                 .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             hiz: None,
+            gtao: None,
             display_aspect: None,
             loop_period: 0.0,
         }
@@ -1115,6 +1129,9 @@ impl GhostForge {
         if let Some(hiz) = self.hiz.as_mut() {
             hiz.valid = false;
         }
+        if let Some(gtao) = self.gtao.as_mut() {
+            gtao.valid = false;
+        }
     }
 
     /// Pre-assign shadow layers for this frame (so caustics and `prepare` agree
@@ -1137,6 +1154,7 @@ impl GhostForge {
         self.targets = gbuffer::FrameTargets::new(device, rw, rh);
         self.optics.set_render_size(device, rw, rh);
         self.hiz = None;
+        self.gtao = None;
         self.reset_history();
     }
 
@@ -1156,6 +1174,7 @@ impl GhostForge {
         // Froxel fog (160x90x64 x 8 B x 2 ping-pong ~14.7 MiB)
         let fog = 160 * 90 * 64 * 8 * 2;
         let hiz = if self.hiz.is_some() { rw * rh * 5 } else { 0 };
+        let hiz = hiz + self.gtao.as_ref().map_or(0, gtao::Gtao::memory_bytes);
         let caustics = if self.caustics.is_some() { (MAX_SHADOWED as u64) * 512 * 512 * 8 } else { 0 };
         gbuffer + optics + shadows + fog + hiz + caustics + self.geometry.pose_memory_bytes()
     }
@@ -1219,16 +1238,23 @@ impl GhostForge {
         });
         // Reflections: last frame's picture and depth, once there is one
         // (not across a cut or a seek, whose last frame is elsewhere).
+        // Contact shadows march the same depth, reflections or not.
         let mut ssr_views = None;
-        if scene.optics.ssr > 0.0 {
+        if scene.optics.ssr > 0.0 || scene.optics.contact_shadows {
             let hiz = self.hiz.get_or_insert_with(|| ssr::HiZ::new(device, self.targets.width, self.targets.height));
             if seek {
                 hiz.valid = false;
             }
+            hiz.full = scene.optics.ssr > 0.0;
             if hiz.valid {
-                uniforms.taa[3] = scene.optics.ssr;
-                ssr_views = Some((self.optics.previous_scene().clone(), hiz.view.clone()));
-                self.geometry.set_ssr_inputs(ssr_views.clone());
+                if scene.optics.ssr > 0.0 {
+                    uniforms.taa[3] = scene.optics.ssr;
+                    ssr_views = Some((self.optics.previous_scene().clone(), hiz.view.clone()));
+                    self.geometry.set_ssr_inputs(ssr_views.clone());
+                } else {
+                    self.geometry.set_depth_only_input(hiz.view.clone());
+                }
+                uniforms.cinema[1] = if scene.optics.contact_shadows { 1.0 } else { 0.0 };
             } else {
                 self.geometry.set_ssr_inputs(None);
             }
@@ -1236,7 +1262,22 @@ impl GhostForge {
             self.hiz = None;
             self.geometry.set_ssr_inputs(None);
         }
-        self.optics.keep_scene = self.hiz.is_some();
+        self.optics.keep_scene = scene.optics.ssr > 0.0 && self.hiz.is_some();
+        // Ambient occlusion: last frame's, once there is one.
+        if scene.optics.ambient_occlusion > 0.0 {
+            let gtao = self.gtao.get_or_insert_with(|| gtao::Gtao::new(device, self.targets.width, self.targets.height));
+            if seek || self.frame_index == 0 {
+                gtao.valid = false;
+            }
+            if gtao.valid {
+                uniforms.cinema[0] = scene.optics.ambient_occlusion;
+            }
+            let (slices, steps) = scene.optics.ao_quality.work();
+            uniforms.cinema[2] = slices;
+            uniforms.cinema[3] = steps;
+        } else {
+            self.gtao = None;
+        }
         let bounce = lighting::emissive_bounce(&scene.meshes);
         uniforms.plume[4][1] = bounce[0];
         uniforms.plume[4][2] = bounce[1];
@@ -1281,6 +1322,7 @@ impl GhostForge {
             wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.gobos.view) },
             wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(self.caustics.as_ref().map_or(&self.no_caustics, |c| &c.view)) },
             wgpu::BindGroupEntry { binding: 9, resource: self.light_clusters.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(self.gtao.as_ref().map_or(&self.kit.dummy_2d, |g| &g.view)) },
         ]);
         let draws = scene.meshes.iter().enumerate().map(|(slot, draw)| (draw, self.geometry.draw_bind_group(device, queue, slot, draw))).collect();
         let shadow_groups = shadowed
@@ -1362,10 +1404,14 @@ impl GhostForge {
         if let Some(caustics) = self.caustics.as_mut() {
             caustics.encode_receivers(device, encoder, &self.targets.depth.1, &self.targets.norm_rough.1);
         }
-        // Next frame's reflections march this frame's depth.
+        // Next frame's reflections and contact shadows march this frame's depth.
         if let Some(hiz) = self.hiz.as_mut() {
             hiz.encode(device, encoder, &self.targets.depth.1, &self.kit.dummy_2d);
             hiz.valid = true;
+        }
+        // And its surfaces find their occlusion in it.
+        if let Some(gtao) = self.gtao.as_mut() {
+            gtao.encode(device, encoder, &self.frame, &self.targets.depth.1);
         }
         self.frame_index += 1;
     }
