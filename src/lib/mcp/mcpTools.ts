@@ -5,9 +5,17 @@ import { readControlPath } from '../osc/oscFeedback';
 import { vjClipLauncher, vjClipLauncherNow } from '../stores/vjClipLauncher';
 import { project } from '../stores/layers';
 import { getNativeRendererOutputSharedTextureSnapshot } from '../api/native-renderer';
-import { DECK_MCP_TOOL_NAMES, executeDeckMcpTool, isDeckMcpTool } from '../presenter/deckMcp';
+import { executeDeckMcpTool, isDeckMcpTool } from '../presenter/deckMcp';
 import { presenterFeatureEnabled } from '../features';
-import { AGENT_TOOL_NAMES, executeAgentTool, isAgentTool } from './agentTools';
+import { executeAgentTool, isAgentTool } from './agentTools';
+import { TOOL_GROUPS, isStructuralCall, toolGroupOf } from './toolGroups';
+import { mcpPolicy, liveOutputActive } from './mcpPolicy';
+import { beginAudit, endAudit } from './mcpAudit';
+import { executeLayersTool, isLayersTool } from './tools/layersMcp';
+import { executeApparitionTool, isApparitionTool } from './tools/apparitionMcp';
+import { executeCodeTool, isCodeTool } from './tools/codeMcp';
+import { executeInspectTool, isInspectTool } from './tools/inspectMcp';
+import { getSchema } from './tools/schemaMcp';
 
 /**
  * The tool surface an external AI client drives Ghost Arcade through.
@@ -183,20 +191,44 @@ async function outputFrame(): Promise<McpToolResult> {
   };
 }
 
-export const MCP_TOOL_NAMES = [
-  'get_state',
-  'list_controls',
-  'set_control',
-  'read_control',
-  'get_output_frame',
-  ...AGENT_TOOL_NAMES,
-  ...DECK_MCP_TOOL_NAMES,
-] as const;
+/** Every tool the app runs, in the order the server lists them. */
+export const MCP_TOOL_NAMES = Object.values(TOOL_GROUPS).flat();
 
+/**
+ * The dispatcher: the group must be on, a structural call is refused while
+ * the output is live (when the person locked that), every call lands in the
+ * audit log, and a handler that throws comes back as a tool error rather
+ * than taking anything else down.
+ */
 export async function executeMcpTool(
   name: string,
   input: Record<string, unknown>,
 ): Promise<McpToolResult> {
+  const group = toolGroupOf(name);
+  const started = beginAudit();
+  let result: McpToolResult;
+  const policy = get(mcpPolicy);
+  if (!group) {
+    result = refuse(`Unknown tool: ${name}`);
+  } else if (!policy.groups.includes(group)) {
+    result = refuse(`${name} is turned off: the person running Ghost Arcade has the ${group} group off in Settings > AI control.`);
+  } else if (policy.lockWhileLive && isStructuralCall(name, input) && liveOutputActive()) {
+    result = refuse(`Refused: the show is live and "Lock structural edits while live" is on, so ${name} cannot change the structure now. `
+      + 'Live operation still works: opacity, values, clips, reading and frames.');
+  } else {
+    try {
+      result = await runTool(name, input ?? {});
+    } catch (err) {
+      result = refuse(`Tool failed: ${(err as Error)?.message ?? err}`);
+    }
+  }
+  endAudit(started, name, group, input ?? {}, !result.isError, result.isError ? result.text : undefined);
+  return result;
+}
+
+const refuse = (why: string): McpToolResult => ({ isError: true, text: why });
+
+async function runTool(name: string, input: Record<string, unknown>): Promise<McpToolResult> {
   switch (name) {
     case 'get_state':
       return { text: JSON.stringify(appState(), null, 1) };
@@ -234,9 +266,20 @@ export async function executeMcpTool(
     case 'get_output_frame':
       return outputFrame();
 
+    case 'get_schema':
+      return getSchema(input);
+
     default:
       if (isAgentTool(name)) return executeAgentTool(name, input);
-      if (isDeckMcpTool(name) && presenterFeatureEnabled()) return executeDeckMcpTool(name, input);
+      if (isLayersTool(name)) return executeLayersTool(name, input);
+      if (isApparitionTool(name)) return executeApparitionTool(name, input);
+      if (isCodeTool(name)) return executeCodeTool(name, input);
+      if (isInspectTool(name)) return executeInspectTool(name, input);
+      if (isDeckMcpTool(name)) {
+        return presenterFeatureEnabled()
+          ? executeDeckMcpTool(name, input)
+          : refuse('Stage Presenter is turned off in this app.');
+      }
       return { text: `Unknown tool: ${name}`, isError: true };
   }
 }
