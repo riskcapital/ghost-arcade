@@ -3280,6 +3280,8 @@ export function normalizeStatus(status, previous = makeDefaultStatus()) {
     screen_outputs: status.screen_outputs && typeof status.screen_outputs === 'object' ? status.screen_outputs : (previous.screen_outputs ?? null),
     // Cloud instruments' scan loads by layer (loading / ready:<points> / failed:<reason>).
     audio_visual_cloud_loads: status.audio_visual_cloud_loads && typeof status.audio_visual_cloud_loads === 'object' ? status.audio_visual_cloud_loads : {},
+    // Apparition's reads of Splat layers' files by layer ({ path, state, stage, progress, points, reason }).
+    forge_splat_loads: status.forge_splat_loads && typeof status.forge_splat_loads === 'object' ? status.forge_splat_loads : {},
     // The core's own verdict, else the adapter's name (a core that predates
     // the flag): the renderer tells the user when no GPU is doing the work.
     adapter_is_software: typeof status.adapter_is_software === 'boolean'

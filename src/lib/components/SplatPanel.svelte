@@ -35,8 +35,10 @@
     SPLAT_AUTOMATABLE_PARAM_MAP,
     type SplatParamDescriptor,
   } from '../splat/splatParamSchema';
-  import { SPLAT_FORGE_FX, SPLAT_FORGE_FX_DRIVES, SPLAT_FORGE_GROUPS, SPLAT_FORGE_MAGNET_SHAPES, SPLAT_FORGE_PARAMS, SPLAT_FORGE_SLICE_AXES, splatForgeValue, splatUsesForge } from '../splat/splatForge';
+  import { SPLAT_FORGE_FX, SPLAT_FORGE_FX_DRIVES, SPLAT_FORGE_GROUPS, SPLAT_FORGE_MAGNET_SHAPES, SPLAT_FORGE_PARAMS, SPLAT_FORGE_SLICE_AXES, migrateSplatForgeMode, splatClassicOnlyReason, splatForgeValue, splatUsesForge } from '../splat/splatForge';
   import { splatForgeLayerPath } from '../sync/native/media';
+  import { forgeSplatLoadFor, forgeSplatLoads } from '../splat/forgeSplatLoads';
+  import { apparitionAvailable } from '../features';
   import {
     SPLAT_IMPORT_ORIENTATION_OPTIONS,
     bakeSplatManualRotationAsUpright,
@@ -234,12 +236,24 @@
   // Dual-mode: use provided content prop or fall back to selected layer
   $: layer = $selectedLayer;
   $: sc = (content || layer?.splatContent) as SplatContent;
+  // Apparition reading this layer's file (the point view holds until it is ready).
+  $: forgeLoad = layer && (!content || content === layer.splatContent) && sc && splatUsesForge(sc)
+    ? forgeSplatLoadFor($forgeSplatLoads, layer.id, splatForgeLayerPath(sc))
+    : null;
+  // A point-renderer-only effect in use: the 3D options wait for it to go.
+  $: forgeBlockedBy = sc ? splatClassicOnlyReason(sc)?.toLowerCase() ?? null : null;
+  $: forgeLoadPercent = forgeLoad?.state === 'loading' ? Math.round(forgeLoad.progress * 100) : 0;
   $: isVJMode = !!onUpdate;
   $: splatLayerIndex = layer ? $project.layers.findIndex((candidate) => candidate.id === layer.id) : -1;
 
   // Unified update function — routes to VJ callback or mapping store
   function doUpdate(updates: Partial<SplatContent>) {
-    const normalizedUpdates: Partial<SplatContent> = { ...updates };
+    // A clip still carrying the retired Apparition switch: write out what it
+    // stood for first, so this edit is not read through it.
+    const retired = sc && (sc as { forgeMode?: boolean }).forgeMode !== undefined
+      ? { ...migrateSplatForgeMode(sc), forgeMode: undefined } as Partial<SplatContent>
+      : {};
+    const normalizedUpdates: Partial<SplatContent> = { ...retired, ...updates };
     if (updates.colorEffect !== undefined) normalizedUpdates.colorEffectType = updates.colorEffect;
     if (updates.opacityEffect !== undefined) normalizedUpdates.opacityEffectType = updates.opacityEffect;
     if (updates.creativeEffect !== undefined) normalizedUpdates.creativeEffectType = updates.creativeEffect;
@@ -753,30 +767,45 @@
       {/if}
     </div>
 
-    <!-- Apparition section: the core relights and shatters the scan (splatForge.ts) -->
+    <!-- Light & 3D: the 3D system's options (splatForge.ts); any of them on, it draws the layer -->
+    {#if apparitionAvailable()}
     <div class="section collapsible" class:open={showForge}>
       <button class="section-header" onclick={() => (showForge = !showForge)}>
-        <span>Apparition</span>
+        <span>Light &amp; 3D</span>
         <span class="chevron">{showForge ? '−' : '+'}</span>
       </button>
       {#if showForge}
-        <div class="section-content">
-          <div class="property-row checkbox">
-            <label title="Render with Apparition: real spot lights, shadows, haze and depth of field relight the scan, with its effects. Off: the point renderer.">
-              <input
-                type="checkbox"
-                checked={splatUsesForge(sc)}
-                onchange={(e) => doUpdate({ forgeMode: (e.target as HTMLInputElement).checked })}
-                data-midi-path="map:splat:forgeMode"
-                data-midi-label="Apparition"
-                data-midi-mode="toggle"
-              />
-              Relight in Apparition
-            </label>
-          </div>
-          {#if splatUsesForge(sc)}
-            {#if !splatForgeLayerPath(sc)}
-              <p class="section-note">Apparition reads the file from disk. Load the file again from disk to use it.</p>
+        <div class="section-content" class:forge-faded={!!forgeBlockedBy}>
+            {#if forgeBlockedBy}
+              <p class="section-note">These need {forgeBlockedBy} off: the point renderer draws that effect.</p>
+            {:else if !splatForgeLayerPath(sc)}
+              <p class="section-note">These read the file from disk. Load the file again from disk to use them.</p>
+            {/if}
+            {#if forgeLoad && forgeLoad.state !== 'ready'}
+              <div
+                class="forge-load"
+                class:failed={forgeLoad.state === 'failed'}
+                role="status"
+                aria-live="polite"
+                title={forgeLoad.state === 'failed' ? forgeLoad.reason : 'The scan is read for 3D in the background. The point view shows it until then.'}
+              >
+                <div class="forge-load-head">
+                  {#if forgeLoad.state === 'failed'}
+                    <span>Could not read this file for 3D</span>
+                  {:else}
+                    <span>Preparing 3D</span>
+                    <span class="value">{forgeLoadPercent}%</span>
+                  {/if}
+                </div>
+                {#if forgeLoad.state === 'loading'}
+                  <div class="forge-load-track" aria-hidden="true">
+                    <div class="forge-load-fill" style:width={`${Math.max(2, forgeLoadPercent)}%`}></div>
+                  </div>
+                  <span class="forge-load-stage">
+                    {#if forgeLoad.stage === 'surfels'}Shaping the surface{:else if forgeLoad.stage === 'upload'}Sending to the GPU{:else}Reading the file{/if}
+                  </span>
+                {/if}
+              </div>
             {/if}
             <div class="property-row checkbox">
               <label>
@@ -853,10 +882,10 @@
                 {/if}
               {/each}
             {/each}
-          {/if}
         </div>
       {/if}
     </div>
+    {/if}
 
     <!-- Rendering Section -->
     <div class="section collapsible" class:open={showRendering}>
@@ -3166,6 +3195,55 @@
     padding: 20px;
     text-align: center;
     color: var(--ga-ink-2);
+  }
+
+  .forge-load {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 2px 0 6px;
+  }
+
+  .forge-load-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--ga-ink-1);
+    font-size: var(--ga-text-meta);
+  }
+
+  .forge-load-head .value {
+    color: var(--ga-ink-0);
+    font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .forge-load-track {
+    height: 3px;
+    border-radius: 2px;
+    background: var(--ga-slot);
+    overflow: hidden;
+  }
+
+  .forge-load-fill {
+    height: 100%;
+    border-radius: 2px;
+    background: var(--ga-accent-gradient, var(--ga-violet));
+    transition: width 0.25s ease-out;
+  }
+
+  .forge-load-stage {
+    color: var(--ga-ink-2);
+    font-size: var(--ga-text-meta);
+  }
+
+  .forge-load.failed .forge-load-head {
+    color: var(--ga-danger, #e5484d);
+  }
+
+  .forge-faded > :not(.section-note) {
+    opacity: 0.45;
   }
 
   .forge-group-label {

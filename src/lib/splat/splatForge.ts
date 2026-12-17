@@ -19,10 +19,15 @@ import type { SplatParamDescriptor } from './splatParamSchema';
 import { composeSplatRotationRadians } from './splatTransform';
 import { mul, rotX, rotY, rotZ, scale3, translate, type Mat4 } from '../renderer/forgeMatrix';
 import { buildSplatNativeComputeGraph } from '../renderer/splatNative';
+import { apparitionAvailable } from '../features';
 
 /** The Forge fields a Splat layer may carry (all optional: older projects). */
 export interface SplatForgeFields {
-  /** Render this layer through Apparition (on by default on the native desktop: `splatUsesForge`). */
+  /**
+   * Retired: the old "Relight in Apparition" switch. A project that saved it
+   * opens with the same picture (`migrateSplatForgeMode`); the layer now
+   * uses Apparition whenever one of its 3D options is on (`splatUses3D`).
+   */
   forgeMode?: boolean;
   /** The dark floor, back wall and plinth under the scan. */
   forgeStage?: boolean;
@@ -91,12 +96,16 @@ type ForgeNumberKey = Exclude<keyof SplatForgeFields, 'forgeMode' | 'forgeStage'
 /** The param group the engine's Splat controls sit under (display only: keys stay `forge*`). */
 export const SPLAT_APPARITION_GROUP = 'Apparition';
 
-/** Defaults: the look approved in the W3-5 stills. */
+/**
+ * Defaults: every 3D option off (no relight, stage, haze, depth of field or
+ * effect), so a new layer looks as the point renderer draws it; the rest is
+ * the look approved in the W3-5 stills.
+ */
 export const SPLAT_FORGE_DEFAULTS: Required<SplatForgeFields> = {
   forgeMode: false,
-  forgeStage: true,
+  forgeStage: false,
   forgeImpulse: 0,
-  forgeRelight: 1,
+  forgeRelight: 0,
   forgeRoughness: 0.38,
   forgeSpecular: 0.6,
   forgeSubsurface: 0.45,
@@ -109,7 +118,7 @@ export const SPLAT_FORGE_DEFAULTS: Required<SplatForgeFields> = {
   forgeKeyAzimuth: -50,
   forgeKeyElevation: 40,
   forgeBeams: 1,
-  forgeHaze: 0.028,
+  forgeHaze: 0,
   forgeExposure: 1.1,
   forgeFx: 'none',
   forgeFxDrive: 'beat',
@@ -117,8 +126,19 @@ export const SPLAT_FORGE_DEFAULTS: Required<SplatForgeFields> = {
   forgeFxAmount: 1,
   forgeFxRate: 0.6,
   forgeFocus: 1,
+  forgeAperture: 22,
+};
+
+/** What the old Apparition switch had on: a layer saved with it keeps this. */
+export const SPLAT_FORGE_LEGACY_DEFAULTS: Partial<SplatForgeFields> = {
+  forgeStage: true,
+  forgeRelight: 1,
+  forgeHaze: 0.028,
   forgeAperture: 2.4,
 };
+
+/** Wider than this f-number is no depth of field (Aperture's top). */
+export const SPLAT_FORGE_SHARP_APERTURE = 16;
 
 const p = (key: ForgeNumberKey, label: string, min: number, max: number, step: number, suffix?: string): SplatParamDescriptor => ({
   key: key as SplatParamDescriptor['key'],
@@ -163,14 +183,60 @@ export const SPLAT_FORGE_GROUPS: ReadonlyArray<{ label: string; keys: readonly F
   { label: 'Camera', keys: ['forgeFocus', 'forgeAperture', 'forgeHaze', 'forgeExposure'] },
 ];
 
-/** Apparition draws this splat layer when Relight is on (off by default: the point graph shows a new file at once). */
-export function splatUsesForge(content: Partial<SplatContent> | null | undefined): boolean {
-  return (content as SplatForgeFields | null | undefined)?.forgeMode === true;
+/** Whether any of the layer's 3D options is on: relight, the stage, haze, depth of field, an effect or a shatter. */
+export function splatUses3D(content: Partial<SplatContent> | null | undefined): boolean {
+  if (!content) return false;
+  const v = <K extends keyof SplatForgeFields>(key: K) => splatForgeValue(content, key);
+  return v('forgeRelight') > 0 || v('forgeStage') || v('forgeHaze') > 0 || v('forgeFx') !== 'none'
+    || v('forgeImpulse') > 0 || v('forgeAperture') < SPLAT_FORGE_SHARP_APERTURE;
 }
 
-/** A Forge field's value on this layer, or its default. */
+/** A point renderer effect Apparition does not draw, if the layer uses one (it then stays on the point renderer). */
+export function splatClassicOnlyReason(content: Partial<SplatContent> | null | undefined): string | null {
+  const c = (content ?? {}) as Record<string, unknown>;
+  const on = (key: string) => typeof c[key] === 'string' && c[key] !== 'none';
+  if (on('colorEffectType') || on('colorEffect')) return 'Color effects';
+  if (on('opacityEffectType') || on('opacityEffect')) return 'Opacity effects';
+  if (on('creativeEffectType') || on('creativeEffect')) return 'Creative effects';
+  if (on('mouseInteraction')) return 'Mouse interaction';
+  if (c.volumetricEnabled === true) return 'Volumetric light';
+  if (c.atmosphereEnabled === true) return 'Fog / smoke';
+  if (c.textureEnabled === true) return 'Texture';
+  return null;
+}
+
+/**
+ * Apparition draws this splat layer: one of its 3D options is on, the build
+ * has Apparition, and no point-renderer-only effect is in use. Otherwise the
+ * point renderer draws it (and the 3D options fade out in the panel).
+ */
+export function splatUsesForge(content: Partial<SplatContent> | null | undefined): boolean {
+  return apparitionAvailable() && splatUses3D(content) && splatClassicOnlyReason(content) === null;
+}
+
+/**
+ * A layer saved with the retired Apparition switch, as it is now: switched
+ * on, the 3D options it did not set get the values the switch had (the same
+ * picture); switched off, its 3D options are off. The switch is dropped.
+ */
+export function migrateSplatForgeMode<T extends Partial<SplatContent>>(content: T): T {
+  const c = content as T & SplatForgeFields;
+  if (c.forgeMode === undefined) return content;
+  const { forgeMode, ...rest } = c;
+  if (forgeMode === true) {
+    const filled: Record<string, unknown> = { ...rest };
+    for (const [key, value] of Object.entries(SPLAT_FORGE_LEGACY_DEFAULTS)) {
+      if (filled[key] === undefined) filled[key] = value;
+    }
+    return filled as T;
+  }
+  return { ...rest, forgeRelight: 0, forgeStage: false, forgeHaze: 0, forgeFx: 'none', forgeImpulse: 0, forgeAperture: SPLAT_FORGE_DEFAULTS.forgeAperture } as T;
+}
+
+/** A Forge field's value on this layer, or its default (a layer still carrying the retired switch reads as migrated). */
 export function splatForgeValue<K extends keyof SplatForgeFields>(content: Partial<SplatContent> | null | undefined, key: K): Required<SplatForgeFields>[K] {
-  const value = (content as SplatForgeFields | null | undefined)?.[key];
+  const fields = content && (content as SplatForgeFields).forgeMode !== undefined ? migrateSplatForgeMode(content) : content;
+  const value = (fields as SplatForgeFields | null | undefined)?.[key];
   const fallback = SPLAT_FORGE_DEFAULTS[key];
   if (typeof fallback === 'number') return (typeof value === 'number' && Number.isFinite(value) ? value : fallback) as Required<SplatForgeFields>[K];
   return (typeof value === typeof fallback ? value : fallback) as Required<SplatForgeFields>[K];
@@ -334,6 +400,13 @@ export function splatForgeClassicUniforms(content: SplatContent, frame: SplatFor
   return Array.from(graph.config.buffers[0].initial_f32 ?? []);
 }
 
+/** How many Gaussians the core reads for this layer: Point Density of the file's count. */
+export function splatForgeMaxSplats(content: Partial<SplatContent>): number {
+  const density = Math.min(1, Math.max(0.01, num(content.pointDensity, 1)));
+  const fileCount = num(content.sourcePointCount, 0) || num(content.pointCount, 0) || SPLAT_FORGE_MAX;
+  return Math.max(1000, Math.min(SPLAT_FORGE_MAX, Math.round(fileCount * density)));
+}
+
 export function splatForgeParams(content: SplatContent, path: string, live?: LiveEmitterSet | null, frame: SplatForgeFrame = {}): Record<string, unknown> {
   const spot = liveSpotlight(live);
   const v = <K extends keyof SplatForgeFields>(key: K) => splatForgeValue(content, key);
@@ -372,8 +445,6 @@ export function splatForgeParams(content: SplatContent, path: string, live?: Liv
     );
   }
 
-  const density = Math.min(1, Math.max(0.01, num(content.pointDensity, 1)));
-  const fileCount = num(content.sourcePointCount, 0) || num(content.pointCount, 0) || SPLAT_FORGE_MAX;
   const producers: Array<Record<string, unknown>> = [];
   if (v('forgeStage')) {
     producers.push(
@@ -389,7 +460,7 @@ export function splatForgeParams(content: SplatContent, path: string, live?: Liv
     kind: 'splat',
     id: 'splat',
     path,
-    maxSplats: Math.max(1000, Math.min(SPLAT_FORGE_MAX, Math.round(fileCount * density))),
+    maxSplats: splatForgeMaxSplats(content),
     // The point graph's framing box and model, scaled onto the stage (layer.rs `fit: "box"`, `matrix`).
     fit: 'box',
     position: CAMERA_TARGET,
@@ -410,6 +481,11 @@ export function splatForgeParams(content: SplatContent, path: string, live?: Liv
     ...liveShatterBrush(live, eye, CAMERA_TARGET, fov),
     // Point Size (3 is the point graph's default) as a Gaussian scale.
     pointScale: Math.min(8, Math.max(0.05, num(content.pointSize, 3) / 3)),
+    // The point style, sized like the point graph's sprites (splatNative.ts).
+    style: content.renderMode ?? 'points',
+    pointPx: Math.max(0.15, num(content.pointSize, 3)) * 3,
+    attenuate: (content.sizeAttenuation ?? (content as { pointSizeAttenuation?: boolean }).pointSizeAttenuation) !== false,
+    graphScale: 1 / SPLAT_FORGE_STAGE_SCALE,
     // The cloud's effect: the core drives it on its own clock (splat_fx.rs);
     // only the signal the chosen drive reads is sent, so a still scan sends nothing per frame.
     ...splatForgeFxParams(content),
@@ -423,7 +499,8 @@ export function splatForgeParams(content: SplatContent, path: string, live?: Liv
       camera: { position: eye, target: CAMERA_TARGET, focalLength, fovY: fov, shift: cam.shift, roll: cam.roll, sensorWidth, fStop: v('forgeAperture'), focusDistance: distance * v('forgeFocus') },
       lights,
       fog: { density: v('forgeHaze'), anisotropy: 0.45 },
-      optics: { exposure: v('forgeExposure'), bloom: 0.07 },
+      // Without the stage the layer's background stays see-through, as the point renderer leaves it.
+      optics: { exposure: v('forgeExposure'), bloom: 0.07, ...(v('forgeStage') ? {} : { cutout: true }) },
       producers,
     },
   };

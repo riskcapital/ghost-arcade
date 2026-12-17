@@ -33,6 +33,11 @@ describe('point cloud Apparition export', () => {
       'dof-shallow-on-scan': scene({ forgeFocus: 1, forgeAperture: 1.4 }),
       'dof-focus-behind': scene({ forgeFocus: 1.8, forgeAperture: 1.4 }),
     };
+    // Point styles, unlit (the capture's colours) and relit on the stage.
+    for (const style of ['points', 'gaussians', 'spheres', 'billboards', 'cubes'] as const) {
+      scenes[`style-${style}-unlit`] = scene({ forgeMode: undefined, renderMode: style } as Partial<SplatContent>);
+      scenes[`style-${style}-relit`] = scene({ forgeMode: undefined, renderMode: style, forgeRelight: 1, forgeStage: true, forgeHaze: 0.028, forgeAperture: 5.6 } as Partial<SplatContent>);
+    }
     writeFileSync(join(dir, 'pc-scenes.json'), JSON.stringify({ scenes }));
   });
 });
