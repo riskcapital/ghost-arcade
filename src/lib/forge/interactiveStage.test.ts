@@ -148,6 +148,23 @@ describe('Apparition Interactive Stage', () => {
     expect(validateReliefWorld({ ...defaultReliefWorld(), apparition: { beams: { count: 9 } } }).apparition!.beams!.count).toBe(4);
   });
 
+  it('sends the swarm with the orbs, its grain size in metres', () => {
+    expect((interactiveStageDescription(mappedFacade()) as any).swarm).toBeUndefined();
+    const d = interactiveStageDescription(mappedFacade({ swarm: { count: 3000, color: '#00ff00', glow: 2, size: 0.5, drift: 0.5, gravity: 0.2 } } as any)) as any;
+    expect(d.swarm).toMatchObject({ count: 3000, color: [0, 1, 0], glow: 2, drift: 3, gravity: 0.2 });
+    expect(d.swarm.size).toBeCloseTo(0.022);
+  });
+
+  it('sends embers and goo as stage elements, nothing while off', () => {
+    const plain = interactiveStageDescription(mappedFacade()) as any;
+    expect(plain.embers).toBeUndefined();
+    expect(plain.goo).toBeUndefined();
+    const d = interactiveStageDescription(mappedFacade({ embers: { count: 2000, color: '#ff0000', glow: 4, rise: 0.3 }, goo: { count: 30, finish: 'gold', colorA: '#ff0000', colorB: '#0000ff', glow: 0, size: 0.5 } } as any)) as any;
+    expect(d.embers).toMatchObject({ count: 2000, color: [1, 0, 0], glow: 4, rise: 0.3 });
+    expect(d.goo).toMatchObject({ count: 30, finish: 'gold', colorB: [0, 0, 1] });
+    expect(() => validateReliefWorld({ ...defaultReliefWorld(), apparition: { goo: { finish: 'slime' } } })).toThrow(/goo finish/);
+  });
+
   it('keeps every Apparition preset on the stage', () => {
     for (const { id } of APPARITION_INTERACTIVE_PRESETS) {
       const scene = apparitionPresetScene(id);
@@ -171,6 +188,26 @@ describe('Apparition Interactive Stage', () => {
     };
     writeFileSync(`${dir}/element-beams-cascade.json`, JSON.stringify(interactiveStageDescription(beamy('obsidian-cascade', {}))));
     writeFileSync(`${dir}/element-beams-vault.json`, JSON.stringify({ ...interactiveStageDescription(beamy('chrome-vault', { color: '#7fc4ff', count: 4, power: 1.4 })), input: { pointers: [{ x: 0.5, y: 0.75, tool: 'attract', strength: 1 }] } }));
+    const swarmy = (id: Parameters<typeof apparitionPresetScene>[0], swarm: Record<string, unknown>) => {
+      const scene = apparitionPresetScene(id);
+      scene.world!.apparition = { ...scene.world!.apparition!, swarm: { count: 6000, color: '#ff9a4a', glow: 3, size: 0.3, drift: 0.4, gravity: 0.25, ...swarm } };
+      return scene;
+    };
+    writeFileSync(`${dir}/element-swarm-cascade.json`, JSON.stringify(interactiveStageDescription(swarmy('obsidian-cascade', {}))));
+    writeFileSync(`${dir}/element-swarm-vault.json`, JSON.stringify({ ...interactiveStageDescription(swarmy('chrome-vault', { color: '#6fd8ff', count: 10000, drift: 0.7, gravity: 0.1 })), input: { pointers: [{ x: 0.5, y: 0.55, tool: 'vortex', strength: 1 }] } }));
+    writeFileSync(`${dir}/element-swarm-gallery.json`, JSON.stringify(interactiveStageDescription(swarmy('alabaster-gallery', { color: '#ffd8a0', count: 8000, glow: 2, gravity: 0.5 }))));
+    const fiery = apparitionPresetScene('brass-monoliths');
+    fiery.world!.apparition = { ...fiery.world!.apparition!, embers: { count: 6000, color: '#ff6a14', glow: 5, rise: 0.22 } };
+    writeFileSync(`${dir}/element-embers-brass.json`, JSON.stringify(interactiveStageDescription(fiery)));
+    const embersCascade = apparitionPresetScene('obsidian-cascade');
+    embersCascade.world!.apparition = { ...embersCascade.world!.apparition!, embers: { count: 8000, color: '#ff7a24', glow: 5, rise: 0.18 } };
+    writeFileSync(`${dir}/element-embers-cascade.json`, JSON.stringify(interactiveStageDescription(embersCascade)));
+    const gooey = apparitionPresetScene('chrome-vault');
+    gooey.world!.apparition = { ...gooey.world!.apparition!, goo: { count: 48, finish: 'chrome', colorA: '#ff4fa8', colorB: '#3f8cff', glow: 0, size: 0.5 } };
+    writeFileSync(`${dir}/element-goo-vault.json`, JSON.stringify({ ...interactiveStageDescription(gooey), input: { pointers: [{ x: 0.5, y: 0.5, tool: 'attract', strength: 1 }] } }));
+    const gooArena = apparitionPresetScene('hand-arena');
+    gooArena.world!.apparition = { ...gooArena.world!.apparition!, goo: { count: 64, finish: 'iridescent', colorA: '#ff4fd0', colorB: '#4fd8ff', glow: 0.6, size: 0.6 } };
+    writeFileSync(`${dir}/element-goo-arena.json`, JSON.stringify(interactiveStageDescription(gooArena)));
     writeFileSync(`${dir}/element-beams-arena.json`, JSON.stringify(interactiveStageDescription(beamy('hand-arena', { color: '#ff5fd6', count: 2, spread: 9 }))));
     writeFileSync(`${dir}/real-objects.json`, JSON.stringify(interactiveStageDescription(mappedFacade({ surface: 'real-object', orbs: 'mercury' }, 'effects'))));
   });

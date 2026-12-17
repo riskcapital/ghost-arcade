@@ -13,6 +13,14 @@
   import {
     defaultApparitionStage,
     defaultStageBeams,
+    defaultStageSwarm,
+    defaultStageEmbers,
+    defaultStageGoo,
+    GOO_FINISHES,
+    type StageEmbers,
+    type StageGoo,
+    type GooFinish,
+    type StageSwarm,
     STAGE_LOOK_DEFAULTS,
     type StageBeams,
     type ApparitionStage,
@@ -22,7 +30,7 @@
     type WallSurface,
   } from '../../scene3d/worldModel';
 
-  type Section = 'materials' | 'lighting' | 'picture' | 'orbs' | 'beams' | 'input' | 'music';
+  type Section = 'materials' | 'lighting' | 'picture' | 'orbs' | 'swarm' | 'embers' | 'goo' | 'beams' | 'input' | 'music';
   interface Props {
     scene: InteractiveScene;
     /** `step`: a single change (a menu, a switch) and its own undo step. */
@@ -33,7 +41,7 @@
     /** Phone or tablet: no camera tracking here. */
     handheld?: boolean;
   }
-  let { scene, onscene, onstart, sections = ['materials', 'lighting', 'picture', 'orbs', 'beams', 'input', 'music'], handheld = false }: Props = $props();
+  let { scene, onscene, onstart, sections = ['materials', 'lighting', 'picture', 'orbs', 'swarm', 'embers', 'goo', 'beams', 'input', 'music'], handheld = false }: Props = $props();
 
   const SURFACES: { value: StageSurface; label: string }[] = [
     { value: 'obsidian', label: 'Obsidian' },
@@ -114,6 +122,16 @@
     const base = stage.beams ?? { ...defaultStageBeams(), count: 0 };
     setStage({ beams: { ...base, ...patch } }, step);
   }
+  const swarm = $derived<StageSwarm>(stage.swarm ?? { ...defaultStageSwarm(), count: 0 });
+  function setSwarm(patch: Partial<StageSwarm>, step = false) {
+    const base = stage.swarm ?? { ...defaultStageSwarm(), count: 0 };
+    setStage({ swarm: { ...base, ...patch } }, step);
+  }
+  const embers = $derived<StageEmbers>(stage.embers ?? { ...defaultStageEmbers(), count: 0 });
+  const setEmbers = (patch: Partial<StageEmbers>, step = false) => setStage({ embers: { ...(stage.embers ?? { ...defaultStageEmbers(), count: 0 }), ...patch } }, step);
+  const goo = $derived<StageGoo>(stage.goo ?? { ...defaultStageGoo(), count: 0 });
+  const setGoo = (patch: Partial<StageGoo>, step = false) => setStage({ goo: { ...(stage.goo ?? { ...defaultStageGoo(), count: 0 }), ...patch } }, step);
+  const GOO_LABELS: Record<GooFinish, string> = { chrome: 'Liquid chrome', milk: 'Milk', glass: 'Glass', gold: 'Gold', pearl: 'Pearl', iridescent: 'Iridescent', lacquer: 'Lacquer' };
   const ball = (key: string, fallback: number) => balls?.params?.[key] ?? fallback;
   function setInput(patch: Partial<typeof input>, step = true) {
     onscene({ ...scene, input: { ...input, ...patch } }, step);
@@ -250,6 +268,85 @@
       </label>
     {/if}
 
+    {#if has('swarm')}
+      <div class="section">Swarm</div>
+      <label class="row"><span>Grains</span>
+        <input type="range" min="0" max="16000" step="250" value={swarm.count} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setSwarm({ count: +e.currentTarget.value })} />
+        <output>{swarm.count ? swarm.count.toLocaleString() : 'Off'}</output>
+      </label>
+      {#if swarm.count > 0}
+        <label class="row"><span>Grain color</span>
+          <input type="color" value={swarm.color} onfocus={onstart} oninput={(e) => setSwarm({ color: e.currentTarget.value })} /><i></i>
+        </label>
+        <label class="row"><span>Glow</span>
+          <input type="range" min="0" max="12" step="0.1" value={swarm.glow} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setSwarm({ glow: +e.currentTarget.value })} />
+          <output>{swarm.glow.toFixed(1)}</output>
+        </label>
+        <label class="row"><span>Grain size</span>
+          <input type="range" min="0" max="1" step="0.01" value={swarm.size} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setSwarm({ size: +e.currentTarget.value })} />
+          <output>{Math.round(swarm.size * 100)}%</output>
+        </label>
+        <label class="row"><span>Drift</span>
+          <input type="range" min="0" max="1" step="0.01" value={swarm.drift} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setSwarm({ drift: +e.currentTarget.value })} />
+          <output>{Math.round(swarm.drift * 100)}%</output>
+        </label>
+        <label class="row"><span>Weight</span>
+          <input type="range" min="0" max="1" step="0.01" value={swarm.gravity} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setSwarm({ gravity: +e.currentTarget.value })} />
+          <output>{Math.round(swarm.gravity * 100)}%</output>
+        </label>
+      {/if}
+    {/if}
+
+    {#if has('embers')}
+      <div class="section">Fire and embers</div>
+      <label class="row"><span>Embers</span>
+        <input type="range" min="0" max="12000" step="250" value={embers.count} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setEmbers({ count: +e.currentTarget.value })} />
+        <output>{embers.count ? embers.count.toLocaleString() : 'Off'}</output>
+      </label>
+      {#if embers.count > 0}
+        <label class="row"><span>Ember color</span>
+          <input type="color" value={embers.color} onfocus={onstart} oninput={(e) => setEmbers({ color: e.currentTarget.value })} /><i></i>
+        </label>
+        <label class="row"><span>Heat</span>
+          <input type="range" min="0" max="12" step="0.1" value={embers.glow} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setEmbers({ glow: +e.currentTarget.value })} />
+          <output>{embers.glow.toFixed(1)}</output>
+        </label>
+        <label class="row"><span>Rise</span>
+          <input type="range" min="0" max="1" step="0.01" value={embers.rise} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setEmbers({ rise: +e.currentTarget.value })} />
+          <output>{Math.round(embers.rise * 100)}%</output>
+        </label>
+      {/if}
+    {/if}
+
+    {#if has('goo')}
+      <div class="section">Goo</div>
+      <label class="row"><span>Blobs</span>
+        <input type="range" min="0" max="96" step="1" value={goo.count} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setGoo({ count: +e.currentTarget.value })} />
+        <output>{goo.count || 'Off'}</output>
+      </label>
+      {#if goo.count > 0}
+        <label class="row"><span>Finish</span>
+          <select value={goo.finish} onchange={(e) => setGoo({ finish: e.currentTarget.value as GooFinish }, true)}>
+            {#each GOO_FINISHES as f}<option value={f}>{GOO_LABELS[f]}</option>{/each}
+          </select><i></i>
+        </label>
+        <label class="row"><span>Colors</span>
+          <span class="pair">
+            <input type="color" value={goo.colorA} onfocus={onstart} oninput={(e) => setGoo({ colorA: e.currentTarget.value })} />
+            <input type="color" value={goo.colorB} onfocus={onstart} oninput={(e) => setGoo({ colorB: e.currentTarget.value })} />
+          </span><i></i>
+        </label>
+        <label class="row"><span>Blob size</span>
+          <input type="range" min="0" max="1" step="0.01" value={goo.size} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setGoo({ size: +e.currentTarget.value })} />
+          <output>{Math.round(goo.size * 100)}%</output>
+        </label>
+        <label class="row"><span>Glow</span>
+          <input type="range" min="0" max="8" step="0.1" value={goo.glow} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setGoo({ glow: +e.currentTarget.value })} />
+          <output>{goo.glow.toFixed(1)}</output>
+        </label>
+      {/if}
+    {/if}
+
     {#if has('beams')}
       <div class="section">Light beams</div>
       <label class="row"><span>Beams</span>
@@ -349,6 +446,10 @@
   }
   .row i {
     display: none;
+  }
+  .pair {
+    display: flex;
+    gap: 6px;
   }
   .row input[type='checkbox'] {
     justify-self: start;
