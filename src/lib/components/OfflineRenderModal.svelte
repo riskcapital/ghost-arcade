@@ -1021,11 +1021,19 @@
   .loop-field { margin-top: 4px; }
   .loop-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ga-text-body); cursor: pointer; }
   .loop-pill { margin-top: 6px; padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(255, 183, 119, 0.35); background: rgba(255, 183, 119, 0.08); display: flex; flex-direction: column; gap: 3px; font-size: 11px; line-height: 1.4; color: #f2d5b3; }
-  .loop-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
-  .loop-presets .chip { padding: 3px 8px; border-radius: var(--ga-r-hard, 5px); border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); background: var(--ga-card, #16140f); color: var(--ga-ink-1, #ada9a2); font: inherit; font-size: var(--ga-text-meta); cursor: pointer; }
+  /* The checkbox is a checkbox, not a field-height input. */
+  .loop-toggle input[type='checkbox'] { width: 14px; height: 14px; margin: 0; padding: 0; accent-color: var(--ga-selection-line, #5278ff); }
+  .field .loop-toggle { color: var(--ga-ink-1, #ada9a2); }
+  /* Notes inside the loop block sit under what they describe, evenly spaced. */
+  .loop-field .field-hint { margin: 6px 0 0; }
+  /* Chip rows fill the width in equal steps, so the rows line up. */
+  .loop-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; }
+  .loop-presets .chip { flex: 1 1 0; min-width: 0; white-space: nowrap; padding: 3px 8px; border-radius: var(--ga-r-hard, 5px); border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13)); background: var(--ga-card, #16140f); color: var(--ga-ink-1, #ada9a2); font: inherit; font-size: var(--ga-text-meta); cursor: pointer; }
   .loop-presets .chip:hover:not(.active) { border-color: var(--ga-line-3, rgba(245, 236, 222, 0.24)); color: var(--ga-ink-0, #f2ede4); }
   .loop-presets .chip.active { background: var(--ga-selection-bg, #1f3170); border-color: var(--ga-selection-line, #5278ff); color: var(--ga-selection-ink, #e0e8ff); }
-  .loop-tempo { font-size: var(--ga-text-meta); font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace); color: var(--ga-ink-2, #89857e); margin-left: 2px; }
+  .loop-tempo { flex: none; font-size: var(--ga-text-meta); font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace); color: var(--ga-ink-2, #89857e); margin-left: 2px; }
+  /* The Camera row's name sits above its chips, like a field label. */
+  [data-render-loop-camera] > .loop-tempo { flex-basis: 100%; margin: 0 0 2px; font-family: inherit; font-weight: var(--ga-weight-control); }
   .loop-overlap { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: var(--ga-text-meta); color: var(--ga-ink-1, #ada9a2); }
   .loop-overlap input { flex: 1; }
   .loop-overlap-value { min-width: 34px; text-align: right; font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace); }
