@@ -162,6 +162,45 @@ describe('HandFX in Apparition', () => {
     if (out) writeFileSync(out, JSON.stringify(frames));
   });
 
+  it('Comet silk starts a new stroke when a hand comes back, instead of a slash across', () => {
+    const state = createApparitionFxState('comet');
+    const at = (dx: number) => handFxDemoHands(0).map((h) => ({ ...h, landmarks: h.landmarks.map((p) => ({ ...p, x: p.x + dx })) }));
+    const strokes = (scene: { forge: Record<string, any> }) => producers(scene).find((p) => p.kind === 'creative')!.strokes as { p: number[] }[];
+    for (let f = 0; f < 30; f += 1) handFxApparitionParams({ handfxMode: 'comet' }, { ...input(f / 60, at(0)), dt: 1 / 60 }, state);
+    // Lost long enough to fade out, while its tail is still drawn.
+    for (let f = 30; f < 64; f += 1) handFxApparitionParams({ handfxMode: 'comet' }, input(f / 60, []), state);
+    let scene = handFxApparitionParams({ handfxMode: 'comet' }, input(64 / 60, at(0.35)), state);
+    for (let f = 65; f < 70; f += 1) scene = handFxApparitionParams({ handfxMode: 'comet' }, input(f / 60, at(0.35)), state);
+    for (const st of strokes(scene)) {
+      for (let i = 5; i < st.p.length; i += 5) expect(Math.abs(st.p[i] - st.p[i - 5])).toBeLessThan(0.1);
+    }
+  });
+
+  it('Comet silk keeps its tail length in seconds at any frame rate', () => {
+    const points = (fps: number) => {
+      const state = createApparitionFxState('comet');
+      let scene = handFxApparitionParams({ handfxMode: 'comet' }, input(0), state);
+      for (let f = 1; f <= fps * 4; f += 1) scene = handFxApparitionParams({ handfxMode: 'comet' }, { ...input(f / fps), dt: 1 / fps }, state);
+      return (producers(scene).find((p) => p.kind === 'creative')!.strokes as { p: number[] }[])[0].p.length / 5;
+    };
+    expect(points(60) / points(30)).toBeCloseTo(2, 0);
+  });
+
+  it('Singularity eases between two hands and one, never jumping', () => {
+    const state = createApparitionFxState('singularity');
+    const centre = (scene: { forge: Record<string, any> }) => producers(scene)[0].nuclei[0] as number[];
+    let last: number[] | null = null;
+    let jump = 0;
+    for (let f = 0; f < 120; f += 1) {
+      const hands = handFxDemoHands(1).filter((h) => f < 40 || h.handedness === 'Left');
+      const c = centre(handFxApparitionParams({ handfxMode: 'singularity' }, input(1 + f / 60, hands), state));
+      if (last && f > 5) jump = Math.max(jump, Math.hypot(c[0] - last[0], c[1] - last[1], c[2] - last[2]));
+      last = c;
+    }
+    // An ease over the fade (about 0.45 s), not the jump to the remaining palm.
+    expect(jump).toBeLessThan(0.15);
+  });
+
   it('forgets the tracking of layers no longer drawn', () => {
     const effect = { effectType: 'handfx', handfxMode: 'phantom', handfxInput: 'demo' };
     for (let i = 0; i < 5; i += 1) apparitionFxLayerParams(`gone-${i}`, effect, { time: 100 });
