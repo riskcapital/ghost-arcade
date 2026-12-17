@@ -179,9 +179,9 @@
   }
   .c3d-head {
     display: grid;
-    grid-template-columns: 88px minmax(0, 1fr);
+    grid-template-columns: 92px minmax(0, 1fr);
     align-items: center;
-    column-gap: 10px;
+    column-gap: 8px;
   }
   .c3d-switch { width: 100%; }
   .c3d-switch > button { flex: 1; justify-content: center; }
@@ -191,22 +191,23 @@
     line-height: 1.45;
     color: var(--ga-ink-2);
   }
+  /* Flat sections like the rest of the inspector (no boxes inside the
+     panel): a hairline, the eyebrow, then the rows. */
   .c3d-card {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 10px 12px 8px;
-    background: var(--ga-card);
-    border: 1px solid var(--ga-line-1);
-    border-radius: var(--ga-r-soft, 8px);
+    padding: 10px 0 0;
+    border-top: 1px solid var(--ga-line-1);
   }
-  .c3d-card > h4 { margin: 0 0 6px; }
-  /* One grid for every row: label, control, value. */
+  .c3d-card > h4 { margin: 0 0 4px; }
+  /* One grid for every row, and the same label column as the Render
+     switch above: label, control, value. */
   .c3d-row {
     display: grid;
-    grid-template-columns: 76px minmax(0, 1fr) 44px;
+    grid-template-columns: 92px minmax(0, 1fr) 44px;
     align-items: center;
-    column-gap: 10px;
+    column-gap: 8px;
     min-height: var(--ga-control-h);
     cursor: default;
   }
