@@ -1061,6 +1061,53 @@ fn figure(b: &mut Builder, phones: &mut Builder, base: Vec3, n: u32, phone: bool
     m
 }
 
+/// A guitar (or, `bass`, a bass) in its own frame: the body a cut-out
+/// outline (double cutaway, the upper horn longer; the bass larger with an
+/// offset waist) extruded and faceted, front facing -z; pickups and bridge
+/// standing proud of the top; a tapered neck along +y `neck` long, and a
+/// headstock tipped back.
+fn instrument(b: &mut Builder, m: &Mat4, bass: bool, neck: f32) {
+    // Half outlines, bottom centre up the right side, then down the left
+    // (counter-clockwise seen from the front).
+    let guitar: [[f32; 2]; 18] = [
+        [0.0, -0.235], [0.1, -0.225], [0.165, -0.17], [0.18, -0.08], [0.15, -0.01], [0.13, 0.04], [0.15, 0.1], [0.135, 0.165],
+        [0.085, 0.15], [0.045, 0.1], [-0.045, 0.1], [-0.085, 0.19], [-0.15, 0.2], [-0.16, 0.1], [-0.13, 0.03], [-0.17, -0.05],
+        [-0.175, -0.15], [-0.11, -0.22],
+    ];
+    let (scale, stretch) = if bass { (1.14, 1.08) } else { (1.0, 1.0) };
+    let outline: Vec<Vec3> = guitar
+        .iter()
+        .map(|p| {
+            // The bass's waist sits off centre and its horns reach further.
+            let horn = if bass && p[1] > 0.12 { 1.12 } else { 1.0 };
+            [p[0] * scale + if bass && p[1] < 0.0 { 0.012 } else { 0.0 }, p[1] * scale * stretch * horn, 0.0]
+        })
+        .collect();
+    let half = 0.024;
+    let centre = [0.0, -0.035, 0.0];
+    let count = outline.len();
+    for i in 0..count {
+        let (a, c) = (outline[i], outline[(i + 1) % count]);
+        let (fa, fc) = ([a[0], a[1], -half], [c[0], c[1], -half]);
+        let (ba, bc) = ([a[0], a[1], half], [c[0], c[1], half]);
+        b.facet(m, [centre[0], centre[1], -half - 0.006], fc, fa);
+        b.facet(m, [centre[0], centre[1], half + 0.006], ba, bc);
+        b.facet(m, fa, fc, ba);
+        b.facet(m, fc, bc, ba);
+    }
+    // Pickups and the bridge, proud of the top.
+    let front = -half - 0.008;
+    for (y, w) in [(0.02f32, 0.075f32), (-0.055, 0.075), (-0.13, 0.09)] {
+        b.cube(&mul(m, &place([0.0, y * scale, front], IDENTITY, [w * scale, 0.022, 0.016])));
+    }
+    // The neck, tapering, and the headstock tipped back.
+    let top = 0.1 * scale * stretch;
+    let (w0, w1) = if bass { (0.032, 0.026) } else { (0.028, 0.022) };
+    loft(b, m, &[([0.0, top - 0.02, -0.004], w0, 0.014), ([0.0, top + neck, -0.004], w1, 0.012)], 4, 0.0, 77);
+    let head = if bass { [0.06, 0.2, 0.018] } else { [0.055, 0.16, 0.016] };
+    b.cube(&mul(m, &mul(&translation([0.006, top + neck + head[1] * 0.45, 0.012]), &mul(&rotation_x(0.22), &place([0.0, 0.0, 0.0], IDENTITY, head)))));
+}
+
 /// Who plays: `dj` behind decks on the centre riser, `band` (singer, guitar,
 /// bass, keys and a drummer on the riser), or nobody. Players are the
 /// crowd's faceted figures facing the house, moving to the same beat; what
@@ -1091,9 +1138,8 @@ fn performers(kind: &str, crowd: &mut Builder, hard: &mut Builder, metal: &mut B
             // Guitar and bass: a faceted body at the hip, a neck across.
             for (x, n, neck) in [(-4.2f32, 9102u32, 0.75f32), (4.2, 9103, 0.95)] {
                 let m = figure(crowd, &mut unused, [x, deck_top, cz + 3.6], n, false, face, Pose::Stand);
-                let body = mul(&m, &mul(&translation([0.05, 0.95, -0.17]), &rotation_z(0.5)));
-                crowd.cube(&mul(&body, &place([0.0, 0.0, 0.0], IDENTITY, [0.34, 0.42, 0.07])));
-                crowd.cube(&mul(&body, &place([0.0, 0.2 + neck * 0.5, 0.0], IDENTITY, [0.05, neck, 0.04])));
+                let body = mul(&m, &mul(&translation([0.02, 0.9, -0.17]), &rotation_z(1.05)));
+                instrument(crowd, &body, neck > 0.8, neck);
             }
             // Keys on a stand.
             figure(crowd, &mut unused, [-2.4, riser, cz + 0.9], 9104, false, face, Pose::Stand);
