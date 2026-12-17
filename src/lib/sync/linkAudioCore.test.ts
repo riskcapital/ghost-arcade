@@ -103,8 +103,7 @@ describe('Link Audio helpers', () => {
   });
 
   it('a resampler coming back from pass-through starts on the next chunk’s first frame', () => {
-    const rs = new StereoResampler();
-    rs.setRates(48000, 48000);
+    const rs = new StereoResampler(48000, 48000);
     rs.setDrift(1);
     rs.push(Float32Array.from([0, 0, 1, 1, 2, 2]));
     rs.setDrift(1.0001);
