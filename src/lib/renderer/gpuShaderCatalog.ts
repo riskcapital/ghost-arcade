@@ -1,3 +1,5 @@
+import { reelDefs } from '../forge/particleReel';
+import { REEL_IDS } from '../forge/particleForms';
 import { orreryDef } from '$lib/forge/chronoOrrery';
 import { floraDef } from '$lib/forge/obsidianFlora';
 import { tectonicDef } from '$lib/forge/fractureEngine';
@@ -862,6 +864,7 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   loomDef,
   millDef,
   mercurialDef,
+  ...reelDefs,
   stageDef,
   FORGE_MATTER_DEF,
   FORGE_SCULPTURE_DEF,
@@ -879,6 +882,7 @@ export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'forge-loom',
   'forge-mill',
   'forge-mercurial',
+  ...REEL_IDS,
   'forge-sculpture',
   'forge-room',
   'apparition-stage',

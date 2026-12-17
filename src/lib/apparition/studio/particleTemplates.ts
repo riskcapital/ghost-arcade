@@ -18,7 +18,7 @@ const hub = (values: Record<string, unknown>): Spec => ['field', 'particleField'
 function wire(specs: Spec[]): Link[] {
   const into: Record<string, string> = {
     pointSet: 'emitter', ballEmitter: 'emitter', ringEmitter: 'emitter',
-    pLife: 'forces', pFlow: 'forces', pSwirl: 'forces', pNuclei: 'forces', pAtoms: 'forces', pMorph: 'forces', pFlock: 'forces', pFluid: 'forces', pGravity: 'forces', pShock: 'forces',
+    pLife: 'forces', pFlow: 'forces', pSwirl: 'forces', pNuclei: 'forces', pAtoms: 'forces', pMorph: 'forces', pFlock: 'forces', pFluid: 'forces', pGravity: 'forces', pShock: 'forces', pWave: 'forces',
     pGrains: 'render', pSpheres: 'render', pMeshes: 'render', pWires: 'render', pConnectors: 'render', pPuffs: 'render', pCores: 'render', pShadows: 'render',
     pMirror: 'finish', pGlass: 'finish', pCoat: 'finish', pMatter: 'finish', pEmissive: 'finish', pPalette: 'finish', pQuality: 'quality',
   };
@@ -225,6 +225,7 @@ export function particleKitchenSink(): ApparitionGraph {
     ['ball', 'ballEmitter', { radius: 0.5 }],
     ['life', 'pLife', { respawn: '2' }], ['flow', 'pFlow'], ['swirl', 'pSwirl'], ['pull', 'pNuclei'],
     ['fluid', 'pFluid', { agents: 20_000 }], ['gravity', 'pGravity'], ['shock', 'pShock'], ['morph', 'pMorph', { shape: 'gyroid' }],
+    ['wave', 'pWave', { waveMode: '2' }],
     ['grains', 'pGrains'], ['spheres', 'pSpheres', { share: 0.05 }], ['meshes', 'pMeshes', { share: 0.02 }],
     ['wires', 'pWires', { share: 0.01 }], ['links', 'pConnectors', { share: 0.2 }], ['puffs', 'pPuffs', { share: 0.01 }],
     ['cores', 'pCores'], ['shadows', 'pShadows'], ['coat', 'pCoat'], ['sparks', 'pEmissive'], ['matter', 'pMatter'],

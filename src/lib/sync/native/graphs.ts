@@ -1,4 +1,6 @@
 import { hasShaderContent } from '$lib/types';
+import { reelParams } from '$lib/forge/particleReel';
+import { isReel } from '$lib/forge/particleForms';
 import { stageParams } from '$lib/forge/apparitionStage';
 import { orreryParams } from '$lib/forge/chronoOrrery';
 import { floraParams } from '$lib/forge/obsidianFlora';
@@ -874,6 +876,10 @@ export function nativeGraphParamsForLayer(
     const forgeShader = String(layer.gpuLayerContent?.shaderId || '').toLowerCase();
     // Music motion / an Audio Lab voice: the smooth-music payload on the Specter's producers.
     const motion = specterAudioMotion(layer.gpuLayerContent);
+    if (isReel(forgeShader)) {
+      const scene = reelParams(forgeShader, layer.gpuLayerContent?.params, motion, quality.tier);
+      return withQualityTier(scene, quality);
+    }
     if (forgeShader === 'forge-orrery') return withQualityTier(withAudioMotion(orreryParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
     if (forgeShader === 'forge-bloom') return withQualityTier(withAudioMotion(floraParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
     if (forgeShader === 'forge-tectonic') return withQualityTier(withAudioMotion(tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);

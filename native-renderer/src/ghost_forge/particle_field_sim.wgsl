@@ -56,6 +56,43 @@ fn target_of(i: u32, seed: f32, p: vec3f) -> vec4f {
         let stagger = clamp(field.goal.z * (1.0 + field.goal.w) - field.goal.w * home[i].w, 0.0, 1.0);
         let m = stagger * stagger * (3.0 - 2.0 * stagger);
         var q = mix(home[i].xyz, home_b[i].xyz, m);
+        // Deform the spring targets, never the simulated positions. Inertia,
+        // curl and shocks still act on each grain as the wave passes through.
+        let wave = field.deformation;
+        if (wave.x > 0.5 && wave.y != 0.0) {
+            var d = q - field.swirl_c.xyz;
+            let phase = lf(wave.w, period) * t;
+            let amp = wave.y;
+            switch u32(wave.x + 0.5) {
+                case 1u: {
+                    let a = amp * 2.0 * sin(d.x * wave.z - phase);
+                    d = vec3f(d.x, d.y * cos(a) - d.z * sin(a), d.y * sin(a) + d.z * cos(a));
+                }
+                case 2u: {
+                    let r = length(d.xy);
+                    let a = amp * sin(r * wave.z - phase);
+                    let p = vec2f(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a));
+                    d = vec3f(p * (1.0 + 0.34 * a), d.z + a);
+                }
+                case 3u: {
+                    let r = 1.0 + amp * sin(abs(d.x) * wave.z - phase);
+                    d = vec3f(d.x, d.yz * r);
+                }
+                case 4u: {
+                    let a = (d.y + 1.0) * amp * 0.55;
+                    d += vec3f(sin(d.y * wave.z - phase), 0.0, cos(d.x * wave.z + phase)) * a;
+                }
+                case 5u: {
+                    d.y += amp * sin(d.x * wave.z + d.z * 1.7 - phase);
+                }
+                case 6u: {
+                    let r = 1.0 + amp * sin(d.z * wave.z - phase);
+                    d = vec3f(d.xy * r, d.z);
+                }
+                default: {}
+            }
+            q = d + field.swirl_c.xyz;
+        }
         if (field.goal2.y != 0.0) {
             // The form turns slowly about the swirl centre's vertical.
             let a = lf(field.goal2.y, period) * t;

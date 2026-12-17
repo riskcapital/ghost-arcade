@@ -39,6 +39,7 @@ pub(crate) mod pathtrace;
 pub(crate) mod swarm;
 pub(crate) mod particle_field;
 pub(crate) mod particle_field_scene;
+mod particle_forms;
 pub(crate) mod data_sculpture;
 pub(crate) mod data_room;
 mod kinetic;

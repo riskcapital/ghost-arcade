@@ -71,6 +71,9 @@ impl PointSet {
         let c = self.center;
         let at = |p: Vec3| [c[0] + p[0] * s, c[1] + p[1] * s, c[2] + p[2] * s];
         let mut pts: Vec<Vec3> = match self.kind.as_str() {
+            "induction" | "corona" | "reconnection" | "fanVault" | "selvage" | "throat" => (0..n)
+                .map(|_| at(super::particle_forms::sample(&self.kind, rng.next(), rng.next(), rng.next())))
+                .collect(),
             "shell" => (0..n).map(|_| { let b = rng.ball(); let l = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt().max(1e-4); at([b[0] / l, b[1] / l, b[2] / l]) }).collect(),
             "ring" => (0..n).map(|_| { let a = rng.range(0.0, std::f32::consts::TAU); let b = rng.ball(); at([a.cos() + b[0] * 0.08, b[1] * 0.08, a.sin() + b[2] * 0.08]) }).collect(),
             "knot" => {
@@ -302,6 +305,7 @@ impl FieldDesc {
             sph: vec4(v, "sph", d.sph),
             phys: vec4(v, "phys", d.phys),
             target: vec4(v, "target", d.target),
+            deformation: vec4(v, "deformation", d.deformation),
             target2: vec4(v, "target2", d.target2),
             emit: vec4(v, "emit", d.emit),
             emit_center: vec4(v, "emitCenter", d.emit_center),
@@ -540,7 +544,7 @@ mod tests {
 
     #[test]
     fn every_point_set_fills_its_count() {
-        for kind in ["ball", "shell", "ring", "knot", "knotSkin", "sheet", "funnel", "cloud", "gyroid", "column", "text", "picture"] {
+        for kind in ["ball", "shell", "ring", "knot", "knotSkin", "sheet", "funnel", "cloud", "gyroid", "column", "text", "picture", "induction", "corona", "reconnection", "fanVault", "selvage", "throat"] {
             let set = PointSet { kind: kind.into(), size: 1.0, center: [0.0; 3], jitter: 0.01, text: "AB".into() };
             let pts = set.points(500, &mut Rng(5));
             assert_eq!(pts.len(), 500, "{kind}");

@@ -1,3 +1,5 @@
+import { REEL_IDS } from './particleForms';
+
 /**
  * Apparition: the name people see for the core's real-time 3D engine
  * (native-renderer/src/ghost_forge). Only the words changed. The persisted
@@ -21,6 +23,7 @@ export const APPARITION_SHADER_IDS = [
   'forge-tectonic',
   'forge-orrery',
   'forge-mercurial',
+  ...REEL_IDS,
   'forge-matter',
   'forge-sculpture',
   'forge-room',

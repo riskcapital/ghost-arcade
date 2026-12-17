@@ -115,7 +115,9 @@ pub(crate) struct FieldSpec {
     pub(crate) phys: [f32; 4],
     /// Target: mode (0 free, 1 morph A->B, 2 atoms, 3 picture), seek, morph, spread.
     pub(crate) target: [f32; 4],
-    /// Seek damping, unused, breath, unused.
+    /// Travelling wave: family (zero disables), amplitude, frequency, phase speed.
+    pub(crate) deformation: [f32; 4],
+    /// Seek damping, turn, breath, unused.
     pub(crate) target2: [f32; 4],
     /// Emitter: mode (0 immortal, 1 at target, 2 ball, 3 ring), life min, life max, radius.
     pub(crate) emit: [f32; 4],
@@ -201,6 +203,7 @@ impl Default for FieldSpec {
             sph: [0.0; 4],
             phys: [0.0, -10.0, 0.0, 0.1],
             target: [0.0; 4],
+            deformation: [0.0; 4],
             target2: [1.0, 0.0, 0.0, 0.0],
             emit: [0.0; 4],
             emit_center: [0.0; 4],
@@ -242,7 +245,7 @@ struct FieldUniforms {
     r_splat: [u32; 4],
     r_mesh: [u32; 4],
     r_soft: [u32; 4],
-    v: [[f32; 4]; 39],
+    v: [[f32; 4]; 40],
     nuclei: [[f32; 4]; 16],
 }
 
@@ -1455,6 +1458,7 @@ impl ParticleField {
                 [s.core_color[0], s.core_color[1], s.core_color[2], s.core_size],
                 [self.loop_start, s.loop_blend, if self.loop_on { 1.0 } else { 0.0 }, 0.0],
                 self.layer_rect,
+                s.deformation,
             ],
             nuclei,
         };
