@@ -208,8 +208,9 @@ function take(value, file) {
 
 // Interface text kept in a table (labels by mode or state) or in a variable
 // that is plainly text: `const END_ACTION_LABELS: Record<…, string> = {…}`,
-// `const LOCK_TEXT = {…}`, `const audioTitle = $derived(…)`.
-const TABLE_NAME = /(?:LABELS?|TEXTS?|TITLES?|NAMES?|HINTS?|MESSAGES?|TOOLTIPS?|CAPTIONS?)$/;
+// `const LOCK_TEXT = {…}`, `const audioTitle = $derived(…)`. A PICKS table
+// names the layer controls a node publishes (`[['glow', 'Line glow', 5]]`).
+const TABLE_NAME = /(?:LABELS?|TEXTS?|TITLES?|NAMES?|HINTS?|MESSAGES?|TOOLTIPS?|CAPTIONS?|PICKS)$/;
 const TEXT_VAR = /(?:Text|Title|Label|Labels|Hint|Message|Tooltip|Caption|Name)$/;
 
 /** The initializer of each declaration whose name says it holds text. */
