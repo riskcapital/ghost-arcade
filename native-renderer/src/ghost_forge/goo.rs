@@ -59,7 +59,7 @@ const GOO_COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const GOO_DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 /// The most blobs a goo holds.
 pub(crate) const MAX_BLOBS: u32 = 256;
-const BLOB_BYTES: u64 = 48;
+const BLOB_BYTES: u64 = 176;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Finish {
@@ -133,6 +133,8 @@ pub(crate) struct Settings {
     pub(crate) backdrop: f32,
     pub(crate) backdrop_top: [f32; 3],
     pub(crate) backdrop_low: [f32; 3],
+    /// A strand's tip thickness, as a share of its blob's radius (thin drips .. blunt arms).
+    pub(crate) tip: f32,
 }
 
 fn num(v: &Value, key: &str, min: f32, max: f32, default: f32) -> f32 {
@@ -196,6 +198,7 @@ impl Settings {
             backdrop: num(v, "backdrop", 0., 4., 0.),
             backdrop_top: vec3(v, "backdropTop", 4., [0.55, 0.62, 0.72]),
             backdrop_low: vec3(v, "backdropLow", 4., [0.2, 0.23, 0.3]),
+            tip: num(v, "tip", 0.02, 1., 0.12),
         }
     }
 }
@@ -220,6 +223,7 @@ struct Uniform {
     back_low: [f32; 4],
     view_proj: [[f32; 4]; 4],
     screen: [f32; 4],
+    strand: [f32; 4],
 }
 
 pub(crate) struct Engine {
@@ -265,7 +269,7 @@ fn sources() -> (String, String, String) {
 
 /// Pixels a side of a screen tile, and the slots a tile's list holds (a count, then indices).
 const TILE: u32 = 32;
-const TILE_SLOTS: u64 = 49;
+const TILE_SLOTS: u64 = 193;
 
 impl Engine {
     pub(crate) fn new(device: &wgpu::Device, lit_layout: &wgpu::BindGroupLayout) -> Self {
@@ -434,6 +438,7 @@ impl Engine {
             back_low: [s.backdrop_low[0], s.backdrop_low[1], s.backdrop_low[2], 0.0],
             view_proj: self.frame.view_proj,
             screen: self.frame.screen,
+            strand: [s.tip, 0.0, 0.0, 0.0],
         };
         self.reset = false;
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.frame));

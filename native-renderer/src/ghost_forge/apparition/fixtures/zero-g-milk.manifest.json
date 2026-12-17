@@ -175,7 +175,8 @@
       "flatten": 0,
       "beads": 0,
       "beadMetal": 0.5,
-      "backdrop": 0
+      "backdrop": 0,
+      "tip": 0.12
     },
     "fog": {
       "density": 0.008
