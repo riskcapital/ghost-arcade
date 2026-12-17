@@ -4,6 +4,7 @@
 
 export type NativeEffectPassId =
   | 'cube-lut'
+  | 'custom-fx'
   | 'invert'
   | 'grayscale'
   | 'brightness'

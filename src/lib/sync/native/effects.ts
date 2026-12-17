@@ -6,6 +6,8 @@ import { showTrackFrame } from '../../stores/showTrackFrame';
 import { interactiveParamsAreValues, type InteractiveLiveParams } from '../../renderer/nativeInteractiveGraph';
 import { applyInteractiveOverrides } from '../../mobile/studio/interactiveEffects';
 import { cubeLutHandle } from '../../color/cubeLutAssets';
+import { getCustomEffect } from '../../effects/customEffects';
+import { buildCustomEffectPrecompileCommand, customEffectShaderId } from '../../effects/customEffectNative';
 import { get } from 'svelte/store';
 import { NATIVE_EFFECT_PASS_LIMIT } from '$lib/renderer/nativeEffectChainPolicy';
 import type { Layer } from '$lib/types';
@@ -53,6 +55,35 @@ export function lightBounceBlend(layer: Layer): Layer['blendMode'] {
   const layers = get(project)?.layers ?? [];
   if (!layers.some((l) => l.lightBounce?.enabled)) return layer.blendMode;
   return lightBounceJobFor(layers, layer.id) ? 'normal' : layer.blendMode;
+}
+
+/** Custom effect shaders the core has been sent since it (re)started. */
+const sentCustomEffectShaders = new Set<string>();
+
+/** Call when the core starts: it has no custom effect shaders yet. */
+export function resetCustomEffectPrecompiles(): void {
+  sentCustomEffectShaders.clear();
+}
+
+/**
+ * Precompile commands for the custom effects in these passes that the core
+ * hasn't been sent. Queue them before the graph that uses them.
+ */
+export function customEffectPrecompileCommands(
+  passes: ReadonlyArray<{ effect: string; params?: Record<string, any> }> | null | undefined,
+): Record<string, unknown>[] {
+  const commands: Record<string, unknown>[] = [];
+  for (const pass of passes ?? []) {
+    if (pass.effect !== 'custom-fx') continue;
+    const custom = getCustomEffect(String(pass.params?.customFxType ?? ''));
+    if (!custom) continue;
+    const id = customEffectShaderId(custom);
+    if (sentCustomEffectShaders.has(id)) continue;
+    sentCustomEffectShaders.add(id);
+    const command = buildCustomEffectPrecompileCommand(custom);
+    if (command) commands.push(command as unknown as Record<string, unknown>);
+  }
+  return commands;
 }
 
 export type NativeEffectPassRuntime = {
@@ -136,6 +167,7 @@ export function nativeEffectPassAudioKeys(
  *  Glitch at no intensity (its shader hands the source straight back).
  *  Decided on the packed uniforms, as the shader sees them. */
 export function nativeEffectPassIsIdentity(pass: { effect: string; amount?: number; mix?: number; params?: Record<string, any> }): boolean {
+  if (pass.effect === 'custom-fx') return Math.fround(Number(pass.mix ?? 1)) <= 0;
   if (pass.effect === 'cube-lut' || !NATIVE_EFFECT_PASS_IDS.has(pass.effect as NativeEffectPassId)) return false;
   const u = packNativeEffectPassUniforms({
     effect: pass.effect as NativeEffectPassId,
@@ -368,6 +400,17 @@ export function effectToNativeDescriptor(effect: any): string | null {
   const type = String(effect.type || '').toLowerCase();
   const params = effect.params || {};
   if (!type) return null;
+
+  // An imported custom effect: its params ride in the descriptor as JSON
+  // (they only feed its uniforms; see withCustomEffects).
+  const custom = getCustomEffect(String(effect.type));
+  if (custom) {
+    const values: Record<string, unknown> = {};
+    for (const def of custom.params) {
+      if (params[def.param] !== undefined) values[def.param] = params[def.param];
+    }
+    return `custom-fx:${customEffectShaderId(custom)}:${custom.type}:${JSON.stringify(values)}`;
+  }
 
   if (type === 'cubelut') {
     try { return `passthru:cube-lut:lutHandle=${cubeLutHandle(params.cubeLut)},amount=${clampNumber(firstFiniteParam(params, ['lutStrength'], 1), 0, 1)}`; }
@@ -2079,6 +2122,21 @@ export function effectToNativeDescriptor(effect: any): string | null {
 
 export function nativeEffectPassFromDescriptor(descriptor: string | null): NativeEffectPassRuntime | null {
   if (!descriptor) return null;
+  if (descriptor.startsWith('custom-fx:')) {
+    // custom-fx:<shader id with slashes>:<type>:<json>
+    const rest = descriptor.slice('custom-fx:'.length);
+    const jsonAt = rest.indexOf(':{');
+    if (jsonAt < 0) return null;
+    const head = rest.slice(0, jsonAt);
+    const customFxType = head.slice(head.lastIndexOf(':') + 1);
+    let values: Record<string, unknown> = {};
+    try { values = JSON.parse(rest.slice(jsonAt + 1)); } catch { /* keep defaults */ }
+    return {
+      effect: 'custom-fx',
+      descriptor,
+      params: { ...values, customFxType } as unknown as NativeEffectPassRuntime['params'],
+    };
+  }
   if (descriptor.startsWith('passthru:')) {
     const rest = descriptor.slice('passthru:'.length);
     const sep = rest.indexOf(':');
@@ -2838,6 +2896,12 @@ export function memoizedEffectPass(effect: any): EffectPassMemo {
  *  bindings): the effect, and for a LUT its table. Everything else only
  *  feeds the pass's uniforms. */
 export function nativeEffectPassStructureKey(pass: Pick<NativeEffectPassRuntime, 'effect' | 'params'>): string {
+  if (pass.effect === 'custom-fx') {
+    // A new shader is a new pipeline.
+    const type = String((pass.params as Record<string, unknown> | undefined)?.customFxType ?? '');
+    const custom = getCustomEffect(type);
+    return `custom-fx#${custom ? customEffectShaderId(custom) : type}`;
+  }
   return pass.effect === 'cube-lut' ? `cube-lut#${pass.params?.lutHandle ?? 0}` : pass.effect;
 }
 

@@ -122,7 +122,10 @@ impl App {
         // shared square texture. Effects operate in normalized content space.
         let mut render_plans = render_plans;
         for (plan, descriptor) in render_plans.iter_mut().zip(params["render_passes"].as_array().into_iter().flatten()) {
-            if descriptor["shader_id"].as_str() != Some(effect_specialize::EFFECT_SHADER_ID) { continue; }
+            let shader_id = descriptor["shader_id"].as_str().unwrap_or("");
+            // Imported custom effects share the effect pass layout (rect at byte 96).
+            let custom_effect = shader_id.starts_with("custom-fx/");
+            if shader_id != effect_specialize::EFFECT_SHADER_ID && !custom_effect { continue; }
             let source = plan.bindings.iter().find(|b| b.binding == 0);
             let uniform = plan.bindings.iter().find(|b| b.binding == 2);
             if let (Some(source), Some(uniform)) = (source, uniform) {
@@ -135,6 +138,7 @@ impl App {
                     for (index, value) in rect.iter().enumerate() {
                         buffer.initial_bytes[96 + index * 4..100 + index * 4].copy_from_slice(&value.to_le_bytes());
                     }
+                    if custom_effect { continue; }
                     if let Some((cache_key, source)) = effect_specialize::code_in_uniform(&buffer.initial_bytes)
                         .and_then(|code| effect_specialize::specialise(&plan.cache_key, &plan.source, code))
                     {

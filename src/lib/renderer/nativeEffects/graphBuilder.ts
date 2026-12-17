@@ -15,6 +15,16 @@ import {
   nativeEffectPassManifestEntry,
 } from './manifest';
 import { packNativeEffectPassUniforms } from './uniforms';
+import { getCustomEffect } from '../../effects/customEffects';
+import {
+  CUSTOM_EFFECT_FRAGMENT_ENTRY,
+  CUSTOM_EFFECT_UNIFORM_BYTES,
+  CUSTOM_EFFECT_VERTEX_ENTRY,
+  CustomEffectTranslateError,
+  customEffectShaderId,
+  customEffectTranslation,
+  packCustomEffectUniforms,
+} from '../../effects/customEffectNative';
 
 function safeGraphId(value: string): string {
   return String(value || 'effect').replace(/[^a-zA-Z0-9:_-]+/g, '_').slice(0, 180);
@@ -48,7 +58,45 @@ function buildNativeEffectPassRenderPass(
 }
 
 
+/**
+ * Imported custom effects run their own converted shader (registered with the
+ * core by buildCustomEffectPrecompileCommand) with a larger uniform block in
+ * the same layout. A custom effect that is no longer installed draws the
+ * layer unchanged, through the shared pass at mix 0.
+ */
+function withCustomEffects(graph: NativeEffectPassGraph, options: NativeEffectPassChainOptions): NativeEffectPassGraph {
+  options.effects.forEach((effect, index) => {
+    if (effect.effect !== 'custom-fx') return;
+    const pass = graph.config.render_passes[index];
+    const bindings = pass.bindings as Array<Record<string, unknown>>;
+    const uniformId = String(bindings[2].resource);
+    const params = (effect.params ?? {}) as Record<string, unknown>;
+    const custom = getCustomEffect(String(params.customFxType ?? ''));
+    const buffer = graph.config.buffers.find((b) => b.id === uniformId);
+    if (!custom || !buffer || customEffectTranslation(custom) instanceof CustomEffectTranslateError) {
+      if (buffer && Array.isArray(buffer.initial_f32)) (buffer.initial_f32 as number[])[6] = 0;
+      return;
+    }
+    buffer.byte_length = CUSTOM_EFFECT_UNIFORM_BYTES;
+    buffer.initial_f32 = packCustomEffectUniforms(custom, {
+      width: Math.max(1, Math.round(options.width ?? 1920)),
+      height: Math.max(1, Math.round(options.height ?? 1080)),
+      time: Number.isFinite(options.time) ? Number(options.time) : 0,
+      frameDelta: Number.isFinite(options.frameDelta) ? Number(options.frameDelta) : 1 / 60,
+      frameIndex: Math.max(0, Math.round(options.frameIndex ?? 0)),
+      amount: Number.isFinite(effect.amount) ? Number(effect.amount) : 1,
+      mix: Number.isFinite(effect.mix) ? Number(effect.mix) : 1,
+      params,
+    });
+    pass.shader_id = customEffectShaderId(custom);
+    pass.vertex_entry = CUSTOM_EFFECT_VERTEX_ENTRY;
+    pass.fragment_entry = CUSTOM_EFFECT_FRAGMENT_ENTRY;
+  });
+  return graph;
+}
+
 function withCubeLuts(graph: NativeEffectPassGraph, options: NativeEffectPassChainOptions): NativeEffectPassGraph {
+  withCustomEffects(graph, options);
   options.effects.forEach((effect, index) => {
     if (effect.effect !== 'cube-lut') return;
     const pass = graph.config.render_passes[index];

@@ -11,7 +11,7 @@ import { NATIVE_EFFECT_PASS_MANIFEST } from './nativeEffectPass';
 describe('native effect coverage', () => {
   it('tracks public effect coverage separately from native helper passes', () => {
     expect(PUBLIC_EFFECT_TYPES).toHaveLength(189);
-    expect(NATIVE_EFFECT_PASS_MANIFEST).toHaveLength(188);
+    expect(NATIVE_EFFECT_PASS_MANIFEST).toHaveLength(189);
     expect(NATIVE_EFFECT_COVERAGE.nativePublicEffectCount).toBe(187);
     expect(NATIVE_EFFECT_COVERAGE.missingPublicEffectCount).toBe(2);
     expect(NATIVE_EFFECT_COVERAGE.sourceFramePassEligibleEffectCount).toBe(187);
@@ -21,7 +21,7 @@ describe('native effect coverage', () => {
       'gpuFluidSim',
       'eulerianMagnify',
     ]);
-    expect(NATIVE_EFFECT_COVERAGE.nativeOnlyPassIds).toEqual(['grayscale']);
+    expect(NATIVE_EFFECT_COVERAGE.nativeOnlyPassIds).toEqual(['grayscale', 'custom-fx']);
     expect(NATIVE_EFFECT_COVERAGE.nativePublicEffectTypes).toContain('plasma');
     expect(NATIVE_EFFECT_COVERAGE.nativePublicEffectTypes).toContain('halftone');
     expect(NATIVE_EFFECT_COVERAGE.nativePublicEffectTypes).toContain('toon');

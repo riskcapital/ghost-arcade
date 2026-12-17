@@ -203,6 +203,7 @@ import {
   buildVolumetricSpheresNativePrecompileCommands,
   type VolumetricSpheresNativeGraphState,
 } from '$lib/renderer/shaders/webgpuVolumetricSpheresShader';
+import { customEffectErrorMessage } from '$lib/effects/customEffectNative';
 import { buildNativeEffectPassChainGraph, buildCompositeEffectPassChainGraph, buildNativeEffectPassPrecompileCommands, type NativeEffectPassId } from '$lib/renderer/nativeEffectPass';
 import { usesInteractiveStage } from '$lib/forge/interactiveStage';
 import { buildNativePluginGraph, buildNativeHandInputUpdate, buildNativePluginPrecompileCommands, type NativePluginGraphState } from '$lib/renderer/nativePluginGraphs';
@@ -236,7 +237,7 @@ import {
   performerWorldLiveInput,
   zoneMiddle,
 } from './native/sensors';
-import { COMPOSITE_FX_LUT_OWNER, lightBounceBlend, liveEffectAudioParams, liveValuesForSceneLayer, LUT_TABLE_PRUNE_DEBOUNCE_MS, memoizedEffectPass, nativeEffectPassAudioKeys, nativeEffectPassDescriptorIds, nativeEffectPassesForLayer, nativeEffectPassesToRender, nativeEffectPassOutputSource, nativeEffectPassReadsAudio, type NativeEffectPassRuntime, nativeEffectPassStructureKey, nativeGpuParams, nativeHeartbeatEffectDescriptors, nativeLayerEdgeEffectsState, type NativeLayerEdgeEffectsState, nativeLutTableIds, nativeUnsupportedEffectTypes, type OverrideValues, quantizeNative, sameEdgeEffectLayerContext, SHADER_ANIMATION_STALL_MS, sharedIsfAnchors, splitInteractiveOverrides, textClipTime, withLiveCompositionValues } from './native/effects';
+import { COMPOSITE_FX_LUT_OWNER, lightBounceBlend, liveEffectAudioParams, liveValuesForSceneLayer, LUT_TABLE_PRUNE_DEBOUNCE_MS, memoizedEffectPass, nativeEffectPassAudioKeys, nativeEffectPassDescriptorIds, nativeEffectPassesForLayer, nativeEffectPassesToRender, nativeEffectPassOutputSource, nativeEffectPassReadsAudio, type NativeEffectPassRuntime, nativeEffectPassStructureKey, nativeGpuParams, nativeHeartbeatEffectDescriptors, nativeLayerEdgeEffectsState, type NativeLayerEdgeEffectsState, nativeLutTableIds, nativeUnsupportedEffectTypes, customEffectPrecompileCommands, resetCustomEffectPrecompiles, type OverrideValues, quantizeNative, sameEdgeEffectLayerContext, SHADER_ANIMATION_STALL_MS, sharedIsfAnchors, splitInteractiveOverrides, textClipTime, withLiveCompositionValues } from './native/effects';
 import { noteLayerFit } from './native/effects';
 import { analogSynthGraph, AUDIO_REACTIVE_ROUTE_KINDS, graphParamsKey, missingNativeGraphRouteRequirements, NATIVE_AUDIO_VISUAL_KINDS, NATIVE_CORE_OWNED_GRAPH_KINDS, NATIVE_EXTERNALLY_QUEUED_GRAPH_KINDS, NATIVE_POINT_CLOUD_MAX_POINTS, nativeGraphBufferBase64, nativeGraphBufferPrefixesForRoute, nativeGraphBufferSafeId, nativeGraphCompositeSourceId, nativeGraphInstrumentIds, nativeGraphInstrumentSourceId, type NativeGraphLayerRoute, nativeGraphManifestById, nativeGraphOutputSource, nativeGraphParamsForLayer, nativeGraphReadyRouteKinds, nativeGraphRenderSource, type NativeGraphRouteKind, type NativeGraphRoutePair, type NativeGraphRouteState, nativePointCloudBufferBase64, nativeShaderCode, scene3dPluginGraph, setForgeLoopCamera, setForgeLoopPeriod, sourceSignature, splatForgeLayerPath, sourceValuesSignature, stableNativeGraphKey, timedNativePluginGraph } from './native/graphs';
 import {
@@ -2758,6 +2759,7 @@ export class NativeRendererSync {
               effects: route.effectPasses.map((e) => e.effect),
             }));
           }
+          queuedCommands.push(...(customEffectPrecompileCommands(route.effectPasses) as RendererCommand[]));
           const effectGraph = buildNativeEffectPassChainGraph({
             sourceId: route.inputBindingId ?? route.inputSource.id,
             targetSourceId: route.source.id,
@@ -3330,6 +3332,7 @@ export class NativeRendererSync {
         });
         let effectGraphConfig: Record<string, any> | null = null;
         if (route.effectPasses?.length && route.source.id !== graphSource.id) {
+          queuedCommands.push(...(customEffectPrecompileCommands(route.effectPasses) as RendererCommand[]));
           const effectGraph = buildNativeEffectPassChainGraph({
             sourceId: graphSource.id,
             targetSourceId: route.source.id,
@@ -4577,6 +4580,7 @@ export class NativeRendererSync {
     this.nativeSceneAdopted = false;
     this.latestLayers = [];
     this.precompiledShaders.clear();
+    resetCustomEffectPrecompiles();
     this.prefetchedSources.clear();
     this.armedVjSources.clear();
     this.videoMetadataWatches = new WeakSet<HTMLVideoElement>();
@@ -5069,6 +5073,16 @@ export class NativeRendererSync {
     this.lastOutputFrozen = null;
   }
 
+  private lastCustomEffectError: string | null = null;
+
+  /** An imported effect the core couldn't compile is drawn as a pass-through:
+   *  say so once, with the compiler's reason, so the author can fix it. */
+  private noteCustomEffectError(error: string | null | undefined) {
+    if (!error || !error.startsWith('custom effect "') || error === this.lastCustomEffectError) return;
+    this.lastCustomEffectError = error;
+    showToast(customEffectErrorMessage(error), 'warning');
+  }
+
   private scheduleNativeStatusPoll(now: number) {
     if (now < this.nextStatusPollAt || this.statusPollInFlight) return;
     this.nextStatusPollAt = now + 500;
@@ -5088,6 +5102,7 @@ export class NativeRendererSync {
         }
 
         this.latestNativeStatus = status;
+        this.noteCustomEffectError(status.last_shader_error);
         this.syncNativeSourceFrameSize(status);
         // Run the scene reconciler on the poll cadence too — a wedged layer
         // must heal while the scene is idle, not only on the next edit.
@@ -7419,6 +7434,7 @@ fn fs_main() -> @location(0) vec4<f32> {
     commands.push(...buildVJClipTransitionPrecompileCommands());
     commands.push(...buildVJMixPrecompileCommands());
     commands.push(...buildNativeEffectPassPrecompileCommands());
+    resetCustomEffectPrecompiles();
     await submitNativeRendererBatch({
       frame_id: ++this.frameId,
       commands,
