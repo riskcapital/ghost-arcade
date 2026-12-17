@@ -176,6 +176,9 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
     ...(stage.gobo !== undefined ? { gobo: stage.gobo } : {}),
     ...(stage.haze !== undefined ? { haze: stage.haze } : {}),
     ...(stage.wet !== undefined ? { wet: stage.wet } : {}),
+    ...(stage.beams && stage.beams.count > 0
+      ? { beams: { count: stage.beams.count, color: linearRgb(stage.beams.color), power: stage.beams.power, spread: stage.beams.spread, speed: stage.beams.speed, follow: stage.beams.follow } }
+      : {}),
     orbs: {
       count: balls ? Math.round(param('amount', 110)) : 0,
       radius: 0.03 + (0.2 - 0.03) * clamp01(param('size', 0.3)),

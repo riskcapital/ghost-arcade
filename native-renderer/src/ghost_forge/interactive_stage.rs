@@ -245,6 +245,25 @@ pub(crate) struct Settings {
     pub(crate) throws: Vec<(u32, [f32; 4])>,
     /// Seconds a wet mark takes to dry (0: no marks).
     pub(crate) wet: f32,
+    /// Moving light beams through the haze (none: count 0).
+    pub(crate) beams: Beams,
+    /// Seconds of the stage's clock (the beams' sweep), set each frame.
+    pub(crate) time: f32,
+}
+
+/// The stage's moving beams: narrow spots from above that sweep the stage
+/// through the haze, casting the blocks' shadows, and swing to the touches
+/// (fingers, tracked hands, the iPad) when there are any.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Beams {
+    pub(crate) count: u32,
+    pub(crate) color: Vec3,
+    pub(crate) power: f32,
+    /// Cone half angle, radians.
+    pub(crate) spread: f32,
+    /// Sweeps a second.
+    pub(crate) speed: f32,
+    pub(crate) follow: bool,
 }
 
 fn num(v: &Value, key: &str, lo: f32, hi: f32, fallback: f32) -> f32 {
@@ -349,6 +368,18 @@ impl Settings {
             touches: parse_touches(v.get("input")),
             throws: parse_throws(v.get("input")),
             wet: num(v, "wet", 0.0, 30.0, 9.0),
+            beams: {
+                let b = v.get("beams").unwrap_or(&null);
+                Beams {
+                    count: num(b, "count", 0.0, 4.0, 0.0) as u32,
+                    color: vec3(b.get("color"), [1.0, 0.82, 0.6]).map(|c| c.clamp(0.0, 4.0)),
+                    power: num(b, "power", 0.0, 4.0, 1.0),
+                    spread: num(b, "spread", 1.0, 30.0, 6.0).to_radians(),
+                    speed: num(b, "speed", 0.0, 2.0, 0.25),
+                    follow: b.get("follow").and_then(Value::as_bool).unwrap_or(true),
+                }
+            },
+            time: 0.0,
         }
     }
 
@@ -487,7 +518,39 @@ impl Settings {
         if self.practical > 0.0 {
             lights.push(spot(at(0.35, 2.2, 0.75), at(0.2, -0.35, 0.0), [1.0, 0.9, 0.74], 14.0 * self.practical * (1.0 + 0.6 * pulse), 0.2, self.gobo, 3.0));
         }
+        lights.extend(self.beam_lights(&at, swell, pulse));
         lights
+    }
+
+    /// The moving beams: hung in a row above the stage, each sweeping its own
+    /// lissajous over the stage, or swung to a touch (in turn) when there are
+    /// touches. The music opens them up and pulses them.
+    fn beam_lights(&self, at: &dyn Fn(f32, f32, f32) -> Vec3, swell: f32, pulse: f32) -> Vec<SpotLight> {
+        let b = &self.beams;
+        if b.count == 0 || b.power <= 0.0 {
+            return Vec::new();
+        }
+        let t = self.time * b.speed * std::f32::consts::TAU;
+        (0..b.count).map(|i| {
+            let k = if b.count > 1 { i as f32 / (b.count - 1) as f32 * 2.0 - 1.0 } else { 0.0 };
+            let position = at(k * 1.1, 2.3, 0.9);
+            let phase = i as f32 * 1.7;
+            let swept = at((t * 0.61 + phase).sin() * 0.9, -0.35 + (t * 0.37 + phase * 0.5).cos() * 0.45, 0.05);
+            let target = match self.touches.get(i as usize % self.touches.len().max(1)).filter(|_| b.follow && !self.touches.is_empty()) {
+                Some(touch) => {
+                    let (p, _) = self.output_to_world([touch[0], touch[1]], [0.0, 0.0]);
+                    self.lifted(p)
+                }
+                None => swept,
+            };
+            let d = sub(position, target);
+            SpotLight {
+                position, target, color: b.color,
+                intensity: 22.0 * b.power * (1.0 + 0.5 * swell + 0.8 * pulse) * dot(d, d),
+                outer_angle: b.spread * (1.0 + 0.3 * swell), inner_angle: b.spread * 0.6,
+                gobo: 0.0, gobo_scale: 1.0, softness: 0.8, casts_shadow: true,
+            }
+        }).collect()
     }
 
     /// The whole forge scene for this stage: haze, optics, ambient, dust.
@@ -1411,5 +1474,21 @@ mod tests {
             }
             assert_eq!(layer.interactive_glass_copies(), Some(copies), "{surface}");
         }
+    }
+
+    #[test]
+    fn beams_sweep_the_stage_and_swing_to_a_touch() {
+        let none = Settings::parse(&json!({}));
+        let base = none.rig().len();
+        let mut s = Settings::parse(&json!({ "beams": { "count": 3, "power": 1.5 } }));
+        assert_eq!(s.rig().len(), base + 3);
+        let a = s.rig()[base].target;
+        s.time = 1.0;
+        let b = s.rig()[base].target;
+        assert!(sub(a, b).iter().any(|x| x.abs() > 0.05), "the beams sweep");
+        let touched = Settings::parse(&json!({ "aspectFree": true, "beams": { "count": 1 }, "input": { "pointers": [{ "x": 0.5, "y": 0.5, "tool": "attract" }] } })).at_aspect(16.0 / 9.0);
+        let (at, _) = touched.output_to_world([0.5, 0.5], [0.0, 0.0]);
+        let aim = touched.rig().last().unwrap().target;
+        assert!((aim[0] - at[0]).abs() < 1e-3 && (aim[1] - at[1] - touched.lift()).abs() < 1e-3, "a beam swings to the finger");
     }
 }

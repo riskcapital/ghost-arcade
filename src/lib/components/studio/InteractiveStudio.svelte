@@ -1382,8 +1382,7 @@
             onreorder={reorder}
           />
           {#if onStage}
-            <div class="group-label">Orbs</div>
-            <InteractiveStageLook {scene} onscene={stageEdit} onstart={beginEdit} sections={['orbs']} />
+            <InteractiveStageLook {scene} onscene={stageEdit} onstart={beginEdit} sections={['orbs', 'beams']} />
           {/if}
           <InteractiveEffectParams
             effect={activeEffect}

@@ -1765,7 +1765,8 @@ impl ForgeLayer {
         let mut interactive_camera = None;
         if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Interactive(p) = p { Some(p) } else { None }) {
             let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
-            let p = p.at_aspect(aspect);
+            let mut p = p.at_aspect(aspect);
+            p.time = time;
             self.interactive.get_or_insert_with(|| super::interactive_stage::Engine::new(device)).update(device, queue, encoder, &p, time);
             let engine = self.interactive.as_ref().expect("interactive engine");
             interactive_camera = Some(p.camera());

@@ -5333,6 +5333,7 @@
  "Follow the stage",
  "Follow the tempo detected from the audio input (a band feed or mic); turn off to lock it where it is",
  "Follow the tempo of a DAW, drum machine or other clock source on a MIDI input.",
+ "Follow touches",
  "Follow your DAW’s clock",
  "Following now drives the {0}.",
  "Following the mapped layers",

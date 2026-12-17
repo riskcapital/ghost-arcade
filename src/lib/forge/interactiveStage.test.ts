@@ -119,6 +119,14 @@ describe('Apparition Interactive Stage', () => {
     expect(stageMusic(mappedFacade({ music: { on: false, amount: 0.2 } } as any))).toEqual({ on: false, amount: 0.2 });
   });
 
+  it('sends the stage beams with the orbs, and nothing while they are off', () => {
+    expect((interactiveStageDescription(mappedFacade()) as any).beams).toBeUndefined();
+    const d = interactiveStageDescription(mappedFacade({ beams: { count: 2, color: '#ff0000', power: 2, spread: 8, speed: 0.5, follow: true } } as any)) as any;
+    expect(d.beams).toEqual({ count: 2, color: [1, 0, 0], power: 2, spread: 8, speed: 0.5, follow: true });
+    expect(d.orbs.count).toBeGreaterThan(0);
+    expect(validateReliefWorld({ ...defaultReliefWorld(), apparition: { beams: { count: 9 } } }).apparition!.beams!.count).toBe(4);
+  });
+
   it('keeps every Apparition preset on the stage', () => {
     for (const { id } of APPARITION_INTERACTIVE_PRESETS) {
       const scene = apparitionPresetScene(id);
@@ -134,6 +142,15 @@ describe('Apparition Interactive Stage', () => {
     writeFileSync(`${dir}/crystal.json`, JSON.stringify(interactiveStageDescription(mappedFacade({ surface: 'crystal-glass', orbs: 'crystal' }))));
     writeFileSync(`${dir}/default-3d.json`, JSON.stringify(interactiveStageDescription(reliefStarterScene([]))));
     for (const { id } of APPARITION_INTERACTIVE_PRESETS) writeFileSync(`${dir}/preset-${id}.json`, JSON.stringify(interactiveStageDescription(apparitionPresetScene(id))));
+    // Elements on the stage: beams over the cascade, and beams swung to a held finger in the vault.
+    const beamy = (id: Parameters<typeof apparitionPresetScene>[0], beams: Record<string, unknown>) => {
+      const scene = apparitionPresetScene(id);
+      scene.world!.apparition = { ...scene.world!.apparition!, beams: { count: 3, color: '#ffd29a', power: 1, spread: 6, speed: 0.25, follow: true, ...beams } };
+      return scene;
+    };
+    writeFileSync(`${dir}/element-beams-cascade.json`, JSON.stringify(interactiveStageDescription(beamy('obsidian-cascade', {}))));
+    writeFileSync(`${dir}/element-beams-vault.json`, JSON.stringify({ ...interactiveStageDescription(beamy('chrome-vault', { color: '#7fc4ff', count: 4, power: 1.4 })), input: { pointers: [{ x: 0.5, y: 0.75, tool: 'attract', strength: 1 }] } }));
+    writeFileSync(`${dir}/element-beams-arena.json`, JSON.stringify(interactiveStageDescription(beamy('hand-arena', { color: '#ff5fd6', count: 2, spread: 9 }))));
     writeFileSync(`${dir}/real-objects.json`, JSON.stringify(interactiveStageDescription(mappedFacade({ surface: 'real-object', orbs: 'mercury' }, 'effects'))));
   });
 });

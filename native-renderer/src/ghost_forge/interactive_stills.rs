@@ -122,7 +122,11 @@ fn interactive_stage_stills_and_budget() {
         }
     }
     let only = std::env::var("GA_INTERACTIVE_STAGE_ONLY").ok();
-    for (name, look) in [("mercury-cascade", "sculpture"), ("crystal", "sculpture"), ("real-objects", "realObjects"), ("default-3d", "sculpture")] {
+    // GA_INTERACTIVE_STAGE_NAMES=a,b: other scenes the app wrote (presets, elements).
+    let named: Vec<(String, &str)> = std::env::var("GA_INTERACTIVE_STAGE_NAMES").ok()
+        .map(|list| list.split(',').filter(|n| !n.is_empty()).map(|n| (n.to_string(), "sculpture")).collect())
+        .unwrap_or_else(|| [("mercury-cascade", "sculpture"), ("crystal", "sculpture"), ("real-objects", "realObjects"), ("default-3d", "sculpture")].map(|(n, l)| (n.to_string(), l)).to_vec());
+    for (name, look) in named.iter().map(|(n, l)| (n.as_str(), *l)) {
         if only.as_deref().is_some_and(|o| o != name) { continue; }
         let mut s = stage(&dir, name, look);
         if let Ok(extra) = std::env::var("GA_INTERACTIVE_STAGE_PATCH")
