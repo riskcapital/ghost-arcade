@@ -26,6 +26,27 @@ use super::gbuffer::{DEPTH_FORMAT, FrameTargets, HDR_FORMAT, NORMAL_FORMAT, VELO
 use super::sdf_volume::{SdfVolume, VOLUME_STRUCT};
 use super::{FRAME_PRELUDE, LIGHT_FNS};
 
+#[cfg(test)]
+thread_local! {
+    /// Buffers and bind groups the per-frame matter paths made on this
+    /// thread (tests: the count stays flat once a pour is running).
+    pub(crate) static MADE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Count a buffer or bind group made on a per-frame path (tests only).
+#[inline]
+pub(crate) fn note_made() {
+    #[cfg(test)]
+    MADE.with(|c| c.set(c.get() + 1));
+}
+
+/// Bytes a texture holds (one mip, one sample).
+pub(crate) fn texture_bytes(t: &wgpu::Texture) -> u64 {
+    let f = t.format();
+    let texel = f.block_copy_size(None).or_else(|| f.block_copy_size(Some(wgpu::TextureAspect::DepthOnly))).unwrap_or(4);
+    u64::from(t.width()) * u64::from(t.height()) * u64::from(t.depth_or_array_layers()) * u64::from(texel)
+}
+
 /// Fixed-point scales for the grid's atomics.
 const MASS_SCALE: f32 = 1.0e5;
 const MOMENTUM_SCALE: f32 = 1.0e4;
@@ -872,6 +893,9 @@ pub(crate) struct MpmSolver {
     sim_groups: [wgpu::BindGroup; 2],
     collider_layout: wgpu::BindGroupLayout,
     no_collider: (wgpu::Buffer, wgpu::TextureView, wgpu::Sampler),
+    /// The collider's bind group, kept while the collider is the same
+    /// volume (its uniforms and grid).
+    collider_group: Option<(Option<(wgpu::Buffer, wgpu::TextureView)>, wgpu::BindGroup)>,
     p2g: wgpu::ComputePipeline,
     grid_update: wgpu::ComputePipeline,
     g2p: wgpu::ComputePipeline,
@@ -1143,6 +1167,7 @@ impl MpmSolver {
             sim_groups,
             collider_layout,
             no_collider,
+            collider_group: None,
             p2g: pipeline("p2g"),
             grid_update: pipeline_in(&grid_module, "grid_update"),
             g2p: pipeline("g2p"),
@@ -1241,6 +1266,16 @@ impl MpmSolver {
         &self.particles[self.current]
     }
 
+    /// Both particle buffers (the sort swaps them) and which is live.
+    pub(crate) fn particle_buffers(&self) -> (&[wgpu::Buffer; 2], usize) {
+        (&self.particles, self.current)
+    }
+
+    /// GPU bytes the solver holds: particles (both), sort and grid.
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        self.particles.iter().chain([&self.tile_count, &self.tile_start, &self.slot, &self.tile_live, &self.tile_args, &self.grid, &self.grid_v, &self.uniforms]).map(wgpu::Buffer::size).sum()
+    }
+
     /// The emitter's particles per second (rate 0 = a solid stream at rest
     /// density).
     fn emit_rate(&self, e: &Emitter) -> f32 {
@@ -1283,18 +1318,24 @@ impl MpmSolver {
         uniforms.bounds[3] = (self.recycle_floor - self.domain.origin[1]) / self.domain.dx;
         uniforms.bounds[1] = if collider.is_some() { 1.0 } else { 0.0 };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
-        let collider_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Forge MPM Collider"),
-            layout: &self.collider_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: collider.map_or(self.no_collider.0.as_entire_binding(), |v| v.uniforms_buffer().as_entire_binding()),
-                },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(collider.map_or(&self.no_collider.1, |v| &v.view)) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.no_collider.2) },
-            ],
-        });
+        let key = collider.map(|v| (v.uniforms_buffer().clone(), v.view.clone()));
+        if self.collider_group.as_ref().is_none_or(|(have, _)| *have != key) {
+            note_made();
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Forge MPM Collider"),
+                layout: &self.collider_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: collider.map_or(self.no_collider.0.as_entire_binding(), |v| v.uniforms_buffer().as_entire_binding()),
+                    },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(collider.map_or(&self.no_collider.1, |v| &v.view)) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.no_collider.2) },
+                ],
+            });
+            self.collider_group = Some((key, group));
+        }
+        let collider_group = self.collider_group.as_ref().map(|(_, g)| g.clone()).expect("made above");
         let nodes = self.domain.dims[0] * self.domain.dims[1] * self.domain.dims[2];
         let split = |n: u32| {
             let groups = n.div_ceil(256);
@@ -1848,7 +1889,13 @@ pub(crate) struct MpmPasses {
     filter: wgpu::RenderPipeline,
     composite: wgpu::RenderPipeline,
     liquid: Option<LiquidTargets>,
+    /// Per solver (keyed by its first particle buffer): its draw uniforms
+    /// and a bind group for each of its two particle buffers.
+    draws: Vec<(wgpu::Buffer, wgpu::Buffer, [wgpu::BindGroup; 2])>,
 }
+
+/// The liquid filter's passes: 3 iterations, horizontal then vertical.
+const FILTER_PASSES: usize = 6;
 
 struct LiquidTargets {
     width: u32,
@@ -1857,6 +1904,10 @@ struct LiquidTargets {
     ping: (wgpu::Texture, wgpu::TextureView),
     thickness: (wgpu::Texture, wgpu::TextureView),
     zbuf: (wgpu::Texture, wgpu::TextureView),
+    /// Each filter pass's parameters and bind group (made with the targets).
+    filter: [(wgpu::Buffer, wgpu::BindGroup); FILTER_PASSES],
+    /// The composite's bind group for one solver's draw uniforms.
+    composite: Option<(wgpu::Buffer, wgpu::BindGroup)>,
 }
 
 /// One solver's draw state for a frame.
@@ -2010,12 +2061,33 @@ impl MpmPasses {
             &gbuffer,
             depth(true, wgpu::CompareFunction::LessEqual),
         );
-        Self { matter_layout, id_layout, grain_id, grain_ids: None, liquid_layout, filter_layout, grain, shadow, splat_depth, splat_thickness, filter, composite, liquid: None }
+        Self { matter_layout, id_layout, grain_id, grain_ids: None, liquid_layout, filter_layout, grain, shadow, splat_depth, splat_thickness, filter, composite, liquid: None, draws: Vec::new() }
+    }
+
+    /// Drop the screen-space liquid's targets (no liquid drew this frame).
+    pub(crate) fn release_liquid(&mut self) {
+        self.liquid = None;
+    }
+
+    /// Drop the grain id target (no grains drew this frame).
+    pub(crate) fn release_grains(&mut self) {
+        self.grain_ids = None;
+    }
+
+    /// Forget the draw state of solvers not drawn this frame.
+    pub(crate) fn retain_draws(&mut self, solvers: &[&MpmSolver]) {
+        self.draws.retain(|(key, _, _)| solvers.iter().any(|s| s.particles[0] == *key));
+    }
+
+    /// GPU bytes of the screen-space targets (liquid surface, grain ids).
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        let liquid = self.liquid.as_ref().map_or(0, |t| [&t.depth.0, &t.ping.0, &t.thickness.0, &t.zbuf.0].into_iter().map(texture_bytes).sum());
+        let ids = self.grain_ids.as_ref().map_or(0, |(w, h, _, _)| u64::from(*w) * u64::from(*h) * 4);
+        liquid + ids
     }
 
     /// This frame's draw state for `solver`.
-    pub(crate) fn prepare(&self, device: &wgpu::Device, solver: &MpmSolver) -> MatterDrawGroup {
-        use wgpu::util::DeviceExt;
+    pub(crate) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, solver: &MpmSolver) -> MatterDrawGroup {
         let d = solver.domain;
         let (look, look2, absorb, liquid) = match solver.material.appearance {
             Appearance::Grains { albedo, roughness, variation, sparkle } => {
@@ -2036,20 +2108,34 @@ impl MpmPasses {
             absorb,
             params: [solver.material.radius * d.dx, solver.material.radius * d.dx * 2.2, 1.0 / 60.0, solver.material.glow],
         };
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Forge Matter Draw"),
-            contents: bytemuck::bytes_of(&uniforms),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Forge Matter"),
-            layout: &self.matter_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: solver.particles().as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: buffer.as_entire_binding() },
-            ],
-        });
-        MatterDrawGroup { group, uniforms: buffer, count: solver.active, liquid, radius: solver.material.radius * d.dx }
+        let at = match self.draws.iter().position(|(key, _, _)| *key == solver.particles[0]) {
+            Some(at) => at,
+            None => {
+                note_made();
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Forge Matter Draw"),
+                    size: std::mem::size_of::<DrawUniforms>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let group = |k: usize| {
+                    device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("Forge Matter"),
+                        layout: &self.matter_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry { binding: 0, resource: solver.particles[k].as_entire_binding() },
+                            wgpu::BindGroupEntry { binding: 1, resource: buffer.as_entire_binding() },
+                        ],
+                    })
+                };
+                let groups = [group(0), group(1)];
+                self.draws.push((solver.particles[0].clone(), buffer, groups));
+                self.draws.len() - 1
+            }
+        };
+        let (_, buffer, groups) = &self.draws[at];
+        queue.write_buffer(buffer, 0, bytemuck::bytes_of(&uniforms));
+        MatterDrawGroup { group: groups[solver.current].clone(), uniforms: buffer.clone(), count: solver.active, liquid, radius: solver.material.radius * d.dx }
     }
 
     pub(crate) fn is_liquid(draw: &MatterDrawGroup) -> bool {
@@ -2143,14 +2229,38 @@ impl MpmPasses {
             (texture, view)
         };
         let make = |label, format| make_sized(label, format, width, height);
+        note_made();
+        let depth = make("Forge Liquid Depth", wgpu::TextureFormat::R32Float);
+        let ping = make("Forge Liquid Depth (filter)", wgpu::TextureFormat::R32Float);
+        // Horizontal reads the depth into ping, vertical ping back into the depth.
+        let filter = std::array::from_fn(|k| {
+            let params = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Forge Liquid Filter"),
+                size: 16,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let src = if k % 2 == 0 { &depth.1 } else { &ping.1 };
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Forge Liquid Filter"),
+                layout: &self.filter_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) },
+                    wgpu::BindGroupEntry { binding: 1, resource: params.as_entire_binding() },
+                ],
+            });
+            (params, group)
+        });
         self.liquid = Some(LiquidTargets {
             width,
             height,
-            depth: make("Forge Liquid Depth", wgpu::TextureFormat::R32Float),
-            ping: make("Forge Liquid Depth (filter)", wgpu::TextureFormat::R32Float),
+            depth,
+            ping,
             // Thickness is low-frequency: half again.
             thickness: make_sized("Forge Liquid Thickness", wgpu::TextureFormat::R16Float, width.div_ceil(2), height.div_ceil(2)),
             zbuf: make("Forge Liquid Z", DEPTH_FORMAT),
+            filter,
+            composite: None,
         });
     }
 
@@ -2161,7 +2271,8 @@ impl MpmPasses {
         self.liquid.is_some()
     }
 
-    pub(crate) fn encode_liquid(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, targets: &FrameTargets, lit_group: &wgpu::BindGroup, draw: &MatterDrawGroup, focal_px: f32) {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn encode_liquid(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, targets: &FrameTargets, lit_group: &wgpu::BindGroup, draw: &MatterDrawGroup, focal_px: f32) {
         // Full resolution: at half size the upsampled edges stair-step and
         // thin streams alias into sparkle. Thickness stays at half again.
         self.liquid_targets(device, targets.width, targets.height);
@@ -2182,28 +2293,16 @@ impl MpmPasses {
             p.set_bind_group(1, &draw.group, &[]);
             p.draw(0..4, 0..draw.count);
         }
-        use wgpu::util::DeviceExt;
         // Wide first, then finer: melts the particle bumps into one skin
         // while the narrow range keeps silhouettes and overlaps apart.
         let filter_radius = (draw.radius * 4.0).max(1e-3);
         for iteration in 0..3 {
-            for (dir, src, dst) in [([1.0f32, 0.0], &t.depth.1, &t.ping.1), ([0.0, 1.0], &t.ping.1, &t.depth.1)] {
-                let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: None,
-                    contents: bytemuck::cast_slice(&[dir[0], dir[1], filter_radius * [1.0, 0.6, 0.3][iteration], focal_px]),
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
-                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: None,
-                    layout: &self.filter_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) },
-                        wgpu::BindGroupEntry { binding: 1, resource: params.as_entire_binding() },
-                    ],
-                });
+            for (side, (dir, dst)) in [([1.0f32, 0.0], &t.ping.1), ([0.0, 1.0], &t.depth.1)].into_iter().enumerate() {
+                let (params, group) = &t.filter[iteration * 2 + side];
+                queue.write_buffer(params, 0, bytemuck::cast_slice(&[dir[0], dir[1], filter_radius * [1.0, 0.6, 0.3][iteration], focal_px]));
                 let mut p = target_pass(encoder, "Forge Liquid Filter", dst, None);
                 p.set_pipeline(&self.filter);
-                p.set_bind_group(0, &group, &[]);
+                p.set_bind_group(0, group, &[]);
                 p.draw(0..3, 0..1);
             }
         }
@@ -2211,20 +2310,25 @@ impl MpmPasses {
 
     /// The liquid surface into the open G-buffer pass (after `encode_liquid`
     /// and the scene copy).
-    pub(crate) fn draw_liquid(&self, device: &wgpu::Device, pass: &mut wgpu::RenderPass, lit_group: &wgpu::BindGroup, scene_group: &wgpu::BindGroup, draw: &MatterDrawGroup) {
-        let Some(t) = self.liquid.as_ref() else { return };
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Forge Liquid"),
-            layout: &self.liquid_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&t.depth.1) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&t.thickness.1) },
-                wgpu::BindGroupEntry { binding: 2, resource: draw.uniforms.as_entire_binding() },
-            ],
-        });
+    pub(crate) fn draw_liquid(&mut self, device: &wgpu::Device, pass: &mut wgpu::RenderPass, lit_group: &wgpu::BindGroup, scene_group: &wgpu::BindGroup, draw: &MatterDrawGroup) {
+        let Some(t) = self.liquid.as_mut() else { return };
+        if t.composite.as_ref().is_none_or(|(key, _)| *key != draw.uniforms) {
+            note_made();
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Forge Liquid"),
+                layout: &self.liquid_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&t.depth.1) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&t.thickness.1) },
+                    wgpu::BindGroupEntry { binding: 2, resource: draw.uniforms.as_entire_binding() },
+                ],
+            });
+            t.composite = Some((draw.uniforms.clone(), group));
+        }
+        let group = &t.composite.as_ref().expect("made above").1;
         pass.set_pipeline(&self.composite);
         pass.set_bind_group(0, lit_group, &[]);
-        pass.set_bind_group(1, &group, &[]);
+        pass.set_bind_group(1, group, &[]);
         pass.set_bind_group(2, scene_group, &[]);
         pass.draw(0..3, 0..1);
     }

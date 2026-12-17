@@ -19,6 +19,9 @@ pub(super) struct Runoff {
     pub foam: GpuMesh,
     tick: u32,
     last: f32,
+    /// The step's bind groups by what they bind (particles, stage field,
+    /// liquid field): one for each of the solver's two particle buffers.
+    groups: Vec<((wgpu::Buffer, wgpu::Buffer, wgpu::TextureView, wgpu::TextureView), wgpu::BindGroup)>,
 }
 
 impl Runoff {
@@ -82,6 +85,7 @@ impl Runoff {
             foam: mesh(),
             tick: 0,
             last: -1.,
+            groups: Vec::new(),
         }
     }
 
@@ -139,22 +143,31 @@ impl Runoff {
             ]),
         );
         let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Runoff"),
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[
-                entry(0, self.uniforms.as_entire_binding()),
-                entry(1, solver.particles().as_entire_binding()),
-                entry(2, shape.uniforms_buffer().as_entire_binding()),
-                entry(3, wgpu::BindingResource::TextureView(&shape.view)),
-                entry(4, wgpu::BindingResource::TextureView(&water.view)),
-                entry(5, wgpu::BindingResource::Sampler(&self.sampler)),
-                entry(6, self.drops.as_entire_binding()),
-                entry(7, self.film.as_entire_binding()),
-                entry(8, self.beads.vertices.as_entire_binding()),
-                entry(9, self.foam.vertices.as_entire_binding()),
-            ],
-        });
+        let key = (solver.particles().clone(), shape.uniforms_buffer().clone(), shape.view.clone(), water.view.clone());
+        if !self.groups.iter().any(|(have, _)| *have == key) {
+            super::mpm_solver::note_made();
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Runoff"),
+                layout: &self.pipeline.get_bind_group_layout(0),
+                entries: &[
+                    entry(0, self.uniforms.as_entire_binding()),
+                    entry(1, solver.particles().as_entire_binding()),
+                    entry(2, shape.uniforms_buffer().as_entire_binding()),
+                    entry(3, wgpu::BindingResource::TextureView(&shape.view)),
+                    entry(4, wgpu::BindingResource::TextureView(&water.view)),
+                    entry(5, wgpu::BindingResource::Sampler(&self.sampler)),
+                    entry(6, self.drops.as_entire_binding()),
+                    entry(7, self.film.as_entire_binding()),
+                    entry(8, self.beads.vertices.as_entire_binding()),
+                    entry(9, self.foam.vertices.as_entire_binding()),
+                ],
+            });
+            if self.groups.len() >= 2 {
+                self.groups.remove(0);
+            }
+            self.groups.push((key.clone(), group));
+        }
+        let group = self.groups.iter().find(|(have, _)| *have == key).map(|(_, g)| g.clone()).expect("made above");
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("Runoff"),
             timestamp_writes: None,
