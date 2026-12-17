@@ -218,6 +218,11 @@ export function defaultShowPad(): ShowPadLayout {
 }
 
 /** A fader or knob's value from a pointer position along it (0 at the start, 1 at the end). */
+/** Where an item of `w` x `h` cells may sit on a pad: on it, whole. */
+export function clampToPad(x: number, y: number, w: number, h: number, columns: number, rows: number): { x: number; y: number } {
+  return { x: Math.max(0, Math.min(columns - w, x)), y: Math.max(0, Math.min(rows - h, y)) };
+}
+
 export function valueAlong(pos: number, size: number, vertical: boolean): number {
   if (!(size > 0)) return 0;
   const t = Math.max(0, Math.min(1, pos / size));

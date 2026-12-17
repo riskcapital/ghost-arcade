@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultShowPad, freeSpot, normalizeShowPad, overlaps, validPadPath, valueAlong } from './showPad';
+import { clampToPad, defaultShowPad, freeSpot, normalizeShowPad, overlaps, validPadPath, valueAlong } from './showPad';
 import { validateControlPath } from '../control/controlPaths';
 
 describe('Show Pad layouts', () => {
@@ -47,5 +47,10 @@ describe('Show Pad layouts', () => {
     expect(valueAlong(25, 100, false)).toBe(0.25);
     expect(valueAlong(25, 100, true)).toBe(0.75);
     expect(valueAlong(-5, 100, false)).toBe(0);
+  });
+
+  it('an item dragged past an edge stays whole on the pad', () => {
+    expect(clampToPad(7, -2, 2, 3, 8, 4)).toEqual({ x: 6, y: 0 });
+    expect(clampToPad(-1, 3, 1, 1, 8, 4)).toEqual({ x: 0, y: 3 });
   });
 });

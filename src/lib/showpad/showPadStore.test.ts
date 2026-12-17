@@ -33,4 +33,23 @@ describe('Show Pad actions (what the editor, the pad and agents call)', () => {
     s.deleteShowPad(id);
     expect(get(s.showPads)).toEqual([]);
   });
+
+  it('a place off the pad is not taken, and held pads are let go together', async () => {
+    const s = await import('./showPadStore');
+    const { get } = await import('svelte/store');
+    const id = s.createShowPad({ name: 'Edges', columns: 4, rows: 2, items: [] });
+    s.addPadItem(id, { kind: 'button', path: 'show:go', x: 3, y: 0 });
+    const wide = s.addPadItem(id, { kind: 'fader', path: 'vj:crossfader:value', w: 2, x: 3, y: 0 });
+    const items = get(s.showPads).find((p) => p.id === id)!.items;
+    const placed = items.find((i) => i.id === wide.id)!;
+    expect(placed.x + placed.w).toBeLessThanOrEqual(4);
+    expect(items.filter((i) => i.id !== wide.id).some((o) => o.x < placed.x + placed.w && placed.x < o.x + o.w && o.y < placed.y + placed.h && placed.y < o.y + o.h)).toBe(false);
+    dispatched.length = 0;
+    const pad = s.addPadItem(id, { kind: 'pad', path: 'studio:dubshot.2' });
+    const padItem = get(s.showPads).find((p) => p.id === id)!.items.find((i) => i.id === pad.id)!;
+    s.pressPadItem(padItem, true);
+    s.releaseHeldPadItems();
+    s.releaseHeldPadItems();
+    expect(dispatched).toEqual([['studio:dubshot.2', 1, `showpad:${pad.id}`], ['studio:dubshot.2', 0, `showpad:${pad.id}`]]);
+  });
 });
