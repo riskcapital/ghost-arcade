@@ -210,6 +210,10 @@ pub(crate) struct Line {
     pub(crate) to: f32,
     pub(crate) opacity: f32,
     pub(crate) feather: f32,
+    /// Its 3D look (None: a 2D line, shown flat from the frame).
+    pub(crate) look: Option<super::creative_light::LineLook>,
+    /// A 2D line's footprint: half its width with its glow (surface heights).
+    pub(crate) reach: f32,
 }
 
 /// A painted stroke: x, y (uv), pressure, tilt (0..1), speed (0..1) per point.
@@ -218,8 +222,13 @@ pub(crate) struct Stroke {
     pub(crate) points: Vec<[f32; 5]>,
     pub(crate) width: f32,
     pub(crate) color: Vec3,
-    /// Its brush: the light, the body and the particles it has in 3D.
-    pub(crate) brush: super::creative_light::Brush,
+    /// Its 3D brush: the light, the body and the particles it has (None:
+    /// a 2D stroke, shown flat from the frame).
+    pub(crate) brush: Option<super::creative_light::Brush>,
+    /// A 2D stroke's footprint: half its width with its glow (surface heights).
+    pub(crate) reach: f32,
+    /// Its brush's particle count against the default (0..5).
+    pub(crate) particles: f32,
     /// The brush's own animation speed (its 2D speed setting).
     pub(crate) speed: f32,
 }
@@ -445,7 +454,12 @@ impl Spec {
                         points: p.chunks_exact(5).take(MAX_POINTS).map(|c| [c[0], c[1], c[2].clamp(0.0, 1.0), c[3].clamp(-1.0, 1.0), c[4].clamp(0.0, 1.0)]).collect(),
                         width: num(s, "w", 0.0005, 0.5, 0.02),
                         color: rgb(s, "c", color),
-                        brush: super::creative_light::Brush::parse(s.get("b").and_then(Value::as_str).unwrap_or("")),
+                        brush: match s.get("b").and_then(Value::as_str) {
+                            Some("flat") => None,
+                            name => Some(super::creative_light::Brush::parse(name.unwrap_or(""))),
+                        },
+                        reach: num(s, "hw", 0.0, 0.5, 0.0),
+                        particles: num(s, "pc", 0.0, 5.0, 1.0),
                         speed: num(s, "sp", 0.1, 5.0, 1.0),
                     }
                 }).collect()
@@ -479,6 +493,12 @@ impl Spec {
                         to: num(l, "to", 0.0, 1.0, 1.0),
                         opacity: num(l, "o", 0.0, 1.0, 1.0),
                         feather: num(l, "f", 0.0, 1.0, 0.0),
+                        look: match l.get("look").and_then(Value::as_str) {
+                            Some("flat") => None,
+                            Some(name) => Some(super::creative_light::LineLook::parse(name)),
+                            None => Some(super::creative_light::LineLook::parse(v.get("material").and_then(Value::as_str).unwrap_or(""))),
+                        },
+                        reach: num(l, "hw", 0.0, 0.5, 0.0),
                     }
                 }).collect()
             })),
