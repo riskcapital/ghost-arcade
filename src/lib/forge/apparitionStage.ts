@@ -409,8 +409,11 @@ export function stageParams(
   });
   // Render in the volume's local frame. Inverting its similarity transform
   // on the camera and every sibling keeps the voxel cache and mesh roots
-  // aligned, so moving the owner never rebuilds the field.
-  const ownerPlace = entries.find((e) => e.own.some((q) => q.kind === 'matter'))?.s.place;
+  // aligned, so moving the owner never rebuilds the field. Only the primary
+  // matter volume can simulate a pour. Preserve the stage's camera and light
+  // order even if the user adds liquid after a glass rig.
+  const pour = entries.flatMap((e) => e.own).find((q) => q.kind === 'matter' && Array.isArray(q.nozzle));
+  const ownerPlace = entries.find((e) => e.own.some((q) => (pour ? q === pour : q.kind === 'matter')))?.s.place;
   const toLocal = ownerPlace ? invert(fromPlace(ownerPlace)) : IDENT;
   const local = (v: Vec3): Vec3 => point(toLocal, v);
   const ownerScale = ownerPlace?.scale ?? 1;
@@ -430,11 +433,13 @@ export function stageParams(
     }
     for (const q of own) {
       if (q.kind === 'matter') {
-        if (cores.size && q.preset !== 'gyroid-glass') continue;
+        if ((pour ? q !== pour : cores.size > 0) && q.preset !== 'gyroid-glass') continue;
         const occurrence = cores.get(s.system) ?? 0;
         cores.set(s.system, occurrence + 1);
         const coreId = s.id ? `${s.id}` : String(occurrence);
-        producers.push({ ...q, stageCore: `${s.system}#${coreId}`, place: placed });
+        const core = { ...q, stageCore: `${s.system}#${coreId}`, place: placed };
+        if (q === pour) producers.unshift(core);
+        else producers.push(core);
       } else if (q.kind === 'mercurial') {
         // A world must not take over the shared stage camera.
         producers.push({ ...q, stageCamera: true });

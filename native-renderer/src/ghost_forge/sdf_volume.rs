@@ -599,7 +599,7 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
             d -= sign(d) * reach;
         }
     }
-    if (vol.extra.y > 0.0) { d = smin(d, mesh_at(q), vol.extra.x); }
+    if (vol.extra.y > 0.0) { d = smin(d, mesh_at(select(q, p, vol.extra.y > 1.5)), vol.extra.x); }
     if (vol.extra.z > 0.0) { d = smin(d, depth_at(q), vol.extra.x); }
     // Weathering and seams only reshape the skin: far from it, the plain
     // distance is already a valid bound (both only push d outward), so the
@@ -691,8 +691,14 @@ fn splat(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) gro
     let band = vx.params.x;
     let lo = vec3i(floor((min(a, min(b, c)) - band - vol.bmin.xyz) / vox - 0.5));
     let hi = vec3i(ceil((max(a, max(b, c)) + band - vol.bmin.xyz) / vox - 0.5));
+    if (any(hi < vec3i(0)) || any(lo >= dims)) {
+        if (vx.params.y > 0.0) { return; }
+    }
     let l = clamp(lo, vec3i(0), dims - 1);
-    let h = clamp(min(hi, lo + 40), vec3i(0), dims - 1);
+    // A single plane or plinth spans many cells. Keep the work bound on
+    // dense meshes but cover large primitive faces all the way to the edge.
+    let limit = select(lo + 40, dims - 1, vx.counts.x <= 12u && vx.params.y > 0.);
+    let h = clamp(min(hi, limit), vec3i(0), dims - 1);
     for (var z = l.z; z <= h.z; z++) {
         for (var y = l.y; y <= h.y; y++) {
             for (var x = l.x; x <= h.x; x++) {
@@ -1502,6 +1508,7 @@ pub(crate) struct SdfVolume {
     liquid_resolve: wgpu::ComputePipeline,
     pub(crate) group: wgpu::BindGroup,
     has_mesh: bool,
+    stage_contact: bool,
     desc: Option<SdfDesc>,
     /// Drawn over a backdrop picture (`backdrop.rs`): rays that leave the
     /// screen take the picture's edge, not the environment.
@@ -1983,6 +1990,7 @@ impl SdfVolume {
             mesh_parity,
             depth,
             has_mesh: false,
+            stage_contact: false,
             place: super::camera::IDENTITY,
             desc: None,
         }
@@ -2062,7 +2070,7 @@ impl SdfVolume {
             mill: s.mill,
             gyroid: [s.gyroid_cell, s.gyroid_thickness, s.gyroid, s.erosion_frequency],
             voronoi: [s.voronoi_cell, s.voronoi_gap, s.voronoi, s.shell],
-            extra: [s.merge, if self.has_mesh { 1.0 } else { 0.0 }, depth_on, depth_thick],
+            extra: [s.merge, if self.stage_contact { 2.0 } else if self.has_mesh { 1.0 } else { 0.0 }, depth_on, depth_thick],
             world_to_sensor,
             sensor,
             albedo_rough: [l.albedo[0], l.albedo[1], l.albedo[2], l.roughness],
@@ -2123,6 +2131,25 @@ impl SdfVolume {
         shell: f32,
         parts: &[u32],
     ) {
+        self.voxelize_part(device, encoder, vertices, indices, index_count, model, shell, parts, true, true);
+    }
+
+    /// Accumulate unsigned triangle distances in one field. Resolve the shell
+    /// once after the last mesh so overlapping pieces never cancel by parity.
+    pub(crate) fn stage_shells(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
+        meshes: &[(&super::gbuffer::GpuMesh, Mat4)]) {
+        // Stage geometry is already in world space. Warp the preset forms only.
+        self.stage_contact = true;
+        for (i, (mesh, model)) in meshes.iter().enumerate() {
+            self.voxelize_part(device, encoder, &mesh.vertices, &mesh.indices, mesh.index_count,
+                *model, 0.027, &[], i == 0, i + 1 == meshes.len());
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn voxelize_part(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
+        vertices: &wgpu::Buffer, indices: &wgpu::Buffer, index_count: u32, model: Mat4,
+        shell: f32, parts: &[u32], first: bool, last: bool) {
         use wgpu::util::DeviceExt;
         // Three voxels, but never under 3 cm: on a fine glass grid the march
         // inside the glass steps by the band, and a thin band never gets through.
@@ -2151,12 +2178,15 @@ impl SdfVolume {
         let slot = crate::pass_timing::slot("matter-voxelize");
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge SDF Voxelize"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
         pass.set_bind_group(0, &group, &[]);
-        pass.set_pipeline(&self.vox_clear);
-        let clear_groups = voxels.div_ceil(256);
-        pass.dispatch_workgroups(clear_groups.min(65_535), clear_groups.div_ceil(65_535), 1);
+        if first {
+            pass.set_pipeline(&self.vox_clear);
+            let clear_groups = voxels.div_ceil(256);
+            pass.dispatch_workgroups(clear_groups.min(65_535), clear_groups.div_ceil(65_535), 1);
+        }
         pass.set_pipeline(&self.vox_splat);
         let groups = triangles.div_ceil(64);
         pass.dispatch_workgroups(groups.min(65_535), groups.div_ceil(65_535), 1);
+        if !last { return; }
         pass.set_pipeline(&self.vox_resolve);
         pass.dispatch_workgroups(self.dims[1].div_ceil(8), self.dims[2].div_ceil(8), 1);
         self.has_mesh = true;
@@ -2381,6 +2411,22 @@ mod tests {
         assert!(at(24, 24, 40) > 0.0, "outside the cube: {}", at(24, 24, 40));
         // Face at 0.3: voxel 31 centre is at 0.3125 (just outside).
         assert!(at(31, 24, 24).abs() < 0.03, "on the face: {}", at(31, 24, 24));
+
+        // Two distinct stage draws accumulate in one shell, with clear space between.
+        let cube = crate::ghost_forge::gbuffer::GpuMesh::new(&gpu.device, &verts, &idx);
+        let mut shells = SdfVolume::new(&gpu.device, &passes, [n; 3], adapter_r16_storage(&gpu.adapter));
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        shells.update(&gpu.queue, &desc);
+        shells.stage_shells(&gpu.device, &mut encoder, &[
+            (&cube, model), (&cube, crate::ghost_forge::camera::scale([1.4; 3])),
+        ]);
+        shells.update(&gpu.queue, &desc);
+        shells.encode_build(&mut encoder);
+        gpu.queue.submit([encoder.finish()]);
+        let sampled = read_volume(&gpu, &shells);
+        let shell = |x: usize| sampled[(24 * 48 + 24) * 48 + x];
+        assert!(shell(31) < 0. && shell(36) > 0. && shell(40) < 0.,
+            "contact field samples {:?}", [shell(31), shell(36), shell(40)]);
 
         // Two closed cubes overlapping (a model's separate parts): one count
         // over both cancels in the overlap; a bit per part keeps the union.

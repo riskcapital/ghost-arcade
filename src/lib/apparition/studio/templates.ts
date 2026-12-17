@@ -319,6 +319,25 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
     ], 'Live GPU Aizawa strange attractor with polar-warped SDF crystal scatter and mirror floor.'),
   },
   {
+    id: 'silver-spillway', label: 'Silver Spillway', description: 'Three mirror streams meet on a porcelain pearl over terraced basalt spillways.',
+    make: () => buildGraph('silver-spillway', 'Silver Spillway', [
+      ['matter', 'matterSystem', { preset: 'gold-pour', style: 'mercury', nozzleX: -0.34, nozzleY: 2.08, jetX: 0.86,
+        jetY: -1.55, jetRadius: 0.054, bFlow: 0.85, cFlow: 0.55, foam: 0, spray: 0.6, drips: 0.9, adhesion: 4, cohesion: 1.3, simSpeed: 1.55, pour: 1.1, backdrop: 'black' }],
+      ['pearl', 'stageSurface', { shape: 'sphere', y: 1.03, scaleX: 0.39, scaleY: 0.32, scaleZ: 0.39,
+        albedo: [224, 218, 205], metallic: 0, roughness: 0.22 }],
+      ['steps', 'monolithArray', { layout: 'terrace', count: 72, radiusM: 0.76, height: 0.64, thickness: 0.104, twist: 0.12, wave: 0.12 }],
+      ['basalt', 'pbrMetal', { albedo: [38, 42, 54], metallic: 0.42, roughness: 0.23, clearcoat: 0.8, finish: 'wet-rock' }],
+      ['env', 'environment', { kind: 'studio', strips: 9, ssr: 0.95, taa: true, sunIntensity: 52, streak: 0.004 }],
+      ['key', 'spotlight', { x: -1.7, y: 3.2, z: 1.8, intensity: 1100, color: [255, 193, 126] }],
+      ['rim', 'rimLight', { color: [87, 184, 255], intensity: 1600 }],
+      ['cam', 'camera', { targetY: 1, distance: 3.25, height: 0.52, lens: 37, fStop: 3.2, bloom: 0.05 }],
+      ['out', 'output'],
+    ], [
+      ['matter', 'out.matter'], ['pearl', 'out.surfaces'], ['steps', 'out.meshA'], ['basalt', 'out.materialA'],
+      ['env', 'out.environment'], ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera'],
+    ], 'Steer the jet from above. Reverse gravity or drive Splash impulse from a kick.'),
+  },
+  {
     id: 'alchemical-sanctuary', label: 'Alchemical Sanctuary', description: 'Molten liquid pour inside a braided torus-knot sanctuary with dusk sky, caustics, and XPBD velvet veil.',
     make: () => buildGraph('alchemical-sanctuary', 'Alchemical Sanctuary', [
       ['matter', 'matterSystem', { preset: 'gold-over-glass', pour: 1.25, deform: 0.25, goo: 1.15, backdrop: 'black' }],

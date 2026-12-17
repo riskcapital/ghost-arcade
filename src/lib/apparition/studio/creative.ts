@@ -490,11 +490,16 @@ function buildAlchemicalMatter(seed: number, r: Rng, tag: string): ApparitionGra
   };
   const crownType = r.pick(['torusKnot', 'petals', 'monolithArray']);
   const isBlocks = crownType === 'monolithArray';
+  const offset = r.range(-0.62, 0.62);
   const g = buildGraph('wild-' + (seed >>> 0), `${titles[preset]} ${tag}`, [
     ['matter', 'matterSystem', {
-      preset,
+      bFlow: r.pick([0, 0.6, 0.95]), cFlow: r.pick([0, 0, 0.55]),
+      spray: r.range(0.16, 0.8), drips: r.range(0.4, 1), foam: r.pick([0, 0, 0.42]),
+      preset, nozzleX: offset, nozzleY: r.range(1.68, 2.12), jetX: -offset * 2.4,
+      jetRadius: r.range(0.038, 0.075), sheet: r.pick([0, 0, 0.12]), swirl: r.range(-3, 3),
+      turbulence: r.range(0, 1.4), gravityY: r.range(-13, -5),
       material: preset === 'gold-pour' || preset === 'gold-over-glass' ? r.pick(['gold', 'auto']) : r.pick(['auto', 'ink', 'jelly']),
-      style: preset === 'viscous-ink' ? r.pick(['ink', 'lava', 'water']) : r.pick(['ink', 'water', 'lava', 'chocolate']),
+      style: preset === 'viscous-ink' ? r.pick(['ink', 'lava', 'water']) : r.pick(['ink', 'water', 'lava', 'mercury', 'chocolate']),
       viscosity: r.range(0.55, 2.4), pour: r.range(0.85, 1.9), morphSpeed: r.range(0.55, 1.6),
       ior: r.range(1.42, 2.05), dispersion: r.range(0.018, 0.05), frost: r.range(0.01, 0.08),
       size: r.range(0.85, 1.25), deform: r.range(0.15, 0.65), goo: r.range(0.75, 1.75), twist: r.range(-2.2, 2.2),
@@ -503,9 +508,9 @@ function buildAlchemicalMatter(seed: number, r: Rng, tag: string): ApparitionGra
       backdrop: preset === 'morph-glass' ? r.pick(['black', 'space']) : 'black', floor: true,
     }],
     ['crown', crownType,
-      crownType === 'torusKnot' ? { count: r.count(20, 48), p: r.count(2, 5), q: r.count(3, 7), major: r.range(0.95, 1.35), minor: r.range(0.18, 0.35), radius: r.range(5, 11), flat: 0.4 } :
+      crownType === 'torusKnot' ? { count: r.count(20, 48), p: r.count(2, 5), q: r.count(3, 7), major: r.range(0.48, 0.72), minor: r.range(0.15, 0.26), radius: r.range(5, 11), flat: 0.4 } :
       crownType === 'petals' ? { count: r.count(32, 72), length: r.range(0.9, 1.4), open: r.range(-0.3, 0.5), curl: r.range(0.4, 1.5), width: r.range(22, 46) } :
-      { layout: 'ring', count: r.count(28, 64), radiusM: r.range(1.35, 1.8), height: r.range(0.8, 1.6), thickness: 0.09 }],
+      { layout: 'ring', count: r.count(28, 64), radiusM: r.range(0.5, 0.78), height: r.range(0.8, 1.6), thickness: 0.09 }],
     ['deform', isBlocks ? 'vortex' : 'curl', isBlocks ? { swirl: r.range(-1.4, 1.4), lift: 0.25 } : { amount: r.range(0.06, 0.2), scale: 1.5, speed: 0.35 }],
     ['burst', 'kickBurst', { amount: r.range(0.08, 0.24) }],
     ['coords', 'strandCoords'],
@@ -812,7 +817,7 @@ export function mutateTopology(graph: ApparitionGraph, seed = Math.floor(Math.ra
   }
   if (!isMercurial && !hasWireInto(out.id, 'glass') && !hasWireInto(out.id, 'matter')) {
     candidates.push(() => {
-      const mId = add('matterSystem', { preset: r.pick(['morph-glass', 'gold-pour', 'gold-over-glass']), deform: r.range(0.15, 0.5), goo: r.range(0.8, 1.6), backdrop: 'black' });
+      const mId = add('matterSystem', { style: r.pick(['mercury', 'water', 'lava', 'ink']), nozzleX: r.range(-0.35, 0.35), swirl: r.range(-3, 3), preset: r.pick(['morph-glass', 'gold-pour', 'gold-over-glass']), deform: r.range(0.15, 0.5), goo: r.range(0.8, 1.6), backdrop: 'black' });
       connect(next, { from: { node: mId, port: 'out' }, to: { node: out.id, port: 'matter' } });
       return true;
     });
