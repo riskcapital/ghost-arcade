@@ -25,6 +25,7 @@ import { animatedTransform } from './model3dNative';
 import { modelLayerLook } from '$lib/forge/forgeMatter';
 import { mul, rotX, rotY, rotZ, scale3, translate, type Mat4 } from './forgeMatrix';
 import { apparitionAvailable } from '$lib/features';
+import { getModel3DLightingProfile } from '$lib/model3d/Model3DRenderer';
 
 export const MODEL3D_APPARITION_FINISHES: ReadonlyArray<{ value: Model3DApparitionFinish; label: string; description: string }> = [
   { value: 'own', label: 'Own materials', description: "The model's own colours and texture, with the Material settings above" },
@@ -168,6 +169,80 @@ function surface(layer: Layer, finish: Model3DApparitionFinish): Record<string, 
   }
 }
 
+type Rgb = [number, number, number];
+const hsv = (h: number, s: number, v: number): Rgb => {
+  const f = (n: number) => { const k = (n + h * 6) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return [f(5), f(3), f(1)];
+};
+const lin = (c: Rgb): Rgb => c.map((v) => Math.max(0, v) ** 2.2) as Rgb;
+
+/**
+ * The Lighting preset on the lit stage: the classic preset's balance (key,
+ * fill, rim, ambient scales and the key's turn, Model3DRenderer.ts) with its
+ * colours, a mood for the room, haze and exposure. Colour motion runs on the
+ * show clock (`time`), so an offline render matches scrubbing. Studio is the
+ * identity: a model on the default preset keeps its picture.
+ */
+export interface Model3DLitPreset {
+  key: number; fill: number; rim: number; ambient: number; strips: number;
+  azimuth: number; elevation: number;
+  /** Linear multipliers on the panel's light and rim colours. */
+  keyTint: Rgb; rimTint: Rgb; ambientTint: Rgb;
+  /** Key beam width (radians): low, hard light reads tighter. */
+  keyAngle: number;
+  haze: number; exposure: number;
+  /** Moving coloured spots (Disco). */
+  movers: Array<{ position: Rgb; color: Rgb; intensity: number }>;
+  unlit: boolean;
+}
+
+export function model3dLitPreset(preset: string | undefined, time = 0): Model3DLitPreset {
+  const t = finite(time, 0);
+  let profile = { ambientScale: 1, keyScale: 1, fillScale: 1, rimScale: 1, environmentScale: 0.7, azimuthOffset: 0, elevationOffset: 0 };
+  try { profile = { ...profile, ...getModel3DLightingProfile((preset ?? 'studio') as Model3DContent['lightingPreset']) }; } catch { /* unknown: studio */ }
+  const base: Model3DLitPreset = {
+    key: profile.keyScale, fill: profile.fillScale, rim: profile.rimScale, ambient: profile.ambientScale,
+    strips: profile.environmentScale / 0.7, azimuth: deg(profile.azimuthOffset), elevation: deg(profile.elevationOffset),
+    keyTint: [1, 1, 1], rimTint: [1, 1, 1], ambientTint: [1, 1, 1], keyAngle: 0.32, haze: 1, exposure: 1, movers: [], unlit: false,
+  };
+  switch (preset) {
+    case 'dramatic':
+      // One hard, warm, low key; the rest falls to black.
+      return { ...base, keyTint: lin([1, 0.93, 0.8]), rimTint: lin([0.85, 0.9, 1]), ambientTint: lin([0.9, 0.85, 0.8]), keyAngle: 0.24, haze: 1.35, exposure: 0.92 };
+    case 'sunrise':
+      return { ...base, keyTint: lin([1, 0.68, 0.38]), rimTint: lin([1, 0.62, 0.5]), ambientTint: lin([1, 0.78, 0.6]), keyAngle: 0.36, haze: 1.25, exposure: 1.04 };
+    case 'moonlight':
+      return { ...base, keyTint: lin([0.55, 0.66, 1]), rimTint: lin([0.62, 0.78, 1]), ambientTint: lin([0.5, 0.6, 0.95]), keyAngle: 0.3, haze: 1.15, exposure: 0.9 };
+    case 'neon': {
+      // Key breathes pink to cyan, the rim plays against it out of phase.
+      const n = Math.sin(t * 0.7) * 0.5 + 0.5;
+      const r = Math.sin(t * 0.7 + 2.1) * 0.5 + 0.5;
+      return {
+        ...base, keyTint: lin([1 - n * 0.55, 0.15 + n * 0.7, 1]), rimTint: lin([1 - r * 0.75, 0.2 + r * 0.75, 1]),
+        ambientTint: lin([0.75, 0.45, 1]), haze: 1.2, exposure: 1,
+      };
+    }
+    case 'disco': {
+      // The key turns round the hue wheel; three coloured spots sweep round the model.
+      const hue = (t * 0.6) % 1;
+      const movers = [0, 1, 2].map((i) => {
+        const a = t * 0.9 + (i * Math.PI * 2) / 3;
+        return {
+          position: [CENTER[0] + Math.cos(a) * 3, CENTER[1] + 2.4 + Math.sin(t * 1.3 + i) * 0.5, CENTER[2] + Math.sin(a) * 3] as Rgb,
+          color: lin(hsv((hue + i / 3 + 0.17) % 1, 0.85, 1)),
+          intensity: 650,
+        };
+      });
+      return { ...base, keyTint: lin(hsv(hue, 0.55, 1)), rimTint: lin(hsv((hue + 0.5) % 1, 0.7, 1)), ambientTint: lin([0.8, 0.7, 1]), haze: 1.3, exposure: 1, movers };
+    }
+    case 'none':
+      // Unlit: the surface's own colour, flat, as on the classic graph.
+      return { ...base, key: 0, fill: 0, rim: 0, ambient: 0, strips: 0, haze: 0, unlit: true };
+    default:
+      return base;
+  }
+}
+
 export interface Model3DApparitionAudio {
   /** Band level 0..1.5 (already the band the layer picked). */
   level?: number;
@@ -215,20 +290,24 @@ export function model3dApparitionParams(layer: Layer, audio: Model3DApparitionAu
     model3dDeformAxisIndex(c.deformationType, c.deformationAxis),
   ] : undefined;
 
-  // Lights: the classic key / fill / rim directions and colours as shadowed spots.
-  const az = deg(finite(c.keyLightAzimuth, 45));
-  const el = deg(finite(c.keyLightElevation, 50));
+  // Lights: the classic key / fill / rim directions and colours as shadowed
+  // spots, balanced and coloured by the Lighting preset (model3dLitPreset).
+  const lit = model3dLitPreset(c.lightingPreset, audio.time);
+  const az = deg(finite(c.keyLightAzimuth, 45)) + lit.azimuth;
+  const el = deg(finite(c.keyLightElevation, 50)) + lit.elevation;
   const dir = (a: number, e: number, d: number) =>
     [CENTER[0] + Math.cos(e) * Math.cos(a) * d, CENTER[1] + Math.sin(e) * d, CENTER[2] + Math.cos(e) * Math.sin(a) * d];
+  const tint = (c3: Rgb, t3: Rgb) => c3.map((v, i) => v * t3[i]) as Rgb;
   const light = srgb(c.lightColor, [255, 255, 255]);
   const rimColor = srgb(c.rimColor, [128, 180, 255]);
-  const lights: Array<Record<string, unknown>> = [
-    { position: dir(az, el, 6), target: CENTER, color: light, intensity: 900 * clamp(finite(c.directionalIntensity, 1), 0, 5),
-      angle: 0.32, innerAngle: 0.16, softness: 1.4, shadow: true },
-    { position: dir(az + Math.PI * 0.9, deg(25), 6), target: CENTER, color: light, intensity: 420 * clamp(finite(c.fillIntensity, 0.35), 0, 3),
+  const lights: Array<Record<string, unknown>> = lit.unlit ? [] : [
+    { position: dir(az, el, 6), target: CENTER, color: tint(light, lit.keyTint), intensity: 900 * clamp(finite(c.directionalIntensity, 1), 0, 5) * lit.key,
+      angle: lit.keyAngle, innerAngle: lit.keyAngle * 0.5, softness: 1.4, shadow: true },
+    { position: dir(az + Math.PI * 0.9, deg(25), 6), target: CENTER, color: tint(light, lit.keyTint), intensity: 420 * clamp(finite(c.fillIntensity, 0.35), 0, 3) * lit.fill,
       angle: 0.45, innerAngle: 0.2, softness: 2, shadow: false },
-    { position: [CENTER[0] - 1.5, CENTER[1] + 3.2, CENTER[2] - 5], target: CENTER, color: rimColor,
-      intensity: 1100 * clamp(finite(c.rimIntensity, 0.5), 0, 5), angle: 0.28, innerAngle: 0.12, softness: 1.2, shadow: false },
+    { position: [CENTER[0] - 1.5, CENTER[1] + 3.2, CENTER[2] - 5], target: CENTER, color: tint(rimColor, lit.rimTint),
+      intensity: 1100 * clamp(finite(c.rimIntensity, 0.5), 0, 5) * lit.rim, angle: 0.28, innerAngle: 0.12, softness: 1.2, shadow: false },
+    ...lit.movers.map((m) => ({ position: m.position, target: CENTER, color: m.color, intensity: m.intensity, angle: 0.2, innerAngle: 0.08, softness: 0.8, shadow: false })),
   ];
   if (finish === 'projection' && c.apparitionProjectionLayerId) {
     // The projector stands by the camera and throws the layer's live frame along the view.
@@ -268,6 +347,16 @@ export function model3dApparitionParams(layer: Layer, audio: Model3DApparitionAu
   // Beat flash and the emissive pump, on top of the layer's own emission.
   const pump = clamp(finite(c.beatColorFlash, 0), 0, 4) * beat * 3 + level * clamp(finite(au?.emissiveResponse, 0), 0, 4) * 2;
   const model = producers[producers.length - 1] as { material?: { emissive?: number[]; albedo?: number[] } };
+  // Unlit: the surface's own colour as light (flat, no shading), as the classic graph draws it.
+  // Its own materials carry a look: the shader lights the surface by its
+  // own colour and texture (gbuffer.rs, look3.w). A finish glows its albedo.
+  const modelLook = (model as { look?: { aux?: number[] } }).look;
+  if (lit.unlit && modelLook?.aux) {
+    modelLook.aux = [modelLook.aux[0] ?? 0, modelLook.aux[1] ?? 0, modelLook.aux[2] ?? 0, 1];
+  } else if (lit.unlit && model.material) {
+    const albedo = model.material.albedo ?? [1, 1, 1];
+    model.material = { ...model.material, emissive: albedo.map((a, i) => a + (model.material!.emissive?.[i] ?? 0)), metallic: 0, roughness: 1 } as typeof model.material;
+  }
   if (pump > 0 && model.material) {
     const base = model.material.albedo ?? [1, 1, 1];
     model.material = { ...model.material, emissive: (model.material.emissive ?? [0, 0, 0]).map((e, i) => e + base[i] * pump * 0.5) };
@@ -282,14 +371,15 @@ export function model3dApparitionParams(layer: Layer, audio: Model3DApparitionAu
       },
       // No `environment`: the core's studio IBL (ibl.rs `studio`), a dark
       // room with bright softbox strips, is what chrome, brass and glass mirror.
-      ambient: { sky: [0.006, 0.0065, 0.008].map((v) => v * clamp(finite(c.ambientIntensity, 0.4), 0, 3) / 0.4), ground: [0.002, 0.002, 0.002], strips: 1 },
+      // The preset tints and scales the room (Unlit: none, the surface glows its own colour).
+      ambient: { sky: [0.006, 0.0065, 0.008].map((v, i) => v * clamp(finite(c.ambientIntensity, 0.4), 0, 3) / 0.4 * lit.ambient * lit.ambientTint[i]), ground: [0.002, 0.002, 0.002].map((v) => v * lit.ambient), strips: lit.strips },
       lights,
       // Haze lit only by the beams (a dark room), not glowing on its own.
-      fog: { density: stage ? haze * 0.03 : 0, anisotropy: 0.55, ambient: 0.002, noise: 0.85, heightFalloff: 0.2, far: 20 },
+      fog: { density: stage ? haze * 0.03 * lit.haze : 0, anisotropy: 0.55, ambient: 0.002, noise: 0.85, heightFalloff: 0.2, far: 20 },
       optics: {
-        exposure: clamp(finite(c.toneMappingExposure, 1), 0.1, 3),
+        exposure: clamp(finite(c.toneMappingExposure, 1), 0.1, 3) * lit.exposure,
         bloom: clamp(finite(c.bloom, 0.06), 0, 1), vignette: clamp(finite(c.vignette, 0.2), 0, 2), streak: 0,
-        taa: true, ssr: reflections, maxCoc: 24,
+        taa: true, ssr: lit.unlit ? 0 : reflections, maxCoc: 24,
         // Without the stage the background stays see-through, as on the classic graph.
         cutout: !stage,
       },

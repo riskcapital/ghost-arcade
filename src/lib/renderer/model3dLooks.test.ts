@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultModel3DContent, createLayer, type Layer, type Model3DContent } from '../types';
-import { applyModel3dLook, model3dApparitionParams, model3dLookValue, model3dUsesApparition } from './model3dApparition';
+import { applyModel3dLook, model3dApparitionParams, model3dLitPreset, model3dLookValue, model3dUsesApparition } from './model3dApparition';
 
 const content = (patch: Partial<Model3DContent> = {}): Model3DContent => ({
   ...createDefaultModel3DContent(), modelData: 'blob:model', ...patch,
@@ -61,5 +61,53 @@ describe('3D model looks: one Material picker, no renderer switch', () => {
     expect(model3dLookValue(saved)).toBe('standard');
     expect(applyModel3dLook('lit:chrome', saved)).toBeNull();
     expect(applyModel3dLook('ice', saved)).toMatchObject({ materialType: 'ice' });
+  });
+});
+
+describe('lit models follow the Lighting preset', () => {
+  const params = (preset: string, time = 0, patch: Partial<Model3DContent> = {}) =>
+    model3dApparitionParams(layer(content({ lightingPreset: preset as Model3DContent['lightingPreset'], ...patch })), { time }) as {
+      forge: { lights: Array<{ color: number[]; intensity: number; position: number[] }>; ambient: { sky: number[]; strips: number }; optics: { exposure: number; ssr: number }; fog: { density: number };
+        producers: Array<{ kind: string; look?: { aux: number[] }; material?: { emissive?: number[] } }> };
+    };
+
+  it('Studio keeps the lit picture models had before presets were read', () => {
+    const f = params('studio').forge;
+    expect(f.lights).toHaveLength(3);
+    expect(f.lights[0]).toMatchObject({ intensity: 900, angle: 0.32, innerAngle: 0.16, color: [1, 1, 1] });
+    expect(f.lights[1].intensity).toBeCloseTo(420 * 0.35);
+    expect(f.ambient.strips).toBe(1);
+    expect(f.optics.exposure).toBe(1);
+    expect(model3dLitPreset('studio', 12)).toEqual(model3dLitPreset(undefined, 0));
+  });
+
+  it('each preset has its own balance and colour', () => {
+    const studio = params('studio').forge;
+    const dramatic = params('dramatic').forge;
+    expect(dramatic.lights[0].intensity).toBeGreaterThan(studio.lights[0].intensity);
+    expect(dramatic.ambient.sky[0]).toBeLessThan(studio.ambient.sky[0]);
+    const sunrise = params('sunrise').forge.lights[0].color;
+    expect(sunrise[0]).toBeGreaterThan(sunrise[2] * 2);
+    const moon = params('moonlight').forge.lights[0].color;
+    expect(moon[2]).toBeGreaterThan(moon[0] * 2);
+  });
+
+  it('Neon and Disco move on the show clock, the same at the same time', () => {
+    expect(params('neon', 1).forge.lights[0].color).not.toEqual(params('neon', 3).forge.lights[0].color);
+    const a = params('disco', 2.5).forge;
+    expect(a.lights).toHaveLength(6);
+    expect(a.lights[3].position).not.toEqual(params('disco', 3.5).forge.lights[3].position);
+    expect(params('disco', 2.5)).toEqual(params('disco', 2.5));
+  });
+
+  it('Unlit draws the surface by its own colour: no lights, no room, no reflections', () => {
+    const f = params('none').forge;
+    expect(f.lights).toHaveLength(0);
+    expect(f.ambient.strips).toBe(0);
+    expect(f.optics.ssr).toBe(0);
+    expect(f.producers.at(-1)!.look!.aux[3]).toBe(1);
+    // A finish without its own look glows its albedo.
+    const brass = params('none', 0, { apparitionFinish: 'brass' }).forge.producers.at(-1)!;
+    expect(brass.material!.emissive![0]).toBeGreaterThan(0.5);
   });
 });
