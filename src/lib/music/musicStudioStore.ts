@@ -89,7 +89,7 @@ import { defaultDubShots, normalizeDubShots, type DubShot } from './dubShots';
 import { normalizeStudioSource } from './studioPlugin';
 import { RETURN_IDS, type ReturnId } from './sendReturns';
 import { BUILD_STYLES, defaultBuildSettings, normalizeBuildSettings, type BuildSettings } from './buildDrop';
-import { kitById } from './tone/kits';
+import { kitById, kitLiveOf, normalizeKitLive, type KitLiveSettings } from './tone/kits';
 import { DRUM_VOICES, type DrumVoice } from './noteEvents';
 import {
   INPUT_CHANNELS,
@@ -147,6 +147,8 @@ export interface MusicStudioProjectState {
   synthTone: string | null;
   keysTone: string | null;
   drumKit: string | null;
+  /** Room, crush and dub echo over a live kit's own, by kit (only what was moved). */
+  kitLive: Record<string, KitLiveSettings>;
   /** The drum machine's beat: its kit, parts and song. */
   machine: Beat;
   volumes: Record<InstrumentId, number>;
@@ -355,6 +357,7 @@ function blankProjectState(): MusicStudioProjectState {
     synthTone: null,
     keysTone: null,
     drumKit: null,
+    kitLive: {},
     machine: starterBeat(DEFAULT_MACHINE_KIT, 32),
     volumes: { ...DEFAULT_VOLUMES },
     masterVolume: 0.85,
@@ -470,6 +473,7 @@ export function normalizeProjectState(raw: unknown): MusicStudioProjectState {
     synthTone: toneById(input.synthTone as string) ? (input.synthTone as string) : null,
     keysTone: toneById(input.keysTone as string) ? (input.keysTone as string) : null,
     drumKit: kitById(input.drumKit as string) ? (input.drumKit as string) : null,
+    kitLive: normalizeKitLive((input as { kitLive?: unknown }).kitLive),
     machine: withTabsBeat(normalizeBeat((input as { machine?: unknown }).machine, DEFAULT_MACHINE_KIT), input.pattern, Number(input.schemaVersion) || 0),
     volumes: perInstrument((id) => clampGain(volumes[id], d.volumes[id])),
     masterVolume: clampGain(input.masterVolume, d.masterVolume),
@@ -734,6 +738,18 @@ function createMusicStudioStore() {
     /** A library tone on the synth or keys (null goes back to the built-in patch). */
     setTone: (instrument: 'synth' | 'keys', tone: string | null) => set(instrument === 'synth' ? { synthTone: tone } : { keysTone: tone }),
     setDrumKit: (drumKit: string | null) => set({ drumKit }),
+    /** Move a live kit's room, crush or dub echo; null puts the kit's own back. */
+    setKitLive: (kitId: string, patch: Partial<KitLiveSettings> | null) =>
+      update((s) => {
+        const kitLive = { ...s.kitLive };
+        if (patch === null) delete kitLive[kitId];
+        else {
+          const kit = kitById(kitId);
+          if (!kit?.live) return s;
+          kitLive[kitId] = normalizeKitLive({ [kitId]: { ...kitLiveOf(kit, s.kitLive), ...patch } })[kitId];
+        }
+        return { ...s, kitLive };
+      }),
     setMachine: (machine: Beat) => set({ machine }),
     setVolume: (instrument: InstrumentId, volume: number) =>
       update((s) => ({ ...s, volumes: { ...s.volumes, [instrument]: clampGain(volume, s.volumes[instrument]) } })),
@@ -1047,6 +1063,7 @@ function createMusicStudioStore() {
         synthTone: s.synthTone,
         keysTone: s.keysTone,
         drumKit: s.drumKit,
+        kitLive: JSON.parse(JSON.stringify(s.kitLive)),
         machine: JSON.parse(JSON.stringify(s.machine)),
         volumes: { ...s.volumes },
         masterVolume: s.masterVolume,

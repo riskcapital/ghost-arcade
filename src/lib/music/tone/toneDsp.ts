@@ -1209,6 +1209,29 @@ class DrumHit {
   chokeGain = 1;
 }
 
+/** The tape echo's level for a kit's live settings: true is the kit's own (1). */
+export function echoLevel(live: DrumKit['live']): number {
+  const e = live?.echo;
+  return e === true ? 1 : typeof e === 'number' && Number.isFinite(e) ? Math.max(0, Math.min(1, e)) : 0;
+}
+
+/** A sequenced rim reaches the dub echo on an accent; one played live at a normal strength. */
+export const RIM_SEND_ACCENT = 0.96;
+export const RIM_SEND_PLAYED = 0.78;
+
+/**
+ * How much of a hit goes to a live kit's tape echo: every tom, and a rim
+ * that is accented in a pattern (as the demo sets are written) or played
+ * live at a normal strength, so a click on a pad throws it.
+ */
+export function rimTomSend(live: DrumKit['live'], model: string, vel: number, played: boolean): number {
+  const level = echoLevel(live);
+  if (!level) return 0;
+  if (model === 'tom') return 0.86 * level;
+  if (model === 'rim' && vel >= (played ? RIM_SEND_PLAYED : RIM_SEND_ACCENT)) return 0.94 * level;
+  return 0;
+}
+
 /** Synthesised drum kits: one sound per slot, played by hits. */
 export class DrumEngine {
   readonly sr: number;
@@ -1216,7 +1239,7 @@ export class DrumEngine {
   private hits: DrumHit[] = Array.from({ length: 16 }, () => new DrumHit());
   private room?: DrumRoom;
   private send = new Float32Array(128);
-  private queue: Array<{ kit: DrumKit | null; at: number; slot: number; vel: number; tweak: DrumTweak }> = [];
+  private queue: Array<{ kit: DrumKit | null; at: number; slot: number; vel: number; tweak: DrumTweak; played: boolean }> = [];
   private fx: FxChain;
   private bpm = 120;
   private L = new Float32Array(128);
@@ -1243,7 +1266,7 @@ export class DrumEngine {
       this.kit = msg.kit;
       this.fx.prepare(msg.kit.fx);
     } else if (msg.t === 'hit') {
-      this.queue.push({ kit: this.kit, at: Math.max(now, msg.at), slot: msg.slot, vel: msg.vel, tweak: msg.tweak });
+      this.queue.push({ kit: this.kit, at: Math.max(now, msg.at), slot: msg.slot, vel: msg.vel, tweak: msg.tweak, played: !!msg.played });
       this.queue.sort((a, b) => a.at - b.at);
     } else if (msg.t === 'tempo') this.bpm = msg.bpm;
     else if (msg.t === 'panic') {
@@ -1258,7 +1281,7 @@ export class DrumEngine {
     return this.queue.length > 0 || this.hits.some((h) => !h.done);
   }
 
-  private strike(kit: DrumKit | null, slot: number, vel: number, tw: DrumTweak): void {
+  private strike(kit: DrumKit | null, slot: number, vel: number, tw: DrumTweak, played = false): void {
     const sound = kit?.sounds[slot];
     if (!sound) return;
     // A closed hat cuts an open one.
@@ -1302,7 +1325,7 @@ export class DrumEngine {
     h.held = h.prevNoise = 0;
     h.phase3 = 0;
     h.live = !!kit?.live;
-    h.send = kit?.live?.echo ? (m === 'tom' ? .86 : m === 'rim' && vel >= .96 ? .94 : 0) : 0;
+    h.send = rimTomSend(kit?.live, m, vel, played);
     if (h.live) {
       h.layer = stroke(slot,vel,kit!.id);
       h.cursor = 0;
@@ -1347,7 +1370,7 @@ export class DrumEngine {
       const t = now + i / sr;
       while (this.queue.length && this.queue[0].at <= t + 0.5 / sr) {
         const q = this.queue.shift()!;
-        this.strike(q.kit, q.slot, q.vel, q.tweak);
+        this.strike(q.kit, q.slot, q.vel, q.tweak, q.played);
       }
       let end = n;
       if (this.queue.length) {
