@@ -149,3 +149,29 @@ export function liveMatchFor(
   }
   return own ? liveSource(own.name) : null;
 }
+
+/**
+ * How Audio Lab plays with Ableton Live.
+ * - standalone: Audio Lab on its own.
+ * - hybrid: Audio Lab's own songs, loops and Loop Station, with Live's scenes
+ *   and Loopers in a strip beside them, on one clock (Ableton Link) and with
+ *   Live's tracks driving visuals.
+ * - follow: Live owns the arrangement; the session grid fires Live's clips.
+ */
+export type LiveMode = 'standalone' | 'hybrid' | 'follow';
+export const LIVE_MODES: readonly { id: LiveMode; label: string; title: string }[] = [
+  { id: 'standalone', label: 'Standalone', title: 'Audio Lab on its own: its songs, loops, drums and instruments' },
+  { id: 'hybrid', label: 'Hybrid', title: "Audio Lab's loops and Loop Station alongside Ableton Live: Live's scenes and Loopers in a strip, both on one Ableton Link clock" },
+  { id: 'follow', label: 'Follow Live', title: "Ableton Live owns the arrangement: its clips and scenes launch from here, and Audio Lab's instruments play on top" },
+];
+
+/** A saved project's mode; one from before modes is Follow Live if Live was in control. */
+export function normalizeLiveMode(input: { liveMode?: unknown; liveControl?: unknown }): LiveMode {
+  if (input.liveMode === 'standalone' || input.liveMode === 'hybrid' || input.liveMode === 'follow') return input.liveMode;
+  return input.liveControl === true ? 'follow' : 'standalone';
+}
+
+/** Live's tracks drive visuals and its transport is watched: in Hybrid and Follow Live. */
+export function liveHosted(mode: LiveMode): boolean {
+  return mode !== 'standalone';
+}
