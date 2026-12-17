@@ -97,9 +97,6 @@
   {:else if blocks === 0}
     <p class="hint">No solid objects yet: the wall stands alone. Set an object's Interaction to Solid blocker in Objects to raise it.</p>
   {/if}
-  {#if !onStage && stageBlockers.length && stage.engine === 'apparition'}
-    <p class="hint">The older 3D renderer draws this scene: the Apparition stage does not draw {stageBlockers.join(', ')} yet.</p>
-  {/if}
   {#if !onStage}
   <div class="group-label">Effects on the world</div>
   <div class="ga-segmented world-flat" role="group" aria-label="Effects on the world">

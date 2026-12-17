@@ -68,12 +68,13 @@
   import { DesktopFeedPreview } from '../../mobile/studio/desktopFeed';
   import { shareInteractiveScene } from '../../mobile/studio/captureToolkit';
   import { dialogHostOf, isCovered, keyTargetOf, trapTab } from './interactiveEditorFocus';
-  import type { DepthStage, DepthStep, EditorMode, EmitterMarker, InspectorTab, PhoneDepthScan, TouchTool } from './interactiveEditorTypes';
+  import { STUDIO_STEPS, type DepthStage, type DepthStep, type EditorMode, type EmitterMarker, type InspectorTab, type PhoneDepthScan, type TouchTool } from './interactiveEditorTypes';
   import { defaultRoomSetup, FACE_ROLES, roomForHandSetup, roomForRealObjects, roomOnCancel, type RoomSetup } from '../../scene3d/roomModel';
   import { solveRoom } from '../../scene3d/roomSolve';
   import { validateDepthCapture, type DepthCapture } from '../../scene3d/roomPhone';
   import { sceneFromScan } from '../../scene3d/stageFromScan';
   import { defaultReliefWorld, type ReliefWorld, type WorldSource } from '../../scene3d/worldModel';
+  import { applyRealObjectPreset } from '../../interactive/realObjectPresets';
   import InteractiveHeader from './InteractiveHeader.svelte';
   import InteractiveToolbar from './InteractiveToolbar.svelte';
   import InteractiveStage from './InteractiveStage.svelte';
@@ -177,7 +178,7 @@
   let scene = defaultInteractive();
   let history = past.emptyHistory<Snapshot>();
   let mode: EditorMode = 'edit';
-  let inspector: InspectorTab = 'look';
+  let inspector: InspectorTab = 'objects';
   /** Orbit view of the 3D world (live only, never saved). */
   let orbit = false;
   let orbitView = { yaw: 0, pitch: 0 };
@@ -208,7 +209,7 @@
         aspect: safeAspect, arrow: roomSetup.arrow, elevation: roomSetup.elevation, fov: roomSetup.fov, distance: roomSetup.distance,
       })
     : null;
-  $: depthStage = (depthStep && roomSetup && inspector === 'look'
+  $: depthStage = (depthStep && roomSetup && inspector === 'objects'
     ? { step: depthStep, arrow: roomSetup.arrow, elevation: roomSetup.elevation, roles: depthSolve?.roles ?? {} }
     : null) as DepthStage | null;
   // Linked to the mapping: the faces follow the mapped layers.
@@ -232,6 +233,7 @@
   }
   function openDepth(step: DepthStep | null) {
     depthStep = step;
+    if (step) inspector = 'objects';
     if (step && mode !== 'edit') chooseMode('edit');
     if (step && step !== 'projector' && orbit) setOrbit(false);
   }
@@ -306,7 +308,7 @@
    * the scan there, with Undo.
    */
   export function applyPhoneCapture(capture: DepthCapture): { ok: true; message: string } | { ok: false; message: string } {
-    inspector = 'look';
+    inspector = 'objects';
     openDepth('scan');
     const result = applyCaptureData(capture, { ...(scene.world ?? defaultReliefWorld()), enabled: true });
     scannedHistory = result.ok ? history : null;
@@ -443,7 +445,7 @@
     placing: boolean,
     tab: InspectorTab,
   ): EmitterMarker | null {
-    if (!effect || !(placing || tab === 'elements')) return null;
+    if (!effect || !(placing || tab === 'effects')) return null;
     if (effect.kind !== 'light' && !(effect.target === 'point' && defs.some((d) => d.key === 'x'))) return null;
     return {
       x: effect.params.lightX ?? effect.params.x ?? 0.5,
@@ -618,7 +620,7 @@
         confirming: !!question,
         fullScreen,
         cleanPreview,
-        shapeKeys: inspector === 'shapes' || !(e.target instanceof Element && e.target.closest('.inspector-body, .inspector-tabs')),
+        shapeKeys: inspector === 'objects' || !(e.target instanceof Element && e.target.closest('.inspector-body, .inspector-tabs')),
       },
     );
     e.stopPropagation();
@@ -709,7 +711,7 @@
     if (!added) return say(`All ${MAX_INTERACTIVE_EFFECTS} effect slots are in use. Remove one to add another.`);
     apply(added.scene);
     selectedEffect = added.effect.id;
-    inspector = 'elements';
+    inspector = 'effects';
   }
   function removeEffect() {
     apply(edit.removeEffect(scene, selectedEffect));
@@ -755,7 +757,7 @@
     if (!added) return;
     apply(added.scene);
     selected = added.surface.id;
-    inspector = 'shapes';
+    inspector = 'objects';
     setMode('edit');
   }
   function finishDraft() {
@@ -842,18 +844,17 @@
   }
   function useStarter(id: InteractiveStarter) {
     loadScene(starterScene(id), () => {
-      inspector = 'elements';
+      inspector = 'effects';
       setMode('perform');
       say('Scene ready. Drag the preview to interact. Undo restores your previous scene.');
     });
   }
-  /** An Apparition preset: a whole stage, on the stage at once. */
-  function usePreset(id: ApparitionPresetId) {
-    loadScene(apparitionPresetScene(id), () => {
-      inspector = 'look';
-      setMode('perform');
-      say('Preset ready. Drag the preview to play with the orbs. Undo restores your previous scene.');
-    });
+  /** A real-objects scene preset, on this scene's own objects. */
+  function usePreset(id: string) {
+    apply(applyRealObjectPreset(scene, id));
+    selectedEffect = scene.effects?.[0]?.id ?? selectedEffect;
+    inspector = 'effects';
+    say('Scene ready on your objects. Undo restores your previous scene.');
   }
   /** One change from the stage's look controls; `step` is its own undo step. */
   function stageEdit(next: InteractiveScene, step: boolean) {
@@ -867,7 +868,7 @@
     const found = savedScenes.find((s) => s.id === id);
     if (!found) return;
     loadScene(found.scene, () => {
-      inspector = 'elements';
+      inspector = 'effects';
       say('Saved scene loaded. Undo restores your previous scene.');
     });
   }
@@ -1133,7 +1134,7 @@
     outputActive = initialActive;
     const restored = initialScene ?? (persistDraft ? readInteractiveDraft(localStorage) : null);
     restore(restored ?? introScene());
-    if (persistDraft && !restored) inspector = 'look';
+    if (persistDraft && !restored) inspector = 'objects';
     savedScenes = readInteractivePresets(localStorage);
     fx = document.createElement('canvas');
     small = document.createElement('canvas');
@@ -1191,7 +1192,21 @@
     onfullscreen={() => (fullScreen = !fullScreen)}
     onclose={closeEditor}
     {onoutputsettings}
-  ><svelte:fragment slot="pages"><slot name="pages" /></svelte:fragment></InteractiveHeader>
+  ><svelte:fragment slot="pages"><slot name="pages" /></svelte:fragment>
+    <nav slot="steps" class="studio-steps" aria-label="Interactive Studio steps">
+      {#each STUDIO_STEPS as [id, label], i}
+        <button
+          class:active={inspector === id}
+          aria-current={inspector === id ? 'step' : undefined}
+          onclick={() => {
+            inspector = id;
+            if (id === 'objects') chooseMode('edit');
+            if (id === 'play') setMode('perform');
+          }}
+        ><b>{i + 1}</b>{label}</button>
+      {/each}
+    </nav>
+  </InteractiveHeader>
   <div class="layout">
     <div class="work">
       <InteractiveToolbar
@@ -1283,20 +1298,6 @@
       />
     </div>
     <aside>
-      <nav class="inspector-tabs" aria-label="Interactive tools">
-        {#each [['look', 'Look & stage'], ['elements', 'Elements'], ['shapes', 'Shapes & input']] as [id, label]}
-          <button
-            class:active={inspector === id}
-            aria-current={inspector === id ? 'true' : undefined}
-            onclick={() => {
-              inspector = id as InspectorTab;
-              if (id === 'shapes') chooseMode('edit');
-            }}
-          >
-            {label}
-          </button>
-        {/each}
-      </nav>
       <div class="inspector-body">
         {#if question}
           <div class="studio-question" role="alertdialog" aria-label={question.title}>
@@ -1309,7 +1310,7 @@
           </div>
         {/if}
         <p role="status">{message}</p>
-        {#if inspector === 'look' && depthStep && (roomSetup || depthStep === 'scan' || depthStep === 'start')}
+        {#if inspector === 'objects' && depthStep && (roomSetup || depthStep === 'scan' || depthStep === 'start')}
           <InteractiveDepthSetup
             step={depthStep}
             setup={roomSetup ?? defaultRoomSetup()}
@@ -1339,25 +1340,10 @@
             onremove={removeSaved}
             onundoremove={undoRemoveSaved}
           />
-          <InteractiveWorldPanel
-            world={scene.world}
-            ondepth={chooseSource}
-            ondepthsetup={() => openDepth('start')}
-            blocks={scene.surfaces.filter((s) => s.behavior === 'solid').length}
-            stageBlockers={interactiveStageBlockers(scene)}
-            {scene}
-            onscene={stageEdit}
-            {handheld}
-            onstart={beginEdit}
-            onchange={(world, step) => {
-              if (step) apply(edit.setSceneWorld(scene, world));
-              else {
-                scene = edit.setSceneWorld(scene, world);
-                touchEdit();
-              }
-            }}
-          />
-        {:else if inspector === 'elements'}
+          {#if onStage}
+            <InteractiveStageLook {scene} onscene={stageEdit} onstart={beginEdit} sections={['orbs', 'swarm', 'embers', 'goo', 'beams']} />
+          {/if}
+        {:else if inspector === 'effects'}
           <InteractiveEffectStack
             {effects}
             surfaces={scene.surfaces}
@@ -1369,9 +1355,6 @@
             ontoggle={(id) => apply(edit.toggleEffect(scene, id))}
             onreorder={reorder}
           />
-          {#if onStage}
-            <InteractiveStageLook {scene} onscene={stageEdit} onstart={beginEdit} sections={['orbs', 'swarm', 'embers', 'goo', 'beams']} />
-          {/if}
           <InteractiveEffectParams
             effect={activeEffect}
             surfaces={scene.surfaces}
@@ -1394,7 +1377,7 @@
             {liveValue}
             {onStage}
           />
-        {:else}
+        {:else if inspector === 'objects'}
           <InteractiveObjectsPanel
             surfaces={scene.surfaces}
             {selected}
@@ -1404,6 +1387,7 @@
             onselect={selectSurface}
             onrename={rename}
             onbehavior={behavior}
+            onrole={(role) => apply({ ...scene, surfaces: scene.surfaces.map((s) => (s.id === selected ? { ...s, role: role === 'solid' ? undefined : role } : s)) })}
             onheightstart={beginEdit}
             onheight={(height) => {
               scene = edit.setSurfaceHeight(scene, selected, height);
@@ -1434,8 +1418,28 @@
             ontesttrigger={testTrigger}
             world={!!scene.world?.enabled}
             onStage={onStage}
+            realObjects={scene.world?.look === 'effects'}
             onfinish={(finish) => apply(edit.setSurfaceFinish(scene, selected, finish))}
           />
+          <InteractiveWorldPanel
+            world={scene.world}
+            ondepth={chooseSource}
+            ondepthsetup={() => openDepth('start')}
+            blocks={scene.surfaces.filter((s) => s.behavior === 'solid').length}
+            stageBlockers={interactiveStageBlockers(scene)}
+            {scene}
+            onscene={stageEdit}
+            {handheld}
+            onstart={beginEdit}
+            onchange={(world, step) => {
+              if (step) apply(edit.setSceneWorld(scene, world));
+              else {
+                scene = edit.setSceneWorld(scene, world);
+                touchEdit();
+              }
+            }}
+          />
+        {:else}
           <InteractiveSetupPanel
             input={scene.input ?? defaultInteractiveInput()}
             oninputstart={beginEdit}

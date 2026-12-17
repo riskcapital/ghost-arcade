@@ -4,7 +4,7 @@
   import type { AutoConfig } from '../../types';
   import type { ParamModulation } from '../../audio/modulationControls';
   import type { InteractiveSurface } from '../../mobile/studio/interactive';
-  import { effectParams, type EffectParam, type InteractiveEffect } from '../../mobile/studio/interactiveEffects';
+  import { effectParams, reactsTo, type EffectParam, type InteractiveEffect } from '../../mobile/studio/interactiveEffects';
   import { isEmitter } from '../../mobile/studio/editorActions';
   import { liveParamsTick } from '../../audio/liveParams';
 
@@ -37,6 +37,14 @@
   /** The value an engine plays on a param now (Auto): shown in place of the stored one. */
   export let liveValue: ((effectId: string, key: string) => number | undefined) | undefined = undefined;
 
+  /** Effects that run along their objects' edges: they react to any number of objects. */
+  const SPREADS = ['drips', 'flames'];
+  function toggleReact(id: string) {
+    if (!effect) return;
+    const now = reactsTo(effect);
+    const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
+    onpatch({ target: next[0] ?? 'point', also: next.slice(1) });
+  }
   /** What a slider shows: the playing value, at most 15 times a second (liveParamsTick), or the stored one. */
   function shown(_tick: number, e: InteractiveEffect, def: EffectParam): number {
     return liveValue?.(e.id, def.key) ?? e.params[def.key] ?? def.value;
@@ -65,7 +73,7 @@
   $: definitions = effect ? effectParams(effect.kind).filter((d) => !stageOrbs || STAGE_KEYS.includes(d.key)) : [];
   $: basicDefinitions = stageOrbs ? definitions : definitions.filter((d) => essentialKeys.includes(d.key)).slice(0, 7);
   $: advancedDefinitions = definitions.filter((d) => !basicDefinitions.includes(d));
-  $: positionable = definitions.some((d) => d.key === 'x' || d.key === 'lightX');
+  $: positionable = definitions.some((d) => d.key === 'x' || d.key === 'lightX') && !(effect && SPREADS.includes(effect.kind) && reactsTo(effect).length);
 
   /** Pulse interval only applies to repeating bursts, burst duration to any burst. */
   const applies = (def: EffectParam, emission: InteractiveEffect['emission']) =>
@@ -83,7 +91,20 @@
         <button class="danger" onclick={onremove} aria-label="Remove effect">×</button>
       </div>
     </div>
+    {#if SPREADS.includes(current.kind)}
+      {@const on = reactsTo(current)}
+      <div class="reacts">
+        <span>Reacts to</span>
+        <div class="chips" role="group" aria-label="Reacts to">
+          {#each surfaces.filter((s) => s.behavior === 'solid') as s}
+            <button class="chip" class:on={on.includes(s.id)} aria-pressed={on.includes(s.id)} onclick={() => toggleReact(s.id)}>{s.name}</button>
+          {/each}
+        </div>
+      </div>
+      {#if !on.length}<p class="hint">No object picked: it starts at the emitter position on the canvas.</p>{/if}
+    {/if}
     {#if isEmitter(current.kind) && !stageOrbs}
+      {#if !SPREADS.includes(current.kind)}
       <label>
         Emit from
         <select value={current.target} onchange={(e) => onpatch({ target: e.currentTarget.value })}>
@@ -91,6 +112,7 @@
           {#each surfaces as s}<option value={s.id}>{s.name} · outline</option>{/each}
         </select>
       </label>
+      {/if}
       <label>
         Emission
         <select
@@ -145,3 +167,36 @@
 {:else}
   <p class="empty">Add an effect to start building your scene.</p>
 {/if}
+
+<style>
+  .reacts {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: start;
+    gap: 10px;
+    margin: 4px 0 8px;
+  }
+  .reacts > span {
+    padding-top: 4px;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .chip {
+    padding: 3px 10px;
+    border: 1px solid var(--ga-line-2, #34383f);
+    border-radius: 12px;
+    background: none;
+    color: var(--ga-ink-1, #a0a0a0);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .chip.on {
+    border-color: var(--accent-primary, #ff725f);
+    background: rgba(255, 114, 95, 0.09);
+    color: var(--ga-ink-0, #e8e8e8);
+  }
+</style>

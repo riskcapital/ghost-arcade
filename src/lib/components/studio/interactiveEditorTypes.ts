@@ -6,8 +6,9 @@ import type { DepthScanFlow, ScanPhone } from '../../mobile/studio/depthScanFlow
 export type EditorMode = 'perform' | 'draw' | 'edit';
 
 /** Inspector tabs: Scenes, Effects, Objects, Setup. */
-/** The Studio's three inspector tabs: Look & stage (the default), Elements, Shapes & input. */
-export type InspectorTab = 'look' | 'elements' | 'shapes';
+/** The Studio's four steps, in order: Objects, Effects, Look & light, Play. */
+export type InspectorTab = 'objects' | 'effects' | 'look' | 'play';
+export const STUDIO_STEPS: [InspectorTab, string][] = [['objects', 'Objects'], ['effects', 'Effects'], ['look', 'Look & light'], ['play', 'Play']];
 
 /** What a touch does to the simulation in Play mode. */
 /** What a touch does in Play mode. Throw, Push, Pour and Ignite are for the 3D world. */
