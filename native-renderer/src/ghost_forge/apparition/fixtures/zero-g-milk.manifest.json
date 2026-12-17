@@ -117,6 +117,7 @@
     ],
     "goo": {
       "finish": "milk",
+      "motion": "cloud",
       "colorA": [
         0.9158,
         0.1062,
@@ -126,6 +127,21 @@
         0.0619,
         0.3112,
         1
+      ],
+      "beadColor": [
+        0.0582,
+        0.3838,
+        0.4647
+      ],
+      "backdropTop": [
+        0.5234,
+        0.586,
+        0.687
+      ],
+      "backdropLow": [
+        0.1011,
+        0.1275,
+        0.1905
       ],
       "center": [
         0,
@@ -155,7 +171,11 @@
       "ior": 1.33,
       "pictureMix": 0,
       "pictureScale": 1,
-      "seed": 7
+      "seed": 7,
+      "flatten": 0,
+      "beads": 0,
+      "beadMetal": 0.5,
+      "backdrop": 0
     },
     "fog": {
       "density": 0.008

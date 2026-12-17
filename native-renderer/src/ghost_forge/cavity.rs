@@ -286,7 +286,8 @@ impl CavityPasses {
         };
         let groups = voxels.div_ceil(64);
         let (gx, gy) = (groups.min(65_535), groups.div_ceil(65_535));
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Cavity"), timestamp_writes: None });
+        let slot = crate::pass_timing::slot("matter-cavity");
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Cavity"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
         let first = group(0, 0, 0);
         let sweeps = |pass: &mut wgpu::ComputePass, mode: u32| {
             pass.set_pipeline(&self.sweep);
