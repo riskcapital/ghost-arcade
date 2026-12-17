@@ -284,7 +284,7 @@
             <option value="pop">Word pop</option>
             <option value="off">Off</option>
           </select>
-          <span class="lg-label">Colour</span>
+          <span class="lg-label">Color</span>
           <div class="lg-span lg-swatches">
             <input type="color" value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).color}
               oninput={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), color: (e.target as HTMLInputElement).value } })} />
@@ -337,7 +337,7 @@
           </div>
         </div>
 
-        <h4 class="lg-group">Colour</h4>
+        <h4 class="lg-group">Color</h4>
         <div class="lg">
           <span class="lg-label">Sung word</span>
           <div class="lg-span lg-swatches">
@@ -672,7 +672,7 @@
   }
 
   .property-row > label {
-    width: 84px;
+    width: 92px;
     font-size: var(--ga-text-control);
     color: var(--ga-ink-1);
     flex-shrink: 0;
@@ -842,6 +842,8 @@
 
   .property-row input.len { flex: 1; min-width: 0; }
   .property-row select { min-width: 0; }
+  /* The font menu (its own component) fills the row like every other menu. */
+  .property-row > :global(select) { flex: 1; min-width: 0; }
   .property-row > label.inline { width: auto; }
   .value.seed { color: var(--ga-ink-2); }
   .section-label.sub { margin-top: 10px; }
@@ -850,14 +852,10 @@
   .lg-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
   .lg-head .section-label { margin-bottom: 0; }
   .lg-blurb {
-    margin: 0 0 4px;
-    padding: 8px 10px;
+    margin: 8px 0;
     font-size: var(--ga-text-meta);
     line-height: 1.45;
-    color: var(--ga-ink-1);
-    background: var(--ga-card);
-    border: 1px solid var(--ga-line-1);
-    border-radius: var(--ga-r-hard);
+    color: var(--ga-ink-2);
   }
   .lg-group {
     margin: 14px 0 6px;
@@ -871,9 +869,11 @@
   }
   .lg {
     display: grid;
-    grid-template-columns: 80px minmax(0, 1fr) minmax(0, 1fr) 42px;
+    grid-template-columns: 92px minmax(0, 1fr) minmax(0, 1fr) 42px;
     column-gap: 8px;
-    row-gap: 6px;
+    row-gap: 2px;
+    /* Same row height as the panel's property rows. */
+    grid-auto-rows: minmax(var(--ga-control-h), auto);
     align-items: center;
   }
   .lg-label {
