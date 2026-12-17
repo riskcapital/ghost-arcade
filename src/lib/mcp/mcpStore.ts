@@ -1,6 +1,7 @@
 import { writable, get } from 'svelte/store';
 import { presenterFeatureEnabled } from '../features';
 import { executeMcpTool } from './mcpTools';
+import { mcpPolicy } from './mcpPolicy';
 
 /**
  * Enable/disable for the MCP server, and the bridge that answers tool calls.
@@ -20,9 +21,6 @@ export interface McpState {
   /** Bearer token clients must send. Regenerated every time the server starts. */
   token: string | null;
   lastError: string | null;
-  /** Rolling record of what has been called, so the user can see what an agent
-   *  actually did rather than inferring it from the output changing. */
-  recentCalls: Array<{ seq: number; name: string; at: number; ok: boolean }>;
 }
 
 const INITIAL: McpState = {
@@ -31,20 +29,12 @@ const INITIAL: McpState = {
   port: DEFAULT_PORT,
   token: null,
   lastError: null,
-  recentCalls: [],
 };
-
-/** Enough to see a pattern, not enough to grow without bound. */
-const MAX_RECENT_CALLS = 25;
 
 function createMcpStore() {
   const { subscribe, update } = writable<McpState>({ ...INITIAL });
   let unsubscribeBridge: (() => void) | null = null;
   let initialized = false;
-  /** Stable key for the recent-calls list. `at` was used before, but two
-   *  calls landing in the same millisecond share a timestamp, and a batched
-   *  agent does exactly that. */
-  let callSeq = 0;
 
   function persist() {
     if (typeof localStorage === 'undefined') return;
@@ -58,20 +48,20 @@ function createMcpStore() {
 
   function attachBridge(api: any) {
     if (unsubscribeBridge) return;
+    // The dispatcher records every call in the audit log (mcpAudit.ts).
     unsubscribeBridge = api.onToolCall(async ({ callId, name, args }: any) => {
-      let ok = true;
       try {
-        const result = await executeMcpTool(name, args || {});
-        ok = !result.isError;
-        api.respond({ callId, result });
+        api.respond({ callId, result: await executeMcpTool(name, args || {}) });
       } catch (err) {
-        ok = false;
         api.respond({ callId, error: (err as Error)?.message || String(err) });
       }
-      update(s => ({
-        ...s,
-        recentCalls: [{ seq: ++callSeq, name, at: Date.now(), ok }, ...s.recentCalls].slice(0, MAX_RECENT_CALLS),
-      }));
+    });
+    // Turning a group on or off changes what the running server offers at
+    // once, keeping the token.
+    let first = true;
+    mcpPolicy.subscribe((policy) => {
+      if (first) { first = false; return; }
+      if (get({ subscribe }).running) void api.setOffer?.({ presenter: presenterFeatureEnabled(), groups: policy.groups });
     });
   }
 
@@ -103,7 +93,7 @@ function createMcpStore() {
       const api = (window as any).ghostMCP;
       if (!api) return;
       const s = get({ subscribe });
-      const res = await api.start({ port: s.port, presenter: presenterFeatureEnabled() });
+      const res = await api.start({ port: s.port, presenter: presenterFeatureEnabled(), groups: get(mcpPolicy).groups });
       update(prev => ({
         ...prev,
         running: !!res?.ok,
