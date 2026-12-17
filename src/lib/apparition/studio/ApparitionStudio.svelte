@@ -10,6 +10,7 @@
 <script lang="ts">
   import { get } from 'svelte/store';
   import { onDestroy, tick, untrack } from 'svelte';
+  import { POUR_SETTINGS, pourGroup } from '../schema';
   import { completeWithAI } from '$lib/api/ai-client';
   import { compileGraph } from '../compiler';
   import { graphFromPrompt } from '../copilot';
@@ -723,6 +724,13 @@
 
   // ── Settings ─────────────────────────────────────────────────────────
   const selectedNode = $derived(selected ? (nodeById.get(selected) ?? null) : null);
+  let liquidTab = $state('Material');
+  const liquidTabs = ['Material', 'Emitter', 'Emitter B', 'Emitter C', 'Fluid forces', 'Surface detail'];
+  function liquidGroup(key: string) {
+    if (['stageCollision', 'floor', 'pour'].includes(key)) return 'Emitter';
+    if (key === 'liquidSurface') return 'Surface detail';
+    return POUR_SETTINGS.some(([k]) => k === key) ? pourGroup(key) : 'Material';
+  }
   const selectedDef = $derived(selectedNode ? (defOf(selectedNode) ?? null) : null);
   const choices = $derived(suggestions(graph, selectedNode, selectedWire));
   /** Layer control preferences on a setting: pin, hide, or a label. */
@@ -1384,8 +1392,24 @@
           {#if selectedNode && selectedDef}
             <h3>{selectedDef.label}</h3>
             <p class="d">{selectedDef.description}</p>
-            {#each selectedDef.params as p (p.key)}
+            {@const liquid = selectedNode.type === 'matterSystem' && selectedNode.values.preset !== 'morph-glass'}
+            {#if liquid}
+              <div class="liquid-tabs">
+                {#each liquidTabs as tab}
+                  <button aria-pressed={liquidTab === tab} onclick={() => (liquidTab = tab)}>{tab}</button>
+                {/each}
+              </div>
+              {#if liquidTab === 'Surface detail'}
+                <p class="d hint">The liquid draws as one glossy surface. Volume surface swaps that for a marched volume with wet trails, foam, spray and drops.</p>
+              {:else if liquidTab.startsWith('Emitter ')}
+                <p class="d hint">Raise Flow to open this nozzle. Master pour controls all three streams.</p>
+              {/if}
+            {/if}
+            {#each selectedDef.params.filter((p) => selectedNode?.type !== 'matterSystem' || p.key === 'preset' || liquidGroup(p.key) === (liquid ? liquidTab : 'Material')) as p (p.key)}
               {@const wire = wiredPin(selectedNode.id, p.key)}
+              {#if selectedNode.type === 'matterSystem' && p.key === 'stageCollision'}
+                <p class="d hint">For liquid presets, move the emitter with the layer pad. Negative gravity Y pulls down. Drive Splash impulse with a kick.</p>
+              {/if}
               <div class="pr property-row" class:numeric={!wire && (p.kind === 'number' || p.kind === 'int')}>
                 <span class="plabel">{p.label}</span>
                 {#if wire}
@@ -1420,7 +1444,7 @@
                     {#each p.options ?? [] as o}<option value={o.value}>{o.label}</option>{/each}
                   </select>
                 {:else if p.kind === 'toggle'}
-                  <input type="checkbox" checked={!!selectedNode.values[p.key]} onchange={(e) => setValue(selectedNode!, p, e.currentTarget.checked)} />
+                  <input type="checkbox" checked={!!(selectedNode.values[p.key] ?? p.default)} onchange={(e) => setValue(selectedNode!, p, e.currentTarget.checked)} />
                 {:else if p.kind === 'color'}
                   <input
                     type="color"
@@ -2081,6 +2105,8 @@
   .row.out .port {
     right: -7px;
   }
+  .liquid-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0; }
+  .liquid-tabs button[aria-pressed='true'] { border-color: var(--ga-selection-ink); color: var(--ga-selection-ink); }
   .port.empty {
     background: var(--ga-card);
     border-color: var(--pin);

@@ -11,6 +11,7 @@
  * works on `s` (StrandState) with `strip` and `t` (0 root .. 1 tip); block
  * code works on `b` (BlockState) with `index`.
  */
+import { POUR_SETTINGS } from '../schema';
 import type { ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
 import { apparitionControls } from '../../forge/apparitionLook';
 import { mercurialControls, SPECIES_OPTIONS } from '../../forge/mercurial';
@@ -784,8 +785,8 @@ const looks: NodeDef[] = [
     params: [
       select('preset', 'Preset', [['gold-pour', 'Molten Gold Pour'], ['gold-over-glass', 'Gold Over Glass'], ['viscous-ink', 'Viscous Ink'], ['morph-glass', 'Morph Glass']]),
       select('material', 'Liquid', [['auto', 'Preset default'], ['gold', 'Molten gold'], ['ink', 'Black ink'], ['jelly', 'Refractive jelly']]),
-      select('style', 'Style', [['ink', 'Opaque / glossy'], ['water', 'Clear water'], ['lava', 'Glowing lava'], ['chocolate', 'Thick glaze']]),
-      num('viscosity', 'Viscosity', 0.1, 6, 1), num('pour', 'Pour rate', 0, 3, 1.15),
+      select('style', 'Style', [['ink', 'Opaque / glossy'], ['water', 'Clear water'], ['lava', 'Glowing lava'], ['chocolate', 'Thick glaze'], ['mercury', 'Mirror mercury']]),
+      num('viscosity', 'Viscosity', 0.1, 6, 1), num('pour', 'Master pour', 0, 3, 1.15),
       num('morphSpeed', 'Morph speed', 0, 3, 0.85), num('ior', 'Glass IOR', 1.05, 2.4, 1.52),
       num('dispersion', 'Dispersion', 0, 0.1, 0.024, 0.001), num('frost', 'Frost', 0, 0.5, 0.02, 0.005),
       num('size', 'Scale', 0.35, 2.2, 1), num('deform', 'Curl deform', 0, 1, 0.22),
@@ -794,8 +795,15 @@ const looks: NodeDef[] = [
       num('tintAmount', 'Tint strength', 0, 1, 0.35), color('liquidColour', 'Liquid color', [242, 184, 68]),
       select('backdrop', 'Backdrop', [['black', 'Black'], ['space', 'Light rings'], ['room', 'Stage room']]),
       toggle('floor', 'Catch floor', true),
+      toggle('stageCollision', 'Collide with stage meshes', true),
+      toggle('liquidSurface', 'Volume surface: wet trails, foam, spray', false),
+      ...POUR_SETTINGS.map(([key, label, min, max, def]) => num(key, label, min, max, def, key.endsWith('Radius') ? 0.0005 : 0.01)),
     ],
     matter: (c) => ({
+      ...(c.v('preset') !== 'morph-glass' ? {
+        flow: Object.fromEntries(POUR_SETTINGS.map(([key]) => [key, c.m(key)])),
+        stageCollision: !!c.v('stageCollision'), liquidSurface: !!c.v('liquidSurface'),
+      } : {}),
       preset: String(c.v('preset')) as MatterDecl['preset'],
       material: String(c.v('material')) as MatterDecl['material'],
       style: String(c.v('style')) as MatterDecl['style'],

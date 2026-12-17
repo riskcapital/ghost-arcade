@@ -12,21 +12,21 @@
     {
       "name": "Torus Knot Braid",
       "kind": "strip",
-      "maxStrips": 46,
+      "maxStrips": 35,
       "steps": 96,
       "lanes": 9,
-      "count": 46,
+      "count": 35,
       "castsShadow": true,
       "material": {
         "albedo": [
-          0.6941,
-          0.8046,
-          0.4995
+          0.9075,
+          0.8513,
+          0.8913
         ],
-        "metallic": 0.9,
-        "roughness": 0.14,
+        "metallic": 0.68,
+        "roughness": 0.09,
         "clearcoat": 0.8,
-        "glow": 4.65,
+        "glow": 6.29,
         "finish": "iridescent",
         "finishAmount": 0.45
       }
@@ -48,7 +48,7 @@
       "min": 0.1,
       "max": 2.5,
       "step": 0.012,
-      "default": 1.47
+      "default": 1.43
     },
     {
       "kind": "slider",
@@ -58,104 +58,147 @@
       "min": 0,
       "max": 2.5,
       "step": 0.0125,
-      "default": 1.4
+      "default": 1.28
     }
   ],
   "looks": [],
   "stage": {
     "camera": {
-      "orbit": 0.46,
-      "distance": 3.08,
-      "height": 0.57,
+      "orbit": -0.41,
+      "distance": 4.08,
+      "height": 0.52,
       "target": [
         0,
         0.92,
         0
       ],
-      "lens": 48,
+      "lens": 56,
       "focus": 3.3,
-      "fStop": 3.96,
-      "orbitSpeed": 0.09,
-      "dolly": 0.34,
+      "fStop": 3.87,
+      "orbitSpeed": -0.18,
+      "dolly": 0.15,
       "dollyPeriod": 24,
-      "drift": 0.06
+      "drift": 0.05
     },
     "environment": {
-      "kind": "studio",
-      "azimuth": -0.72,
-      "elevation": 0.21,
-      "sunIntensity": 284.91,
-      "strips": 11.98
+      "kind": "dusk",
+      "azimuth": 2.32,
+      "elevation": 0.24,
+      "sunIntensity": 308.82,
+      "strips": 10.34
     },
     "lights": [
       {
         "position": [
-          -2.28,
-          5.03,
-          2.7
+          -2.24,
+          4.82,
+          2.97
         ],
         "color": [
           1,
           0.5479935021969718,
           0.23489525921588023
         ],
-        "intensity": 2377,
-        "angle": 0.62
+        "intensity": 1700,
+        "angle": 0.47
       },
       {
         "position": [
-          2.06,
-          4.13,
-          -2.49
+          2.62,
+          4.56,
+          -2.14
         ],
         "color": [
           0.36859092219748707,
           0.2195197180748679,
           1
         ],
-        "intensity": 2104,
+        "intensity": 1865,
         "angle": 0.61
       },
       {
         "position": [
           0,
-          4.41,
-          -1.48
+          5.79,
+          -1.28
         ],
         "color": [
           0.04777575355617064,
           0.9157501292792527,
           0.6523701054108211
         ],
-        "intensity": 1455,
+        "intensity": 1951,
         "angle": 0.52
       }
     ],
     "matter": {
+      "flow": {
+        "primaryFlow": 1,
+        "nozzleX": -0.33,
+        "nozzleY": 2.02,
+        "nozzleZ": 0.02,
+        "jetRadius": 0.05,
+        "sheet": 0.12,
+        "jetX": 0.792,
+        "jetY": -1.2,
+        "jetZ": 0,
+        "gravityX": 0,
+        "gravityY": -7.05,
+        "gravityZ": 0,
+        "adhesion": 3,
+        "cohesion": 1,
+        "swirl": 2.26,
+        "turbulence": 0.74,
+        "simSpeed": 1,
+        "impulse": 0,
+        "wetness": 0.85,
+        "drySeconds": 5,
+        "foam": 0.42,
+        "spray": 0.78,
+        "drips": 0.77,
+        "bFlow": 0.6,
+        "bRadius": 0.045,
+        "bX": 0.48,
+        "bY": 1.85,
+        "bZ": 0.12,
+        "bJetX": -1.15,
+        "bJetY": -1,
+        "bJetZ": -0.25,
+        "cFlow": 0,
+        "cRadius": 0.038,
+        "cX": 0,
+        "cY": 1.7,
+        "cZ": -0.56,
+        "cJetX": 0,
+        "cJetY": -0.5,
+        "cJetZ": 1.6
+      },
+      "stageCollision": true,
+      "liquidSurface": false,
       "preset": "gold-pour",
       "material": "gold",
       "style": "lava",
-      "viscosity": 0.69,
+      "viscosity": 1.91,
       "pour": "$pourMorph",
-      "morphSpeed": 1.2,
-      "ior": 1.86,
-      "dispersion": 0.04,
-      "frost": 0.04,
-      "size": 1.14,
-      "deform": 0.59,
+      "morphSpeed": 1.58,
+      "ior": 1.72,
+      "dispersion": 0.03,
+      "frost": 0.07,
+      "size": 0.96,
+      "deform": 0.53,
       "goo": 1.28,
-      "twist": 1.07,
-      "clarity": 0.15,
+      "twist": -0.69,
+      "clarity": 0.16,
       "tint": [
         0.3686,
         0.2195,
         1
       ],
-      "tintAmount": 0.35,
+      "tintAmount": 0.15,
       "liquidColour": [
-        0.1573,
-        0.7519,
-        1
+        1,
+        0.1062,
+        0.017
       ],
       "backdrop": "black",
       "floor": true
@@ -164,13 +207,13 @@
       "density": 0.02
     },
     "optics": {
-      "bloom": 0.09,
-      "exposure": 1.03,
-      "ssr": 0.81,
+      "bloom": 0.08,
+      "exposure": 0.98,
+      "ssr": 0.89,
       "taa": true,
       "caustics": "auto",
-      "causticStrength": 2.12,
-      "streak": 0.02,
+      "causticStrength": 2.04,
+      "streak": 0.01,
       "dispersion": 0,
       "vignette": 0.28,
       "shutter": 0

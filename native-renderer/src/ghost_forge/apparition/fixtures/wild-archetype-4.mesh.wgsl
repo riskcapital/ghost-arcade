@@ -12,29 +12,29 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     let f = k / n;
     let ang = t * TAU + u.phase * 0.35 * 0.25 + f * TAU * 0.15;
     let pf = 5.0;
-    let qf = 5.0;
+    let qf = 3.0;
     let braidA = f * TAU + ang * 2.0;
     let spreadR = 0.09 * (0.25 + 0.75 * fract(k * 0.6180339));
-    let minorR = 0.31 + cos(braidA) * spreadR;
-    let ringR = 1.09 + minorR * cos(qf * ang);
+    let minorR = 0.19 + cos(braidA) * spreadR;
+    let ringR = 0.67 + minorR * cos(qf * ang);
     let knotP = vec3f(ringR * cos(pf * ang), minorR * sin(qf * ang) + sin(braidA) * spreadR, ringR * sin(pf * ang));
     s.root = vec3f(0.0, 0.9, 0.0);
     s.dir = normalize(knotP + vec3f(1e-4, 0.0, 0.0));
     s.p = s.root + knotP;
-    s.radius = 6.62 * 0.001;
+    s.radius = 6.98 * 0.001;
     s.flat = 0.4;
     }
     // Curl Noise Flow (deform)
     {
-    s.p += curl3(s.p * 1.5 + vec3f(0.0, u.phase * 0.35, 0.0)) * 0.17 * t;
+    s.p += curl3(s.p * 1.5 + vec3f(0.0, u.phase * 0.35, 0.0)) * 0.14 * t;
     }
     // Kick Burst (burst)
     {
-    s.p += s.dir * kick() * 0.16 * t;
+    s.p += s.dir * kick() * 0.09 * t;
     }
     // Inner Reveal Glow (glowA)
     {
-    s.glow += (max(vec3f(0.0), (vec3f(0.48, 0.34, 0.12) + vec3f(0.46, 0.34, 0.16) * cos(TAU * (vec3f(1.0, 0.9, 0.7) * ((t) * 1.0 + 0.0) + vec3f(0.04, 0.12, 0.24))))) * 1.12) * exp(-abs(t - fract(u.phase * 0.18 + hashU(strip + 3u))) * 22.0) * param(1u);
+    s.glow += (max(vec3f(0.0), (vec3f(0.72, 0.64, 0.56) + vec3f(0.22, 0.18, 0.15) * cos(TAU * (vec3f(1.0, 1.0, 1.0) * ((t) * 1.0 + 0.0) + vec3f(0.0, 0.08, 0.18))))) * 0.99) * exp(-abs(t - fract(u.phase * 0.35 + hashU(strip + 3u))) * 22.0) * param(1u);
     }
     return s;
 }
