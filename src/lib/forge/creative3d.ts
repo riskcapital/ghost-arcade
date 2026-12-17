@@ -9,7 +9,6 @@
 // geometry lands exactly where the 2D layer drew and never leaves it.
 import type { Layer, LightPaintingContent, SVGContent, TextContent } from '../types';
 import type { LinesContent } from '../lines/types';
-import type { PatternLineState } from '../patterns/patternEval';
 import { lineShapeRenderPoints } from '../lines/geometry';
 
 export type Creative3dRender = '2d' | 'apparition3d';
@@ -39,6 +38,10 @@ export interface Creative3dSettings {
   backlight: boolean;
   /** How much smooth music moves it (0-1). */
   music: number;
+  /** Lines and paint: housings and rails stay when their light is dark. */
+  fixtures: boolean;
+  /** Lines and paint: how much of their light falls on the wall (0-2). */
+  spill: number;
 }
 
 /** Surface height in metres (creative3d.rs SURFACE_H, SURFACE_Y). */
@@ -70,6 +73,8 @@ export function defaultCreative3d(kind: Creative3dKind): Creative3dSettings {
     wall: 0.05,
     backlight: glowing,
     music: 0.5,
+    fixtures: false,
+    spill: 1,
   };
 }
 
@@ -99,6 +104,8 @@ export function normalizeCreative3d(kind: Creative3dKind, value: Partial<Creativ
     wall: clamp(v.wall, 0, 1, d.wall),
     backlight: v.backlight === true,
     music: clamp(v.music, 0, 1, d.music),
+    fixtures: v.fixtures === true,
+    spill: clamp(v.spill, 0, 2, d.spill),
   };
 }
 
@@ -160,39 +167,38 @@ function cssLinear(css: string | undefined, fallback: [number, number, number]):
   return fallback;
 }
 
-/** A Lines layer's tubes: each visible line's rendered points (uv), its
- *  2D width as a share of the surface height, and what a playing pattern
- *  or Timeline cue leaves of it (trim, fade, feather). */
-export function linesCreative3dProducer(
-  content: LinesContent,
-  settings: Creative3dSettings,
-  patternStates?: ReadonlyMap<string, PatternLineState> | null,
-): Record<string, unknown> {
+/** The source the app renders a 3D Lines or Light Painting layer's own 2D
+ *  graph into: its light (creative_light.rs). */
+export function creative3dEmissionSourceId(layerId: string): string {
+  return `creative-emission:${layerId}`;
+}
+
+/** Whether the layer's 3D fixtures are lit by its own 2D frame. */
+export function creative3dLitByFrame(layer: CreativeLayer): boolean {
+  return (layer.type === 'lines' || layer.type === 'lightpainting') && creative3dOn(layer);
+}
+
+/** A Lines layer's fixtures: each visible line's rendered points (uv) and
+ *  its 2D width as a share of the surface height. Only the shapes: what
+ *  lights them, and when, is the 2D frame's (animations, sequences,
+ *  patterns, the Timeline, keyframes, modulation, colours). */
+export function linesCreative3dProducer(content: LinesContent, settings: Creative3dSettings): Record<string, unknown> {
   const lines = (content.elements ?? [])
     .filter((e) => e.visible !== false && (e.shape?.points?.length ?? 0) >= 2)
     .slice()
     .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
     .slice(0, 512)
     .map((e) => {
-      const state = patternStates?.get(e.id);
       const pts = lineShapeRenderPoints(e, REFERENCE_H * 16 / 9, REFERENCE_H);
-      const stroke = e.stroke as { color?: number[]; width?: number };
-      const color = Array.isArray(stroke.color) ? stroke.color : [1, 1, 1, 1];
-      const opacity = clamp(e.opacity, 0, 1, 1) * clamp(color[3], 0, 1, 1) * (state ? clamp(state.opacity, 0, 1, 1) : 1);
-      const from = state ? clamp(Math.min(state.from, state.to), 0, 1, 0) : 0;
-      const to = state ? clamp(Math.max(state.from, state.to), 0, 1, 1) : 1;
+      const stroke = e.stroke as { width?: number };
       return {
         p: pts.flatMap((p) => [round4(p.x), round4(p.y)]),
         closed: e.shape.type === 'pointClick' && !!e.shape.closed,
         w: round4(clamp(stroke.width, 0.5, 200, 3) / REFERENCE_H),
-        c: [lin(color[0] ?? 1), lin(color[1] ?? 1), lin(color[2] ?? 1)].map(round4),
-        from: round4(from),
-        to: round4(to),
-        o: round4(opacity),
-        f: round4(state ? clamp(state.feather, 0, 1, 0) : 0),
       };
     });
-  return { kind: 'creative', mode: 'lines', material: settings.material, lines, ...common(settings) };
+  // The Lines graph's source frame holds its rows bottom up.
+  return { kind: 'creative', mode: 'lines', material: settings.material, lines, flipY: true, ...common(settings) };
 }
 
 /** A Light Painting layer's ribbons: per point x, y, pressure, tilt and
@@ -213,14 +219,13 @@ export function paintCreative3dProducer(content: LightPaintingContent, settings:
         const pressure = s.brush.pressureSensitive === false ? 0.7 : clamp(pts[i].pressure, 0, 1, 0.5);
         p.push(round4(pts[i].x), round4(pts[i].y), round4(pressure), round4(clamp(pts[i].tilt, -1, 1, 0)), round4(speed));
       }
-      const c = s.brush.color ?? [255, 255, 255];
-      return { p, w: round4(clamp(s.brush.size, 1, 200, 12) / REFERENCE_H), c: [lin(c[0] / 255), lin(c[1] / 255), lin(c[2] / 255)].map(round4) };
+      return { p, w: round4(clamp(s.brush.size, 1, 200, 12) / REFERENCE_H) };
     });
   return { kind: 'creative', mode: 'paint', material: settings.material, strokes, ...common(settings) };
 }
 
 function common(settings: Creative3dSettings) {
-  return { glow: settings.glow, thickness: settings.thickness, wall: settings.wall, music: settings.music };
+  return { glow: settings.glow, thickness: settings.thickness, wall: settings.wall, music: settings.music, fixtures: settings.fixtures, spill: settings.spill };
 }
 
 /** A pen's tilt as one signed amount (-1..1), for a ribbon's twist. */
@@ -417,26 +422,46 @@ export function creative3dScene(producer: Record<string, unknown>, settings: Cre
   };
 }
 
+/** The stage for light (Lines and Light Painting): the fixtures light it.
+ *  Black lacquer behind them takes their spill and reflects them; a dim key
+ *  shapes the housings; no studio strips (the lacquer would mirror them).
+ *  Mirrored in creative3d_stills.rs `light_scene`. */
+export function creative3dLightScene(producer: Record<string, unknown>, settings: Creative3dSettings, emissionSource: string, aspect = 16 / 9) {
+  const width = aspect * SURFACE_H;
+  const distance = aspect * SURFACE_H * 85 / 36;
+  return {
+    forge: {
+      emissionSource,
+      camera: { position: [0, SURFACE_Y, distance], target: [0, SURFACE_Y, 0], focalLength: 85, fStop: 16 - 14 * settings.focus, focusDistance: distance },
+      lights: [{ position: [-width * 0.73, SURFACE_Y + 1.9, 2.6], target: [0.1, SURFACE_Y - 0.1, 0], angle: 0.85, innerAngle: 0.4, intensity: 170, color: [1, 0.93, 0.84], softness: 1.2 }],
+      ambient: { sky: [0.002, 0.002, 0.0025], ground: [0.001, 0.001, 0.001], strips: 0 },
+      fog: { density: settings.haze * 0.012, heightFalloff: 0.04, anisotropy: 0.62, noise: 0.55, albedo: [0.9, 0.92, 0.96], ambient: 0, far: distance + 8 },
+      smoke: { density: 0 },
+      optics: { taa: true, ssr: 0.8, bloom: 0.55, streak: 0.02, dispersion: 0, vignette: 0.15, maxCoc: Math.round(settings.focus * 10), shutter: 0, exposure: 1 },
+      producers: [producer],
+    },
+  };
+}
+
 const sceneMemo = new WeakMap<object, { key: string; params: Record<string, unknown> }>();
 
 /** The layer's Forge params. Text and SVG (whose masks are large) come back
  *  as the same object until they change, so the sync keys them once. */
-export function creative3dForgeParams(
-  layer: CreativeLayer & Pick<Layer, 'id'>,
-  patternStates?: ReadonlyMap<string, PatternLineState> | null,
-): Record<string, unknown> {
+export function creative3dForgeParams(layer: CreativeLayer & Pick<Layer, 'id'>): Record<string, unknown> {
   const settings = creative3dSettings(layer);
   if (!settings) return {};
-  if (layer.type === 'lines' && layer.linesContent) {
-    return creative3dScene(linesCreative3dProducer(layer.linesContent, settings, patternStates), settings);
-  }
-  if (layer.type === 'lightpainting' && layer.lightPaintingContent) {
-    const content = layer.lightPaintingContent;
-    const key = JSON.stringify(content.apparition3d ?? null);
-    const memo = sceneMemo.get(content);
+  // Lines and Light Painting: the shapes, lit by the layer's own 2D frame.
+  // The same object until the shapes or settings change, so it is keyed once.
+  const lit = layer.type === 'lines' ? layer.linesContent : layer.type === 'lightpainting' ? layer.lightPaintingContent : null;
+  if (lit) {
+    const key = `${layer.id}|${JSON.stringify(lit.apparition3d ?? null)}`;
+    const memo = sceneMemo.get(lit);
     if (memo && memo.key === key) return memo.params;
-    const params = creative3dScene(paintCreative3dProducer(content, settings), settings);
-    sceneMemo.set(content, { key, params });
+    const producer = layer.type === 'lines'
+      ? linesCreative3dProducer(layer.linesContent!, settings)
+      : paintCreative3dProducer(layer.lightPaintingContent!, settings);
+    const params = creative3dLightScene(producer, settings, creative3dEmissionSourceId(layer.id));
+    sceneMemo.set(lit, { key, params });
     return params;
   }
   const content = layer.type === 'text' ? layer.textContent : layer.svgContent;

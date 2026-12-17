@@ -405,7 +405,7 @@
       <span class="lp-title">Lines</span>
       <span class="el-badge">{elements.length}</span>
     </div>
-    {#if layer?.type === 'lines' && !compact}<div class="c3d-wrap"><Creative3dControls {layer} /></div>{/if}
+    {#if layer?.type === 'lines' && !compact}<Creative3dControls {layer} inset={12} />{/if}
 
     <!-- Compact elements list — always visible -->
     {#if elements.length > 0}
