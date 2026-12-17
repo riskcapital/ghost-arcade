@@ -16,6 +16,8 @@ import { executeApparitionTool, isApparitionTool } from './tools/apparitionMcp';
 import { executeCodeTool, isCodeTool } from './tools/codeMcp';
 import { executeInspectTool, isInspectTool } from './tools/inspectMcp';
 import { getSchema } from './tools/schemaMcp';
+import { executeAudioLabTool, isAudioLabTool } from './tools/audioLabMcp';
+import { executeAbletonTool, isAbletonTool } from './tools/abletonMcp';
 
 /**
  * The tool surface an external AI client drives Ghost Arcade through.
@@ -275,6 +277,8 @@ async function runTool(name: string, input: Record<string, unknown>): Promise<Mc
       if (isApparitionTool(name)) return executeApparitionTool(name, input);
       if (isCodeTool(name)) return executeCodeTool(name, input);
       if (isInspectTool(name)) return executeInspectTool(name, input);
+      if (isAudioLabTool(name)) return executeAudioLabTool(name, input);
+      if (isAbletonTool(name)) return executeAbletonTool(name, input);
       if (isDeckMcpTool(name)) {
         return presenterFeatureEnabled()
           ? executeDeckMcpTool(name, input)

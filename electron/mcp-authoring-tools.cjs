@@ -20,14 +20,16 @@ const AUTHORING_TOOLS = [
       + 'Read it before authoring in that area. Domains: layers (types, update fields, corners, masks, blend '
       + 'modes), effects (every effect and its params), signals (sources and target keys), apparition (node '
       + 'catalog, wiring rules, templates; family= filters), shaders (ISF, Three.js and p5.js rules), '
-      + 'map-blocks (content params), media (library kinds), groups (permission groups and the live lock).',
+      + 'map-blocks (content params), media (library kinds), groups (permission groups and the live lock), '
+      + 'audio-lab (tones, kits, song and clip contract, visual voices, cables; section= filters), ableton (actions and link shapes).',
     inputSchema: {
       type: 'object',
       properties: {
         domain: {
           type: 'string',
-          enum: ['layers', 'effects', 'signals', 'apparition', 'shaders', 'map-blocks', 'media', 'groups'],
+          enum: ['layers', 'effects', 'signals', 'apparition', 'shaders', 'map-blocks', 'media', 'groups', 'audio-lab', 'ableton'],
         },
+        section: { type: 'string', description: 'audio-lab only: tones, kits, songs, visual-voices, cables or all.' },
         family: { type: 'string', description: 'apparition only: world, particle, form, deform, look, signal or output.' },
         effectType: { type: 'string', description: 'effects only: one effect\'s params in full.' },
         layerId: { type: 'string', description: 'signals only: the target keys of this layer.' },
@@ -60,6 +62,7 @@ const AUTHORING_TOOLS = [
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['undo', 'redo', 'status', 'undo_agent_batch'] },
+        scope: { type: 'string', enum: ['project', 'audio-lab'], description: 'audio-lab: the Audio Lab\'s own history (clips, patterns, cables). Default project.' },
       },
       required: ['action'],
     },

@@ -86,6 +86,9 @@ describe('MCP handshake', () => {
       'create_layer', 'delete_layer', 'reorder_layers', 'update_layer', 'set_layer_source', 'manage_layer_effects', 'bind_signal',
       'get_apparition_graph', 'write_apparition_graph', 'save_apparition_specter',
       'check_custom_code', 'install_custom_code',
+      // Audio Lab and Ableton Live (audioLabMcp.ts, abletonMcp.ts)
+      'get_audio_lab_state', 'author_audio_lab_song', 'edit_audio_lab_track', 'control_audio_lab_live', 'patch_audio_lab_cables',
+      'get_ableton_state', 'control_ableton_live', 'link_ableton_visuals', 'manage_link_audio',
       // Stage Presenter (src/lib/presenter/deckMcp.ts)
       'get_deck_format', 'list_decks', 'get_deck', 'create_deck', 'write_deck', 'update_deck_element', 'show_deck_slide',
       'list_deck_templates', 'get_background_shader_rules', 'check_background_shader', 'set_deck_background', 'add_deck_chart',

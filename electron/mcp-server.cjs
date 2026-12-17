@@ -26,6 +26,7 @@ const http = require('http');
 const { randomUUID } = require('crypto');
 const { bearerToken, tokensEqual } = require('../server/pairing.cjs');
 const { AUTHORING_TOOLS } = require('./mcp-authoring-tools.cjs');
+const { MUSIC_TOOLS } = require('./mcp-music-tools.cjs');
 const { TOOL_GROUPS, groupOf, normalizeGroups } = require('./mcp-tool-groups.cjs');
 
 const HOST = '127.0.0.1';
@@ -216,6 +217,8 @@ const TOOLS = [
   },
   // Discovery, layers, Apparition and custom code (src/lib/mcp/tools/).
   ...AUTHORING_TOOLS,
+  // Audio Lab and Ableton Live (src/lib/mcp/tools/audioLabMcp.ts, abletonMcp.ts).
+  ...MUSIC_TOOLS,
   // Stage Presenter: decks are slides that play on a layer. These design and
   // build decks; moving through a deck in front of an audience stays with the
   // person presenting.

@@ -14,6 +14,7 @@ import { lastAgentBatchSteps, undoLastAgentBatch } from '../mcpAudit';
 import type { McpToolResult } from '../mcpTools';
 import { draftScene } from './apparitionMcp';
 import { libraryItems } from './codeMcp';
+import { audioLabHistoryAction } from './audioLabMcp';
 import { isfManifest } from './layersMcp';
 import { UNKNOWN_LAYER, fail, layerById, ok } from './common';
 
@@ -146,8 +147,12 @@ async function previewFrame(input: Record<string, unknown>): Promise<McpToolResu
 
 // ── history_action ──────────────────────────────────────────────────────
 
-function historyAction(input: Record<string, unknown>): McpToolResult {
+async function historyAction(input: Record<string, unknown>): Promise<McpToolResult> {
   const action = String(input.action ?? '');
+  if (input.scope === 'audio-lab') {
+    if (action !== 'undo' && action !== 'redo' && action !== 'status') return fail('Audio Lab history takes undo, redo or status.');
+    return audioLabHistoryAction(action);
+  }
   if (action === 'status') return ok({ ...historyStatus(), lastAgentBatchSteps: lastAgentBatchSteps().length });
   if (action === 'undo' || action === 'redo') {
     const res = runHistory(action);
