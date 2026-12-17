@@ -1762,11 +1762,7 @@ impl Cutout {
     }
 
     pub(crate) fn encode(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, depth: &wgpu::TextureView, output: &wgpu::TextureView) {
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Map Blocks Cutout"),
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth) }],
-        });
+        let group = crate::gpu_object_cache::bind_group(device, Some("Map Blocks Cutout"), &self.pipeline.get_bind_group_layout(0), &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth) }]);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Map Blocks Cutout"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

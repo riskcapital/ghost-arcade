@@ -636,7 +636,17 @@ pub(crate) struct PostKit {
     pub(crate) dummy_2d: wgpu::TextureView,
     pub(crate) dummy_3d: wgpu::TextureView,
     pub(crate) noise: wgpu::TextureView,
+    /// Each pass's parameters: one buffer per pass of a frame, reused frame
+    /// to frame (`begin_frame` starts the count again), written before the
+    /// frame's one submit.
+    queue: wgpu::Queue,
+    params: std::cell::RefCell<Vec<wgpu::Buffer>>,
+    next_params: std::cell::Cell<usize>,
 }
+
+/// Passes a frame may take buffers from the pool for; past it (a kit whose
+/// frames are never started again) each pass makes its own, as before.
+const POST_PARAM_SLOTS: usize = 256;
 
 pub(crate) const POST_PRELUDE: &str = r#"
 @group(0) @binding(1) var tex_a: texture_2d<f32>;
@@ -770,6 +780,9 @@ impl PostKit {
             dummy_2d: small(wgpu::TextureDimension::D2, 1),
             dummy_3d: small(wgpu::TextureDimension::D3, 1),
             noise,
+            queue: queue.clone(),
+            params: Default::default(),
+            next_params: Default::default(),
         }
     }
 
@@ -810,6 +823,11 @@ impl PostKit {
         })
     }
 
+    /// A new frame: its passes take the pooled parameter buffers from the first.
+    pub(crate) fn begin_frame(&self) {
+        self.next_params.set(0);
+    }
+
     /// One fullscreen pass into `target`.
     pub(crate) fn run(
         &self,
@@ -820,34 +838,47 @@ impl PostKit {
         bindings: PostBindings,
         target: &wgpu::TextureView,
     ) {
-        use wgpu::util::DeviceExt;
-        let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Forge Post Params"),
-            contents: bytemuck::cast_slice(&bindings.params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let slot = self.next_params.get();
+        self.next_params.set(slot + 1);
+        let params = if slot < POST_PARAM_SLOTS {
+            let mut pool = self.params.borrow_mut();
+            while pool.len() <= slot {
+                pool.push(device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Forge Post Params"),
+                    size: std::mem::size_of::<[[f32; 4]; 2]>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            }
+            let buffer = pool[slot].clone();
+            self.queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&bindings.params));
+            buffer
+        } else {
+            use wgpu::util::DeviceExt;
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Forge Post Params"),
+                contents: bytemuck::cast_slice(&bindings.params),
+                usage: wgpu::BufferUsages::UNIFORM,
+            })
+        };
         let view = |slot: Option<&'_ wgpu::TextureView>| slot.unwrap_or(&self.dummy_2d).clone();
         let (a, b, c, d) = (view(bindings.a), view(bindings.b), view(bindings.c), view(bindings.d));
         let (e, f) = (view(bindings.e), view(bindings.f));
         let volume = bindings.volume.unwrap_or(&self.dummy_3d);
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&a) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&b) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(bindings.depth) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.noise) },
-                wgpu::BindGroupEntry { binding: 6, resource: params.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(volume) },
-                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&c) },
-                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&d) },
-                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&e) },
-                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&f) },
-            ],
-        });
+        let group = crate::gpu_object_cache::bind_group(device, None, &self.layout, &[
+            wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&a) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&b) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(bindings.depth) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.noise) },
+            wgpu::BindGroupEntry { binding: 6, resource: params.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(volume) },
+            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&c) },
+            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&d) },
+            wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&e) },
+            wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&f) },
+        ]);
         let slot = bindings.timing.and_then(crate::pass_timing::slot);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Forge Post"),
@@ -1202,6 +1233,7 @@ impl GhostForge {
     /// groups. The stages below then encode it; `render` runs them all.
     pub(crate) fn prepare<'s>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &'s ForgeScene<'s>) -> PreparedFrame<'s> {
         self.targets.clear = scene.optics.clear_color.unwrap_or([0.0; 3]);
+        self.kit.begin_frame();
         let ow = self.optics.output_width();
         let oh = self.optics.output_height();
         let upscaling = self.targets.width != ow || self.targets.height != oh;

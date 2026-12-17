@@ -111,15 +111,20 @@ fn horizon(@builtin(global_invocation_id) id: vec3u) {
     let dx = select(p - nx, px - p, abs(px.z - p.z) < abs(p.z - nx.z));
     let dy = select(p - ny, py - p, abs(py.z - p.z) < abs(p.z - ny.z));
     let v = normalize(-p);
-    var n = normalize(cross(dx, dy));
+    // Degenerate neighbours (a one-pixel sliver, both sides off the surface)
+    // fall back to facing the camera rather than a NaN the filter would spread.
+    let cn = cross(dx, dy);
+    var n = select(v, normalize(cn), dot(cn, cn) > 1e-20);
     if (dot(n, v) < 0.0) { n = -n; }
+    // View to world: the view rotation's transpose.
+    let rot = transpose(mat3x3f(frame.view[0].xyz, frame.view[1].xyz, frame.view[2].xyz));
 
     let radius = RADIUS;
     let depth = max(-p.z, 1e-3);
     // The radius on screen, in full-resolution pixels.
     let reach_px = min(radius * frame.proj[1][1] * 0.5 / depth * full.y, 0.12 * full.y);
     if (reach_px < 2.0) {
-        textureStore(out_tex, id.xy, vec4f(oct_encode(n), 1.0, depth));
+        textureStore(out_tex, id.xy, vec4f(oct_encode(normalize(rot * n)), 1.0, depth));
         return;
     }
     // Interleaved 4x4 noise for the slice angle and the step offsets; turned
@@ -181,11 +186,9 @@ fn horizon(@builtin(global_invocation_id) id: vec3u) {
         bent += (normalize(ortho) * t0 + v * t1) * proj_len;
     }
     let ao = clamp(visibility / f32(slices), 0.0, 1.0);
-    var b = select(n, normalize(bent), dot(bent, bent) > 1e-8);
-    // View to world: the view rotation's transpose.
-    let rot = mat3x3f(frame.view[0].xyz, frame.view[1].xyz, frame.view[2].xyz);
-    let world = normalize(transpose(rot) * b);
-    textureStore(out_tex, id.xy, vec4f(oct_encode(world), ao, depth));
+    let b = select(n, normalize(bent), dot(bent, bent) > 1e-8 && all(bent == bent));
+    let ao_safe = select(1.0, ao, ao == ao);
+    textureStore(out_tex, id.xy, vec4f(oct_encode(normalize(rot * b)), ao_safe, depth));
 }
 
 "#;
@@ -211,7 +214,8 @@ fn denoise(@builtin(global_invocation_id) id: vec3u) {
     for (var y = -2; y < 2; y++) {
         for (var x = -2; x < 2; x++) {
             let s = textureLoad(src_tex, clamp(vec2i(id.xy) + vec2i(x, y), vec2i(0), size - 1), 0);
-            let w = max(0.0, 1.0 - abs(s.w - c.w) / tolerance);
+            // A sample that is not a number (it should never be) weighs nothing.
+            let w = select(0.0, max(0.0, 1.0 - abs(s.w - c.w) / tolerance), all(s == s));
             ao += s.z * w;
             bent += oct_decode(s.xy) * w;
             weight += w;
@@ -244,8 +248,9 @@ fn gtao_at(prev: vec4f) -> vec4f {
     let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0, 0.0, 0.0, -1.0); }
     let size = vec2i(textureDimensions(gtao_tex));
-    // A texel holds the top-left pixel of its 2x2.
-    let p = uv * vec2f(size) - 0.25;
+    // A texel holds the top-left pixel of its 2x2 (-0.25), filtered over
+    // texels -2..1 around it, so centred half a texel up and left (+0.5).
+    let p = uv * vec2f(size) + 0.25;
     let base = vec2i(floor(p));
     let f = p - floor(p);
     let depth = prev.w;
