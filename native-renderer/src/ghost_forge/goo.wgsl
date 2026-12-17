@@ -219,6 +219,13 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
 
 const MAX_NEAR: u32 = 64u;
 var<private> near: array<u32, 64>;
+var<private> near_t: array<f32, 64>;
+var<private> near_x: array<f32, 64>;
+// While marching: the ray parameter, so segments whose bounds the ray is not
+// inside right now are skipped (< 0: shading, every kept segment counts).
+var<private> march_t: f32 = -1.0;
+// The nearest bound ahead of march_t that was skipped: a step must not pass it.
+var<private> next_enter: f32 = 1e5;
 var<private> near_count: u32;
 
 struct FullOut { @builtin(position) pos: vec4f };
@@ -273,6 +280,11 @@ fn goo(p: vec3f) -> vec2f {
     let k = G.shape.z;
     var first = true;
     for (var n = 0u; n < near_count; n++) {
+        // Marching: only segments whose bounds this point of the ray is inside.
+        if (march_t >= 0.0 && (march_t < near_t[n] || march_t > near_x[n])) {
+            if (near_t[n] > march_t) { next_enter = min(next_enter, near_t[n]); }
+            continue;
+        }
         let e = near[n];
         let i = e / 8u;
         let j = e % 8u;
@@ -285,11 +297,13 @@ fn goo(p: vec3f) -> vec2f {
         }
         let b = blobs[i];
         let c = capsule(b, j);
+        // The blend scales with the segment: big bodies fuse softly, fine tips stay crisp.
+        let kk = max(min(k, max(c.a.w, c.b.w) * 1.6), 1e-4);
         // A segment whose whole reach is beyond the blend cannot change the result.
         let cb = cap_bound(c);
-        if (length(p - cb.xyz) - cb.w > d + k) { continue; }
+        if (length(p - cb.xyz) - cb.w > d + kk) { continue; }
         let di = cap_distance(b, c, p);
-        let s = smin(d, di, k);
+        let s = smin(d, di, kk);
         // Blend the phases on the circle so 0.99 and 0.01 meet, not cross.
         let a = b.vel.w;
         var delta = a - phase;
@@ -402,9 +416,19 @@ fn fs_goo(in: FullOut) -> GooOut {
         let enter = max(-bb - q, 0.0);
         let exit = -bb + q;
         if (exit <= 0.0 || enter > t_scene) { continue; }
-        if (near_count < MAX_NEAR) {
-            near[near_count] = e;
-            near_count += 1u;
+        // Nearest first: when a crowded pixel overflows, the far segments go, not random ones.
+        if (near_count < MAX_NEAR || enter < near_t[MAX_NEAR - 1u]) {
+            var at = min(near_count, MAX_NEAR - 1u);
+            while (at > 0u && near_t[at - 1u] > enter) {
+                near[at] = near[at - 1u];
+                near_t[at] = near_t[at - 1u];
+                near_x[at] = near_x[at - 1u];
+                at -= 1u;
+            }
+            near[at] = e;
+            near_t[at] = enter;
+            near_x[at] = exit;
+            near_count = min(near_count + 1u, MAX_NEAR);
         }
         t0 = min(t0, enter);
         t1 = max(t1, exit);
@@ -419,16 +443,39 @@ fn fs_goo(in: FullOut) -> GooOut {
     var t = t0;
     var hit = false;
     for (var s = 0; s < 96; s++) {
+        march_t = t;
+        next_enter = 1e5;
         let d = goo(ro + rd * t).x;
         if (d < 0.0004 * t) { hit = true; break; }
-        t += max(d * 0.85, 0.0008);
+        // Never past a skipped segment's bounds: stop at their edge and look again.
+        t += max(min(d * 0.85, next_enter - t + 0.0005), 0.0008);
         if (t > t1) { break; }
     }
     if (!hit) {
         if (empty) { return backdrop(rd); }
         discard;
     }
+    march_t = -1.0;
     let p = ro + rd * t;
+    // Shading only looks around the hit: keep the segments within reach of
+    // it, so the normal, occlusion, shadow and thickness samples stay cheap.
+    var kept = 0u;
+    for (var j = 0u; j < near_count; j++) {
+        let e = near[j];
+        let i = e / 8u;
+        var bb: vec4f;
+        if (e % 8u == 7u) {
+            let bp = blobs[i].pos;
+            bb = vec4f(bp.xyz, bp.w * 1.3 + 0.01);
+        } else {
+            bb = cap_bound(capsule(blobs[i], e % 8u));
+        }
+        if (length(p - bb.xyz) - bb.w < 0.28) {
+            near[kept] = e;
+            kept += 1u;
+        }
+    }
+    near_count = kept;
     let n = goo_normal(p);
     let v = -rd;
     let nv = max(dot(n, v), 1e-3);
@@ -436,7 +483,11 @@ fn fs_goo(in: FullOut) -> GooOut {
     let bead_hit = field.y < -5.0;
 
     // Colour: the blended phase, rippled, between the two colours, and the picture riding the flow.
-    let swirl = G.col_a.w * sin(dot(p, vec3f(3.1, 2.3, 2.7)) * G.col_b.w + G.motion.y * 0.7);
+    // Marbling: the blended phase, folded by two octaves of drifting noise,
+    // so colours swirl in laminar veins rather than stripes.
+    let q = p * G.col_b.w + vec3f(0.0, G.motion.y * 0.12, 0.0);
+    let warp = fbm(q);
+    let swirl = G.col_a.w * (fbm(q + vec3f(warp * 2.6, warp * 1.7, -warp * 2.1)) - 0.5) * 2.0;
     let mixv = 0.5 + 0.5 * sin((field.y + swirl) * 6.2831853);
     var base = mix(G.col_a.rgb, G.col_b.rgb, smoothstep(0.15, 0.85, mixv));
     if (G.tex.z > 0.5 && G.tex.x > 0.0) {
@@ -450,50 +501,75 @@ fn fs_goo(in: FullOut) -> GooOut {
     let rough = G.look.y;
     let r = reflect(-v, n);
     let env = env_specular(r, rough) + studio(r, rough) + backdrop_color(r) * 0.35;
+    // Contact occlusion from the goo itself: crevices where strands meet go dark.
+    var occ = 0.0;
+    for (var a = 1; a <= 3; a++) {
+        let h = 0.016 * f32(a * a);
+        occ += (h - goo(p + n * h).x) / h * (0.6 / f32(a));
+    }
+    let ao = clamp(1.0 - occ * 0.55, 0.15, 1.0);
     var color = vec3f(0.0);
-    var lit = vec3f(0.0);
+    var lit = vec3f(0.0);   // diffuse light (tinted by the goo)
+    var spec = vec3f(0.0);  // the clear coat's highlights (white)
     var back = vec3f(0.0);
     for (var i = 0u; i < light_count(); i++) {
         let l = normalize(lights[i].pos.xyz - p);
-        let rad = spot_radiance(i, p, n, 1);
+        var rad = spot_radiance(i, p, n, 1);
+        // The key light: a soft shadow from the goo onto itself.
+        if (i == 0u) {
+            var shade = 1.0;
+            var ts = 0.02;
+            for (var k2 = 0; k2 < 6; k2++) {
+                let dh = goo(p + n * 0.006 + l * ts).x;
+                shade = min(shade, 8.0 * dh / ts);
+                ts += clamp(dh, 0.03, 0.2);
+                if (shade < 0.02 || ts > 1.0) { break; }
+            }
+            rad *= clamp(shade, 0.0, 1.0);
+        }
         back += rad * pow(max(dot(-n, l) * 0.6 + 0.4, 0.0), 2.0) * 0.3183;
+        let nl = max(dot(n, l), 0.0);
         let wrap = max(dot(n, l) * 0.6 + 0.4, 0.0);
         let h = normalize(l + v);
         let a2 = max(rough * rough, 2e-4);
         let nh = max(dot(n, h), 0.0);
         let dd = nh * nh * (a2 - 1.0) + 1.0;
-        lit += rad * (wrap * 0.3183 + a2 / (PI * dd * dd) * 0.25 * fresnel(dot(h, v), 0.04));
+        // GGX with Smith visibility (Kelemen-style), Schlick Fresnel.
+        let vis = 0.25 / max(nl * nv + 0.05, 0.05);
+        lit += rad * wrap * 0.3183;
+        spec += rad * nl * a2 / (PI * dd * dd) * vis * fresnel(dot(h, v), 0.04);
     }
+    lit *= ao;
     if (bead_hit) {
         // Beads: matte in their own colour, or copper or gold.
         let id = u32(-field.y - 10.0);
         let pick = hash(id * 31u + 5u);
         if (pick < G.extra.w) {
             let metal = select(vec3f(0.95, 0.62, 0.42), vec3f(1.0, 0.78, 0.36), pick < G.extra.w * 0.5);
-            color = env * (metal + (1.0 - metal) * pow(1.0 - nv, 5.0)) * 0.9 + lit * metal * 0.25;
+            color = (env * ao * 0.9 + spec * 4.0) * (metal + (1.0 - metal) * pow(1.0 - nv, 5.0));
         } else {
-            color = G.bead.rgb * (lit * 0.6 + env_diffuse(n) * 0.4 + 0.03) + env * fresnel(nv, 0.04) * 0.4;
+            color = G.bead.rgb * (lit * 0.6 + env_diffuse(n) * 0.4 * ao + 0.03) + env * ao * fresnel(nv, 0.04) * 0.4 + spec;
         }
     } else if (finish == 5u) {
         // Gloss paint: saturated colour under a hard clear coat.
-        color = base * (lit * 0.28 + env_diffuse(n) * 0.15 + 0.008) + env * fresnel(nv, 0.04) * 0.75;
+        color = base * (lit * 0.28 + env_diffuse(n) * 0.15 * ao + 0.008) + env * ao * fresnel(nv, 0.04) * 0.75 + spec;
     } else if (finish == 1u) {
         // Chrome: the colour only tints what it mirrors.
         // Metal mirrors a darker room than the backdrop, so the tint reads.
         let f0 = mix(vec3f(0.92), base, 0.95);
         let room = env_specular(r, rough) * 0.22 + studio(r, rough) + backdrop_color(r) * 0.08;
-        color = room * (f0 + (1.0 - f0) * pow(1.0 - nv, 5.0)) + lit * f0 * 0.12;
+        color = (room * ao + spec * 4.0) * (f0 + (1.0 - f0) * pow(1.0 - nv, 5.0)) + lit * f0 * 0.12;
     } else if (finish == 2u) {
         // Iridescent film: hue turns with the viewing angle.
         let film = 0.5 + 0.5 * cos(6.2831853 * (nv * 1.6 + field.y + vec3f(0.0, 0.33, 0.67)));
         let tint = mix(base, film, 0.65);
-        color = env * mix(tint, vec3f(1.0), fresnel(nv, 0.25)) * 0.9 + lit * tint * 0.4;
+        color = env * ao * mix(tint, vec3f(1.0), fresnel(nv, 0.25)) * 0.9 + lit * tint * 0.4 + spec;
     } else if (finish == 3u) {
         // Glass: the scene behind, bent and tinted; the surface mirrors on top.
         let o = refract(-v, n, 1.0 / max(G.look.w, 1.01));
         let through = behind(p, select(o, -v, dot(o, o) < 1e-6)) * mix(vec3f(1.0), base, 0.55);
         let f = fresnel(nv, 0.04);
-        color = through * (1.0 - f) + env * f + lit * 0.05;
+        color = through * (1.0 - f) + env * f + spec;
     } else if (finish == 4u) {
         // Glow: lit from within, brightest face-on.
         color = base * G.look.z * (0.45 + 0.55 * nv) + env * fresnel(nv, 0.04) * 0.6;
@@ -502,7 +578,7 @@ fn fs_goo(in: FullOut) -> GooOut {
         // Light soaks in and wraps round (soft, never chalky); a wet coat on top.
         let sss = env_diffuse(n) * 0.35 + vec3f(0.025);
         let rim = pow(1.0 - nv, 3.0) * 0.25;
-        color = base * (lit * 0.28 + sss * 0.7 + rim) + env * fresnel(nv, 0.04) * 0.6;
+        color = base * (lit * 0.28 + sss * 0.7 * ao + rim) + env * ao * fresnel(nv, 0.04) * 0.6 + spec * 0.8;
     }
     color += base * G.look.z * select(0.0, 0.35, finish != 4u);
     // Light through the goo where it is thin (strands, sheet edges, drips):
