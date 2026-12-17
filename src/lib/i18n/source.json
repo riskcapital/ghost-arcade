@@ -7356,6 +7356,7 @@
  "Listening...",
  "Listening…",
  "Lit {0}D fixtures on this layer's surface. Every animation, sequence, pattern, keyframe and modulation drives them as it drives the {1}D lines.",
+ "Lit {0}D fixtures on this layer's surface. Every animation, sequence, pattern, keyframe and modulation drives them as it drives the {1}D strokes.",
  "Lit {0}D geometry on this layer's surface, with real shadows, reflections, haze and depth of field. {1}D costs less on big edge mappings.",
  "Lit {0}D Specters, Stages and your Studio systems",
  "Lit at once",

@@ -57,8 +57,10 @@
 
     {#if s.render === 'apparition3d'}
       <p class="c3d-hint">
-        {#if lit}
+        {#if kind === 'lines'}
           Lit 3D fixtures on this layer's surface. Every animation, sequence, pattern, keyframe and modulation drives them as it drives the 2D lines.
+        {:else if kind === 'paint'}
+          Lit 3D fixtures on this layer's surface. Every animation, sequence, pattern, keyframe and modulation drives them as it drives the 2D strokes.
         {:else}
           Lit 3D geometry on this layer's surface, with real shadows, reflections, haze and depth of field. 2D costs less on big edge mappings.
         {/if}
