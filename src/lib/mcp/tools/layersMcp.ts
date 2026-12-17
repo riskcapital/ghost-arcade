@@ -19,6 +19,7 @@ import type { ParamControl } from '../../renderer/gpuShaderTypes';
 import { getApparitionDef, apparitionShaderId, apparitionSystems } from '../../apparition/registry';
 import { MAP_BLOCKS_LOOKS, MAP_BLOCKS_PARAMS, applyMapBlocksLook, normalizeMapBlocksContent } from '../../forge/mapBlocks';
 import { jsAnimationFromHtml } from '../../renderer/jsAnimationPage';
+import { mcpSketchOrigin } from '../../renderer/js-animation';
 import {
   SIGNAL_CURVES, SIGNAL_ROUTE_MODES, makeSignalRoute, splitSourceId, type SignalRoute,
 } from '../../control/signalBus';
@@ -520,7 +521,9 @@ async function setLayerSource(input: Record<string, unknown>): Promise<McpToolRe
       const saved = shaderLibrary.getById(id);
       const want = kind === 'p5' ? 'p5js' : 'threejs';
       if (!saved || saved.type !== want) return fail(`No ${kind} sketch "${ref}" in the library (list_media_library kind=${kind}).`);
-      const jsAnimation = jsAnimationFromHtml(saved.code);
+      // An agent's own sketch runs walled wherever it plays.
+      const own = saved.tags?.includes('mcp') === true;
+      const jsAnimation = own ? { ...jsAnimationFromHtml(saved.code), origin: mcpSketchOrigin(saved.name) } : jsAnimationFromHtml(saved.code);
       const source = { id: `mcp-js-${Date.now().toString(36)}`, type: want, src: `library-shader:${saved.id}`, name: saved.name, jsAnimation } as unknown as MediaSource;
       oneStep(() => project.setLayerSource(layer.id, source));
       return ok({ layerId: layer.id, sketch: saved.name, params: jsAnimation.params?.map((p) => p.name) ?? [] });

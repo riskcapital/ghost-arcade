@@ -44,7 +44,7 @@
   import { MEDIA_TRAY_REVEAL_EVENT, type MediaTrayRevealDetail } from './show/timeline/clipMenuActions';
   import { activeBlock, replaceActiveBlockMedia, setBlockShaderValue, setBlockShaderValues, setBlockShaderImageInput, setBlockSketchParam } from '../show/tracks/showBlockEdit';
   import { placeOnSelectedGroupRow } from './show/timeline/groupRowUi';
-  import { captureJSAnimationThumbnail as captureJSAnimationThumbnailInIframe, updateJSAnimationParams } from '../renderer/js-animation';
+  import { captureJSAnimationThumbnail as captureJSAnimationThumbnailInIframe, jsAnimationWalled, updateJSAnimationParams } from '../renderer/js-animation';
   import { singlePlayablePage } from '../p5sketch/wrapSketch';
   import { jsAnimationFromHtml } from '../renderer/jsAnimationPage';
   import { confirmDeleteIfSafeMode } from '../utils/safeMode';
@@ -2119,7 +2119,7 @@
       const plugin = typeof page === 'string' ? null : page.plugin;
       const result = await bridgeInvoke<{ ok: boolean; data_url?: string }>('js_source_thumbnail', plugin
         ? { html: plugin.code, plugin: { code: plugin.code, capabilities: plugin.manifest.capabilities, params: plugin.manifest.params, reviewed: plugin.reviewed } }
-        : { html: typeof page === 'string' ? page : singlePlayablePage(page), walled: typeof page !== 'string' && page.origin?.kind === 'community' })
+        : { html: typeof page === 'string' ? page : singlePlayablePage(page), walled: typeof page !== 'string' && jsAnimationWalled(page) })
         .catch(() => null);
       return result?.ok ? result.data_url : undefined;
     }
