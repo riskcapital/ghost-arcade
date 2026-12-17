@@ -12,6 +12,7 @@
  * code works on `b` (BlockState) with `index`.
  */
 import { POUR_SETTINGS } from '../schema';
+import { ENVIRONMENT_ROOMS } from '$lib/forge/environmentRooms';
 import type { ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
 import { apparitionControls } from '../../forge/apparitionLook';
 import { mercurialControls, SPECIES_OPTIONS } from '../../forge/mercurial';
@@ -928,10 +929,10 @@ const looks: NodeDef[] = [
   },
   {
     type: 'environment', label: 'Sky & Optics', family: 'look',
-    description: 'Studio softboxes or dusk horizon HDRI, screen-space mirror reflections, TAA, caustics and cinema lens optics.',
+    description: 'Studio softboxes, a dusk horizon or a lit room (cathedral, neon corridor, concert rig and more), screen-space mirror reflections, TAA, caustics and cinema lens optics.',
     inputs: [], outputs: [{ key: 'out', label: 'Sky & Optics', type: 'environment' }],
     params: [
-      select('kind', 'Environment', [['studio', 'Dark studio'], ['dusk', 'Dusk horizon']]),
+      select('kind', 'Environment', [['studio', 'Dark studio'], ['dusk', 'Dusk horizon'], ...ENVIRONMENT_ROOMS.map((r): [string, string] => [r.value, r.label])]),
       num('azimuth', 'Sun azimuth', -3.14, 3.14, 0.95), num('elevation', 'Sun elevation', -0.1, 1.4, 0.28),
       num('sunIntensity', 'Sun power', 0, 600, 95, 1), num('strips', 'Softbox strips', 0, 30, 8, 0.5),
       toggle('mirrorRoom', 'Mirror floor and ceiling controls', false),
@@ -950,7 +951,7 @@ const looks: NodeDef[] = [
     ],
     environment: (c) => ({
       environment: {
-        kind: String(c.v('kind')) as 'studio' | 'dusk',
+        kind: String(c.v('kind')) as NonNullable<EnvironmentDecl['kind']>,
         azimuth: Number(c.v('azimuth')),
         elevation: Number(c.v('elevation')),
         sunIntensity: Number(c.v('sunIntensity')),

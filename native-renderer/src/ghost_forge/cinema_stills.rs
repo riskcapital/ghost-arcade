@@ -642,3 +642,17 @@ fn perfect_loop_closes_with_occlusion_and_contact_shadows() {
     assert!(on_mean <= off_mean + 0.01 && on_worst <= off_worst + total / 2000, "the loop does not close with occlusion on");
     assert!(gpu.errors.lock().unwrap().is_empty(), "uncaptured errors: {:?}", gpu.errors.lock().unwrap());
 }
+
+/// The rooms are picked by name as the environment's kind (what the Studio
+/// node and the model panel send) or as `preset`; studio and dusk stay skies.
+#[test]
+fn environment_rooms_parse_by_kind() {
+    use super::ibl::IblPreset;
+    let room = |env: Value| ForgeSceneDesc::from_params(&json!({ "forge": { "environment": env } })).room.map(|r| r.preset);
+    for preset in IblPreset::ALL {
+        assert_eq!(room(json!({ "kind": preset.name(), "sun": [1.0, 0.3, 40, 6] })), Some(preset));
+        assert_eq!(room(json!({ "preset": preset.name() })), Some(preset));
+    }
+    assert_eq!(room(json!({ "kind": "studio", "sun": [1.0, 0.3, 40, 6] })), None);
+    assert_eq!(room(json!({ "kind": "dusk", "sun": [1.0, 0.3, 40, 6] })), None);
+}
