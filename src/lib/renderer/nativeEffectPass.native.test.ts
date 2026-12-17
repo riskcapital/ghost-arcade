@@ -382,6 +382,7 @@ describe('Native effect-pass template', () => {
       ['ink-flow', 186],
       ['block-corrupt', 187],
       ['data-bend', 188],
+      ['custom-fx', 900],
     ]);
     expect(nativeEffectPassManifestEntry('posterize')).toMatchObject({
       code: 8,

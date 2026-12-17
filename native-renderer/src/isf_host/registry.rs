@@ -46,6 +46,25 @@ impl App {
         };
         let stage = string_at(command, &["stage"]).unwrap_or_else(|| "module".to_string());
         let entry = string_at(command, &["entry"]).unwrap_or_else(|| "main".to_string());
+        // Imported custom effects arrive as GLSL and run as graph passes,
+        // which take WGSL: convert here, or draw the layer unchanged.
+        let mut custom_effect_error = None;
+        let source = if string_at(command, &["language"]).as_deref() == Some(CUSTOM_EFFECT_LANGUAGE) {
+            match custom_effect_glsl_to_wgsl(&source) {
+                Ok(wgsl) => wgsl,
+                Err(error) => {
+                    let label = string_at(command, &["label"]).unwrap_or_else(|| shader_id.clone());
+                    self.stats.shader_precompile_failed =
+                        self.stats.shader_precompile_failed.saturating_add(1);
+                    eprintln!("[ghost-render-core] custom effect {shader_id} did not compile: {error}");
+                    // Kept past the pass-through's own (successful) registration below.
+                    custom_effect_error = Some(format!("custom effect \"{label}\": {error}"));
+                    custom_effect_passthrough_wgsl()
+                }
+            }
+        } else {
+            source
+        };
 
         let cap = self.shader_precompile_queue_cap as usize;
         if self.shader_registry.len() >= cap && !self.shader_registry.contains_key(&shader_id) {
@@ -155,7 +174,7 @@ impl App {
                     self.precompiled_shader_count("vertex") as u64;
                 self.stats.precompiled_pixel_shaders =
                     self.precompiled_shader_count("pixel") as u64;
-                self.last_shader_error = None;
+                self.last_shader_error = custom_effect_error;
             }
             Err(err) => {
                 self.stats.shader_precompile_failed =

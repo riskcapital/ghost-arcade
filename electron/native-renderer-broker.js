@@ -239,6 +239,7 @@ const NATIVE_EFFECT_PASS_DESCRIPTORS = [
   { id: 'ink-flow', code: 186 },
   { id: 'block-corrupt', code: 187 },
   { id: 'data-bend', code: 188 },
+  { id: 'custom-fx', code: 900 },
 ];
 
 function nativeGraphReadinessId(id) {
