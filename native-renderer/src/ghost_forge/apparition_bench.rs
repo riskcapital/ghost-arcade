@@ -156,3 +156,79 @@ fn apparition_bench() {
     crate::pass_timing::shutdown();
     assert!(gpu.errors.lock().unwrap().is_empty(), "uncaptured errors: {:?}", gpu.errors.lock().unwrap());
 }
+
+/// Where each scene's GPU time goes: every timed pass, mean ms over 120
+/// frames at 1920x1080 after 60 to warm up, no variants.
+/// `GA_CORE_PASS_TIMING=1 GA_APPARITION_SCENES=<dir> cargo test --release apparition_audit -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn apparition_audit() {
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    crate::pass_timing::init(&gpu.device, &gpu.queue);
+    let (width, height) = (1920u32, 1080u32);
+    let out = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Apparition Audit"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: super::optics::OUTPUT_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = out.create_view(&Default::default());
+    let scenes = std::path::PathBuf::from(std::env::var("GA_APPARITION_SCENES").expect("GA_APPARITION_SCENES"));
+    let mut files: Vec<_> = std::fs::read_dir(&scenes).expect("scene dir").filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    files.sort();
+    let (warm, timed) = (60u32, 120u32);
+    for file in files {
+        let name = file.file_stem().unwrap().to_string_lossy().to_string();
+        let params: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let desc = ForgeSceneDesc::from_params(&params);
+        let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
+        let mut before = None;
+        for k in 0..warm + timed {
+            if k == warm {
+                before = crate::pass_timing::report();
+            }
+            crate::pass_timing::begin_frame(true);
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            let span = crate::pass_timing::slot("forge-layer");
+            if let Some((set, index)) = &span {
+                layer.timing_stamp(&gpu.device, &mut encoder, set, Some(*index), None);
+            }
+            layer.render(&gpu.device, &gpu.queue, &mut encoder, &desc, 3.0 + k as f32 / 60.0, &view, None, None);
+            if let Some((set, index)) = &span {
+                layer.timing_stamp(&gpu.device, &mut encoder, set, None, Some(index + 1));
+            }
+            crate::pass_timing::resolve(&mut encoder);
+            gpu.queue.submit([encoder.finish()]);
+            crate::pass_timing::after_submit();
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        }
+        crate::pass_timing::begin_frame(true);
+        let after = crate::pass_timing::report();
+        let mut line = format!("[audit] {name}");
+        if let (Some(a), Some(b)) = (&before, &after) {
+            let mut rows: Vec<(String, f64)> = b.passes.iter().filter_map(|(key, (sum_b, n_b))| {
+                let (sum_a, n_a) = a.passes.get(key).copied().unwrap_or((0.0, 0));
+                (*n_b > n_a).then(|| (key.clone(), (sum_b - sum_a) / (n_b - n_a) as f64 * ((n_b - n_a) as f64 / timed as f64)))
+            }).collect();
+            rows.sort_by(|x, y| y.1.total_cmp(&x.1));
+            for (key, ms) in rows.iter().filter(|r| r.1 >= 0.05) {
+                line += &format!(" | {key}={ms:.2}");
+            }
+        } else {
+            line += " (set GA_CORE_PASS_TIMING=1 for GPU times)";
+        }
+        let pixels = read_texture(&gpu, &out, 4);
+        let dir = scenes.join("stills");
+        std::fs::create_dir_all(&dir).unwrap();
+        image::save_buffer(dir.join(format!("{name}.png")), &pixels, width, height, image::ColorType::Rgba8).unwrap();
+        eprintln!("{line}");
+    }
+    crate::pass_timing::shutdown();
+}
