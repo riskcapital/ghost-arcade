@@ -12,19 +12,36 @@ import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { liveMatterFields } from '../forge/forgeMatter';
 import { GOO_COLORS, GOO_NUMBERS, PARAM_SLOTS, POUR_SETTINGS, pourGroup, type PourKey, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
-const roomControls: ParamControl[] = [
-  { kind: 'select', key: 'mirrorFloor', group: 'Reflections', label: 'Floor', default: 'water',
-    options: [{ value: 'off', label: 'Off' }, { value: 'mirror', label: 'Flat mirror' }, { value: 'water', label: 'Water' }] },
-  { kind: 'slider', key: 'mirrorLow', group: 'Reflections', label: 'Floor height', min: -5, max: 0, step: 0.01, default: -0.65, showWhen: { mirrorFloor: ['water', 'mirror'] } },
-  { kind: 'slider', key: 'mirrorWaves', group: 'Reflections', label: 'Ripple strength', min: 0, max: 2, step: 0.01, default: 0.85, showWhen: { mirrorFloor: ['water'] } },
-  { kind: 'toggle', key: 'mirrorCeiling', group: 'Reflections', label: 'Ceiling mirror', default: true },
-  { kind: 'slider', key: 'mirrorHigh', group: 'Reflections', label: 'Ceiling height', min: 3.5, max: 12, step: 0.01, default: 4.35 },
-  { kind: 'slider', key: 'mirrorOrders', group: 'Reflections', label: 'Reflections per side', min: 1, max: 4, step: 1, default: 2 },
-];
+/** The mirror room's Reflections controls, defaulting to what the system authored. */
+function roomControls(m?: ApparitionManifest): ParamControl[] {
+  const o = m?.stage.optics ?? {};
+  const room = { mirrorFloor: ['water', 'mirror'] };
+  return [
+    { kind: 'select', key: 'mirrorFloor', group: 'Reflections', label: 'Floor', default: o.mirrorFloor ?? 'water',
+      options: [{ value: 'off', label: 'Off' }, { value: 'mirror', label: 'Flat mirror' }, { value: 'water', label: 'Water' }] },
+    { kind: 'slider', key: 'mirrorLow', group: 'Reflections', label: 'Floor height', min: -5, max: 0, step: 0.01, default: o.mirrorLow ?? -0.65, showWhen: room },
+    { kind: 'slider', key: 'mirrorWaves', group: 'Reflections', label: 'Ripple strength', min: 0, max: 2, step: 0.01, default: o.mirrorWaves ?? 0.85, showWhen: { mirrorFloor: ['water'] } },
+    { kind: 'toggle', key: 'mirrorCeiling', group: 'Reflections', label: 'Ceiling mirror', default: o.mirrorCeiling ?? true },
+    { kind: 'slider', key: 'mirrorHigh', group: 'Reflections', label: 'Ceiling height', min: 3.5, max: 12, step: 0.01, default: o.mirrorHigh ?? 4.35, showWhen: { mirrorCeiling: true } },
+    // Repeats only happen between two mirrors.
+    { kind: 'slider', key: 'mirrorOrders', group: 'Reflections', label: 'Reflections per side', min: 1, max: 4, step: 1, default: o.mirrorOrders ?? 2, showWhen: { ...room, mirrorCeiling: true } },
+  ];
+}
+const ROOM_KEYS = roomControls().map((c) => c.key);
 
 function hasMirrorRoom(m: ApparitionManifest) {
-  return m.stage.optics?.mirrorRoom && !m.controls.some(c => roomControls.some(r => r.key === c.key));
+  return m.stage.optics?.mirrorRoom && !m.controls.some(c => ROOM_KEYS.includes(c.key));
 }
+
+/** Systems drawn only from meshes and stage surfaces: their empty background
+ *  is known from depth, so it can take a colour or be cut out. */
+function ownsBackground(m: ApparitionManifest) {
+  const s = m.stage;
+  return m.meshes.length > 0 && !m.glass && !s.goo && !s.matter && !s.field && !s.particles && !s.pelagic && !s.school
+    && !m.controls.some(c => c.key === 'background' || c.key === 'backgroundColor');
+}
+
+const BACKGROUND_OPTIONS = [{ value: 'scene', label: 'Scene' }, { value: 'color', label: 'Colour' }, { value: 'none', label: 'None (see-through)' }];
 
 /** The stage controls every Apparition system gets after its own. */
 export function stageControls(manifest: ApparitionManifest): ParamControl[] {
@@ -45,14 +62,27 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
     { kind: 'slider', group, key: 'bloom', label: 'Bloom', min: 0, max: 0.6, step: 0.01, default: manifest.stage.optics?.bloom ?? 0.03 },
     { kind: 'slider', group, key: 'exposure', label: 'Exposure', min: 0.1, max: 3, step: 0.01, default: manifest.stage.optics?.exposure ?? 1 },
   ];
-  if (hasMirrorRoom(manifest)) controls.push(...roomControls);
+  if (hasMirrorRoom(manifest)) controls.push(...roomControls(manifest));
   const menu = apparitionControls.find(c => c.key === 'finish');
-  if (menu?.kind === 'select') manifest.meshes.forEach((mesh, i) => {
+  // Every mesh's surface: as designed, or any engine finish at an amount.
+  if (menu?.kind === 'select') manifest.meshes.forEach((_, i) => {
     const key = 'meshFinish' + i;
-    if (!mesh.material.finish || manifest.controls.some(c => c.key === key)) return;
-    controls.push({ ...menu, key, label: 'Finish ' + String.fromCharCode(65 + i), default: 'authored',
+    if (manifest.controls.some(c => c.key === key)) return;
+    const which = manifest.meshes.length > 1 ? ' ' + String.fromCharCode(65 + i) : '';
+    const patterned = menu.options.map(o => String(o.value)).filter(v => v !== 'polished');
+    controls.push({ ...menu, key, label: 'Finish' + which, default: 'authored',
       options: [{ value: 'authored', label: 'As designed' }, { value: 'mirror', label: 'Mirror' }, ...menu.options] });
+    if (!manifest.controls.some(c => c.key === 'meshFinishAmount' + i)) controls.push({
+      kind: 'slider', group: menu.group, key: 'meshFinishAmount' + i, label: 'Finish amount' + which, min: 0, max: 1, step: 0.01,
+      default: typeof manifest.meshes[i].material.finishAmount === 'number' ? manifest.meshes[i].material.finishAmount as number : 0.65,
+      showWhen: { [key]: patterned },
+    });
   });
+  if (ownsBackground(manifest)) {
+    const o = manifest.stage.optics;
+    controls.push({ kind: 'select', group: 'Background', key: 'background', label: 'Background', default: o?.background ?? 'scene', options: BACKGROUND_OPTIONS });
+    controls.push({ kind: 'color', group: 'Background', key: 'backgroundColor', label: 'Colour', default: o?.backgroundColor ?? [12, 14, 20], showWhen: { background: 'color' } });
+  }
   // A particle field born from a picture: which layer's frame.
   const start = (manifest.stage.field as { start?: { shape?: string } } | undefined)?.start;
   if (start?.shape === 'picture') {
@@ -283,6 +313,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     meshes: manifest.meshes.map((m, i) => {
       const key = 'meshFinish' + i;
       const finish = manifest.controls.some(c => c.key === key) ? undefined : value(key);
+      const amount = value('meshFinishAmount' + i);
       let count = m.maxStrips;
       if (typeof m.count === 'number') count = m.count;
       else if (typeof m.count === 'string') {
@@ -298,7 +329,8 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
           metallic: num(m.material.metallic, 1), roughness: num(m.material.roughness, 0.12),
           clearcoat: num(m.material.clearcoat, 0.25), glow: num(m.material.glow, 4),
           ...(finish === 'mirror' ? { metallic: 1, roughness: 0.025, albedo: [0.95, 0.97, 1] }
-            : finishOf(typeof finish === 'string' && finish !== 'authored' ? { ...m.material, finish } : m.material)),
+            : finishOf(typeof finish === 'string' && finish !== 'authored'
+              ? { ...m.material, finish, ...(typeof amount === 'number' ? { finishAmount: amount } : {}) } : m.material)),
         },
       };
     }),
@@ -486,6 +518,16 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
   }
 
   if (worldScene) return { forge: { ...worldScene, ...(fluid ? { smoke: fluid } : {}), producers } };
+  // The empty background: the scene's own, a flat colour (in HDR, so it
+  // reads as picked after exposure), or cut out so the layers below show.
+  const backgroundOptics = () => {
+    if (!ownsBackground(manifest)) return {};
+    const mode = value('background');
+    if (mode === 'none') return { cutout: true };
+    if (mode !== 'color') return {};
+    const exposure = Math.max(0.1, n('exposure', 1));
+    return { background: (value('backgroundColor') as number[]).map((c) => c / exposure) };
+  };
   const env = manifest.stage.environment;
   const opt = manifest.stage.optics;
   // A particle field with no Sky & Optics node plays on a black stage:
@@ -515,7 +557,8 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       streak: opt?.streak ?? 0.002,
       dispersion: opt?.dispersion ?? 0.001,
       vignette: opt?.vignette ?? 0.32,
-      ...(hasMirrorRoom(manifest) ? Object.fromEntries(roomControls.map(c => [c.key, value(c.key)])) : {}),
+      ...(hasMirrorRoom(manifest) ? Object.fromEntries(ROOM_KEYS.map(k => [k, value(k)])) : {}),
+      ...backgroundOptics(),
       ...(opt?.taa !== undefined ? { taa: opt.taa } : {}),
       ...(opt?.ssr !== undefined ? { ssr: opt.ssr } : {}),
       ...(opt?.shutter !== undefined ? { shutter: opt.shutter } : {}),
