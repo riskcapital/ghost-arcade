@@ -44,6 +44,8 @@ export interface Lfo {
 
 export interface TonePatch {
   osc1: Osc;
+  /** Struck resonances relative to oscillator one. Decay is time to 1/e amplitude. */
+  partials?: readonly (readonly [ratio: number, level: number, decaySeconds: number])[];
   osc2?: Osc;
   /** A square an octave under the note. */
   sub?: number;

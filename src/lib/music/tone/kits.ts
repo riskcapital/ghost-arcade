@@ -1,3 +1,4 @@
+import { PRISM_KITS } from './prismKits';
 /**
  * Synthesised drum kits. Every sound is modelled (sine kicks with a pitch
  * sweep and a click, hats from six detuned square waves through band-passes,
@@ -87,6 +88,9 @@ export const DRUM_KITS: DrumKit[] = [
     sounds: [kick(45, 0.9, 2.2, 0.8, { drive: 0.8 }), snare(150, 0.35, 0.9, { drive: 0.7 }), clap(900, 0.45, { drive: 0.5 }), hat(260, 0.1, 0.4, false, { drive: 0.4 }), hat(260, 0.7, 0.4, true, { drive: 0.4 }), tom(80, 0.6, 1.2, { drive: 0.5 }), cowbell(380, 0.5), cymbal(300, 2.5, 0.3, { drive: 0.4 })],
     fx: { drive: 0.4, phaser: { mix: 0.2, rate: 0.2, depth: 0.5, fb: 0.5 } }, gain: 0.8,
   },
+  ...PRISM_KITS.map(({id,name,blurb,gain,pads}) => ({
+    id: id.replace(/^mk\./,'kit.'), name, blurb, gain, sounds: pads.slice(0,8).map(p => p.sound),
+  })),
 ];
 
 const BY_ID = new Map(DRUM_KITS.map((k) => [k.id, k]));

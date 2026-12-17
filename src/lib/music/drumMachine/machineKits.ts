@@ -1,3 +1,4 @@
+import { PRISM_KITS } from '../tone/prismKits';
 /**
  * The drum machine's kits: sixteen pads each, every sound synthesised from
  * the drum engine's models (nothing sampled). A pad also names the kit voice
@@ -240,6 +241,7 @@ export const MACHINE_KITS: MachineKit[] = [
     ],
     gain: 0.9,
   },
+  ...PRISM_KITS,
 ];
 
 const BY_ID = new Map(MACHINE_KITS.map((k) => [k.id, k]));
@@ -273,7 +275,9 @@ export function padForNote(note: number, count = PAD_COUNT): number {
 export function extendedPads(kit: MachineKit, count = BASE_PADS): MachinePad[] {
   const out = kit.pads.slice(0, count);
   const names = new Set(out.map((p) => p.name));
-  const pool = [...MACHINE_KITS.filter((k) => k.family === kit.family && k.id !== kit.id), ...MACHINE_KITS.filter((k) => k.family !== kit.family)];
+  // Extended slots are saved by index. Preserve their sound on pre-Prism beats.
+  const available = kit.id.startsWith('mk.prism-') ? MACHINE_KITS : MACHINE_KITS.filter(k => !PRISM_KITS.includes(k));
+  const pool = [...available.filter((k) => k.family === kit.family && k.id !== kit.id), ...available.filter((k) => k.family !== kit.family)];
   // Take one sound from each kit in turn, so the extra pads are a spread, not one kit's leftovers.
   for (let i = 0; out.length < count && i < PAD_COUNT; i++) {
     for (const k of pool) {
