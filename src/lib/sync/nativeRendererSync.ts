@@ -161,7 +161,9 @@ import {
   type Model3DNativeMesh,
 } from '$lib/renderer/model3dNative';
 import { model3dApparitionSourceId, model3dUsesApparition, setModel3dMeshDiagonal } from '$lib/renderer/model3dApparition';
-import { splatUsesForge } from '$lib/splat/splatForge';
+import { splatClassicOnlyReason, splatForgeMaxSplats, splatUsesForge } from '$lib/splat/splatForge';
+import { apparitionAvailable } from '$lib/features';
+import { forgeSplatHandoff, forgeSplatLoadFor, forgeSplatLoads } from '$lib/splat/forgeSplatLoads';
 import {
   buildSmoke3DNativeComputeGraph,
   buildSmoke3DNativePrecompileCommands,
@@ -650,6 +652,19 @@ export class NativeRendererSync {
     layoutKey: string;
     letters: TextGlyphMetric[];
   }>();
+
+  // Splat layers in Apparition: the file preloads sent (forgeSplatHandoffReady),
+  // and those to send next frame (null: drop the layer's preload).
+  private forgeSplatPreloads = new Map<string, { sig: string; at: number; path: string; max: number }>();
+  /** When each Splat layer last took the Forge route (Apparition draws it now). */
+  private forgeSplatRouted = new Map<string, number>();
+
+  /** Apparition drew this Splat layer a moment ago (its route is core-owned, not in nativeGraphRoutes). */
+  private forgeSplatOnForge(layerId: string): boolean {
+    const at = this.forgeSplatRouted.get(layerId);
+    return at !== undefined && performance.now() - at < 1000;
+  }
+  private forgeSplatPreloadQueue = new Map<string, { path: string; max: number } | null>();
 
   // Splat layers: parsed + packed point buffers, uploaded once per file.
   private nativeSplatState = new Map<string, {
@@ -2159,6 +2174,59 @@ export class NativeRendererSync {
       && l.gpuLayerContent.params?.pourOver === layer.id);
   }
 
+  /**
+   * Whether a Splat layer in Apparition mode takes the Forge route now. The
+   * core reads the file on its own (as Gaussians), which takes seconds on a
+   * big scan: until it reports this file ready, the point graph keeps
+   * drawing the layer and the file is preloaded (`forge_splat_preload`), so
+   * the switch is one frame with no blank. Once on the Forge route the
+   * layer stays there: a new file loads behind the old cloud, which keeps
+   * drawing until the new one is up.
+   */
+  private forgeSplatHandoffReady(layer: Layer): boolean {
+    const content = layer.splatContent;
+    const path = content ? splatForgeLayerPath(content) : null;
+    if (!content || !path) return false;
+    const handoff = forgeSplatHandoff({
+      preloads: this.supportsNativeFeature('forge_splat_preload'),
+      onForge: this.forgeSplatOnForge(layer.id),
+      load: forgeSplatLoadFor(get(forgeSplatLoads), layer.id, path),
+    });
+    if (handoff !== 'forge') this.wantForgeSplatPreload(layer.id, path, splatForgeMaxSplats(content));
+    return handoff === 'forge';
+  }
+
+  /**
+   * Whether Apparition should draw this Splat layer: a 3D option is on, or
+   * Apparition already draws it (it draws the plain looks too, so turning
+   * Relight down or a Shatter pulse ending does not bounce the layer between
+   * renderers; a point-renderer-only effect does take it back). The selected
+   * layer's file is read ahead, so turning a 3D option on only waits for the
+   * upload.
+   */
+  private forgeSplatWanted(layer: Layer): boolean {
+    const content = layer.splatContent!;
+    if (splatUsesForge(content)) return true;
+    const path = splatForgeLayerPath(content);
+    if (path && apparitionAvailable() && get(project).selectedLayerId === layer.id && this.supportsNativeFeature('forge_splat_preload')) {
+      this.wantForgeSplatPreload(layer.id, path, splatForgeMaxSplats(content));
+    }
+    return this.forgeSplatOnForge(layer.id) && splatClassicOnlyReason(content) === null && apparitionAvailable();
+  }
+
+  /** Ask the core to read a Splat layer's file for Apparition: once per file,
+   *  again if the core forgot it, and every few seconds after a failed read
+   *  (a file still being written, access granted later). */
+  private wantForgeSplatPreload(layerId: string, path: string, max: number) {
+    const sig = `${path}|${max}`;
+    const sent = this.forgeSplatPreloads.get(layerId);
+    const now = performance.now();
+    const load = forgeSplatLoadFor(get(forgeSplatLoads), layerId, path);
+    if (sent && sent.sig === sig && ((load && load.state !== 'failed') || now - sent.at < 3000)) return;
+    this.forgeSplatPreloads.set(layerId, { sig, at: now, path, max });
+    this.forgeSplatPreloadQueue.set(layerId, { path, max });
+  }
+
   private nativeGraphRouteForLayer(layer: Layer, includeWarningDisabled = false): NativeGraphLayerRoute | null {
     if (!this.nativeComputeGraphSourceFrames || !this.nativeWgslStdlibWarmed) return null;
     // A hidden model an ink layer pours over keeps its mesh for the ink
@@ -2222,13 +2290,18 @@ export class NativeRendererSync {
     if (layer.type === 'text' && layer.textContent && this.supportsNativeGraphRoute('text')) {
       return this.nativeInstrumentGraphRoute(layer, 'text', includeWarningDisabled);
     }
-    // Forge mode: the core relights and shatters the scan (splatForge.ts).
-    // Off, or with no file the core can open, the point graph draws it.
+    // A Splat layer with a 3D option on (relight, stage, haze, depth of
+    // field, an effect): Apparition draws it (splatForge.ts). Otherwise, or
+    // with no file the core can open, the point graph draws it; it also
+    // holds the picture while Apparition reads the file (the hand-off).
     if (
-      layer.type === 'splat' && layer.splatContent?.filePath && splatUsesForge(layer.splatContent) &&
-      this.supportsNativeGraphRoute('forge') && splatForgeLayerPath(layer.splatContent)
+      layer.type === 'splat' && layer.splatContent?.filePath &&
+      this.supportsNativeGraphRoute('forge') && splatForgeLayerPath(layer.splatContent) &&
+      this.forgeSplatWanted(layer) && this.forgeSplatHandoffReady(layer)
     ) {
-      return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+      const route = this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+      if (route) this.forgeSplatRouted.set(layer.id, performance.now());
+      return route;
     }
     // Map Blocks: the core's Forge layer draws the wall and its room (mapBlocks.ts).
     if (layer.type === 'map-blocks' && layer.mapBlocksContent && this.supportsNativeGraphRoute('forge')) {
@@ -5381,6 +5454,24 @@ export class NativeRendererSync {
       commands.push({ type: 'upload_forge_model', source_id: sourceId, remove: true } as unknown as RendererCommand);
     }
     this.apparitionModelRemovals.clear();
+    // Apparition reads a Splat layer's file ahead of the hand-off
+    // (forgeSplatHandoffReady); a layer that left Apparition, or was removed,
+    // lets its preload go (the core keeps the cloud a while for a toggle back).
+    const selectedId = get(project).selectedLayerId;
+    for (const layerId of this.forgeSplatRouted.keys()) {
+      if (!layers.some((l) => l.id === layerId)) this.forgeSplatRouted.delete(layerId);
+    }
+    for (const layerId of this.forgeSplatPreloads.keys()) {
+      const layer = layers.find((l) => l.id === layerId);
+      if (!layer || layer.type !== 'splat' || (!splatUsesForge(layer.splatContent) && layer.id !== selectedId)) {
+        this.forgeSplatPreloads.delete(layerId);
+        this.forgeSplatPreloadQueue.set(layerId, null);
+      }
+    }
+    for (const [layerId, want] of this.forgeSplatPreloadQueue) {
+      commands.push({ type: 'forge_splat_preload', layer_id: layerId, ...(want ? { path: want.path, max: want.max } : { remove: true }) } as unknown as RendererCommand);
+    }
+    this.forgeSplatPreloadQueue.clear();
     // Mapping composition FX: rebuilt every frame, because the core drains
     // its post-composite queue each render and the uniforms carry time.
     const compositeFxCommand = this.compositeEffectGraphCommand(width, height);

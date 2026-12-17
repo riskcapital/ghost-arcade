@@ -1,5 +1,8 @@
 <script lang="ts">
   import { hasShaderContent } from '$lib/types';
+  import { forgeSplatLoadFor, forgeSplatLoads, type ForgeSplatLoad } from '../splat/forgeSplatLoads';
+  import { splatUsesForge } from '../splat/splatForge';
+  import { splatForgeLayerPath } from '../sync/native/media';
   import { dropSpecterOnLayerRow } from '../specters/specterMapping';
   import { isMac } from '../bridge';
   import { duplicateLayerOwnLines } from '../utils/layerCopy';
@@ -173,6 +176,14 @@
   function toggleCompositionEffectIfNativeReady(effect: Effect) {
     if (nativeEffectPending(effect.type) && !effect.enabled) return;
     project.toggleMappingCompositionEffect(effect.id);
+  }
+
+  /** A Splat layer's Apparition read while it is under way (or failed): the row shows a ring. */
+  function splatRowLoad(layer: any, loads: Record<string, ForgeSplatLoad>): ForgeSplatLoad | null {
+    const content = layer?.type === 'splat' ? layer.splatContent : null;
+    if (!content || !splatUsesForge(content)) return null;
+    const load = forgeSplatLoadFor(loads, layer.id, splatForgeLayerPath(content));
+    return load && load.state !== 'ready' ? load : null;
   }
 
   function nativeLayerPendingReason(layer: any): string | null {
@@ -1909,6 +1920,28 @@
         {/if}
         {#if layer.source?.type === 'shader' && layer.source.musicMotion?.on}
           <MusicMotionMark size={11} live title="Music motion is on" />
+        {/if}
+        {#if layer.type === 'splat'}
+          {@const splatLoad = splatRowLoad(layer, $forgeSplatLoads)}
+          {#if splatLoad}
+            {@const pct = splatLoad.state === 'loading' ? Math.round(splatLoad.progress * 100) : 0}
+            <span
+              class="forge-load-ring"
+              class:failed={splatLoad.state === 'failed'}
+              role="img"
+              aria-label={splatLoad.state === 'failed' ? 'Could not read this file for 3D' : 'Preparing 3D'}
+              title={splatLoad.state === 'failed' ? 'Could not read this file for 3D' : 'Preparing 3D'}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                <circle class="track" cx="8" cy="8" r="6" />
+                {#if splatLoad.state === 'loading'}
+                  <circle class="arc" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray={`${Math.max(4, pct)} 100`} transform="rotate(-90 8 8)" />
+                {:else}
+                  <line class="arc" x1="8" y1="5" x2="8" y2="9" /><line class="arc" x1="8" y1="11" x2="8" y2="11.2" />
+                {/if}
+              </svg>
+            </span>
+          {/if}
         {/if}
 
         <button
@@ -4893,6 +4926,17 @@
   .layer-item.selected .layer-name {
     color: var(--ga-ink-0, #eef0f4);
   }
+
+  .forge-load-ring {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    color: var(--ga-violet, #8f7bff);
+  }
+  .forge-load-ring svg { display: block; }
+  .forge-load-ring .track { fill: none; stroke: var(--ga-line-2, rgba(255, 255, 255, 0.14)); stroke-width: 2; }
+  .forge-load-ring .arc { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; transition: stroke-dasharray 0.25s ease-out; }
+  .forge-load-ring.failed { color: var(--ga-danger, #e5484d); }
 
   .native-layer-row-badge {
     flex: 0 0 auto;

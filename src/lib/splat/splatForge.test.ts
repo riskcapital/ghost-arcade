@@ -11,8 +11,8 @@ const content = (extra: Partial<SplatContent> = {}): SplatContent =>
 const scene = (c: SplatContent) => splatForgeParams(c, '/scans/bust.ply').forge as any;
 
 describe('splat Forge mode', () => {
-  it('defaults to the approved stills: stage, key + rim + two beams, the look and framing', () => {
-    const forge = scene(content());
+  it('a layer saved with the old Apparition switch keeps the approved stills: stage, key + rim + two beams, the look and framing', () => {
+    const forge = scene(content({ forgeMode: true }));
     expect(forge.lights).toHaveLength(4);
     expect(forge.producers.map((p: any) => p.kind)).toEqual(['primitive', 'primitive', 'primitive', 'splat']);
     const splat = forge.producers[3];
@@ -56,19 +56,16 @@ describe('splat Forge mode', () => {
       expect(param.fallback!).toBeGreaterThanOrEqual(param.min);
       expect(param.fallback!).toBeLessThanOrEqual(param.max);
     }
-    expect(splatForgeValue(content(), 'forgeRelight')).toBe(1);
+    expect(splatForgeValue(content(), 'forgeRelight')).toBe(0);
+    expect(splatForgeValue(content({ forgeMode: true }), 'forgeRelight')).toBe(1);
     expect(splatForgeValue(content({ forgeRelight: 0.25 }), 'forgeRelight')).toBe(0.25);
   });
 
-  it('offers its controls to the Layer panel, keyframes and the bus only in Forge mode', () => {
+  it('offers its 3D options to the Layer panel, keyframes and the bus on every layer', () => {
     const layer = createLayer('s', 'S', 'splat');
-    // Off by default (the point renderer); a layer with Relight on shows them.
-    layer.splatContent = { ...layer.splatContent!, forgeMode: undefined as unknown as boolean };
-    expect(discoverKeyframeableParams(layer).some((p) => p.key.startsWith('splat:forge'))).toBe(false);
-    layer.splatContent = { ...layer.splatContent!, forgeMode: true };
     const forge = discoverKeyframeableParams(layer).filter((p) => p.group === 'Splat · Apparition');
     expect(forge.map((p) => p.key)).toContain('splat:forgeImpulse');
-    expect(forge.find((p) => p.key === 'splat:forgeRelight')?.defaultValue).toBe(1);
+    expect(forge.find((p) => p.key === 'splat:forgeRelight')?.defaultValue).toBe(0);
   });
 
   it('hands the core the file’s own path, never a blob', () => {

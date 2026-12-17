@@ -844,6 +844,7 @@ impl App {
                     }
                 }
                 "set_native_graph_layer" => self.apply_native_graph_layer(command),
+                "forge_splat_preload" => self.apply_forge_splat_preload(command),
                 "upload_forge_model" => {
                     if let Err(err) = crate::ghost_forge::forge_models::apply_command(command) {
                         self.last_shader_error = Some(err);
