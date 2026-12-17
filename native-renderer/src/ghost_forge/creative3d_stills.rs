@@ -686,7 +686,7 @@ fn creative_light_contact_sheets() {
             p["strokes"] = json!(strokes_with("glow"));
             p["particles"] = json!(shed);
             let d = light_scene(p, 0.3);
-            for (k, t) in [3.0f32, 3.5, 4.0].into_iter().enumerate() {
+            for (k, t) in [3.0f32, 4.0, 5.0].into_iter().enumerate() {
                 let (px, ms) = shoot(&gpu, &d, &paint_emission, t, k == 0);
                 if k == 0 { eprintln!("[sheet] particles {shed}: GPU {ms:.2} ms at 1080p"); }
                 tiles.push(tile(px, 480, &format!("{shed}  t+{:.1}s", t - 3.0)));

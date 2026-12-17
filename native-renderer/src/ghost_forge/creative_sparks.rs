@@ -56,30 +56,43 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (i >= u.count.x) { return; }
     let b = births[i];
     let style = i32(b.c.y + 0.5);
+    // Padding between chains.
+    if (style == 0) {
+        out[i] = Particle(vec4f(0.0), vec4f(0.0));
+        return;
+    }
     let seed = b.c.z;
     let r = b.c.x;
+    // Lifetimes (s), and chains: a spark's streak, a streamer's ribbon and
+    // an orbiting comet are several particles following one path, each a
+    // little behind the one before (`k`, `lag` seconds apart).
     var life = 2.0;
+    var chain = 1u;
+    var lag = 0.0;
     switch style {
-        case 1: { life = 2.4; }
-        case 2: { life = 0.95; }
-        case 3: { life = 4.5; }
-        case 4: { life = 2.0; }
-        case 5: { life = 3.2; }
-        case 6: { life = 2.6; }
+        case 1: { life = 3.2; }
+        case 2: { life = 1.5; chain = 5u; lag = 0.012; }
+        case 3: { life = 5.0; }
+        case 4: { life = 2.4; chain = 24u; lag = 0.035; }
+        case 5: { life = 2.6; }
+        case 6: { life = 2.2; }
         case 7: { life = 6.0; }
-        case 8: { life = 3.0; }
-        case 9: { life = 5.0; }
-        default: { life = 3.5; }
+        case 8: { life = 3.0; chain = 6u; lag = 0.025; }
+        case 9: { life = 6.0; }
+        default: { life = 4.2; }
     }
+    let k = f32(i % chain);
     life *= 0.8 + 0.4 * hash1(seed * 3.7);
     let cycle = u.time / life + seed * 17.0;
-    let age = fract(cycle);
+    let age0 = fract(cycle);
     let gen = floor(cycle);
     let s1 = hash1(seed * 91.0 + gen * 1.37);
     let s2 = hash1(seed * 57.0 + gen * 2.11);
     let s3 = hash1(seed * 13.0 + gen * 3.71);
     let s4 = hash1(seed * 29.0 + gen * 5.13);
-    let tau = age * life;
+    let tau = max(age0 * life - k * lag, 0.0);
+    let age = tau / life;
+    let trail = 1.0 - k / f32(chain);
     let push = 1.0 + u.push;
 
     // The light at its birth point now, and just ahead along the line.
@@ -97,105 +110,113 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let mx = max(wide.r, max(wide.g, wide.b));
         col = select(lin(c.rgb), wide / max(mx, 1e-4) * level, mx > 1e-3);
     }
-    if (lit < 0.06) {
+    if (lit < 0.06 || age0 * life < k * lag) {
         out[i] = Particle(vec4f(b.a.xy, 0.0, 0.0), vec4f(0.0));
         return;
     }
+    // Sizes in metres (the surface is 2 m tall: 1 cm is about 5 px at
+    // 1080p), scaled a little with the line's width.
+    let scale = clamp(r / 0.012, 0.7, 2.0);
     let o = vec3f(b.a.xy, r * 1.6);
     let t2 = b.b.xy;
     let perp = vec3f(-t2.y, t2.x, 0.0);
     let tan3 = vec3f(t2, 0.0);
     var pos = o;
-    var size = r * 0.08;
+    var size = 0.005;
     var light = col;
     switch style {
         case 1: {
-            // Embers: rise on a wobbling draught, cooling from white-orange to dark.
-            let rise = 0.24 * (0.6 + 0.8 * s1) * push;
-            let w = wind(vec3f(o.xy * 3.0, tau * 0.6 + seed)) * 0.07 * tau * push;
-            pos = o + perp * (s2 - 0.5) * r * 2.0 + vec3f(w.x, rise * tau + w.y * 0.5, 0.05 * tau + abs(w.z) * 0.4);
-            let hot = mix(vec3f(1.0, 0.85, 0.5) * 2.6, vec3f(1.0, 0.3, 0.05), smoothstep(0.0, 0.35, age));
-            light = mix(hot, col * 2.0, 0.3) * pow(1.0 - age, 2.2) * (0.75 + 0.25 * sin(tau * 31.0 + seed * 40.0));
-            size = r * 0.09 * (0.6 + s3) * (1.0 - 0.5 * age);
+            // Embers: rising high on a wobbling draught, cooling from
+            // yellow-orange through orange to dark red.
+            let rise = (0.32 + 0.3 * s1) * push;
+            let w = wind(vec3f(o.xy * 2.0, tau * 0.5 + seed)) * 0.09 * tau;
+            pos = o + perp * (s2 - 0.5) * r * 2.0 + vec3f(w.x + 0.03 * sin(tau * 3.0 + seed * 9.0), rise * tau, 0.03 * tau + abs(w.z) * 0.3);
+            let heat = 1.0 - age;
+            let hot = mix(vec3f(0.55, 0.04, 0.01), mix(vec3f(1.0, 0.32, 0.04), vec3f(1.0, 0.72, 0.25), smoothstep(0.75, 1.0, heat)), smoothstep(0.2, 0.7, heat));
+            light = hot * (5.0 * heat * heat + 0.3) * (0.8 + 0.2 * sin(tau * 23.0 + seed * 40.0)) * smoothstep(0.0, 0.03, age);
+            size = 0.0055 * (0.7 + 0.6 * s3) * (1.0 - 0.4 * age);
         }
         case 2: {
-            // Sparks: sprayed off the line, falling, one bounce off the floor below.
-            let dir = normalize(perp * (s1 * 2.0 - 1.0) * 1.3 + tan3 * (s2 - 0.5) * 0.8 + vec3f(0.0, 0.25, 0.35 + s3));
-            let speed = (0.7 + 1.5 * s4) * push;
-            pos = o + dir * speed * tau + vec3f(0.0, -1.6 * tau * tau, 0.0);
-            let floor_y = o.y - 0.22 - 0.3 * s1;
-            if (pos.y < floor_y) { pos.y = floor_y + (floor_y - pos.y) * 0.3; }
+            // Sparks: flung up and out in arcs, falling, one bounce, each
+            // drawn as a short streak.
+            let dir = normalize(perp * (s1 * 2.0 - 1.0) * 0.9 + tan3 * (s2 - 0.5) * 0.7 + vec3f(0.0, 0.7 + 0.5 * s4, 0.4 * s3));
+            let speed = (1.3 + 1.3 * s4) * push;
+            pos = o + dir * speed * tau + vec3f(0.0, -3.4 * tau * tau, 0.0);
+            let floor_y = o.y - 0.35 - 0.35 * s1;
+            if (pos.y < floor_y) { pos.y = floor_y + (floor_y - pos.y) * 0.35; }
             pos.z = max(pos.z, 0.003);
-            light = mix(vec3f(1.0, 0.92, 0.75) * 7.0, col * 3.0 + vec3f(1.0, 0.4, 0.1), smoothstep(0.0, 0.3, age)) * pow(1.0 - age, 1.6);
-            size = r * 0.05 * (0.7 + 0.6 * s2);
+            light = mix(vec3f(1.0, 0.9, 0.7) * 9.0, vec3f(1.0, 0.45, 0.12) * 4.0 + col * 2.0, smoothstep(0.0, 0.4, age)) * pow(1.0 - age, 1.4) * trail;
+            size = 0.0032 * (0.8 + 0.4 * s2);
         }
         case 3: {
-            // Pollen: drifting off on a curling wind, twinkling, fading.
-            let w = wind(vec3f(o.xy * 2.0 + s1 * 9.0, tau * 0.25)) * 0.16 * tau * push;
-            pos = o + perp * (s2 - 0.5) * r * 3.0 + w + vec3f(0.0, 0.03 * tau, 0.05 * tau);
-            let fade = smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.55, 1.0, age));
-            light = mix(col, vec3f(length(col)), 0.2) * 1.4 * fade * (0.6 + 0.4 * sin(tau * 6.0 + seed * 20.0));
-            size = r * 0.06 * (0.6 + 0.8 * s3);
+            // Pollen: carried sideways on a steady wind, bobbing, fading.
+            let gust = vec3f(0.2 + 0.1 * s1, 0.03, 0.02) * push;
+            let w = wind(vec3f(o.xy * 1.5 + s1 * 9.0, tau * 0.3)) * 0.05 * tau;
+            pos = o + perp * (s2 - 0.5) * r * 3.0 + gust * tau + w + vec3f(0.0, 0.025 * sin(tau * 2.2 + seed * 6.0), 0.0);
+            let fade = smoothstep(0.0, 0.1, age) * (1.0 - smoothstep(0.6, 1.0, age));
+            light = mix(col, vec3f(length(col)), 0.3) * 2.2 * fade;
+            size = 0.0045 * (0.7 + 0.6 * s3);
         }
         case 4: {
-            // Streamers: trailing back along the line and curling away behind it.
-            let back = -tan3 * 0.22 * tau * push;
-            let curl = perp * sin(tau * 5.0 + s1 * 6.28) * 0.035 * tau + wind(vec3f(o.xy * 2.5, tau * 0.4 + s2 * 5.0)) * 0.05 * tau * tau;
-            pos = o + back + curl + vec3f(0.0, 0.02 * tau, 0.05 * tau);
-            light = col * 5.0 * pow(1.0 - age, 1.5);
-            size = r * 0.1 * (1.0 - 0.6 * age);
+            // Streamers: long ribbons trailing back from the line and curling away.
+            let back = -tan3 * 0.16 * tau * push;
+            let curl = perp * sin(tau * 2.6 + s1 * 6.28) * 0.06 * tau + vec3f(0.0, 0.07 * tau, 0.05 * tau) + wind(vec3f(o.xy * 2.0, tau * 0.3 + s2 * 5.0)) * 0.04 * tau * tau;
+            pos = o + back + curl;
+            light = col * 3.5 * pow(1.0 - age, 1.3) * (0.35 + 0.65 * trail);
+            size = 0.0036 * (0.6 + 0.4 * trail);
         }
         case 5: {
-            // Glitter: drifting down and settling, each grain flashing as it turns.
-            let settle = 0.14 * (1.0 - exp(-tau * 1.1)) * push;
-            pos = o + perp * (s1 - 0.5) * r * 6.0 + vec3f(0.0, -settle, 0.02 + 0.1 * s2);
-            let flash = pow(max(0.0, sin(tau * (7.0 + 12.0 * s3) + seed * 30.0)), 14.0) * 5.0 + 0.12;
-            light = mix(col, vec3f(length(col)), 0.5) * flash * pow(1.0 - age, 0.7);
-            size = r * 0.05;
+            // Glitter: drifting down and settling, each grain flashing sharp as it turns.
+            let settle = 0.16 * (1.0 - exp(-tau * 1.2)) * push;
+            pos = o + perp * (s1 - 0.5) * r * 6.0 + vec3f(0.0, -settle, 0.02 + 0.08 * s2);
+            let flash = pow(max(0.0, sin(tau * (5.0 + 9.0 * s3) + seed * 30.0)), 48.0) * 30.0 + 0.08;
+            light = mix(col, vec3f(1.0), 0.6) * flash * pow(1.0 - age, 0.6);
+            size = 0.0035;
         }
         case 6: {
-            // A dissolve: the line breaking into grains that blow away.
-            let gust = vec3f(0.35, 0.12, 0.08) * (0.6 + 0.8 * s1) * push;
-            let w = wind(vec3f(o.xy * 4.0, tau * 0.5)) * 0.06 * tau;
+            // A dissolve: the line breaking into grains that blow away,
+            // slowly at first, then caught by the wind.
+            let gust = vec3f(0.55, 0.22, 0.12) * (0.6 + 0.8 * s1) * push;
+            let w = wind(vec3f(o.xy * 3.0, tau * 0.4)) * 0.08 * tau;
             pos = o + perp * (s2 - 0.5) * r * 1.6 + gust * tau * tau * 0.5 + w;
-            light = col * 1.7 * (1.0 - age);
-            size = r * 0.12 * pow(1.0 - age, 1.2);
+            light = col * 3.0 * (1.0 - age);
+            size = 0.006 * pow(1.0 - age, 0.8) * (0.7 + 0.6 * s3);
         }
         case 7: {
             // Fireflies: wandering round the line, blinking.
             let ph = seed * 6.28;
-            pos = o + perp * (s1 - 0.5) * r * 6.0 + vec3f(sin(tau * 0.9 + ph) * 0.06, sin(tau * 0.7 + ph * 0.5) * 0.05 + 0.02 * tau * push, 0.04 * (1.0 + sin(tau * 0.5 + ph)));
-            let blink = pow(max(0.0, sin(tau * 1.6 + seed * 13.0)), 6.0) * 3.5;
+            pos = o + perp * (s1 - 0.5) * r * 6.0 + vec3f(sin(tau * 0.9 + ph) * 0.08, sin(tau * 0.7 + ph * 0.5) * 0.06 + 0.02 * tau * push, 0.04 * (1.0 + sin(tau * 0.5 + ph)));
+            let blink = pow(max(0.0, sin(tau * 1.6 + seed * 13.0)), 6.0) * 6.0;
             light = mix(col, vec3f(0.8, 1.0, 0.3) * length(col), 0.35) * blink * smoothstep(0.0, 0.1, age) * (1.0 - smoothstep(0.85, 1.0, age));
-            size = r * 0.1;
+            size = 0.006;
         }
         case 8: {
-            // Orbit: grains circling the line, brighter on its near side.
-            let th = u.time * (2.5 + 2.0 * s1) * (1.0 + 0.5 * u.push) + seed * 6.28;
+            // Orbit: comets circling the line, brighter on its near side.
+            let th = (u.time - k * lag) * (2.5 + 2.0 * s1) * (1.0 + 0.5 * u.push) + seed * 6.28;
             let rad = r * (1.6 + 1.4 * s2);
             pos = o + perp * cos(th) * rad + tan3 * sin(th * 0.3) * r + vec3f(0.0, 0.0, (0.5 + 0.5 * sin(th)) * rad * 1.2);
-            light = col * 2.0 * (0.35 + 0.65 * (0.5 + 0.5 * sin(th))) * smoothstep(0.0, 0.1, age) * (1.0 - smoothstep(0.85, 1.0, age));
-            size = r * 0.08;
+            light = col * 4.0 * (0.35 + 0.65 * (0.5 + 0.5 * sin(th))) * trail * smoothstep(0.0, 0.1, age) * (1.0 - smoothstep(0.85, 1.0, age));
+            size = 0.004 * (0.5 + 0.5 * trail);
         }
         case 9: {
-            // Motes: faint dust hanging in the light, slowly turning.
-            let w = wind(vec3f(o.xy * 1.5 + s1 * 7.0, tau * 0.15)) * 0.04 * tau * push;
-            pos = o + perp * (s2 - 0.5) * r * 8.0 + w + vec3f(0.0, 0.012 * tau, 0.06 * s3);
-            let near = exp(-abs(s2 - 0.5) * 4.0);
+            // Motes: dust hanging in the light, slowly turning.
+            let w = wind(vec3f(o.xy * 1.5 + s1 * 7.0, tau * 0.15)) * 0.05 * tau * push;
+            pos = o + perp * (s2 - 0.5) * r * 8.0 + w + vec3f(0.0, 0.015 * tau, 0.06 * s3);
+            let near = exp(-abs(s2 - 0.5) * 3.0);
             light = col * 2.4 * near * smoothstep(0.0, 0.2, age) * (1.0 - smoothstep(0.7, 1.0, age));
-            size = r * 0.07;
+            size = 0.003;
         }
         default: {
-            // Smoke: soft wisps curling up from the line, spreading and fading.
-            let w = wind(vec3f(o.xy * 2.0, tau * 0.3 + s1 * 4.0)) * 0.12 * tau * push;
-            pos = o + perp * (s2 - 0.5) * r * 2.0 + w + vec3f(0.0, 0.13 * tau * push, 0.04 * tau);
-            light = col * 0.16 * pow(1.0 - age, 2.0) * smoothstep(0.0, 0.1, age);
-            size = r * (0.1 + 0.36 * age);
+            // Smoke: wisps billowing up from the line, spreading as they rise.
+            let w = wind(vec3f(o.xy * 1.2, tau * 0.25 + s1 * 4.0)) * 0.16 * tau * push;
+            pos = o + perp * (s2 - 0.5) * r * 2.0 + w + vec3f(0.0, 0.14 * tau * push, 0.04 * tau);
+            light = col * 0.22 * pow(1.0 - age, 1.4) * smoothstep(0.0, 0.15, age);
+            size = (0.03 + 0.2 * age) / 2.3;
         }
     }
     // The drawing head sheds brightest.
-    let bright = 1.5 * u.glow * b.c.w * (1.0 + 2.0 * head) * (1.0 + 0.6 * u.push);
-    out[i] = Particle(vec4f(pos, size * 7.0 * (1.0 + 0.3 * u.push)), vec4f(light * bright, 0.0));
+    let bright = u.glow * b.c.w * (1.0 + 2.0 * head) * (1.0 + 0.6 * u.push);
+    out[i] = Particle(vec4f(pos, size * 2.3 * scale * (1.0 + 0.3 * u.push)), vec4f(light * bright * 1.4, 0.0));
 }
 "#;
 
@@ -221,7 +242,12 @@ struct Uniforms {
 /// The births along one path: every so often, `style`, `gain` bright.
 fn shed_along(path: &[Sample], style: Shed, amount: f32, gain: f32, out: &mut Vec<Birth>) {
     let Some(last) = path.last() else { return };
-    let n = ((last.s * style.density() * amount).round() as usize).min(MAX_PARTICLES.saturating_sub(out.len()));
+    // A chain (a spark's streak, a streamer's ribbon) is `chain` identical
+    // births in a row, aligned so the shader's `i % chain` finds its place.
+    let chain = style.chain();
+    while out.len() % chain != 0 { out.push(Birth { a: [0.0; 4], b: [0.0; 4], c: [0.0, 0.0, 0.0, 0.0] }); }
+    let room = MAX_PARTICLES.saturating_sub(out.len()) / chain;
+    let n = ((last.s * style.density() * amount / chain as f32).round() as usize).min(room);
     if n == 0 { return; }
     // A little ahead along the line: is the head here?
     let ahead = (0.02f32).min(last.s * 0.05);
@@ -233,11 +259,12 @@ fn shed_along(path: &[Sample], style: Shed, amount: f32, gain: f32, out: &mut Ve
         while k + 1 < path.len() && path[k + 1].s < at + ahead { k += 1; }
         let x = &path[j];
         let seed = ((out.len() as u32).wrapping_mul(2_654_435_761) >> 8) as f32 / 16_777_216.0;
-        out.push(Birth {
+        let birth = Birth {
             a: [x.c[0], x.c[1], x.uv[0], x.uv[1]],
             b: [x.t[0], x.t[1], path[(k + 1).min(path.len() - 1)].uv[0], path[(k + 1).min(path.len() - 1)].uv[1]],
             c: [x.r.max(0.009), style as u32 as f32, seed * 97.0 + 0.123, gain],
-        });
+        };
+        for _ in 0..chain { out.push(birth); }
     }
 }
 
@@ -250,7 +277,8 @@ fn births(spec: &Spec) -> Vec<Birth> {
         Body::Lines(_) => {
             for (look, path) in line_fixtures_paths(spec) {
                 let style = match spec.particles { Some(s) => s, None => look.shed() };
-                if let Some(style) = style { shed_along(&path, style, amount, 1.0, &mut out); }
+                // Lines run long: they shed more sparingly than a stroke.
+                if let Some(style) = style { shed_along(&path, style, amount * 0.4, 1.0, &mut out); }
             }
         }
         Body::Paint(strokes) => {
