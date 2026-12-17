@@ -18,7 +18,13 @@ export const SURFACE_FINISHES = ['stone', 'matte', 'chrome', 'glass', 'neon', 'i
 export type SurfaceFinishPreset = (typeof SURFACE_FINISHES)[number];
 /** How a block looks. `light` is a real object: only the light falling on it
  *  is drawn (for projection onto physical blocks). */
-export type SurfaceFinish = { preset: SurfaceFinishPreset; color: string };
+export type SurfaceFinish = {
+  preset: SurfaceFinishPreset;
+  color: string;
+  /** The block's own Apparition stage material (`inherit`: the stage's
+   *  surface). Unset: the legacy preset decides (interactiveStage.ts). */
+  stage?: StageSurface | 'inherit';
+};
 
 /** How the 2D effects meet the world: thrown onto it as projector light (lit,
  *  shadowed, wetted, hidden behind balls), laid over it, or left out. */
@@ -42,8 +48,59 @@ export const ORB_FINISHES = ['mercury', 'crystal', 'obsidian', 'emissive', 'soap
 export type OrbFinish = (typeof ORB_FINISHES)[number];
 export const STAGE_ENGINES = ['apparition', 'classic'] as const;
 export type StageEngine = (typeof STAGE_ENGINES)[number];
-export type ApparitionStage = { engine: StageEngine; surface: StageSurface; orbs: OrbFinish };
+/** The backdrop wall: `match` pairs it with the stage (limestone behind
+ *  obsidian, obsidian behind limestone); `catcher` shows only light. */
+export const WALL_SURFACES = ['match', 'obsidian', 'limestone', 'chrome', 'brass', 'alabaster', 'catcher'] as const;
+export type WallSurface = (typeof WALL_SURFACES)[number];
+/** Music motion on the stage: unset plays at the default amount. */
+export type StageMusic = { on: boolean; amount: number };
+/**
+ * Every field past `orbs` is optional: unset, the core's own look plays
+ * (interactive_stage.rs), so a scene saved before them looks the same.
+ */
+export type ApparitionStage = {
+  engine: StageEngine;
+  surface: StageSurface;
+  orbs: OrbFinish;
+  wallSurface?: WallSurface;
+  /** #rrggbb: the band of Glowing bands orbs. */
+  orbGlowColor?: string;
+  /** 0..1: share of hero orbs (a little over twice the size). */
+  heroShare?: number;
+  /** 0..0.08 metres of chamfer on every front edge. */
+  bevel?: number;
+  /** Key light, degrees round the wall from 12 o'clock and up off it. */
+  keyAzimuth?: number;
+  keyElevation?: number;
+  /** 0..2: the narrow overhead shaft. */
+  practical?: number;
+  /** 0..1: the shaft's gobo pattern. */
+  gobo?: number;
+  /** 0..1: haze in the beams. */
+  haze?: number;
+  /** 0..30 seconds a wet mark takes to dry (0: none). */
+  wet?: number;
+  music?: StageMusic;
+};
 export const defaultApparitionStage = (): ApparitionStage => ({ engine: 'apparition', surface: 'obsidian', orbs: 'mercury' });
+/**
+ * What the core plays for an unset field (interactive_stage.rs), so the
+ * controls show the real value. The key's default direction is the rig's
+ * raking key (high front left).
+ */
+export const STAGE_LOOK_DEFAULTS = {
+  wallSurface: 'match' as WallSurface,
+  orbGlowColor: '#33d8ff',
+  heroShare: 0.1,
+  bevel: 0.035,
+  keyAzimuth: -49,
+  keyElevation: 11,
+  practical: 0.6,
+  gobo: 0.65,
+  haze: 0.65,
+  wet: 9,
+  music: { on: true, amount: 0.7 } as StageMusic,
+};
 
 export const FLAT_MODES = ['projected', 'over', 'off'] as const;
 export type FlatMode = (typeof FLAT_MODES)[number];
@@ -128,7 +185,13 @@ export function validateSurfaceFinish(raw: unknown): SurfaceFinish {
   const base = defaultSurfaceFinish();
   const preset = f.preset === undefined ? base.preset : f.preset;
   if (!SURFACE_FINISHES.includes(preset as SurfaceFinishPreset)) fail('finish', `unknown finish ${String(preset)}`);
-  return { preset: preset as SurfaceFinishPreset, color: color(f.color, 'finish color', base.color) };
+  const stage = f.stage;
+  if (stage !== undefined && stage !== 'inherit' && !STAGE_SURFACES.includes(stage as StageSurface)) fail('finish', `unknown stage material ${String(stage)}`);
+  return {
+    preset: preset as SurfaceFinishPreset,
+    color: color(f.color, 'finish color', base.color),
+    ...(stage !== undefined ? { stage: stage as StageSurface | 'inherit' } : {}),
+  };
 }
 
 export function validateReliefWorld(raw: unknown): ReliefWorld {
@@ -179,9 +242,28 @@ export function validateApparitionStage(raw: unknown): ApparitionStage {
     if (!list.includes(value as T)) fail(where, `unknown ${String(value)}`);
     return value as T;
   };
-  return {
+  const out: ApparitionStage = {
     engine: pick(a.engine, STAGE_ENGINES, d.engine, 'engine'),
     surface: pick(a.surface, STAGE_SURFACES, d.surface, 'surface'),
     orbs: pick(a.orbs, ORB_FINISHES, d.orbs, 'orb finish'),
   };
+  // Optional fields stay unset when they were not saved: the core's look plays.
+  const opt = (key: keyof typeof STAGE_LOOK_DEFAULTS, lo: number, hi: number, where: string) => {
+    if (a[key] !== undefined) (out as Record<string, unknown>)[key] = num(a[key], where, 0, lo, hi);
+  };
+  if (a.wallSurface !== undefined) out.wallSurface = pick(a.wallSurface, WALL_SURFACES, 'match', 'wall surface');
+  if (a.orbGlowColor !== undefined) out.orbGlowColor = color(a.orbGlowColor, 'glow color', STAGE_LOOK_DEFAULTS.orbGlowColor);
+  opt('heroShare', 0, 1, 'hero share');
+  opt('bevel', 0, 0.08, 'bevel');
+  opt('keyAzimuth', -180, 180, 'key direction');
+  opt('keyElevation', 5, 85, 'key height');
+  opt('practical', 0, 2, 'practical');
+  opt('gobo', 0, 1, 'gobo');
+  opt('haze', 0, 1, 'haze');
+  opt('wet', 0, 30, 'wet marks');
+  if (a.music !== undefined) {
+    const m = obj(a.music, 'music');
+    out.music = { on: bool(m.on, 'music on', true), amount: num(m.amount, 'music amount', 0.7, 0, 1) };
+  }
+  return out;
 }

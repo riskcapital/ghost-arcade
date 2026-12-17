@@ -4,7 +4,8 @@ import { interactiveStageBlockers, interactiveStageDescription, interactiveStage
 import { makeEffect } from '$lib/mobile/studio/interactiveEffects';
 import { mappedFacade } from './interactiveStageFixture';
 import { reliefStarterScene } from '$lib/scene3d/reliefStarter';
-import { interactiveStageInput } from './interactiveStage';
+import { interactiveStageInput, stageMusic } from './interactiveStage';
+import { APPARITION_INTERACTIVE_PRESETS, apparitionPresetScene } from '$lib/mobile/studio/interactiveLibrary';
 import { defaultInteractive } from '$lib/mobile/studio/interactive';
 import { defaultReliefWorld, validateReliefWorld } from '$lib/scene3d/worldModel';
 
@@ -28,9 +29,9 @@ describe('Apparition Interactive Stage', () => {
       expect(usesInteractiveStage(scene)).toBe(false);
       expect(interactiveStageBlockers(scene)).toHaveLength(1);
     }
-    // A switched-off effect does not count; tracking does.
+    // A switched-off effect does not count, and tracked hands and bodies play on the stage.
     expect(usesInteractiveStage({ ...facade, effects: [...facade.effects!, { ...makeEffect('fire'), enabled: false }] })).toBe(true);
-    expect(usesInteractiveStage({ ...facade, input: { tracking: 'hands', force: 'attract', strength: 0.8 } })).toBe(false);
+    for (const tracking of ['hands', 'body', 'both'] as const) expect(usesInteractiveStage({ ...facade, input: { tracking, force: 'attract', strength: 0.8 } })).toBe(true);
     expect(usesInteractiveStage({ ...facade, input: { tracking: 'off', force: 'attract', strength: 0.8 } })).toBe(true);
   });
 
@@ -90,12 +91,49 @@ describe('Apparition Interactive Stage', () => {
     expect(params.apparition.interactiveStage.input.throws).toHaveLength(1);
   });
 
+  it('sends the stage look only when it is set, so older scenes look the same', () => {
+    const plain = interactiveStageDescription(mappedFacade()) as any;
+    for (const key of ['bevel', 'keyAzimuth', 'keyElevation', 'gobo', 'haze', 'wet']) expect(plain[key], key).toBeUndefined();
+    expect(plain.orbs.hero).toBeUndefined();
+    expect(plain.practical).toBe(0.6);
+    expect(plain.wallSurface).toBe('limestone');
+    const scene = mappedFacade({ surface: 'brass', orbs: 'emissive', wallSurface: 'chrome', orbGlowColor: '#ff0000', heroShare: 0.3, bevel: 0.06, keyAzimuth: 30, practical: 1.2, gobo: 0.2, haze: 0.9, wet: 20 } as any);
+    const d = interactiveStageDescription(scene) as any;
+    expect(d).toMatchObject({ surface: 'brass', wallSurface: 'chrome', bevel: 0.06, keyAzimuth: 30, keyElevation: 11, practical: 1.2, gobo: 0.2, haze: 0.9, wet: 20 });
+    expect(d.orbs.hero).toBe(0.3);
+    expect(d.orbs.glow[0]).toBeGreaterThan(3);
+    expect(d.orbs.glow[1]).toBe(0);
+    // A block's own stage material wins over its legacy finish; inherit follows the stage.
+    scene.surfaces[0] = { ...scene.surfaces[0], finish: { preset: 'chrome', color: '#ffffff', stage: 'alabaster' } };
+    scene.surfaces[1] = { ...scene.surfaces[1], finish: { preset: 'glass', color: '#ffffff', stage: 'inherit' } };
+    const f = (interactiveStageDescription(scene) as any).faces;
+    expect(f[0].surface).toBe('alabaster');
+    expect(f[1].surface).toBeUndefined();
+  });
+
+  it('carries the quality tier and the export loop, and the stage Music motion setting', () => {
+    const p = interactiveStageForgeParams(mappedFacade(), null, null, { qualityTier: 'low', loopPeriod: 8 }) as any;
+    expect(p.apparition.qualityTier).toBe('low');
+    expect(p.apparition.loopPeriod).toBe(8);
+    expect(stageMusic(mappedFacade())).toEqual({ on: true, amount: 0.7 });
+    expect(stageMusic(mappedFacade({ music: { on: false, amount: 0.2 } } as any))).toEqual({ on: false, amount: 0.2 });
+  });
+
+  it('keeps every Apparition preset on the stage', () => {
+    for (const { id } of APPARITION_INTERACTIVE_PRESETS) {
+      const scene = apparitionPresetScene(id);
+      expect(interactiveStageBlockers(scene), id).toEqual([]);
+      expect(usesInteractiveStage(scene), id).toBe(true);
+    }
+  });
+
   // Review stills: GA_INTERACTIVE_STAGE_OUT=<dir> writes the two looks for the core's stills test.
   it.runIf(!!process.env.GA_INTERACTIVE_STAGE_OUT)('writes the review scenes', () => {
     const dir = process.env.GA_INTERACTIVE_STAGE_OUT!;
     writeFileSync(`${dir}/mercury-cascade.json`, JSON.stringify(interactiveStageDescription(mappedFacade({ surface: 'obsidian', orbs: 'mercury' }))));
     writeFileSync(`${dir}/crystal.json`, JSON.stringify(interactiveStageDescription(mappedFacade({ surface: 'crystal-glass', orbs: 'crystal' }))));
     writeFileSync(`${dir}/default-3d.json`, JSON.stringify(interactiveStageDescription(reliefStarterScene([]))));
+    for (const { id } of APPARITION_INTERACTIVE_PRESETS) writeFileSync(`${dir}/preset-${id}.json`, JSON.stringify(interactiveStageDescription(apparitionPresetScene(id))));
     writeFileSync(`${dir}/real-objects.json`, JSON.stringify(interactiveStageDescription(mappedFacade({ surface: 'real-object', orbs: 'mercury' }, 'effects'))));
   });
 });

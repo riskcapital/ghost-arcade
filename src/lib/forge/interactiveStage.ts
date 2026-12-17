@@ -19,16 +19,18 @@ import type { InteractiveScene } from '$lib/mobile/studio/interactive';
 import { EFFECT_NAMES } from '$lib/mobile/studio/interactiveEffects';
 import { floorDepth, reliefFrame, WALL_HEIGHT } from '$lib/scene3d/relief';
 import { unprojectAt, worldGeometry, type WorldGeo } from '$lib/scene3d/worldGeometry';
-import { defaultApparitionStage, type ReliefWorld } from '$lib/scene3d/worldModel';
+import { defaultApparitionStage, STAGE_LOOK_DEFAULTS, type ApparitionStage, type ReliefWorld, type SurfaceFinish } from '$lib/scene3d/worldModel';
+import { apparitionAvailable } from '$lib/features';
 import { audioMotionPayload, type AudioMotion } from '$lib/audio/audioMotion';
 import type { WorldInputState } from '$lib/interactive/worldInput';
 
 /**
  * What in this scene the Apparition stage cannot draw. The stage draws the
- * world and one Bouncing Balls effect; anything else (the flat styles, the
- * other world effects, a second Bouncing Balls, hand or body tracking) only
- * plays in Classic, so a scene with any of it falls back to Classic rather
- * than losing it. Empty: the stage draws the whole scene.
+ * world and one Bouncing Balls effect, and feels touches and tracked hands
+ * and bodies; anything else (the flat styles, the other world effects, a
+ * second Bouncing Balls) only plays in Classic, so a scene with any of it
+ * falls back to Classic rather than losing it. Empty: the stage draws the
+ * whole scene.
  */
 export function interactiveStageBlockers(scene: InteractiveScene | undefined | null): string[] {
   if (!scene) return [];
@@ -42,17 +44,29 @@ export function interactiveStageBlockers(scene: InteractiveScene | undefined | n
     const name = e.kind === 'balls3d' ? `a second ${EFFECT_NAMES.balls3d}` : EFFECT_NAMES[e.kind] ?? e.kind;
     if (!out.includes(name)) out.push(name);
   }
-  if (scene.input && scene.input.tracking !== 'off') out.push('hand and body tracking');
   return out;
 }
 
-/** Does the native Forge draw this scene (a 3D world, not set to Classic,
- *  with nothing in it only Classic draws)? */
+/**
+ * Does the native Forge draw this scene? Nobody picks an engine: a 3D
+ * world whose elements are all the stage's own plays on the stage, where
+ * this build has Apparition. A world saved as Classic before there was no
+ * choice (`engine: 'classic'`) keeps its picture until it is moved onto the
+ * stage (`stageUpgrade`).
+ */
 export function usesInteractiveStage(scene: InteractiveScene | undefined | null): boolean {
   const world = scene?.world;
   return !!world?.enabled
+    && apparitionAvailable()
     && (world.apparition?.engine ?? defaultApparitionStage().engine) === 'apparition'
     && interactiveStageBlockers(scene).length === 0;
+}
+
+/** A world saved as Classic that the stage could draw as it is: the step onto the stage drops the old choice. */
+export function stageUpgrade(scene: InteractiveScene): InteractiveScene | null {
+  const world = scene.world;
+  if (!world?.enabled || world.apparition?.engine !== 'classic' || interactiveStageBlockers(scene).length) return null;
+  return { ...scene, world: { ...world, apparition: { ...world.apparition, engine: 'apparition' } } };
 }
 
 /** The Studio's legacy finishes, as stage presets (stone, the default, follows the stage's choice). */
@@ -66,6 +80,25 @@ const LEGACY_FINISH: Record<string, string | undefined> = {
   light: 'real-object',
 };
 
+/** A block's material on the stage: its own choice, else its legacy finish's. */
+export function blockStageSurface(finish: SurfaceFinish | undefined): string | undefined {
+  if (!finish) return undefined;
+  if (finish.stage !== undefined) return finish.stage === 'inherit' ? undefined : finish.stage;
+  return LEGACY_FINISH[finish.preset];
+}
+
+/** The backdrop the core draws for `match`: limestone behind obsidian, else obsidian behind limestone. */
+function wallSurfaceOf(stage: ApparitionStage, catcher: boolean): string {
+  if (catcher || stage.wallSurface === 'catcher') return 'real-object';
+  if (stage.wallSurface && stage.wallSurface !== 'match') return stage.wallSurface;
+  return stage.surface === 'limestone' ? 'obsidian' : 'limestone';
+}
+
+/** The stage's Music motion: on at 70% unless set. */
+export function stageMusic(scene: InteractiveScene | undefined | null) {
+  return scene?.world?.apparition?.music ?? STAGE_LOOK_DEFAULTS.music;
+}
+
 /** Metres the floor ledge stands inside the bottom of the frame. */
 const FLOOR_INSET = 0.3;
 
@@ -77,6 +110,11 @@ function linearRgb(hex: string): [number, number, number] {
 }
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+
+/** A band colour as emissive power: the core's default band is about 3 at its peak. */
+function glowRgb(hex: string): [number, number, number] {
+  return linearRgb(hex).map((c) => Math.round(c * 3.2 * 1000) / 1000) as [number, number, number];
+}
 
 export function interactiveStageDescription(scene: InteractiveScene, motion?: AudioMotion | null): Record<string, unknown> {
   const world = scene.world as ReliefWorld;
@@ -100,12 +138,15 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
     aspect: wall ? 1 : undefined,
     look: realObjects ? 'realObjects' : 'sculpture',
     surface: stage.surface,
-    wallSurface: world.wall.catcher ? 'real-object' : stage.surface === 'limestone' ? 'obsidian' : 'limestone',
-    faces: geo.faces.map((f) => ({
-      origin: f.origin, u: f.u, v: f.v, depth: f.depth,
-      points: f.points.map((p) => [p.x, p.y]),
-      ...(f.finish && LEGACY_FINISH[f.finish.preset] ? { surface: LEGACY_FINISH[f.finish.preset] } : {}),
-    })),
+    wallSurface: wallSurfaceOf(stage, world.wall.catcher),
+    faces: geo.faces.map((f) => {
+      const surface = blockStageSurface(f.finish);
+      return {
+        origin: f.origin, u: f.u, v: f.v, depth: f.depth,
+        points: f.points.map((p) => [p.x, p.y]),
+        ...(surface ? { surface } : {}),
+      };
+    }),
     eye: {
       position: geo.projector.pos,
       target: geo.projector.pos.map((p, i) => p + geo.projector.fwd[i]),
@@ -126,7 +167,15 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
     keyColor: linearRgb(world.sun.color),
     rimColor: linearRgb(world.fill.color),
     rim: Math.max(0.4, world.fill.power / 0.9),
-    practical: 0.6,
+    practical: stage.practical ?? STAGE_LOOK_DEFAULTS.practical,
+    // Unset: the core's own look (so a scene saved before these looks the same).
+    ...(stage.bevel !== undefined ? { bevel: stage.bevel } : {}),
+    ...(stage.keyAzimuth !== undefined || stage.keyElevation !== undefined
+      ? { keyAzimuth: stage.keyAzimuth ?? STAGE_LOOK_DEFAULTS.keyAzimuth, keyElevation: stage.keyElevation ?? STAGE_LOOK_DEFAULTS.keyElevation }
+      : {}),
+    ...(stage.gobo !== undefined ? { gobo: stage.gobo } : {}),
+    ...(stage.haze !== undefined ? { haze: stage.haze } : {}),
+    ...(stage.wet !== undefined ? { wet: stage.wet } : {}),
     orbs: {
       count: balls ? Math.round(param('amount', 110)) : 0,
       radius: 0.03 + (0.2 - 0.03) * clamp01(param('size', 0.3)),
@@ -135,6 +184,8 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
       bounce: clamp01(param('bounce', 0.6)),
       friction: clamp01(param('friction', 0.25)),
       finish: stage.orbs,
+      ...(stage.heroShare !== undefined ? { hero: stage.heroShare } : {}),
+      ...(stage.orbGlowColor !== undefined ? { glow: glowRgb(stage.orbGlowColor) } : {}),
       spawn: { center: spawnAt, extent: [Math.max(0.05, width), 0.08, 0.2] },
     },
     ...(motion ? { audioMotion: audioMotionPayload(motion) } : {}),
@@ -156,8 +207,21 @@ export function interactiveStageInput(input: WorldInputState | undefined | null)
   };
 }
 
-export function interactiveStageForgeParams(scene: InteractiveScene, motion?: AudioMotion | null, input?: WorldInputState | null): Record<string, unknown> {
+export type StageFrameOptions = {
+  /** The app's quality tier (nativeGraphQuality.ts): the core trims dust, SSR and blur below balanced. */
+  qualityTier?: string;
+  /** Perfect Loop export: the loop the camera, dust and haze snap to (seconds; 0 live). */
+  loopPeriod?: number;
+};
+
+export function interactiveStageForgeParams(scene: InteractiveScene, motion?: AudioMotion | null, input?: WorldInputState | null, options: StageFrameOptions = {}): Record<string, unknown> {
   const description = interactiveStageDescription(scene, motion);
   const live = interactiveStageInput(input);
-  return { apparition: { interactiveStage: live ? { ...description, input: live } : description } };
+  return {
+    apparition: {
+      interactiveStage: live ? { ...description, input: live } : description,
+      ...(options.qualityTier ? { qualityTier: options.qualityTier } : {}),
+      ...(options.loopPeriod && options.loopPeriod > 0 ? { loopPeriod: options.loopPeriod } : {}),
+    },
+  };
 }
