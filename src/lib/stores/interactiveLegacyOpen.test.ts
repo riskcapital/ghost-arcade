@@ -138,4 +138,23 @@ describe('Interactive projects from before the overhaul', () => {
     const scene = get(layers.project).layers.find((l) => l.id === id)!.source!.effectSource!.interactiveScene;
     expect(stage.usesInteractiveStage(scene)).toBe(true);
   });
+
+  it('follows the mapping: moving a mapped layer moves the stage blocks, the look kept', () => {
+    const media = types.createLayer('wall', 'Wall', 'media');
+    media.corners = { topLeft: { x: 0.1, y: 0.9 }, topRight: { x: 0.4, y: 0.9 }, bottomLeft: { x: 0.1, y: 0.5 }, bottomRight: { x: 0.4, y: 0.5 } } as any;
+    const scene = library.apparitionPresetScene('chrome-vault');
+    scene.world!.apparition!.follow = true;
+    const layer = open([clone(media), interactiveLayer('stage', { interactiveScene: clone(scene) })]);
+    const stop = layers.startInteractiveStageFollow();
+    try {
+      layers.project.update((p) => ({ ...p, layers: p.layers.map((l) => (l.id === 'wall' ? { ...l, corners: { ...l.corners!, topRight: { x: 0.6, y: 0.9 }, bottomRight: { x: 0.6, y: 0.5 } } } : l)) }));
+      const blocks = (layer('stage').source!.effectSource!.interactiveScene as any).surfaces.filter((s: any) => s.behavior === 'solid');
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0].points.map((p: any) => Math.round(p.x * 100) / 100)).toEqual([0.1, 0.6, 0.6, 0.1]);
+      expect(blocks[0].finish.stage).toBe('chrome');
+      expect((layer('stage').source!.effectSource!.interactiveScene as any).world.apparition.follow).toBe(true);
+    } finally {
+      stop();
+    }
+  });
 });

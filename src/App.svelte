@@ -347,6 +347,10 @@
   onMount(() => { const t = setTimeout(() => warnIfOffline(), 4000); return () => clearTimeout(t); });
   // Lines traced from mapped layers follow those layers when they are re-pinned.
   onMount(() => startLinkedLinesSync(project));
+  // The paired iPad's Touch Stage plays the Interactive layer it names (or the selected one).
+  onMount(() => onLiveInput((input) => { routeIpadStageInput(input, get(project)); }));
+  // Interactive stages set to follow the mapping take the mapped outlines again as they move.
+  onMount(() => startInteractiveStageFollow());
   // .svg files dropped on the canvas or the layer list become SVG layers.
   onMount(() => installSvgFileDrop());
   onMount(()=>{
@@ -639,7 +643,11 @@
   import { installTimelineLines } from './lib/timeline/lines/timelineLines';
   import { installVjTimelineRecorder } from './lib/timeline/vjRecord/vjTimelineRecorder';
   import { installSignalBus } from './lib/control/signalBusRuntime';
-  import { receiveLiveInput, pencilFromStroke } from './lib/control/liveInput';
+  import { receiveLiveInput, pencilFromStroke, onLiveInput } from './lib/control/liveInput';
+  import { routeIpadStageInput } from './lib/interactive/ipadStageInput';
+  import { playOnCanvas } from './lib/interactive/playOnCanvas';
+  import { startInteractiveStageFollow } from './lib/stores/layers';
+  import InteractivePlayOverlay from './lib/components/InteractivePlayOverlay.svelte';
   import { planRemoteBounce, readRemoteBounce } from './lib/sync/remoteLightBounce';
   import { setPencilSignal } from './lib/control/signalBusSources';
   import SignalBusUi from './lib/components/control/SignalBusUi.svelte';
@@ -1359,6 +1367,8 @@
   let layerShapeControlPoints: Point2D[] = [];
 
   let viewportEl: HTMLDivElement;
+  /** The Interactive layer played on the canvas (Play on canvas), while it is there and shown. */
+  $: playLayer = $playOnCanvas ? $project.layers.find((l) => l.id === $playOnCanvas && l.visible !== false && !!l.source?.effectSource?.interactiveScene) : undefined;
   let viewportWidth = 800;
   let viewportHeight = 600;
 
@@ -8617,6 +8627,14 @@
         class:space-ready={isSpacePressed}
         role="presentation"
       >
+        <!-- Play on canvas: the selected Interactive layer plays under the pointer; the mapping stays put. -->
+        {#if playLayer}
+          <InteractivePlayOverlay
+            layerId={playLayer.id}
+            corners={playLayer.corners}
+            canvas={{ x: viewportPanX + canvasOffsetX * viewportZoom, y: viewportPanY + canvasOffsetY * viewportZoom, width: canvasWidth * viewportZoom, height: canvasHeight * viewportZoom }}
+          />
+        {/if}
         <div
           class="viewport-content"
           style="transform: translate({viewportPanX}px, {viewportPanY}px) scale({viewportZoom}); transform-origin: 0 0; --inv-zoom: {1 / Math.max(0.01, viewportZoom)};"

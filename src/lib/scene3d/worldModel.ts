@@ -81,6 +81,8 @@ export type ApparitionStage = {
   /** 0..30 seconds a wet mark takes to dry (0: none). */
   wet?: number;
   music?: StageMusic;
+  /** Keep the stage's blocks on the corner-mapped layers' outlines as they are moved. */
+  follow?: boolean;
 };
 export const defaultApparitionStage = (): ApparitionStage => ({ engine: 'apparition', surface: 'obsidian', orbs: 'mercury' });
 /**
@@ -261,6 +263,7 @@ export function validateApparitionStage(raw: unknown): ApparitionStage {
   opt('gobo', 0, 1, 'gobo');
   opt('haze', 0, 1, 'haze');
   opt('wet', 0, 30, 'wet marks');
+  if (a.follow !== undefined) out.follow = bool(a.follow, 'follow mapped layers', false);
   if (a.music !== undefined) {
     const m = obj(a.music, 'music');
     out.music = { on: bool(m.on, 'music on', true), amount: num(m.amount, 'music amount', 0.7, 0, 1) };
