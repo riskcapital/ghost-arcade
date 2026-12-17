@@ -2240,7 +2240,8 @@ export class NativeRendererSync {
     if (!audioVoice && !isNativeReadyGpuShaderId(normalizedShaderId)) return null;
     // Glass & Liquid: the core's Forge layer renders the preset (forgeMatter.ts).
     if (normalizedShaderId === 'forge-orrery' || normalizedShaderId === 'forge-bloom' || normalizedShaderId === 'forge-tectonic' || normalizedShaderId === 'forge-loom' || normalizedShaderId === 'forge-mill' || normalizedShaderId === 'forge-mercurial' || normalizedShaderId === 'forge-matter' || normalizedShaderId === 'forge-sculpture' || normalizedShaderId === 'forge-room' || normalizedShaderId === 'apparition-stage' || normalizedShaderId.startsWith('apparition:')) {
-      return this.supportsNativeGraphRoute('forge') ? this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled) : null;
+      // A build without the engine draws nothing for them (the layer keeps its settings).
+      return apparitionAvailable() && this.supportsNativeGraphRoute('forge') ? this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled) : null;
     }
     let kind: NativeGraphRouteKind | null = null;
     if (audioVoice) {
