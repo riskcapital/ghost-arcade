@@ -1,4 +1,5 @@
 import { get, writable } from 'svelte/store';
+import { project } from '../stores/layers';
 import { currentHistoryStep, runHistory } from './mcpHistory';
 import type { McpGroup } from './toolGroups';
 
@@ -40,7 +41,11 @@ const batchSteps = new Map<number, number[]>();
 function summarize(input: Record<string, unknown>): string {
   const parts: string[] = [];
   for (const key of ['action', 'kind', 'target', 'type', 'domain', 'layerId', 'path', 'name']) {
-    const v = input[key];
+    let v = input[key];
+    // A layer by its name, which the person recognises, rather than its id.
+    if (key === 'layerId' && typeof v === 'string') {
+      try { v = get(project).layers.find((l) => l.id === v)?.name ?? v; } catch { /* keep the id */ }
+    }
     if (typeof v === 'string' && v) parts.push(v.length > 28 ? v.slice(0, 27) + '…' : v);
   }
   return parts.slice(0, 3).join(' · ');

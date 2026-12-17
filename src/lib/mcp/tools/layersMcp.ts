@@ -1,6 +1,5 @@
 import { get } from 'svelte/store';
 import { project } from '../../stores/layers';
-import { runAsOneStep } from '../../stores/historyHooks';
 import { mediaLibrary } from '../../stores/media';
 import { shaderLibrary } from '../../stores/shaderLibrary';
 import { mapBlocksPresets } from '../../stores/mapBlocksPresets';
@@ -28,7 +27,7 @@ import { targetScopeOf } from '../../control/signalBus';
 import { checkShaderValues, describeShaderInputs, type ShaderValue } from '../agentSurface';
 import type { McpToolResult } from '../mcpTools';
 import {
-  UNKNOWN_LAYER, fail, finite, inRange, isObj, layerById, layerIds, newLayerIdSince, ok,
+  UNKNOWN_LAYER, fail, finite, inRange, isObj, layerById, layerIds, newLayerIdSince, ok, oneStep,
 } from './common';
 
 /**
@@ -228,7 +227,7 @@ function createLayer(input: Record<string, unknown>): McpToolResult {
 
   const before = layerIds();
   let id: string | null = null;
-  runAsOneStep(() => {
+  oneStep(() => {
     create(name);
     id = newLayerIdSince(before);
     if (!id) return;
@@ -253,7 +252,7 @@ function createLayer(input: Record<string, unknown>): McpToolResult {
 function deleteLayer(input: Record<string, unknown>): McpToolResult {
   const layer = layerById(input.layerId);
   if (!layer) return fail(UNKNOWN_LAYER);
-  runAsOneStep(() => project.removeLayer(layer.id));
+  oneStep(() => project.removeLayer(layer.id));
   return ok({ deleted: layer.id, name: layer.name });
 }
 
@@ -269,7 +268,7 @@ function reorderLayers(input: Record<string, unknown>): McpToolResult {
   }
   // Group children travel with their group: order the top-level items.
   const units = order.filter((id) => !layers.find((l) => l.id === id)?.parentGroupId);
-  runAsOneStep(() => {
+  oneStep(() => {
     let at = 0;
     for (const id of units) {
       const now = get(project).layers;
@@ -330,7 +329,7 @@ function updateLayer(input: Record<string, unknown>): McpToolResult {
   if (errors.length) return fail('Nothing was changed.', errors);
   if (!Object.keys(patch).length && !warpMode) return fail('Give at least one field to change (see get_schema("layers")).');
 
-  runAsOneStep(() => {
+  oneStep(() => {
     // Through the store's own action, which fits a fresh mesh to the layer's shape.
     if (warpMode) project.setWarpMode(layer.id, warpMode);
     if (Object.keys(patch).length) project.updateLayer(layer.id, patch);
@@ -447,7 +446,7 @@ async function setLayerSource(input: Record<string, unknown>): Promise<McpToolRe
       } else {
         return fail(`No media "${ref}" in the library. Use list_media_library, or give an absolute file path.`);
       }
-      runAsOneStep(() => project.setLayerSource(layer.id, source));
+      oneStep(() => project.setLayerSource(layer.id, source));
       return ok({ layerId: layer.id, source: { type: source.type, name: source.name } });
     }
 
@@ -461,7 +460,7 @@ async function setLayerSource(input: Record<string, unknown>): Promise<McpToolRe
         return fail('Nothing was changed: some values do not fit this shader.', { ...made.rejected, ...strict, inputs: describeShaderInputs(made.source.shaderInputs, made.source.shaderValues) });
       }
       if (!layerById(layer.id)) return fail('The layer was removed meanwhile.');
-      runAsOneStep(() => project.setLayerSource(layer.id, made.source!));
+      oneStep(() => project.setLayerSource(layer.id, made.source!));
       return ok({ layerId: layer.id, shader: made.source.name, inputs: describeShaderInputs(made.source.shaderInputs, made.source.shaderValues) });
     }
 
@@ -480,7 +479,7 @@ async function setLayerSource(input: Record<string, unknown>): Promise<McpToolRe
       if (!def) return fail(`"${ref}" has no controls loaded yet; try again in a moment.`);
       const check = checkControls(def.paramSchema ?? [], params);
       if (Object.keys(check.errors).length) return fail('Nothing was changed: some values do not fit.', check.errors);
-      runAsOneStep(() => project.updateGPULayerContent(layer.id, { shaderId, params: { ...(def.defaultParams ?? {}), ...check.applied } }));
+      oneStep(() => project.updateGPULayerContent(layer.id, { shaderId, params: { ...(def.defaultParams ?? {}), ...check.applied } }));
       return ok({ layerId: layer.id, shaderId, layerType: layerById(layer.id)?.type });
     }
 
@@ -510,7 +509,7 @@ async function setLayerSource(input: Record<string, unknown>): Promise<McpToolRe
       }
       if (Object.keys(errors).length) return fail('Nothing was changed.', errors);
       const next = normalizeMapBlocksContent({ ...content, ...patch });
-      runAsOneStep(() => project.updateLayer(layer.id, { mapBlocksContent: next }));
+      oneStep(() => project.updateLayer(layer.id, { mapBlocksContent: next }));
       return ok({ layerId: layer.id, look: next.look, changed: Object.keys(patch) });
     }
 
@@ -523,7 +522,7 @@ async function setLayerSource(input: Record<string, unknown>): Promise<McpToolRe
       if (!saved || saved.type !== want) return fail(`No ${kind} sketch "${ref}" in the library (list_media_library kind=${kind}).`);
       const jsAnimation = jsAnimationFromHtml(saved.code);
       const source = { id: `mcp-js-${Date.now().toString(36)}`, type: want, src: `library-shader:${saved.id}`, name: saved.name, jsAnimation } as unknown as MediaSource;
-      runAsOneStep(() => project.setLayerSource(layer.id, source));
+      oneStep(() => project.setLayerSource(layer.id, source));
       return ok({ layerId: layer.id, sketch: saved.name, params: jsAnimation.params?.map((p) => p.name) ?? [] });
     }
 
@@ -539,7 +538,7 @@ async function setLayerSource(input: Record<string, unknown>): Promise<McpToolRe
         if (e) errors[key] = e; else patch[key] = v as number;
       }
       if (Object.keys(errors).length || !Object.keys(patch).length) return fail('Nothing was changed.', Object.keys(errors).length ? errors : ['give params { hue, saturation, lightness, alpha }']);
-      runAsOneStep(() => project.updateColorContent(layer.id, patch));
+      oneStep(() => project.updateColorContent(layer.id, patch));
       return ok({ layerId: layer.id, color: { ...layer.colorContent, ...patch } });
     }
 
@@ -552,14 +551,14 @@ async function setLayerSource(input: Record<string, unknown>): Promise<McpToolRe
         if (Object.keys(check.rejected).length || Object.keys(strict).length) {
           return fail('Nothing was changed: some values do not fit this shader.', { ...check.rejected, ...strict, inputs: describeShaderInputs(inputs, layer.source.shaderValues) });
         }
-        runAsOneStep(() => project.setLayerSource(layer.id, { ...layer.source!, shaderValues: { ...(layer.source!.shaderValues ?? {}), ...check.applied } }));
+        oneStep(() => project.setLayerSource(layer.id, { ...layer.source!, shaderValues: { ...(layer.source!.shaderValues ?? {}), ...check.applied } }));
         return ok({ layerId: layer.id, applied: check.applied });
       }
       if (layer.gpuLayerContent?.shaderId) {
         const def = getApparitionDef(layer.gpuLayerContent.shaderId) ?? getShaderDef(layer.gpuLayerContent.shaderId);
         const check = checkControls(def?.paramSchema ?? [], params);
         if (Object.keys(check.errors).length) return fail('Nothing was changed: some values do not fit.', check.errors);
-        runAsOneStep(() => project.updateGPULayerParams(layer.id, check.applied));
+        oneStep(() => project.updateGPULayerParams(layer.id, check.applied));
         return ok({ layerId: layer.id, applied: check.applied });
       }
       if (layer.type === 'map-blocks' || layer.type === 'color') return setLayerSource({ ...input, kind: layer.type });
@@ -610,7 +609,7 @@ function manageEffects(input: Record<string, unknown>): McpToolResult {
       if (Object.keys(check.errors).length) return fail('Nothing was added: some params do not fit.', check.errors);
       const ids = new Set(chain.map((e) => e.id));
       const full = { ...getDefaultEffectParams(type as EffectType), ...check.applied };
-      runAsOneStep(() => {
+      oneStep(() => {
         if (stage) project.addMappingCompositionEffect(type as EffectType, full);
         else project.addEffect(layerId, type as EffectType, full);
       });
@@ -633,7 +632,7 @@ function manageEffects(input: Record<string, unknown>): McpToolResult {
         ...(Object.keys(check.applied).length ? { params: { ...effect.params, ...check.applied } } : {}),
       };
       if (!Object.keys(updates).length) return fail('Give params, enabled or opacity to change.');
-      runAsOneStep(() => {
+      oneStep(() => {
         if (stage) project.updateMappingCompositionEffect(effect.id, updates);
         else project.updateEffect(layerId, effect.id, updates);
       });
@@ -643,7 +642,7 @@ function manageEffects(input: Record<string, unknown>): McpToolResult {
     case 'remove': {
       const effect = chain.find((e) => e.id === input.effectId);
       if (!effect) return fail('Unknown effectId. Use action list.');
-      runAsOneStep(() => {
+      oneStep(() => {
         if (stage) project.removeMappingCompositionEffect(effect.id);
         else project.removeEffect(layerId, effect.id);
       });
@@ -657,7 +656,7 @@ function manageEffects(input: Record<string, unknown>): McpToolResult {
         return fail('order must name every effect id of the chain exactly once.', { effects: ids });
       }
       const next = order.map((id) => chain.find((e) => e.id === id)!);
-      runAsOneStep(() => {
+      oneStep(() => {
         if (stage) {
           for (let i = 0; i < next.length; i += 1) {
             const from = (effectChain(STAGE) ?? []).findIndex((e) => e.id === next[i].id);
@@ -694,7 +693,7 @@ function bindSignal(input: Record<string, unknown>): McpToolResult {
   if (action === 'remove') {
     const route = routes.find((r) => r.id === input.routeId);
     if (!route) return fail('Unknown routeId. Use action list.');
-    runAsOneStep(() => project.removeSignalRoute(route.id));
+    oneStep(() => project.removeSignalRoute(route.id));
     return ok({ removed: route.id });
   }
 
@@ -727,7 +726,7 @@ function bindSignal(input: Record<string, unknown>): McpToolResult {
       ...(input.enabled !== undefined ? { enabled: input.enabled !== false } : {}),
     };
     let id = existing?.id ?? '';
-    runAsOneStep(() => {
+    oneStep(() => {
       if (existing) project.updateSignalRoute(existing.id, fields);
       else {
         const route = makeSignalRoute(fields as Pick<SignalRoute, 'source' | 'targetPath'> & Partial<SignalRoute>);
@@ -769,7 +768,7 @@ function bindSignal(input: Record<string, unknown>): McpToolResult {
       return fail('Give effectId, or use a shader / GPU / Apparition layer.');
     }
     if (clear) {
-      runAsOneStep(() => apply!(null));
+      oneStep(() => apply!(null));
       return ok({ layerId: layer.id, param, auto: null });
     }
     const a = isObj(input.auto) ? input.auto : {};
@@ -793,7 +792,7 @@ function bindSignal(input: Record<string, unknown>): McpToolResult {
       ...(a.timing !== undefined ? { timing: a.timing as 'free' | 'beat' } : {}),
       ...(a.cycleBeats !== undefined ? { cycleBeats: a.cycleBeats as number } : {}),
     };
-    runAsOneStep(() => apply!(auto));
+    oneStep(() => apply!(auto));
     return ok({ layerId: layer.id, param, auto });
   }
 

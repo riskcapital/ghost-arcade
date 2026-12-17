@@ -1,5 +1,6 @@
 import { get } from 'svelte/store';
 import { project } from '../../stores/layers';
+import { recordDiscreteAction, runAsOneStep } from '../../stores/historyHooks';
 import type { Layer } from '../../types';
 import type { McpToolResult } from '../mcpTools';
 
@@ -36,4 +37,16 @@ export function newLayerIdSince(before: ReadonlySet<string>): string | null {
 
 export function layerIds(): Set<string> {
   return new Set(get(project).layers.map((l) => l.id));
+}
+
+/**
+ * One agent call, one undo step. Some store actions record their own step
+ * and some (GPU content, Stage params) leave it to the caller; marking the
+ * step here covers both, and runAsOneStep folds everything into one.
+ */
+export function oneStep(fn: () => void): void {
+  runAsOneStep(() => {
+    fn();
+    recordDiscreteAction();
+  });
 }

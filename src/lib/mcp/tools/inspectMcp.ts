@@ -113,7 +113,7 @@ async function previewFrame(input: Record<string, unknown>): Promise<McpToolResu
   if (target === 'studio') {
     const draft = draftScene();
     if (draft.error) return fail(draft.error);
-    const verdict = await renderAndJudge(draft.scene, () => false, { settle: 1200, gap: 250, limit: 8000 }).catch(() => null);
+    const verdict = await renderAndJudge(draft.scene, () => false, { settle: 1200, gap: 250, limit: 15000 }).catch(() => null);
     if (!verdict) return fail('The render core gave no preview of the draft (is the native output running?).');
     const png = await jpegToPng(verdict.jpeg, maxWidth);
     if (!png) return fail('Could not encode the frame.');

@@ -1,6 +1,5 @@
 import { get } from 'svelte/store';
 import { project } from '../../stores/layers';
-import { runAsOneStep } from '../../stores/historyHooks';
 import { shaderLibrary } from '../../stores/shaderLibrary';
 import { parseISF } from '../../isf/parser';
 import type { ISFInputDef, MediaSource } from '../../types';
@@ -10,7 +9,7 @@ import { jsAnimationFromHtml } from '../../renderer/jsAnimationPage';
 import { trialRunJSAnimation } from '../../renderer/js-animation';
 import { describeShaderInputs, type ShaderValue } from '../agentSurface';
 import type { McpToolResult } from '../mcpTools';
-import { fail, layerById, layerIds, newLayerIdSince, ok } from './common';
+import { fail, layerById, layerIds, newLayerIdSince, ok, oneStep } from './common';
 
 /**
  * Custom ISF shaders, Three.js scenes and p5.js sketches for AI clients:
@@ -103,7 +102,8 @@ async function checkIsf(code: string): Promise<CodeCheck> {
       context.compileShader(shader);
       if (!context.getShaderParameter(shader, context.COMPILE_STATUS)) {
         const log = context.getShaderInfoLog(shader) ?? 'compile failed';
-        for (const row of log.split('\n').filter((l) => l.trim())) {
+        // The log ends in a NUL on some drivers; keep only real lines.
+        for (const row of log.replace(/\0/g, '').split('\n').filter((l) => l.trim())) {
           const m = /ERROR:\s*\d+:(\d+):\s*(.*)/.exec(row);
           out.diagnostics.push({ stage: 'glsl', line: m ? sourceLine(code, header.fragment, Number(m[1])) : null, message: (m ? m[2] : row).trim() });
         }
@@ -118,7 +118,8 @@ async function checkIsf(code: string): Promise<CodeCheck> {
   if (!core.checked) out.notes.push('The render core is not running, so its parse was skipped.');
   else if (core.error) {
     const line = /line\s+(\d+)/i.exec(core.error);
-    out.diagnostics.push({ stage: 'core', line: line ? Number(line[1]) : null, message: core.error.slice(0, 600) });
+    const message = core.error.replace(/^native GLSL\/ISF parse probe failed:\s*/, '').replace(/,?\s*meta: Span \{[^}]*\}/, '');
+    out.diagnostics.push({ stage: 'core', line: line ? Number(line[1]) : null, message: message.slice(0, 600) });
   }
   out.ok = out.diagnostics.length === 0;
   return out;
@@ -242,7 +243,7 @@ async function installTool(input: Record<string, unknown>): Promise<McpToolResul
     } else {
       source = { id: `mcp-js-${Date.now().toString(36)}`, type: type as 'threejs', src: `library-shader:${id}`, name, jsAnimation: jsAnimationFromHtml(stored) } as unknown as MediaSource;
     }
-    runAsOneStep(() => {
+    oneStep(() => {
       if (assign === 'new') {
         const before = layerIds();
         project.addLayer(name, 'media');
