@@ -14,7 +14,8 @@
   } from '../../mobile/studio/interactive';
   import type { EffectKind } from '../../mobile/studio/interactiveEffects';
   import { MAX_SURFACES, type ShapeKind } from '../../mobile/studio/editorActions';
-  import { defaultSurfaceFinish, type SurfaceFinish, type SurfaceFinishPreset } from '../../scene3d/worldModel';
+  import { defaultSurfaceFinish, type StageSurface, type SurfaceFinish, type SurfaceFinishPreset } from '../../scene3d/worldModel';
+  import { blockStageSurface } from '../../forge/interactiveStage';
 
   export let surfaces: InteractiveSurface[] = [];
   export let selected = '';
@@ -49,6 +50,20 @@
   /** The 3D world is on: solid objects are blocks with a finish. */
   export let world = false;
   export let onfinish: (finish: SurfaceFinish) => void = () => {};
+  /** The Apparition stage draws the scene: blocks take its seven materials; the 2D looks and Classic's effects are not offered. */
+  export let onStage = false;
+  const STAGE_FINISHES: { value: StageSurface | 'inherit'; label: string }[] = [
+    { value: 'inherit', label: 'Same as the stage' },
+    { value: 'obsidian', label: 'Obsidian' },
+    { value: 'limestone', label: 'Limestone' },
+    { value: 'chrome', label: 'Chrome' },
+    { value: 'brass', label: 'Brass' },
+    { value: 'crystal-glass', label: 'Crystal glass' },
+    { value: 'alabaster', label: 'Alabaster' },
+    { value: 'real-object', label: 'Real object (light only)' },
+  ];
+  /** What a block shows on the stage: its own choice, else its legacy finish's, else the stage's. */
+  const stageFinishOf = (f: SurfaceFinish) => (blockStageSurface(f) ?? (f.stage === undefined ? 'inherit' : f.stage)) as StageSurface | 'inherit';
   const FINISHES: { value: SurfaceFinishPreset; label: string }[] = [
     { value: 'stone', label: 'Stone' },
     { value: 'matte', label: 'Matte' },
@@ -154,7 +169,17 @@
       oninput={(e) => onheight(+e.currentTarget.value)}
     />
   </label>
-  {#if world}
+  {#if world && onStage}
+    {@const finish = chosen.finish ?? defaultSurfaceFinish()}
+    <label>
+      Finish
+      <select value={stageFinishOf(finish)} onchange={(e) => onfinish({ ...finish, stage: e.currentTarget.value as StageSurface | 'inherit' })}>
+        {#each STAGE_FINISHES as f}
+          <option value={f.value}>{f.label}</option>
+        {/each}
+      </select>
+    </label>
+  {:else if world}
     {@const finish = chosen.finish ?? defaultSurfaceFinish()}
     <label>
       Block finish
@@ -174,6 +199,7 @@
     {/if}
   {/if}
   {/if}
+  {#if !onStage}
   <div class="group-label">Look</div>
   <label>
     Appearance
@@ -238,6 +264,8 @@
       </label>
     {/if}
   {/if}
+  {/if}
+  {#if !onStage}
   <div class="group-label">Attach an effect</div>
   <!-- In the 3D world only its own effects come from an object; Liquid is withdrawn (interactiveEffects.ts). -->
   <div class="tools">
@@ -253,6 +281,7 @@
   </div>
   {#if effectsFull}
     <p class="hint limit">All effect slots are in use. Remove an effect to attach another.</p>
+  {/if}
   {/if}
   <div class="tools">
     <button onclick={() => ontransform(0.9)}>Scale −</button>

@@ -18,6 +18,8 @@
   export let selectedEffect = '';
   /** The scene's 3D world is on: its elements are offered too, first. */
   export let world = false;
+  /** The Apparition stage draws the scene: only its own elements are offered, so nothing added drops it to Classic. */
+  export let onStage = false;
 
   export let onadd: (kind: EffectKind) => void;
   export let onselect: (id: string) => void;
@@ -40,7 +42,10 @@
   let menu: HTMLDivElement | undefined;
 
   $: full = effects.length >= MAX_INTERACTIVE_EFFECTS;
-  $: groups = world
+  $: stageKinds = (effects.some((e) => e.enabled && e.kind === 'balls3d') ? [] : ['balls3d']) as EffectKind[];
+  $: groups = onStage
+    ? stageKinds.length ? [{ label: '', kinds: stageKinds }] : []
+    : world
     ? [
         { label: '3D world', kinds: OFFERED_WORLD_EFFECT_KINDS as EffectKind[] },
         { label: 'On the picture', kinds: OFFERED_EFFECT_KINDS as EffectKind[] },
@@ -100,7 +105,9 @@
 <div class="panel-heading">
   <strong>Effect stack</strong><span>{effects.length}/{MAX_INTERACTIVE_EFFECTS}</span>
 </div>
-{#if touch}
+{#if !groups.length}
+<p class="hint">The Apparition stage plays the orbs. Switch to Classic in Look &amp; stage for the 2D and older 3D effects.</p>
+{:else if touch}
 <label class="wide add-effect-button add-effect-native" class:disabled={full}>
   <Icon name="plus" size={16} />Add effect
   <select aria-label="Add effect" disabled={full} onchange={pickNative}>
@@ -150,7 +157,9 @@
   {/if}
 </div>
 {/if}
-{#if full}
+{#if !groups.length}
+  <!-- Said above. -->
+{:else if full}
   <p class="hint limit">All {MAX_INTERACTIVE_EFFECTS} effect slots are in use. Remove one to add another.</p>
 {:else}
   <p class="hint">Use ↑ ↓ to reorder. The last effect sits on top.</p>

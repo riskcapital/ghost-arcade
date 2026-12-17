@@ -2,8 +2,9 @@
   /** Scenes tab: starter scenes and the scenes saved on this device. */
   import Icon from './StudioIcon.svelte';
   import {
+    APPARITION_INTERACTIVE_PRESETS,
     INTERACTIVE_STARTERS,
-    isWorldStarter,
+    type ApparitionPresetId,
     type InteractiveStarter,
     type SavedInteractiveScene,
   } from '../../mobile/studio/interactiveLibrary';
@@ -15,6 +16,9 @@
   export let persistDraft = false;
 
   export let onstarter: (id: InteractiveStarter) => void;
+  /** Desktop with the native engine: offer the Apparition stage presets first. */
+  export let apparition = false;
+  export let onpreset: (id: ApparitionPresetId) => void = () => {};
   export let onsave: () => void;
   export let onrecall: (id: string) => void;
   export let onremove: (id: string) => void;
@@ -23,20 +27,30 @@
 
 <div class="panel-heading"><strong>Start with a scene</strong><span>Ready to play</span></div>
 <p class="hint">
-  Choose a starting point. Add effects, move objects, make it yours. Undo brings your previous scene back.
+  Choose a starting point, then make it yours. Undo brings your previous scene back.
 </p>
-{#each [{ label: '', world: false }, { label: 'In the 3D world', world: true }] as group}
-  {#if group.label}<div class="group-label">{group.label}</div>{/if}
+{#if apparition}
+  <div class="group-label">Apparition stage</div>
   <div class="starter-grid">
-    {#each INTERACTIVE_STARTERS.filter((s) => isWorldStarter(s.id) === group.world) as starter}
-      <button class="starter" onclick={() => onstarter(starter.id)}>
-        <Icon name={starter.icon} size={18} />
-        <strong>{starter.name}</strong>
-        <span>{starter.description}</span>
+    {#each APPARITION_INTERACTIVE_PRESETS as preset}
+      <button class="starter" onclick={() => onpreset(preset.id)}>
+        <i class="swatch" style:--swatch={preset.color}></i>
+        <strong>{preset.name}</strong>
+        <span>{preset.description}</span>
       </button>
     {/each}
   </div>
-{/each}
+  <div class="group-label">Classic 2D</div>
+{/if}
+<div class="starter-grid">
+  {#each INTERACTIVE_STARTERS as starter}
+    <button class="starter" onclick={() => onstarter(starter.id)}>
+      <Icon name={starter.icon} size={18} />
+      <strong>{starter.name}</strong>
+      <span>{starter.description}</span>
+    </button>
+  {/each}
+</div>
 <div class="panel-heading saved-heading">
   <strong>Your scenes</strong>
   <button onclick={onsave}><Icon name="save" size={16} />Save current</button>
@@ -68,3 +82,13 @@
 {#if removedScene}
   <button class="wide" onclick={onundoremove}>Undo removing {removedScene.scene.name}</button>
 {/if}
+
+<style>
+  .swatch {
+    display: block;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #fff 0, var(--swatch) 45%, #000 100%);
+  }
+</style>
