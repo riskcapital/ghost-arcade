@@ -11,10 +11,9 @@ import { fail, finite, inRange, isObj, ok } from './common';
  * step each (history_action scope "audio-lab"); mixer, cable and song edits
  * are not part of that history, as in the panel.
  *
- * Some calls need pieces that arrive with the next Audio Lab upgrade
- * (publishing over Link Audio, sound morph as an action, hybrid mode, onset
- * signals): they answer "not available in this build" until then. See
- * PENDING_FEATURES.
+ * Sound morph as a direct action is not in this build yet: it answers
+ * "not available in this build" (PENDING_FEATURES). Publishing over Link
+ * Audio, the Live modes and clearing clips go through audioLabActions.ts.
  */
 
 export const AUDIO_LAB_TOOL_NAMES = [
@@ -23,10 +22,7 @@ export const AUDIO_LAB_TOOL_NAMES = [
 
 /** Calls that wait on store functions not in this build yet. */
 export const PENDING_FEATURES = {
-  'link-audio-publish': 'Publishing the Audio Lab mix into a Link Audio session',
   'sound-morph': 'Sound morph as a direct action (today it follows the Throw and Drop holds)',
-  'hybrid-mode': 'Hybrid mode (Audio Lab alongside Ableton Live)',
-  'onset-signals': 'Stem onset signals (onset:kick, onset:snare …)',
 } as const;
 
 function notInThisBuild(feature: keyof typeof PENDING_FEATURES): McpToolResult {
@@ -241,7 +237,12 @@ async function editTrack(input: Record<string, unknown>): Promise<McpToolResult>
   let clip: ReturnType<typeof L.session.normalizeClip> = null;
   const track = input.track as string | undefined;
   const row = input.row === undefined ? 0 : Number(input.row);
-  if (input.clip !== undefined || input.pattern !== undefined) {
+  // clip: null clears the cell.
+  const clearClip = input.clip === null && input.pattern === undefined;
+  if (clearClip) {
+    if (!track || !(L.session.TRACK_IDS as readonly string[]).includes(track)) errors.push(`track must be one of ${L.session.TRACK_IDS.join(', ')}`);
+    else if (!Number.isInteger(row) || row < 0 || row >= L.session.MAX_SESSION_ROWS) errors.push(`row must be 0..${L.session.MAX_SESSION_ROWS - 1}`);
+  } else if (input.clip !== undefined || input.pattern !== undefined) {
     if (!track || !(L.session.TRACK_IDS as readonly string[]).includes(track)) errors.push(`track must be one of ${L.session.TRACK_IDS.join(', ')}`);
     else if (!Number.isInteger(row) || row < 0 || row >= L.session.MAX_SESSION_ROWS) errors.push(`row must be 0..${L.session.MAX_SESSION_ROWS - 1}`);
     else if (track === 'beats') {
@@ -286,11 +287,24 @@ async function editTrack(input: Record<string, unknown>): Promise<McpToolResult>
       else { const e = inRange(`mixer.sends.${k}`, v, 0, 1); if (e) errors.push(e); }
     }
   }
+  // A live kit's room, crush and dub echo (0-1), checked with the rest.
+  const kitLive = isObj(input.kitLive) ? input.kitLive : null;
+  if (kitLive) {
+    const kitId = input.kit !== undefined && input.kit !== null ? String(input.kit) : s.drumKit;
+    const kit = kitId ? L.kits.kitById(kitId) : null;
+    if (!kit?.live) errors.push('kitLive is for live kits (kit.splice, kit.veranda, kit.baffle)');
+    for (const k of ['room', 'crush', 'echo']) if (kitLive[k] !== undefined) { const e = inRange(`kitLive.${k}`, kitLive[k], 0, 1); if (e) errors.push(e); }
+  }
   if (errors.length) return fail('Nothing was changed.', errors);
 
   if (tone !== undefined) { st.setTone(toneOn, tone === null ? null : String(tone)); done.push(`${toneOn} tone`); }
   if (input.kit !== undefined) { st.setDrumKit(input.kit === null ? null : String(input.kit)); done.push('kit'); }
+  if (kitLive) {
+    const kitId = input.kit !== undefined && input.kit !== null ? String(input.kit) : get(st).drumKit;
+    if (kitId) { st.setKitLive(kitId, kitLive as never); done.push('kit live sound'); }
+  }
   if (input.swing !== undefined) { st.setSwing(input.swing as number); done.push('swing'); }
+  if (clearClip && track) { st.setSessionClip(track as never, row, null); done.push(`${track} row ${row} cleared`); }
   if (clip && track) {
     while (L.session.sessionRows(get(st).session) <= row) st.addSessionRow();
     st.setSessionClip(track as never, row, clip);
@@ -309,7 +323,7 @@ async function editTrack(input: Record<string, unknown>): Promise<McpToolResult>
     if (Object.keys(strip).length) st.setStrip(ch as never, strip as never);
     done.push(`mixer ${ch}`);
   }
-  if (!done.length) return fail('Give tone, kit, swing, clip/pattern with track, or mixer.');
+  if (!done.length) return fail('Give tone, kit, kitLive, swing, clip/pattern with track (clip null clears it), or mixer.');
   return ok({ changed: done, ...(clip ? { clipId: clip.id } : {}), ...(mixer ? { note: 'Mixer moves are not part of the Audio Lab undo history.' } : {}) });
 }
 
@@ -405,8 +419,17 @@ async function live(input: Record<string, unknown>): Promise<McpToolResult> {
     case 'stop_all':
       L.runtime.stopAll();
       return ok({ stopped: true });
-    case 'link_audio_publish':
-      return notInThisBuild('link-audio-publish');
+    case 'live_mode': {
+      const { setLiveMode } = await import('../../music/audioLabActions');
+      const r = setLiveMode(String(input.mode ?? '') as never);
+      return r.ok ? ok({ liveMode: input.mode }) : fail(r.error);
+    }
+    case 'link_audio_publish': {
+      const { publishAudioLab } = await import('../../music/audioLabActions');
+      const on = input.on !== false;
+      const r = await publishAudioLab(on, typeof input.name === 'string' ? input.name.slice(0, 64) : undefined);
+      return r.ok ? ok({ publishing: on }) : fail(r.error);
+    }
     default:
       return fail('action must be launch_row, launch_section, play_song, set_tempo_key, build_drop, drop_fx, hold, sound_morph, loop_station, play_all, stop_all or link_audio_publish.');
   }

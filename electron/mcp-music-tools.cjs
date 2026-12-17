@@ -41,11 +41,12 @@ const MUSIC_TOOLS = [
       properties: {
         track: { type: 'string', enum: ['beats', 'bass', 'lead', 'chords', 'texture'] },
         row: { type: 'integer' },
-        clip: { type: 'object', description: 'notes: { name?, beats, notes: [{ beat, dur, note, velocity }], tone? }; beats: { name?, pattern, kit? }' },
+        clip: { type: ['object', 'null'], description: 'null clears the cell. notes: { name?, beats, notes: [{ beat, dur, note, velocity }], tone? }; beats: { name?, pattern, kit? }' },
         pattern: { type: 'object', description: 'beats: { steps, swing, tracks: { kick: [0..1 per step], … } }' },
         tone: { type: ['string', 'null'] },
         instrument: { type: 'string', enum: ['synth', 'keys'], description: 'Which instrument tone sets (default synth).' },
         kit: { type: ['string', 'null'] },
+        kitLive: { type: 'object', description: 'A live kit\'s { room, crush, echo }, each 0..1 (the set\'s kit, or kit).' },
         swing: { type: 'number', description: '0..0.5' },
         mixer: { type: 'object', description: '{ channel, level?, mute?, solo?, pan?, sends?: { reverb, echo, spring } }' },
       },
@@ -62,7 +63,7 @@ const MUSIC_TOOLS = [
         action: {
           type: 'string',
           enum: ['launch_row', 'launch_section', 'play_song', 'set_tempo_key', 'build_drop', 'drop_fx', 'hold', 'sound_morph',
-            'loop_station', 'play_all', 'stop_all', 'link_audio_publish'],
+            'loop_station', 'play_all', 'stop_all', 'link_audio_publish', 'live_mode'],
         },
         row: { type: 'integer' }, songId: { type: 'string' }, section: { type: 'integer' }, index: { type: 'integer' },
         bpm: { type: 'number' }, root: { type: ['string', 'integer'] }, scale: { type: 'string' },
@@ -70,6 +71,8 @@ const MUSIC_TOOLS = [
         fx: { type: 'string' }, amount: { type: 'number' },
         throw: { type: 'boolean' }, drop: { type: 'boolean' },
         track: { type: 'integer' }, command: { type: 'string' },
+        mode: { type: 'string', enum: ['standalone', 'hybrid', 'follow'], description: 'live_mode: Audio Lab on its own, alongside Ableton Live, or following Live.' },
+        on: { type: 'boolean', description: 'link_audio_publish: publish (default) or stop publishing.' }, name: { type: 'string', description: 'link_audio_publish: the channel name Live sees.' },
       },
       required: ['action'],
     },
@@ -143,14 +146,18 @@ const MUSIC_TOOLS = [
   {
     name: 'manage_link_audio',
     description:
-      'Link Audio (Live 12.1+): enable or disable it, list the channels in the session, and listen to one. '
-      + 'Routing into the analyzer or Audio Lab and publishing the Audio Lab mix arrive with the next update.',
+      'Link Audio (Live 12.1+): enable or disable it, list the channels in the session, listen to one '
+      + '(monitor false: meter only), route one into the visual analyzer or an Audio Lab band input (its monitor '
+      + 'off), and publish or unpublish the Audio Lab mix as a channel.',
     inputSchema: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['enable', 'disable', 'list_channels', 'route_input', 'publish_output', 'unpublish_output'] },
         channelId: { type: 'string' },
-        destination: { type: 'string', enum: ['monitor', 'visual-analyzer', 'audio-lab-band', 'looper'] },
+        destination: { type: 'string', enum: ['monitor', 'visual-analyzer', 'audio-lab-band'] },
+        bandInput: { type: 'integer', description: 'audio-lab-band: the band input, from 0 (default 0).' },
+        monitor: { type: 'boolean', description: 'monitor: play it here too (default true).' },
+        name: { type: 'string', description: 'publish_output: the channel name Live sees.' },
       },
       required: ['action'],
     },

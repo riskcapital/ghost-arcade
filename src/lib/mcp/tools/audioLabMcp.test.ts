@@ -77,8 +77,31 @@ describe('Audio Lab tools', () => {
   });
 
   it('answers clearly for what this build does not have yet', async () => {
-    expect((await call('control_audio_lab_live', { action: 'link_audio_publish' })).text).toMatch(/Not available in this build/);
-    expect((await executeAbletonTool('manage_link_audio', { action: 'publish_output' })).text).toMatch(/Not available in this build/);
+    expect((await call('control_audio_lab_live', { action: 'sound_morph' })).text).toMatch(/Not available in this build/);
+  });
+
+  it('publishes the Audio Lab mix to Link Audio and routes channels through the Audio Lab actions', async () => {
+    for (const r of [await call('control_audio_lab_live', { action: 'link_audio_publish', on: false }), await executeAbletonTool('manage_link_audio', { action: 'unpublish_output' })]) {
+      expect(r.text).not.toMatch(/Not available in this build/);
+    }
+    // A channel not in the session is refused before anything is routed.
+    expect((await executeAbletonTool('manage_link_audio', { action: 'route_input', channelId: 'nope', destination: 'audio-lab-band' })).text).toMatch(/Unknown channelId/);
+  });
+
+  it('clears a clip, sets a live kit’s sound and the Live mode', async () => {
+    const { get } = await import('svelte/store');
+    const { musicStudio } = await import('../../music/musicStudioStore');
+    const made = await call('edit_audio_lab_track', { track: 'bass', row: 1, clip: { beats: 4, notes: [{ beat: 0, dur: 1, note: 40, velocity: 0.8 }] } });
+    expect(made.isError).toBeFalsy();
+    expect(get(musicStudio).session.bass[1]).toBeTruthy();
+    expect((await call('edit_audio_lab_track', { track: 'bass', row: 1, clip: null })).isError).toBeFalsy();
+    expect(get(musicStudio).session.bass[1] ?? null).toBeNull();
+    expect((await call('edit_audio_lab_track', { kit: 'kit.boom', kitLive: { room: 0.5 } })).isError).toBe(true);
+    expect(get(musicStudio).drumKit).not.toBe('kit.boom');
+    expect((await call('edit_audio_lab_track', { kit: 'kit.veranda', kitLive: { room: 0.3 } })).isError).toBeFalsy();
+    expect(get(musicStudio).kitLive['kit.veranda'].room).toBe(0.3);
+    expect((await call('control_audio_lab_live', { action: 'live_mode', mode: 'hybrid' })).isError).toBeFalsy();
+    expect(get(musicStudio).liveMode).toBe('hybrid');
   });
 
   it('refuses Live commands while Live is not connected', async () => {
