@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   INTERACTIVE_STARTERS,
+  APPARITION_INTERACTIVE_PRESETS,
+  apparitionPresetScene,
+  applyPresetLook,
   isWorldStarter,
   starterScene,
   readInteractiveDraft,
@@ -28,16 +31,28 @@ describe('mobile interactive scenes', () => {
     expect(s.effects!.length).toBeGreaterThan(0);
     for (const e of s.effects!) expect(e.target === 'point' || s.surfaces.some((o) => o.id === e.target)).toBe(true);
   });
-  it('starts the 3D world ones with the world on, its elements, and a zone that acts on it', () => {
-    const world = INTERACTIVE_STARTERS.filter((s) => isWorldStarter(s.id));
-    expect(world.map((s) => s.id)).toEqual(['cascade', 'firewall', 'gallery', 'marbles']);
-    for (const { id } of world) {
-      const s = starterScene(id);
-      expect(s.world?.enabled, id).toBe(true);
-      expect(s.effects!.some((e) => isWorldEffect(e.kind)), id).toBe(true);
-      expect(s.surfaces.some((o) => o.trigger?.actions.some((a) => a.kind === 'world')), id).toBe(true);
-      expect(s.surfaces.filter((o) => o.behavior === 'solid').every((o) => !!o.finish), id).toBe(true);
-    }
+  it('keeps the Classic starters flat 2D scenes', () => {
+    expect(INTERACTIVE_STARTERS.filter((s) => isWorldStarter(s.id))).toEqual([]);
+    for (const { id } of INTERACTIVE_STARTERS) expect(starterScene(id).world, id).toBeUndefined();
+  });
+  it.each(APPARITION_INTERACTIVE_PRESETS)('$name is made for the Apparition stage', ({ id }) => {
+    const s = apparitionPresetScene(id);
+    expect(validateScene(JSON.parse(JSON.stringify(s)))).toEqual(s);
+    expect(s.world?.enabled).toBe(true);
+    expect(s.world?.apparition?.engine).toBe('apparition');
+    // One Bouncing Balls and nothing only Classic draws.
+    expect(s.effects!.map((e) => e.kind)).toEqual(['balls3d']);
+    const solids = s.surfaces.filter((o) => o.behavior === 'solid');
+    expect(solids.length).toBeGreaterThan(2);
+    expect(solids.every((o) => !!o.finish?.stage)).toBe(true);
+    expect(s.surfaces.some((o) => o.trigger?.actions.some((a) => a.kind === 'world'))).toBe(true);
+  });
+  it('lays a preset look over a scene without touching its shapes', () => {
+    const own = apparitionPresetScene('limestone-bowl');
+    const next = applyPresetLook(own, 'crystal-pinball');
+    expect(next.surfaces.map((s) => s.points)).toEqual(own.surfaces.map((s) => s.points));
+    expect(next.world?.apparition?.surface).toBe('crystal-glass');
+    expect(next.surfaces.filter((s) => s.behavior === 'solid').every((s) => s.finish?.stage === 'crystal-glass' || s.finish?.stage === 'obsidian')).toBe(true);
   });
   it('creates independent scenes without changing a previously edited starter', () => {
     const a = starterScene('fire'),
