@@ -36,7 +36,7 @@ export interface AudioMotion {
 }
 
 /** Forge producer kinds that read `audioMotion`. */
-export const AUDIO_MOTION_PRODUCERS: ReadonlySet<string> = new Set(['mill', 'loom', 'flora', 'tectonic', 'orrery', 'mercurial', 'matter', 'blocks']);
+export const AUDIO_MOTION_PRODUCERS: ReadonlySet<string> = new Set(['mill', 'loom', 'flora', 'tectonic', 'orrery', 'mercurial', 'matter', 'blocks', 'particleField']);
 
 /**
  * Specter GPU shader ids that read audio motion: the Forge scenes (on their
@@ -53,8 +53,18 @@ export const AUDIO_MOTION_INSTRUMENTS: ReadonlySet<string> = new Set(['smoke-rid
  */
 export const SPECTER_MOTION_INPUTS: ReadonlyArray<{ NAME: string; TYPE: string }> = [{ NAME: 'mmFlow', TYPE: 'float' }];
 
+/** Whether an installed Apparition system (`apparition:<id>`) has a producer that reads audio motion. */
+let apparitionReadsMotion: (shaderId: string) => boolean = () => false;
+
+/** Set by the Apparition registry, which knows each installed system's producers. */
+export function setApparitionMotionCheck(check: (shaderId: string) => boolean): void {
+  apparitionReadsMotion = check;
+}
+
 export function isAudioMotionSpecter(shaderId: unknown): boolean {
-  return typeof shaderId === 'string' && AUDIO_MOTION_SPECTERS.has(shaderId.toLowerCase());
+  if (typeof shaderId !== 'string') return false;
+  const id = shaderId.toLowerCase();
+  return AUDIO_MOTION_SPECTERS.has(id) || (id.startsWith('apparition:') && apparitionReadsMotion(id));
 }
 
 const MIN_RATE = 0.2;
