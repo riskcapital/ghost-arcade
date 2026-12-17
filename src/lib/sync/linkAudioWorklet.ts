@@ -27,9 +27,10 @@ class LinkAudioPlayer extends AudioWorkletProcessor {
 
   constructor() {
     super();
-    this.port.onmessage = (e: MessageEvent<{ samples?: Float32Array; target?: number; stop?: boolean }>) => {
+    this.port.onmessage = (e: MessageEvent<{ samples?: Float32Array; target?: number; trimTo?: number; stop?: boolean }>) => {
       if (e.data?.stop) this.on = false;
       if (typeof e.data?.target === 'number') this.buffer.target = Math.max(128, Math.round(e.data.target));
+      if (typeof e.data?.trimTo === 'number') this.buffer.trimTo(e.data.trimTo);
       if (e.data?.samples instanceof Float32Array) this.buffer.write(e.data.samples);
     };
   }
@@ -38,7 +39,7 @@ class LinkAudioPlayer extends AudioWorkletProcessor {
     const out = outputs[0];
     if (out?.length) this.buffer.read(out[0], out[1] ?? out[0]);
     if (++this.blocks % 64 === 0) {
-      this.port.postMessage({ waiting: this.buffer.waiting, underruns: this.buffer.underruns, dropped: this.buffer.dropped });
+      this.port.postMessage({ waiting: this.buffer.waiting, underruns: this.buffer.underruns, dropped: this.buffer.dropped, trimmed: this.buffer.trimmed });
     }
     return this.on;
   }

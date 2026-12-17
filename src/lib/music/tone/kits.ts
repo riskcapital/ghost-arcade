@@ -116,3 +116,58 @@ const BY_ID = new Map(DRUM_KITS.map((k) => [k.id, k]));
 export function kitById(id: string | null | undefined): DrumKit | undefined {
   return id ? BY_ID.get(id) : undefined;
 }
+
+/** A live kit's room, crush and dub echo as the player has them, 0-1 each. */
+export interface KitLiveSettings {
+  room: number;
+  crush: number;
+  echo: number;
+}
+
+const unit = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : null);
+
+/** Saved settings, cleaned: only live kits, only numbers 0-1. */
+export function normalizeKitLive(raw: unknown): Record<string, KitLiveSettings> {
+  const out: Record<string, KitLiveSettings> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    const kit = kitById(id);
+    if (!kit?.live || !v || typeof v !== 'object') continue;
+    const r = v as Record<string, unknown>;
+    const own = kitLiveOf(kit, {});
+    out[id] = { room: unit(r.room) ?? own.room, crush: unit(r.crush) ?? own.crush, echo: unit(r.echo) ?? own.echo };
+  }
+  return out;
+}
+
+/** A live kit's settings: the player's, else the kit's own (a tape echo the kit has is 1). */
+export function kitLiveOf(kit: DrumKit, saved: Record<string, KitLiveSettings>): KitLiveSettings {
+  const own = { room: kit.live?.room ?? 0, crush: kit.live?.crush ?? 0, echo: kit.live?.echo === true ? 1 : typeof kit.live?.echo === 'number' ? kit.live.echo : 0 };
+  return saved[kit.id] ?? own;
+}
+
+const withLive = new WeakMap<DrumKit, { key: string; kit: DrumKit }>();
+/**
+ * The kit to play: with the player's room, crush and echo over its own, the
+ * same object while they stay put (the engine only hears a kit that changed).
+ * Untouched, it is the kit itself, exactly as the demo sets were made.
+ */
+export function kitWithLive(kit: DrumKit, saved: Record<string, KitLiveSettings>): DrumKit {
+  const mine = saved[kit.id];
+  if (!kit.live || !mine) return kit;
+  const key = `${mine.room}|${mine.crush}|${mine.echo}`;
+  const cached = withLive.get(kit);
+  if (cached?.key === key) return cached.kit;
+  const made: DrumKit = { ...kit, live: { room: mine.room, crush: mine.crush, echo: mine.echo } };
+  withLive.set(kit, { key, kit: made });
+  return made;
+}
+
+/** Live kits (acoustic excitation, room and tape) and the rest, for a kit menu. */
+export function kitMenuGroups(): { label: string; kits: DrumKit[] }[] {
+  return [
+    { label: 'Live kits', kits: DRUM_KITS.filter((k) => k.live) },
+    { label: 'Prism kits', kits: DRUM_KITS.filter((k) => !k.live && PRISM_KITS.some((p) => p.id.replace(/^mk\./, 'kit.') === k.id)) },
+    { label: 'Drum machines', kits: DRUM_KITS.filter((k) => !k.live && !PRISM_KITS.some((p) => p.id.replace(/^mk\./, 'kit.') === k.id)) },
+  ];
+}

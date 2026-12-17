@@ -10,9 +10,12 @@
   import SettingsToggle from '../SettingsToggle.svelte';
   import TimecodeSettings from '../../show/TimecodeSettings.svelte';
   import AbletonLinkMonitor from '../../AbletonLinkMonitor.svelte';
+  import AbletonLanSettings from './AbletonLanSettings.svelte';
   import { abletonLink } from '../../../sync/abletonLink';
   import { linkAudio } from '../../../sync/linkAudio';
   import { channelLabel } from '../../../sync/linkAudioCore';
+  import { linkAudioPublish } from '../../../music/linkAudioPublishApp';
+  import { publishStatusLabel } from '../../../music/linkAudioPublish';
   import { runCalibrationPass, suggestTrim, type PassResult } from '../../../sync/linkCalibration';
   import { midiStore } from '../../../midi/midiStore';
   import { midiManager } from '../../../midi/midiManager';
@@ -63,29 +66,29 @@
 <SettingsCard title="Ableton Link" anchor="ableton-link" tour="ableton-link-title"
   hintText="Kept on this computer.">
   <SettingsRow title="Enable Ableton Link" tour="ableton-link" anchor="link-enable"
-    hintText="Join the tempo session on your network. Serato, Rekordbox, Ableton Live and other Link apps sync automatically.">
+    hintText={$abletonLink.enabled ? 'Enabled. Joined the tempo session on your network: Serato, Rekordbox, Ableton Live and other apps with Ableton Link sync automatically.' : 'Disabled. Join the tempo session on your network: Serato, Rekordbox, Ableton Live and other apps with Ableton Link sync automatically.'}>
     <SettingsToggle ariaLabel="Enable Ableton Link" checked={$abletonLink.enabled}
       onchange={(on) => (on ? abletonLink.enable() : abletonLink.disable())} />
   </SettingsRow>
 
   {#if $abletonLink.enabled}
     <SettingsRow title="Session" sub
-      hintText="{$abletonLink.peers} peer{$abletonLink.peers === 1 ? '' : 's'} · {$abletonLink.tempo.toFixed(1)} BPM{$midiStore.clockInEnabled && $midiStore.clockInRunning ? ' · following MIDI clock input instead' : ''}">
+      hintText="Enabled · {$abletonLink.peers} peer{$abletonLink.peers === 1 ? '' : 's'} · {$abletonLink.tempo.toFixed(1)} BPM{$midiStore.clockInEnabled && $midiStore.clockInRunning ? ' · following MIDI clock input instead' : ''}">
       <span class="clock-status-dot" class:on={$abletonLink.peers > 0}></span>
     </SettingsRow>
     <!-- Beat and phase: tempo alone never showed whether the app followed
          the session's downbeat. -->
     <SettingsRow title="Beat" sub
-      hintText="The highlighted beat should march with the music from your other Link app. Clip launch quantization follows this phase.">
+      hintText="The highlighted beat should march with the music from your other Ableton Link app. Clip launch quantization follows this phase.">
       <AbletonLinkMonitor />
     </SettingsRow>
     <SettingsRow title="Audio Lab output trim" sub forId="link-trim" anchor="link-trim"
-      hintText="Audio Lab already plays early by your audio device's latency to land on the session's beats. If its loops still sound late against your other Link app, raise this; early, lower it (ms).">
+      hintText="Audio Lab already plays early by your audio device's latency to land on the session's beats. If its loops still sound late against your other Ableton Link app, raise this; early, lower it (ms).">
       <input id="link-trim" type="number" class="text-input small-input" min="-100" max="100" step="1" value={$abletonLink.offsetMs}
         onchange={(e) => { const el = e.currentTarget; el.value = String(abletonLink.setOffsetMs(Number(el.value))); }} />
     </SettingsRow>
     <SettingsRow title="Calibrate against Live" sub anchor="link-calibrate"
-      hintText="Measures the trim instead of setting it by ear. Put a mic near the speakers (or use a loopback input that hears both apps). First let Ghost Arcade click, then start Live's metronome with Link on and measure Live.">
+      hintText="Measures the trim instead of setting it by ear. Put a mic near the speakers (or use a loopback input that hears both apps). First let Ghost Arcade click, then start Live's metronome with Ableton Link enabled and measure Live.">
       <div class="calibrate">
         <button class="secondary-btn" disabled={calibrating !== null} onclick={() => measure('ga')}>{calibrating === 'ga' ? 'Measuring…' : gaPass ? '1. Ghost Arcade ✓' : '1. Ghost Arcade'}</button>
         <button class="secondary-btn" disabled={calibrating !== null || $abletonLink.peers < 1} onclick={() => measure('live')}>{calibrating === 'live' ? 'Measuring…' : livePass ? '2. Live ✓' : '2. Live'}</button>
@@ -96,18 +99,18 @@
       {#if calibrationNote}<p class="calibrate-note">{calibrationNote}</p>{/if}
     </SettingsRow>
     <SettingsRow title="Audio Lab Start/Stop Sync" sub anchor="link-start-stop"
-      hintText="Starting your other Link app starts Audio Lab on the same bar, and stopping it stops Audio Lab. Audio Lab's Play and Stop start and stop the session too.">
+      hintText="Starting your other Ableton Link app starts Audio Lab on the same bar, and stopping it stops Audio Lab. Audio Lab's Play and Stop start and stop the session too.">
       <SettingsToggle ariaLabel="Audio Lab Start/Stop Sync" checked={$abletonLink.startStopSync}
         onchange={(on) => abletonLink.setStartStopSync(on)} />
     </SettingsRow>
-    <SettingsRow title="Link Audio" sub anchor="link-audio"
-      hintText="Audio shared in the Link session by Live and other Link Audio apps, heard here with no loopback driver.">
-      <SettingsToggle ariaLabel="Link Audio" checked={$linkAudio.enabled}
+    <SettingsRow title="Ableton Link Audio" sub anchor="link-audio"
+      hintText={$linkAudio.enabled ? 'Enabled. Audio shared in the Ableton Link session by Live 12.1 and later and other Link Audio apps is heard here with no loopback driver.' : 'Disabled. Audio shared in the Ableton Link session by Live 12.1 and later and other Link Audio apps can be heard here with no loopback driver.'}>
+      <SettingsToggle ariaLabel="Ableton Link Audio" checked={$linkAudio.enabled}
         onchange={(on) => (on ? linkAudio.enable() : linkAudio.disable())} />
     </SettingsRow>
     {#if $linkAudio.enabled}
       <SettingsRow title="Channels" sub
-        hintText={$linkAudio.channels.length ? 'Listen to one to check it arrives. The meter shows its level.' : 'No channels yet. Share a track’s audio over Link Audio in Live, or in another Link Audio app.'}>
+        hintText={$linkAudio.channels.length ? 'Listen to one to check it arrives. The meter shows its level. To use one, pick it as the visuals’ audio input or as a band input in Audio Lab.' : 'No channels yet. Share a track’s audio over Link Audio in Live, or in another Link Audio app.'}>
         <div class="link-channels">
           {#each $linkAudio.channels as channel (channel.id)}
             <div class="link-channel">
@@ -123,14 +126,27 @@
         </div>
       </SettingsRow>
     {/if}
+    <SettingsRow title="Publish Audio Lab" sub anchor="link-audio-publish"
+      hintText={$linkAudioPublish.on ? `Enabled · ${publishStatusLabel($linkAudioPublish)}. Audio Lab’s master goes into the session as a channel Live can record or mix.` : 'Disabled. Send Audio Lab’s master into the session as a channel Live can record or mix.'}>
+      <SettingsToggle ariaLabel="Publish Audio Lab to Link Audio" checked={$linkAudioPublish.on}
+        onchange={(on) => linkAudioPublish.setOn(on)} />
+    </SettingsRow>
+    {#if $linkAudioPublish.on}
+      <SettingsRow title="Channel name" sub forId="link-audio-name" hintText="What Live lists it as.">
+        <input id="link-audio-name" type="text" class="text-input" maxlength="64" spellcheck="false" value={$linkAudioPublish.name}
+          onchange={(e) => linkAudioPublish.setName(e.currentTarget.value)} />
+      </SettingsRow>
+    {/if}
     {#if $linkAudio.error}
       <SettingsRow sub hintText="Link Audio: {$linkAudio.error}" />
     {/if}
   {/if}
   {#if $abletonLink.error}
-    <SettingsRow sub hintText="Link unavailable: {$abletonLink.error}" />
+    <SettingsRow sub hintText="Ableton Link unavailable: {$abletonLink.error}" />
   {/if}
 </SettingsCard>
+
+<AbletonLanSettings />
 
 <SettingsCard title="MIDI clock" anchor="midi-clock" tour="midi-clock" hintText="Kept on this computer.">
   {#if !$midiStore.available}

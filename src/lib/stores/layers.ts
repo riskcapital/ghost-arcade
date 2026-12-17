@@ -1,3 +1,4 @@
+import { normalizeShowPads, type ShowPadLayout } from '../showpad/showPad';
 import { hasShaderContent } from '$lib/types';
 import { migrateSplatForgeMode } from '../splat/splatForge';
 import { migrateCreative3dLayer } from '../forge/creative3d';
@@ -4717,6 +4718,16 @@ void main() {
       if (removed) recordDiscreteAction();
     },
 
+    // ── Show Pads (showpad/showPad.ts) ──
+    /** Replace the project's Show Pads (already normalized). One undo step. */
+    setShowPads(pads: ShowPadLayout[]) {
+      update((project) => {
+        const { showPads: _old, ...without } = project;
+        return pads.length ? { ...project, showPads: pads } : without;
+      });
+      recordDiscreteAction();
+    },
+
     saveSVKeyboardPreset(preset: SVKeyboardPreset) {
       update((project) => ({
         ...project,
@@ -6459,6 +6470,8 @@ void main() {
           ...(currentProject.wledEffectAutomation ? { wledEffectAutomation: currentProject.wledEffectAutomation } : {}),
           // Signal bus routes (control/signalBus.ts): plain JSON.
           ...(currentProject.signalRoutes?.length ? { signalRoutes: currentProject.signalRoutes } : {}),
+          // Show Pads (showpad/showPad.ts): plain JSON.
+          ...(currentProject.showPads?.length ? { showPads: currentProject.showPads } : {}),
           // Multi-output slices snapshot — saved with the project so
           // the operator's projector / display layout survives a
           // reload. Read live from $settings.output because that's
@@ -7645,6 +7658,9 @@ void main() {
           // Junk entries are dropped; an unknown source is kept (it reads 0).
           ...(Array.isArray((proj as any).signalRoutes) && (proj as any).signalRoutes.length
             ? { signalRoutes: normalizeSignalRoutes((proj as any).signalRoutes) }
+            : {}),
+          ...(Array.isArray((proj as any).showPads) && (proj as any).showPads.length
+            ? { showPads: normalizeShowPads((proj as any).showPads) }
             : {}),
         };
 

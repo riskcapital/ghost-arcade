@@ -174,13 +174,15 @@ export class ToneHost {
     this.send(slot, { t: 'off', note, at });
   }
 
-  hit(slot: number, vel: number, at: number, tweak: DrumTweak): void {
-    this.send('drums', { t: 'hit', slot, vel, at, tweak });
+  /** A hit on the set's kit; `played` when it was hit live (pads, keys, MIDI), not from a pattern. */
+  hit(slot: number, vel: number, at: number, played: boolean, tweak: DrumTweak): void {
+    this.send('drums', { t: 'hit', slot, vel, at, tweak, ...(played ? { played: true } : {}) });
   }
 
-  /** Mod wheel and aftertouch 0-1, bend -1..1, to both melodic engines. */
+  /** Mod wheel and aftertouch 0-1, bend -1..1, to both melodic engines and every clip's own tone. */
   expression(expr: { wheel?: number; pressure?: number; bend?: number }): void {
     for (const slot of ['synth', 'keys'] as const) if (this.nodes.has(slot)) this.send(slot, { t: 'expr', ...expr });
+    for (const node of this.clipNodes.values()) this.post(node, { t: 'expr', ...expr });
   }
 
   private all(): AudioWorkletNode[] {

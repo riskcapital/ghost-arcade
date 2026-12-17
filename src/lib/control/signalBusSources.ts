@@ -38,6 +38,8 @@ import { IPAD_SENSORS, ipadSensor, ipadSensorIndex } from './ipadSensors';
 import { dataSignal, dataSignalNames, startDataHubStore } from '../datahub/store';
 import { controlSources, sourceLabel, STUDIO_SETS } from '../music/studioSets';
 import { readCv } from './signalBusCv';
+import { onsetValues, retainStemOnsets } from '../audio/stemOnsetRuntime';
+import { ONSET_CLASSES } from '../audio/stemOnsets';
 
 // ── Audio ───────────────────────────────────────────────────────────────
 
@@ -85,6 +87,21 @@ const audioProvider: SignalProvider = {
     audioUnsub ??= audioStore.subscribe((s) => { audioState = s; });
     return () => {};
   },
+};
+
+// ── Stem onsets (any live audio) ────────────────────────────────────────
+
+const ONSET_LABELS: Record<string, string> = { kick: 'Kick hits', snare: 'Snare hits', hat: 'Hat hits', bass: 'Bass level', vocal: 'Vocal level' };
+
+const onsetProvider: SignalProvider = {
+  prefix: 'onset',
+  label: 'Stem onsets',
+  reader(name) {
+    const i = (ONSET_CLASSES as readonly string[]).indexOf(name);
+    return i < 0 ? null : () => onsetValues[i]!;
+  },
+  list: () => ONSET_CLASSES.map((c) => ({ id: `onset:${c}` as SignalSourceId, label: ONSET_LABELS[c] ?? c })),
+  retain: () => retainStemOnsets(),
 };
 
 // ── Stems (the show's song) ─────────────────────────────────────────────
@@ -255,7 +272,7 @@ let installed: Array<() => void> | null = null;
 /** Register every built-in provider (once). */
 export function installSignalSources(): () => void {
   if (!installed) {
-    installed = [audioProvider, stemProvider, cvProvider, sensorProvider, dataProvider, lfoProvider, pencilProvider]
+    installed = [audioProvider, onsetProvider, stemProvider, cvProvider, sensorProvider, dataProvider, lfoProvider, pencilProvider]
       .map((p) => registerSignalProvider(p));
   }
   return () => {

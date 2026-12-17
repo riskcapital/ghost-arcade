@@ -74,3 +74,28 @@ describe('matching the studio visuals to Live tracks', () => {
     expect(liveMatchFor('played', show)).toBeNull();
   });
 });
+
+describe('Standalone, Hybrid and Follow Live', () => {
+  it('reads a saved mode; a project from before modes is Follow Live only if Live was in control', async () => {
+    const { normalizeLiveMode, liveHosted } = await import('./liveControl');
+    expect(normalizeLiveMode({ liveMode: 'hybrid' })).toBe('hybrid');
+    expect(normalizeLiveMode({ liveControl: true })).toBe('follow');
+    expect(normalizeLiveMode({ liveControl: false })).toBe('standalone');
+    expect(normalizeLiveMode({ liveMode: 'nope', liveControl: true })).toBe('follow');
+    expect(liveHosted('standalone')).toBe(false);
+    expect(liveHosted('hybrid')).toBe(true);
+    expect(liveHosted('follow')).toBe(true);
+  });
+
+  it('the store keeps liveControl as Follow Live, so Hybrid leaves Audio Lab’s own session and Start/Stop sync on', async () => {
+    const { get } = await import('svelte/store');
+    const { musicStudio } = await import('./musicStudioStore');
+    musicStudio.setLiveMode('hybrid');
+    expect(get(musicStudio).liveControl).toBe(false);
+    expect(musicStudio.serialize().liveMode).toBe('hybrid');
+    musicStudio.setLiveMode('follow');
+    expect(get(musicStudio).liveControl).toBe(true);
+    musicStudio.setLiveControl(false);
+    expect(get(musicStudio).liveMode).toBe('standalone');
+  });
+});

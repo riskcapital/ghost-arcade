@@ -15,8 +15,16 @@ export class StereoResampler {
   /** Where the next output frame falls, in input frames from the last frame of the previous chunk. */
   private pos = 0;
   private primed = false;
+  /** Input consumed per output frame over the nominal rate ratio: just above 1 drains a buffer
+   *  that is filling (the sender's clock runs a little fast), just below fills one that drains. */
+  private drift = 1;
 
   constructor(public fromRate: number, public toRate: number) {}
+
+  /** Follow a sender whose clock is a hair off ours, without restarting the stream (no click). */
+  setDrift(drift: number): void {
+    this.drift = Math.max(0.99, Math.min(1.01, drift));
+  }
 
   /** Change the rates (the sender changed its rate); the stream position starts over. */
   setRates(fromRate: number, toRate: number): void {
@@ -30,13 +38,13 @@ export class StereoResampler {
   push(input: Float32Array): Float32Array {
     const frames = Math.floor(input.length / 2);
     if (!frames) return new Float32Array(0);
-    if (this.fromRate === this.toRate) {
+    if (this.fromRate === this.toRate && this.drift === 1) {
       this.lastL = input[(frames - 1) * 2];
       this.lastR = input[(frames - 1) * 2 + 1];
       this.primed = true;
       return input.slice(0, frames * 2);
     }
-    const step = this.fromRate / this.toRate;
+    const step = (this.fromRate / this.toRate) * this.drift;
     if (!this.primed) {
       // The very first frame: start on it rather than on silence before it.
       this.lastL = input[0];
@@ -75,6 +83,8 @@ export class JitterBuffer {
   private playing = false;
   underruns = 0;
   dropped = 0;
+  /** Frames skipped to bring the wait back down to the target (latency that had built up). */
+  trimmed = 0;
 
   constructor(private capacity: number, public target: number, public limit = capacity) {
     this.data = new Float32Array(capacity * 2);
@@ -99,6 +109,19 @@ export class JitterBuffer {
     }
   }
 
+  /**
+   * Skip the oldest audio so `frames` wait: latency that built up behind a
+   * stall (a busy main thread delivering several reads at once) is let go
+   * instead of being carried for the rest of the set.
+   */
+  trimTo(frames: number): number {
+    const over = this.waiting - Math.max(0, Math.round(frames));
+    if (over <= 0) return 0;
+    this.readAt += over;
+    this.trimmed += over;
+    return over;
+  }
+
   /** Fill `left` and `right` (one block); returns whether real audio played. */
   read(left: Float32Array, right: Float32Array): boolean {
     const frames = left.length;
@@ -119,6 +142,78 @@ export class JitterBuffer {
     }
     this.readAt += frames;
     return true;
+  }
+}
+
+/** One report from the player, about every 170 ms. */
+export interface JitterReport {
+  /** Frames waiting in the buffer now. */
+  waiting: number;
+  /** Underruns so far (a running count). */
+  underruns: number;
+}
+
+/**
+ * How much the player keeps waiting, adapted to the network and the main
+ * thread: an underrun raises the target a step (up to `max`), and a long
+ * clean run lowers it again toward `base`. When more than two steps over the
+ * target have waited for a couple of seconds, it asks for a trim back to a
+ * step over the target, so a UI stall never leaves the audio late for good. Pure: the
+ * worklet and the main thread only carry its numbers.
+ */
+export class JitterController {
+  target: number;
+  private lastUnderruns = 0;
+  private cleanReports = 0;
+  private overReports = 0;
+
+  constructor(
+    readonly base: number,
+    readonly max: number,
+    /** Frames added per underrun. */
+    readonly step: number,
+    /** Clean reports in a row before the target comes down a step. */
+    readonly settleReports = 60,
+    /** Reports in a row over target + 2 steps before a trim (about two seconds). */
+    readonly trimReports = 12,
+  ) {
+    this.target = base;
+  }
+
+  /**
+   * How fast to consume the stream so the wait holds at the target when the
+   * sender's clock and ours differ by a few hundred ppm: up to ±0.2% (a few
+   * cents of pitch, inaudible), proportional to how far off the wait is.
+   */
+  drift(waiting: number): number {
+    const err = (waiting - this.target) / Math.max(1, this.target);
+    return 1 + Math.max(-0.002, Math.min(0.002, err * 0.002));
+  }
+
+  /** Read one report; returns a new target and/or a trim to ask the player for. */
+  update(r: JitterReport): { target?: number; trimTo?: number } {
+    const out: { target?: number; trimTo?: number } = {};
+    if (r.underruns > this.lastUnderruns) {
+      this.lastUnderruns = r.underruns;
+      this.cleanReports = 0;
+      this.overReports = 0;
+      const next = Math.min(this.max, this.target + this.step);
+      if (next !== this.target) out.target = this.target = next;
+      return out;
+    }
+    this.lastUnderruns = r.underruns;
+    if (++this.cleanReports >= this.settleReports && this.target > this.base) {
+      this.cleanReports = 0;
+      out.target = this.target = Math.max(this.base, this.target - this.step);
+    }
+    if (r.waiting > this.target + 2 * this.step) {
+      if (++this.overReports >= this.trimReports) {
+        this.overReports = 0;
+        // Back to a step over the target, not all the way: a little slack for the next stall.
+        out.trimTo = this.target + this.step;
+      }
+    } else this.overReports = 0;
+    return out;
   }
 }
 

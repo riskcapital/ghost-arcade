@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ToneEngine } from './toneDsp';
 import { toneGroups, TONES } from './tones';
 import { PRISM_TONES } from './prismTones';
@@ -69,4 +69,26 @@ it('can switch between different resonance counts under a held key', () => {
     e.process(l, r, 128, now);
     expect(l.every(Number.isFinite) && r.every(Number.isFinite)).toBe(true);
   }
+});
+
+describe('the heaviest Prism tones stay within six voices', () => {
+  it('Salt Choir and Neon Resin are capped at six, and no demo set ever holds more (no voice is stolen)', async () => {
+    const { toneById } = await import('./tones');
+    const { arrange, cuts, rows } = await import('../soundSystem');
+    for (const id of ['pad.prism-choir', 'lead.prism-neon']) expect(toneById(id)!.patch.poly).toBe(6);
+    for (const c of Object.values(cuts)) {
+      for (const row of rows) {
+        const a = arrange(c as never, row) as unknown as { parts: Record<string, { beat: number; dur: number }[]>; tones: Record<string, string> } | null;
+        if (!a) continue;
+        for (const [role, tone] of Object.entries(a.tones)) {
+          const t = toneById(tone);
+          if (!t || (t.patch.poly ?? 8) > 6 || t.patch.mono) continue;
+          // A released voice ends about 2 release times later (0.78 sustain down to 1e-4).
+          const tail = 2 * t.patch.aenv.r * ((c as { bpm: number }).bpm / 60);
+          const notes = a.parts[role] ?? [];
+          for (const n of notes) expect(notes.filter((m) => m.beat <= n.beat && m.beat + m.dur + tail > n.beat).length).toBeLessThanOrEqual(6);
+        }
+      }
+    }
+  });
 });

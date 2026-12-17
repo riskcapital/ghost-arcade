@@ -52,10 +52,12 @@ export type SignalSourceId =
   /** A tempo LFO, `lfo:<sine|saw|square|tri>/<beats per cycle>`. */
   | `lfo:${string}`
   /** The iPad pencil over Desktop Link. */
-  | `pencil:${PencilSignal}`;
+  | `pencil:${PencilSignal}`
+  /** Stem onsets (audio/stemOnsetRuntime.ts): kick, snare and hat hits, bass and vocal levels. */
+  | `onset:${string}`;
 
-export type SignalPrefix = 'audio' | 'stem' | 'cv' | 'sensor' | 'data' | 'lfo' | 'pencil';
-export const SIGNAL_PREFIXES: readonly SignalPrefix[] = ['audio', 'stem', 'cv', 'sensor', 'data', 'lfo', 'pencil'];
+export type SignalPrefix = 'audio' | 'onset' | 'stem' | 'cv' | 'sensor' | 'data' | 'lfo' | 'pencil';
+export const SIGNAL_PREFIXES: readonly SignalPrefix[] = ['audio', 'onset', 'stem', 'cv', 'sensor', 'data', 'lfo', 'pencil'];
 
 export type SignalRouteMode = 'env' | 'trig' | 'add' | 'mul';
 export type SignalCurve = 'linear' | 'exp' | 'log' | 'step';

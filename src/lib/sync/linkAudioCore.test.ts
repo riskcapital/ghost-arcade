@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JitterBuffer, StereoResampler, beatAfter, channelLabel, peakOf, sanitizeChannels } from './linkAudioCore';
+import { JitterBuffer, JitterController, StereoResampler, beatAfter, channelLabel, peakOf, sanitizeChannels } from './linkAudioCore';
 import { beatOffsetsMs, detectOnsets, suggestTrim, summarizePass } from './linkCalibration';
 
 /** Interleaved stereo ramp: left = n, right = -n. */
@@ -129,5 +129,79 @@ describe('calibrating against Live', () => {
     expect(suggestTrim(0, pass(5), pass(505), 120)).toBe(0);
     // Clamped to the setting's range.
     expect(suggestTrim(90, pass(0), pass(-60), 120)).toBe(100);
+  });
+});
+
+describe('the player keeps steady through a network and a main thread that stutter', () => {
+  it('trimTo lets go of latency that built up, and counts it', () => {
+    const b = new JitterBuffer(48000, 1920, 12000);
+    b.write(new Float32Array(9600 * 2));
+    expect(b.trimTo(1920)).toBe(9600 - 1920);
+    expect(b.waiting).toBe(1920);
+    expect(b.trimmed).toBe(9600 - 1920);
+    expect(b.trimTo(4000)).toBe(0);
+  });
+
+  it('an underrun raises the target a step, up to the most; a clean run brings it back', () => {
+    const c = new JitterController(1920, 7680, 960, 5, 3);
+    expect(c.update({ waiting: 0, underruns: 1 })).toEqual({ target: 2880 });
+    expect(c.update({ waiting: 0, underruns: 2 })).toEqual({ target: 3840 });
+    for (let i = 0; i < 10; i++) c.update({ waiting: 0, underruns: 3 + i });
+    expect(c.target).toBe(7680);
+    // Clean reports: down a step every five.
+    for (let i = 0; i < 5; i++) c.update({ waiting: 7680, underruns: 12 });
+    expect(c.target).toBe(6720);
+  });
+
+  it('a wait over target + two steps for several reports asks for a trim back to a step over the target', () => {
+    const c = new JitterController(1920, 7680, 960, 100, 3);
+    expect(c.update({ waiting: 6000, underruns: 0 })).toEqual({});
+    expect(c.update({ waiting: 6000, underruns: 0 })).toEqual({});
+    expect(c.update({ waiting: 6000, underruns: 0 })).toEqual({ trimTo: 2880 });
+    // A single spike is ridden out.
+    expect(c.update({ waiting: 6000, underruns: 0 })).toEqual({});
+    expect(c.update({ waiting: 1900, underruns: 0 })).toEqual({});
+    expect(c.update({ waiting: 6000, underruns: 0 })).toEqual({});
+  });
+
+  it('drift: consume a hair faster when the wait is long, slower when short, within 0.2%', () => {
+    const c = new JitterController(1920, 7680, 960);
+    expect(c.drift(1920)).toBe(1);
+    expect(c.drift(3840)).toBeCloseTo(1.002, 6);
+    expect(c.drift(100000)).toBeCloseTo(1.002, 6);
+    expect(c.drift(0)).toBeCloseTo(0.998, 6);
+  });
+
+  it('a sender 500 ppm fast holds a steady wait with drift following (no growth, no underrun)', () => {
+    const sr = 48000;
+    const buf = new JitterBuffer(sr * 2, 1920, 12000);
+    const ctl = new JitterController(1920, 7680, 960);
+    const rs = new StereoResampler(sr, sr);
+    const left = new Float32Array(128);
+    const right = new Float32Array(128);
+    let sent = 0;
+    let rendered = 0;
+    let maxWait = 0;
+    // Ten minutes: 10 ms network chunks from a clock 500 ppm fast, read in 128-frame blocks.
+    for (let ms = 0; ms < 600_000; ms += 10) {
+      const due = Math.floor(((ms + 10) / 1000) * sr * 1.0005) - sent;
+      sent += due;
+      buf.write(rs.push(new Float32Array(due * 2).fill(0.25)));
+      while (rendered + 128 <= ((ms + 10) / 1000) * sr) {
+        buf.read(left, right);
+        rendered += 128;
+        if ((rendered / 128) % 64 === 0) {
+          const r = ctl.update({ waiting: buf.waiting, underruns: buf.underruns });
+          if (r.target !== undefined) buf.target = r.target;
+          if (r.trimTo !== undefined) buf.trimTo(r.trimTo);
+          rs.setDrift(ctl.drift(buf.waiting));
+        }
+      }
+      if (ms > 5000) maxWait = Math.max(maxWait, buf.waiting);
+    }
+    expect(buf.underruns).toBe(0);
+    expect(buf.dropped).toBe(0);
+    // Held within a few blocks of the 40 ms target, not 300 ms of build-up.
+    expect(maxWait).toBeLessThan(1920 + 1000);
   });
 });

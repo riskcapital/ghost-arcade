@@ -642,6 +642,7 @@
   import { receiveLiveInput, pencilFromStroke } from './lib/control/liveInput';
   import { planRemoteBounce, readRemoteBounce } from './lib/sync/remoteLightBounce';
   import { setPencilSignal } from './lib/control/signalBusSources';
+  import ShowPadView from './lib/components/showpad/ShowPadView.svelte';
   import SignalBusUi from './lib/components/control/SignalBusUi.svelte';
   import { spaceTransport } from './lib/input/spaceTransport';
   import PatternEditorHost from './lib/components/patterns/PatternEditorHost.svelte';
@@ -10063,6 +10064,7 @@
 <!-- MIDI Edit Mode Overlay -->
 <MidiOverlay />
 <SignalBusUi />
+<ShowPadView />
 <PatternEditorHost />
 <KeyboardOverlay />
 
