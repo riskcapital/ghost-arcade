@@ -7,7 +7,7 @@
    * viewport underneath, so orbiting and picking keep working there.
    */
   import { onDestroy, onMount } from 'svelte';
-  import { getNativeRendererApparitionSimFrame } from '../api/native-renderer';
+  import { closeNativeRendererApparitionSim, getNativeRendererApparitionSimFrame } from '../api/native-renderer';
 
   export let kind: 'map' | 'stage';
   /** Called before each frame: the sim's look (camera, surfaces, lens...). */
@@ -66,6 +66,9 @@
   onDestroy(() => {
     stopped = true;
     if (url) URL.revokeObjectURL(url);
+    // Free the core's sim renderer and its readback buffers (the core takes
+    // requests in order, so a frame request still in flight goes first).
+    void closeNativeRendererApparitionSim(kind).catch(() => {});
   });
 </script>
 

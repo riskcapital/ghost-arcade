@@ -2003,6 +2003,12 @@ export async function getNativeRendererApparitionSimFrame(params: {
   );
 }
 
+/** The Map Sim or Stage Sim window closed: free its Apparition renderer and
+ *  readback buffers in the core. */
+export async function closeNativeRendererApparitionSim(kind: 'map' | 'stage') {
+  return invoke<{ closed: number } | null>('native_renderer_apparition_sim_close', { kind });
+}
+
 export async function getNativeRendererCapabilities() {
   return invoke<NativeRendererCapabilities>('native_renderer_get_capabilities');
 }

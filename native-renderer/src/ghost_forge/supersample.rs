@@ -43,6 +43,12 @@ impl Supersample {
     /// Factor of the internal picture over the output, per axis.
     pub(crate) const FACTOR: u32 = 2;
 
+    /// GPU bytes of the doubled picture.
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        let pixels = u64::from(self.width * Self::FACTOR) * u64::from(self.height * Self::FACTOR);
+        pixels * u64::from(self.format.block_copy_size(None).unwrap_or(4))
+    }
+
     pub(crate) fn new(device: &wgpu::Device, width: u32, height: u32, format: wgpu::TextureFormat) -> Self {
         let big = device
             .create_texture(&wgpu::TextureDescriptor {

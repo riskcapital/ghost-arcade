@@ -1150,6 +1150,17 @@ export class ProjectionSimulatorRenderer {
     this.renderRequested = true;
   }
 
+  /** While the Apparition Map Sim draws over this view, keep the scene,
+   *  camera and picking live but skip the GPU draws (depth maps, shadows,
+   *  the main pass). Recording still draws. */
+  private suspended = false;
+
+  setSuspended(on: boolean): void {
+    if (this.suspended === on) return;
+    this.suspended = on;
+    if (!on) this.renderRequested = true;
+  }
+
   render(
     sceneState: ProjectionSimScene,
     sourceCanvas: HTMLCanvasElement | null,
@@ -1205,6 +1216,7 @@ export class ProjectionSimulatorRenderer {
     this.updateSelectionOutline();
     this.updateProjectorData(sceneState, outputSlices);
     this.updateImportedAnimations();
+    if (this.suspended && !this.recordingMode) return;
     this.renderProjectorDepthMaps(depthHash);
     this.updateProjectionUniforms();
     this.updateShadowDirtyState(sceneState, depthHash);
