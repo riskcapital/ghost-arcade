@@ -553,7 +553,7 @@ fn forge_frames_reuse_their_bind_groups() {
             { "kind": "goo", "count": 64, "seed": 3 },
         ],
     } }));
-    assert!(desc.optics.ambient_occlusion > 0.0 && desc.optics.contact_shadows);
+    assert!(desc.optics.cinema.ambient_occlusion > 0.0 && desc.optics.cinema.contact_shadows);
     let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
     let live = || {
         let c = gpu.device.get_internal_counters();
@@ -613,7 +613,7 @@ fn perfect_loop_closes_with_occlusion_and_contact_shadows() {
         scene["forge"]["loopPeriod"] = json!(period);
         scene["qualityTier"] = json!(if on { "high" } else { "low" });
         let desc = ForgeSceneDesc::from_params(&scene);
-        assert_eq!(on, desc.optics.ambient_occlusion > 0.0 && desc.optics.contact_shadows);
+        assert_eq!(on, desc.optics.cinema.ambient_occlusion > 0.0 && desc.optics.cinema.contact_shadows);
         let mut layer = layer_for(&gpu, &desc, width, height);
         let n = (period * 60.0).round() as i32;
         let (mut head, mut tail) = (Vec::new(), Vec::new());

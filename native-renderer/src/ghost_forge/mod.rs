@@ -61,6 +61,7 @@ pub(crate) mod forge_models;
 pub(crate) mod model_deform;
 pub(crate) mod ssr;
 pub(crate) mod gtao;
+pub(crate) mod cinema;
 pub(crate) mod taa;
 pub(crate) mod finish;
 pub(crate) mod gobo;
@@ -164,6 +165,7 @@ pub(crate) struct FrameUniforms {
     key: [f32; 4],
     key_color: [f32; 4],
     cinema: [f32; 4],
+    cinema2: [f32; 4],
 }
 
 pub(crate) const FRAME_PRELUDE: &str = r#"
@@ -196,6 +198,7 @@ struct Frame {
     key: vec4f,           // keyed background on, glow gain, fill opacity, _
     key_color: vec4f,     // the fill colour, display space
     cinema: vec4f,        // ambient occlusion strength (0 off), contact shadows (0: with reflections only), occlusion slices, steps
+    cinema2: vec4f,       // bounce light strength (0 off), soft shadows (0: fixed filter), _, _
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -295,6 +298,49 @@ const PCF_TAPS = array(
     vec2f(-0.92, 0.46), vec2f(-0.38, 0.27), vec2f(0.12, 0.98), vec2f(0.81, 0.50),
     vec2f(-0.52, -0.84), vec2f(0.54, -0.19), vec2f(-0.14, -0.40), vec2f(0.44, 0.88));
 
+/// A spot's depth (its frustum spans 0.2..60 m) in metres.
+fn spot_depth(z: f32) -> f32 {
+    let range = 60.0 / (0.2 - 60.0);
+    return range * 0.2 / (z + range);
+}
+
+/// Contact-hardening shadow (`frame.cinema2.y`): the average depth of what
+/// blocks the light near this point sets how wide the filter is, sharp
+/// where a caster meets its receiver and softer the further it stands off,
+/// about the light's authored softness (`texel`). Taps on a Vogel spiral.
+fn soft_shadow(layer: i32, uv: vec2f, reference: f32, texel: f32, world: vec3f) -> f32 {
+    let size = vec2f(textureDimensions(shadow_map));
+    // One fixed spiral: turned per pixel or per frame it reads as grain
+    // wherever temporal AA cannot settle a moving surface.
+    let turn = 0.0 * world.x;
+    let golden = 2.3999632;
+    let search = texel * 2.5;
+    var blockers = 0.0;
+    var depth_sum = 0.0;
+    for (var k = 0; k < 8; k++) {
+        let a = f32(k) * golden + turn;
+        let o = vec2f(cos(a), sin(a)) * sqrt((f32(k) + 0.5) / 8.0) * search;
+        let p = clamp(vec2i((uv + o) * size), vec2i(0), vec2i(size) - 1);
+        let d = textureLoad(shadow_map, p, layer, 0);
+        if (d < reference) {
+            blockers += 1.0;
+            depth_sum += d;
+        }
+    }
+    if (blockers < 0.5) { return 1.0; }
+    let receiver = spot_depth(reference);
+    let blocker = spot_depth(depth_sum / blockers);
+    let gap = clamp((receiver - blocker) / max(blocker, 0.05), 0.0, 4.0);
+    let radius = texel * mix(0.6, 1.6, smoothstep(0.0, 0.6, gap));
+    var lit = 0.0;
+    for (var k = 0; k < 12; k++) {
+        let a = f32(k) * golden + turn;
+        let o = vec2f(cos(a), sin(a)) * sqrt((f32(k) + 0.5) / 12.0) * radius;
+        lit += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + o, layer, reference);
+    }
+    return lit / 12.0;
+}
+
 /// Light `i`'s radiance at a point, through its shadow map and gobo. `taps`:
 /// shadow-map samples (12 for surfaces; the haze takes 1 and lets temporal
 /// accumulation soften it).
@@ -324,6 +370,8 @@ fn spot_radiance(i: u32, world: vec3f, n: vec3f, taps: i32) -> vec3f {
         let reference = ndc.z - li.params.w;
         if (taps <= 1) {
             visibility = textureSampleCompareLevel(shadow_map, shadow_sampler, uv, layer, reference);
+        } else if (frame.cinema2.y > 0.0) {
+            visibility = soft_shadow(layer, uv, reference, texel, world);
         } else {
             visibility = 0.0;
             for (var k = 0; k < 12; k++) {
@@ -524,18 +572,14 @@ pub(crate) struct OpticsSettings {
     /// Rack focus: seconds for the focus distance to ease to a new mark
     /// (0 = it jumps, as before).
     pub(crate) rack_time: f32,
-    /// Ambient occlusion (`gtao.rs`), 0 (off)..1, and how much work a pixel
-    /// takes. Off by default; a Forge layer's quality tier turns it on.
-    pub(crate) ambient_occlusion: f32,
-    pub(crate) ao_quality: gtao::GtaoQuality,
-    /// Short screen-space contact shadows on every shadowed spot, whether
-    /// or not reflections are on (off: only with reflections, as before).
-    pub(crate) contact_shadows: bool,
+    /// Occlusion, contact and soft shadows, bounce light (`cinema.rs`). Off
+    /// by default; a Forge layer's quality tier turns it on.
+    pub(crate) cinema: cinema::CinemaLighting,
 }
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, mirrors: [0.; 4], reactive_glass: false, render_scale: 1.0, cutout: false, clear_color: None, background: [0.0; 8], cinematic: false, grain: 0.0, tone: optics::ToneLook::Punchy, rack_time: 0.0, ambient_occlusion: 0.0, ao_quality: gtao::GtaoQuality::Balanced, contact_shadows: false }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, mirrors: [0.; 4], reactive_glass: false, render_scale: 1.0, cutout: false, clear_color: None, background: [0.0; 8], cinematic: false, grain: 0.0, tone: optics::ToneLook::Punchy, rack_time: 0.0, cinema: cinema::CinemaLighting::default() }
     }
 }
 
@@ -608,6 +652,7 @@ impl FrameUniforms {
             key: [o.background[0], o.background[1], o.background[2], 0.0],
             key_color: [o.background[4], o.background[5], o.background[6], 0.0],
             cinema: [0.0; 4],
+            cinema2: [0.0, if o.cinema.soft_shadows { 1.0 } else { 0.0 }, 0.0, 0.0],
         }
     }
 }
@@ -1272,7 +1317,7 @@ impl GhostForge {
         // (not across a cut or a seek, whose last frame is elsewhere).
         // Contact shadows march the same depth, reflections or not.
         let mut ssr_views = None;
-        if scene.optics.ssr > 0.0 || scene.optics.contact_shadows {
+        if scene.optics.ssr > 0.0 || scene.optics.cinema.contact_shadows {
             let hiz = self.hiz.get_or_insert_with(|| ssr::HiZ::new(device, self.targets.width, self.targets.height));
             if seek {
                 hiz.valid = false;
@@ -1286,7 +1331,7 @@ impl GhostForge {
                 } else {
                     self.geometry.set_depth_only_input(hiz.view.clone());
                 }
-                uniforms.cinema[1] = if scene.optics.contact_shadows { 1.0 } else { 0.0 };
+                uniforms.cinema[1] = if scene.optics.cinema.contact_shadows { 1.0 } else { 0.0 };
             } else {
                 self.geometry.set_ssr_inputs(None);
             }
@@ -1296,15 +1341,15 @@ impl GhostForge {
         }
         self.optics.keep_scene = scene.optics.ssr > 0.0 && self.hiz.is_some();
         // Ambient occlusion: last frame's, once there is one.
-        if scene.optics.ambient_occlusion > 0.0 {
+        if scene.optics.cinema.ambient_occlusion > 0.0 {
             let gtao = self.gtao.get_or_insert_with(|| gtao::Gtao::new(device, self.targets.width, self.targets.height));
             if seek || self.frame_index == 0 {
                 gtao.valid = false;
             }
             if gtao.valid {
-                uniforms.cinema[0] = scene.optics.ambient_occlusion;
+                uniforms.cinema[0] = scene.optics.cinema.ambient_occlusion;
             }
-            let (slices, steps) = scene.optics.ao_quality.work();
+            let (slices, steps) = scene.optics.cinema.ao_quality.work();
             uniforms.cinema[2] = slices;
             uniforms.cinema[3] = steps;
         } else {
