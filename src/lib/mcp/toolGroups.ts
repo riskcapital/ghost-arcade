@@ -76,6 +76,8 @@ export function isStructuralCall(name: string, input: Record<string, unknown>): 
     case 'edit_audio_lab_track':
       // A mixer move is a fade; clips, patterns, tones, kits and swing change the music.
       return Object.keys(input).some((k) => k !== 'mixer');
+    case 'control_audio_lab_live':
+      return input.action === 'live_mode';
     case 'manage_link_audio':
       return input.action === 'enable' || input.action === 'disable' || input.action === 'route_input';
     case 'update_layer':

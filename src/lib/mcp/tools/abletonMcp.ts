@@ -239,15 +239,29 @@ async function linkAudioTool(input: Record<string, unknown>): Promise<McpToolRes
       const dest = String(input.destination ?? '');
       const la = get(linkAudio);
       if (!la.channels.some((c) => c.id === input.channelId)) return fail('Unknown channelId. Use action list_channels.');
+      const channelId = String(input.channelId);
       if (dest === 'monitor') {
-        await linkAudio.listen(String(input.channelId), true);
-        return ok({ listening: input.channelId, destination: 'monitor' });
+        // monitor false: listen (and meter) without playing it here.
+        const heard = input.monitor !== false;
+        await linkAudio.listen(channelId, heard);
+        return ok({ listening: channelId, destination: 'monitor', monitor: heard });
       }
-      return fail('Not available in this build: routing a Link Audio channel into the visual analyzer, the Audio Lab band input or the looper. It arrives with the next Audio Lab update. destination "monitor" works today.');
+      if (dest === 'visual-analyzer' || dest === 'audio-lab-band') {
+        const { routeLinkAudioChannel } = await import('../../music/audioLabActions');
+        const band = input.bandInput === undefined ? 0 : input.bandInput;
+        if (dest === 'audio-lab-band' && (!Number.isInteger(band) || (band as number) < 0)) return fail('bandInput is a band input number from 0.');
+        const r = await routeLinkAudioChannel(channelId, dest === 'visual-analyzer' ? { visuals: true } : { bandInput: band as number });
+        return r.ok ? ok({ routed: channelId, destination: dest, ...(dest === 'audio-lab-band' ? { bandInput: band, monitor: false } : {}) }) : fail(r.error);
+      }
+      return fail('destination is monitor, visual-analyzer or audio-lab-band. (The looper records what it hears from a band input: route the channel there.)');
     }
     case 'publish_output':
-    case 'unpublish_output':
-      return fail('Not available in this build: publishing the Audio Lab mix into a Link Audio session. It arrives with the next Audio Lab update.');
+    case 'unpublish_output': {
+      const { publishAudioLab } = await import('../../music/audioLabActions');
+      const on = action === 'publish_output';
+      const r = await publishAudioLab(on, typeof input.name === 'string' ? input.name.slice(0, 64) : undefined);
+      return r.ok ? ok({ publishing: on }) : fail(r.error);
+    }
     default:
       return fail('action must be enable, disable, list_channels, route_input, publish_output or unpublish_output.');
   }
