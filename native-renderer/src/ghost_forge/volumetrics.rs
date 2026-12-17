@@ -457,6 +457,8 @@ impl FroxelFog {
                 params: [[0.0; 4]; 2],
                 timing: Some("forge-fog-apply"),
                 d: None,
+                e: None,
+                f: None,
             },
             output,
         );

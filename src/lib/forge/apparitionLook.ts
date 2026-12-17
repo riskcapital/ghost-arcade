@@ -67,7 +67,35 @@ export const apparitionControls: ParamControl[] = [
   ] },
   { kind: 'slider', group: 'Lighting', key: 'causticStrength', label: 'Caustic strength', min: 0, max: 3, step: 0.01, default: 1,
     showWhen: { caustics: ['auto', 'full', 'floor'] } },
+  // The cinematic finishing chain: one fused pass after bloom (focus, motion
+  // blur, bloom, lens, AgX from a baked LUT, film grain, dither), bloom that
+  // holds still on tiny bright points, and focus pulls. Off keeps a look's
+  // established picture, so existing presets render as before.
+  { kind: 'toggle', group: 'Lens', key: 'cinematic', label: 'Cinematic finish', default: false },
+  { kind: 'slider', group: 'Lens', key: 'grain', label: 'Film grain', min: 0, max: 1, step: 0.01, default: 0.25,
+    showWhen: { cinematic: true } },
+  { kind: 'select', group: 'Lens', key: 'tone', label: 'Tone', default: 'punchy', options: [
+    { value: 'punchy', label: 'AgX punchy' }, { value: 'base', label: 'AgX neutral' }, { value: 'soft', label: 'AgX soft' },
+  ], showWhen: { cinematic: true } },
+  { kind: 'slider', group: 'Lens', key: 'rackTime', label: 'Focus pull (s)', min: 0, max: 3, step: 0.05, default: 0.8,
+    showWhen: { cinematic: true } },
 ];
+
+const TONES = ['punchy', 'base', 'soft'] as const;
+
+/** The cinematic chain's optics keys (none while it is off, so a look that
+ *  never turned it on sends exactly what it always did). */
+export function cinematicOptics(p: Record<string, unknown>): { cinematic?: true; grain?: number; tone?: string; rackTime?: number } {
+  if (p.cinematic !== true) return {};
+  const tone = TONES.includes(p.tone as (typeof TONES)[number]) ? (p.tone as string) : 'punchy';
+  const rack = Number(p.rackTime ?? 0.8);
+  return {
+    cinematic: true,
+    grain: unit(p.grain, 0.25),
+    tone,
+    rackTime: Number.isFinite(rack) ? Math.min(3, Math.max(0, rack)) : 0.8,
+  };
+}
 
 const unit = (value: unknown, fallback: number) => {
   const v = Number(value ?? fallback);
@@ -77,7 +105,7 @@ const unit = (value: unknown, fallback: number) => {
 /** The optics keys these controls set (merged into a scene's `optics`). */
 const CAUSTICS: CausticsMode[] = ['auto', 'full', 'floor', 'off'];
 
-export function apparitionOptics(p: Record<string, unknown>, defaults: ApparitionDefaults = DEFAULTS): { taa: boolean; ssr: number; caustics: CausticsMode; causticStrength: number; renderScale?: number } {
+export function apparitionOptics(p: Record<string, unknown>, defaults: ApparitionDefaults = DEFAULTS): { taa: boolean; ssr: number; caustics: CausticsMode; causticStrength: number; renderScale?: number } & ReturnType<typeof cinematicOptics> {
   const caustics = CAUSTICS.includes(p.caustics as CausticsMode) ? p.caustics as CausticsMode : defaults.caustics ?? 'off';
   const s = Number(p.causticStrength ?? 1);
   const rawScale = Number(p.renderScale ?? 1);
@@ -88,6 +116,7 @@ export function apparitionOptics(p: Record<string, unknown>, defaults: Apparitio
     caustics,
     causticStrength: Number.isFinite(s) ? Math.min(3, Math.max(0, s)) : 1,
     ...(renderScale < 0.999 ? { renderScale } : {}),
+    ...cinematicOptics(p),
   };
 }
 
