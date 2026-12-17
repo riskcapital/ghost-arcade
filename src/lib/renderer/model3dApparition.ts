@@ -30,7 +30,7 @@ export const MODEL3D_APPARITION_FINISHES: ReadonlyArray<{ value: Model3DAppariti
   { value: 'own', label: 'Own materials', description: "The model's own colours and texture, with the Material settings above" },
   { value: 'chrome', label: 'Mirror chrome', description: 'Polished metal that mirrors the room' },
   { value: 'coat-metal', label: 'Coat metal', description: 'A liquid-metal coat over a dark body' },
-  { value: 'glass', label: 'Glass', description: 'Dark lacquered glass with a bright rim' },
+  { value: 'glass', label: 'Refractive glass', description: 'Dark lacquered glass with a bright rim' },
   { value: 'brass', label: 'Brass', description: 'Turned brass: highlights stretched round the form' },
   { value: 'porcelain', label: 'Porcelain / wax', description: 'Glazed porcelain; light glows through thin parts' },
   { value: 'projection', label: 'Video projection', description: "A projector throws another layer's live picture onto a matte white model" },

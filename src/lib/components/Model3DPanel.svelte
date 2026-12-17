@@ -161,6 +161,7 @@
   // Where this layer sits in the stack: the mod chips' modulation keys.
   $: modelLayerIndex = layer ? $project.layers.findIndex((l) => l.id === layer.id) : -1;
   // Apparition: what keeps this model on the classic graph, and the layers a projector can throw.
+  let classicReason: string | null = null;
   $: classicReason = model3dClassicReason(mc);
   // One Material picker: the material types and, beside them, the lit
   // finishes (Apparition looks). Lit shading is the model's own whenever the
