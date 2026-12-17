@@ -501,11 +501,14 @@
         {/each}
       </div>
     {/if}
-    <SpecterPresetSave shaderId={content.shaderId} lookId={content.lookId} params={content.params} layerIds={[layerId]} />
-    {#if shaderDef.exactLoop && isDesktopApp}
-      <!-- Perfect Loop: Render to video, this Specter alone, as an exact seamless loop. -->
-      <button class="look-btn perfect-loop-btn" onclick={() => layerId && requestPerfectLoopExport(layerId)} title="Render this Specter alone as a seamless video loop" data-export-perfect-loop>Export Perfect Loop…</button>
-    {/if}
+    <!-- Preset and loop export share one row of equal buttons. -->
+    <div class="preset-row" class:pair={shaderDef.exactLoop && isDesktopApp}>
+      <SpecterPresetSave shaderId={content.shaderId} lookId={content.lookId} params={content.params} layerIds={[layerId]} />
+      {#if shaderDef.exactLoop && isDesktopApp}
+        <!-- Perfect Loop: Render to video, this Specter alone, as an exact seamless loop. -->
+        <button class="look-btn perfect-loop-btn" onclick={() => layerId && requestPerfectLoopExport(layerId)} title="Render this Specter alone as a seamless video loop" data-export-perfect-loop>Export Perfect Loop…</button>
+      {/if}
+    </div>
     {#if kind === 'apparition' && shaderDef.category === APPARITION_CATEGORY}<FrameInspector />{/if}
     {#if kind === 'apparition' && content.shaderId === "apparition-stage"}<StageObjects {layerId} params={content.params} {setParam} />{/if}
     {#if isAudioMotionSpecter(content.shaderId)}
@@ -953,7 +956,11 @@
   .look-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
   .look-btn { font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--ga-border, rgba(255,255,255,0.12)); background: var(--ga-surface-2, rgba(255,255,255,0.04)); color: inherit; cursor: pointer; }
   .look-btn:hover { border-color: var(--ga-accent, #6aa2ff); }
-  .perfect-loop-btn { display: block; margin: 0 0 8px; }
+  .preset-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0 0 8px; }
+  .preset-row.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* A naming field spans the row while it is open. */
+  .preset-row.pair:has(> :global(.preset-save)) { grid-template-columns: minmax(0, 1fr); }
+  .preset-row > :global(button) { width: 100%; min-width: 0; height: var(--ga-control-h-sm); padding: 0 8px; border-radius: var(--ga-r-hard); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .gobo-picker { margin: 4px 0 8px; padding: 8px; border-radius: 6px; background: rgba(8, 11, 17, 0.55); border: 1px solid rgba(255, 255, 255, 0.1); display: flex; flex-direction: column; gap: 6px; }
   .gobo-picker-head { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ga-ink-2, #9aa4b2); }
   .gobo-picker-empty { font-size: 11px; color: var(--ga-ink-2, #9aa4b2); padding: 4px 0; }

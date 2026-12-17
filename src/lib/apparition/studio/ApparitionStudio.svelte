@@ -1084,30 +1084,34 @@
                 {/each}
               </div>
             </div>
-            <div class="row wrap">
+            <div class="row">
               <span class="lbl">Lock</span>
-              {#each LOCKS as lock}
-                <button
-                  class="chip"
-                  class:on={rLocks.includes(lock)}
-                  onclick={() => (rLocks = rLocks.includes(lock) ? rLocks.filter((l) => l !== lock) : [...rLocks, lock])}
-                  >{lock[0].toUpperCase() + lock.slice(1)}</button
-                >
-              {/each}
+              <div class="chips">
+                {#each LOCKS as lock}
+                  <button
+                    class="chip"
+                    class:on={rLocks.includes(lock)}
+                    onclick={() => (rLocks = rLocks.includes(lock) ? rLocks.filter((l) => l !== lock) : [...rLocks, lock])}
+                    >{lock[0].toUpperCase() + lock.slice(1)}</button
+                  >
+                {/each}
+              </div>
             </div>
             {#if rMode === 'mutate' && !selected}<small>No node selected: the whole draft may change.</small>{/if}
             <div class="row">
               <span class="lbl">Seed</span>
-              <input
-                class="seed"
-                type="number"
-                value={rSeed}
-                onchange={(e) => roll(e.currentTarget.valueAsNumber >>> 0)}
-                aria-label="Seed"
-              />
-              <button class="icon" disabled={rAt <= 0} onclick={() => step(-1)} aria-label="Previous">‹</button>
-              <button class="icon" disabled={rAt >= rTrail.length - 1} onclick={() => step(1)} aria-label="Next">›</button>
-              <button class="primary-soft" disabled={!!judging} onclick={() => roll()}>Roll</button>
+              <div class="seed-ctl">
+                <input
+                  class="seed"
+                  type="number"
+                  value={rSeed}
+                  onchange={(e) => roll(e.currentTarget.valueAsNumber >>> 0)}
+                  aria-label="Seed"
+                />
+                <button class="icon" disabled={rAt <= 0} onclick={() => step(-1)} aria-label="Previous">‹</button>
+                <button class="icon" disabled={rAt >= rTrail.length - 1} onclick={() => step(1)} aria-label="Next">›</button>
+                <button class="primary-soft" disabled={!!judging} onclick={() => roll()}>Roll</button>
+              </div>
             </div>
             {#if judging}<small class="hint" role="status">{judging}…</small>
             {:else if rWhy}<small class="warn">{rWhy}{rAt < 0 ? '. The draft is unchanged.' : '.'}</small>{/if}
@@ -1643,7 +1647,7 @@
     text-align: left;
   }
   .danger-soft {
-    margin-top: 10px;
+    margin-top: 12px;
     color: #ffb4a8;
   }
   input,
@@ -1777,24 +1781,54 @@
     color: var(--ga-selection-ink);
     box-shadow: inset 0 0 0 1px var(--ga-selection-line);
   }
-  .row {
-    display: flex;
-    gap: 6px;
+  /* Random's rows share one grid: labels in a fixed column, every
+     control filling the column beside them to the same right edge. */
+  .random > .row {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+    column-gap: 8px;
     align-items: center;
   }
-  .row.wrap {
-    flex-wrap: wrap;
+  .random > .row:has(> .chips) {
+    align-items: start;
   }
-  .row.end {
+  .random > .row:has(> .chips) > .lbl {
+    line-height: var(--ga-control-h-sm);
+  }
+  .random > .row > select {
+    width: 100%;
+  }
+  .random > .row.end {
+    display: flex;
+    gap: 6px;
     justify-content: flex-end;
+  }
+  .random > small {
+    padding-left: 64px;
   }
   .lbl {
     color: var(--mute);
-    width: 56px;
+  }
+  .chips {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
   }
   .chip {
-    padding: 3px 8px;
+    padding: 0 6px;
     border-radius: var(--ga-r-hard);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .seed-ctl {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    min-width: 0;
+  }
+  .seed-ctl .seed {
+    flex: 1;
   }
   .chip.on {
     background: var(--ga-selection-bg);
@@ -1802,7 +1836,7 @@
     color: var(--ga-selection-ink);
   }
   .seed {
-    width: 110px;
+    width: 0;
     font-variant-numeric: tabular-nums;
   }
   .warn {
@@ -2285,14 +2319,23 @@
     grid-column: 1 / 3;
     grid-row: 2;
   }
+  /* The app-wide field skin is !important; the value must read like the
+     inspector's parameter values (blue, unboxed) until it is hovered. */
   .pr.numeric .num {
-    border-color: transparent;
-    background: transparent;
-    color: var(--ga-blue-300, var(--ga-ink-0));
+    border-color: transparent !important;
+    background-color: transparent !important;
+    color: var(--ga-blue-300, var(--ga-ink-0)) !important;
+    box-shadow: none !important;
   }
   .pr.numeric .num:hover,
   .pr.numeric .num:focus {
-    border-color: var(--ga-line-2);
+    border-color: var(--ga-line-2) !important;
+    background-color: var(--ga-slot) !important;
+  }
+  /* A row's "On the layer" picker belongs to that row: the divider goes under it. */
+  .pr.numeric:has(+ .pub) {
+    border-bottom: none;
+    padding-bottom: 4px;
   }
   .plabel {
     font-size: var(--ga-text-control);
@@ -2328,7 +2371,9 @@
   .pub {
     display: flex;
     gap: 4px;
-    margin: -2px 0 6px;
+    margin: 0;
+    padding: 0 0 7px;
+    border-bottom: 1px solid var(--ga-line-1);
   }
   .pub select,
   .pub input {
@@ -2342,13 +2387,17 @@
   .layer-controls {
     display: grid;
     gap: 2px;
+    margin-bottom: 8px;
   }
+  /* Flush with the section header and the panel's right edge. */
   .lc {
     display: flex;
     justify-content: space-between;
+    align-items: center;
     gap: 8px;
     background: none;
     border-color: transparent;
+    padding: 0;
     text-align: left;
   }
   .lc i {
