@@ -238,7 +238,7 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
       ? {
           goo: {
             count: stage.goo.count, finish: stage.goo.finish, colorA: linearRgb(stage.goo.colorA), colorB: linearRgb(stage.goo.colorB),
-            glow: stage.goo.glow, sizeMin: 0.04 + 0.08 * stage.goo.size, sizeMax: 0.12 + 0.3 * stage.goo.size, gravity: [0, 0, 0],
+            glow: stage.goo.glow, sizeMin: 0.08 + 0.12 * stage.goo.size, sizeMax: 0.25 + 0.45 * stage.goo.size, cohesion: 1.4, gravity: [0, 0, 0],
           },
         }
       : {}),
