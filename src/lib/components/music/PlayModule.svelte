@@ -18,6 +18,7 @@
   import StudioJack from './StudioJack.svelte';
   import PianoKeys from './PianoKeys.svelte';
   import DrumPads from './DrumPads.svelte';
+  import KitPicker from './KitPicker.svelte';
 
   /**
    * `size`: a fixed keyboard span, or null to offer the size switch.
@@ -156,7 +157,10 @@
   {/snippet}
   <div class="surface" class:cheeks={s.instrument !== 'drums'} bind:clientWidth={surfaceWidth}>
     {#if s.instrument === 'drums'}
-      <DrumPads />
+      <div class="drums">
+        <KitPicker value={s.drumKit} onchange={(id) => musicStudio.setDrumKit(id)} label="Drum kit" />
+        <DrumPads />
+      </div>
     {:else}
       <PianoKeys low={range.low} high={range.high} />
     {/if}
@@ -184,6 +188,7 @@
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   }
   .surface { flex: 1; min-height: 56px; display: flex; }
+  .drums { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
   .keymode { flex: 0 0 auto; max-width: 104px; }
   .match { flex: 0 0 auto; white-space: nowrap; }
   /* The keybed sits between two wooden end blocks. */

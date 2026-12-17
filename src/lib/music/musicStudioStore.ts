@@ -89,7 +89,7 @@ import { defaultDubShots, normalizeDubShots, type DubShot } from './dubShots';
 import { normalizeStudioSource } from './studioPlugin';
 import { RETURN_IDS, type ReturnId } from './sendReturns';
 import { BUILD_STYLES, defaultBuildSettings, normalizeBuildSettings, type BuildSettings } from './buildDrop';
-import { kitById } from './tone/kits';
+import { kitById, kitLiveOf, normalizeKitLive, type KitLiveSettings } from './tone/kits';
 import { DRUM_VOICES, type DrumVoice } from './noteEvents';
 import {
   INPUT_CHANNELS,
@@ -105,7 +105,7 @@ import {
   type LiveInputSettings,
   type MixerState,
 } from './mixer';
-import { normalizeLiveRoles, type LiveRoles } from './liveControl';
+import { normalizeLiveMode, normalizeLiveRoles, type LiveMode, type LiveRoles } from './liveControl';
 import {
   BOWL_COUNT,
   FX_PAD_COUNT,
@@ -147,6 +147,8 @@ export interface MusicStudioProjectState {
   synthTone: string | null;
   keysTone: string | null;
   drumKit: string | null;
+  /** Room, crush and dub echo over a live kit's own, by kit (only what was moved). */
+  kitLive: Record<string, KitLiveSettings>;
   /** The drum machine's beat: its kit, parts and song. */
   machine: Beat;
   volumes: Record<InstrumentId, number>;
@@ -191,8 +193,11 @@ export interface MusicStudioProjectState {
   mixer: MixerState;
   /** The band inputs, one to four (each one's device is kept per computer). */
   liveInputs: LiveInputSettings[];
-  /** Ableton Live is in control: the session grid fires Live, Live plays the backing, the instruments play on top. */
+  /** Ableton Live is in control: the session grid fires Live, Live plays the backing, the instruments play on top.
+   *  Always the same as `liveMode === 'follow'`. */
   liveControl: boolean;
+  /** How Audio Lab plays with Ableton Live: on its own, alongside it (its own loops and Live's scenes, one clock), or following it. */
+  liveMode: LiveMode;
   /** The visuals were hidden: starting the music does not put them on the deck. */
   visualsHidden: boolean;
   /** Live track name -> the sound it feeds the visual voices as. */
@@ -355,6 +360,7 @@ function blankProjectState(): MusicStudioProjectState {
     synthTone: null,
     keysTone: null,
     drumKit: null,
+    kitLive: {},
     machine: starterBeat(DEFAULT_MACHINE_KIT, 32),
     volumes: { ...DEFAULT_VOLUMES },
     masterVolume: 0.85,
@@ -385,6 +391,7 @@ function blankProjectState(): MusicStudioProjectState {
     mixer: {},
     liveInputs: [defaultLiveInput()],
     liveControl: false,
+    liveMode: 'standalone',
     visualsHidden: false,
     liveRoles: {},
     liveStacks: {},
@@ -470,6 +477,7 @@ export function normalizeProjectState(raw: unknown): MusicStudioProjectState {
     synthTone: toneById(input.synthTone as string) ? (input.synthTone as string) : null,
     keysTone: toneById(input.keysTone as string) ? (input.keysTone as string) : null,
     drumKit: kitById(input.drumKit as string) ? (input.drumKit as string) : null,
+    kitLive: normalizeKitLive((input as { kitLive?: unknown }).kitLive),
     machine: withTabsBeat(normalizeBeat((input as { machine?: unknown }).machine, DEFAULT_MACHINE_KIT), input.pattern, Number(input.schemaVersion) || 0),
     volumes: perInstrument((id) => clampGain(volumes[id], d.volumes[id])),
     masterVolume: clampGain(input.masterVolume, d.masterVolume),
@@ -499,7 +507,8 @@ export function normalizeProjectState(raw: unknown): MusicStudioProjectState {
     loopStation: normalizeStationData((input as { loopStation?: unknown }).loopStation),
     mixer: normalizeMixer(input.mixer),
     liveInputs: normalizeLiveInputs(input.liveInputs, (input as { liveInput?: unknown }).liveInput),
-    liveControl: input.liveControl === true,
+    liveControl: normalizeLiveMode(input) === 'follow',
+    liveMode: normalizeLiveMode(input),
     // Hiding the visuals is gone from the panel: a project saved hidden shows them again.
     visualsHidden: false,
     liveRoles: normalizeLiveRoles(input.liveRoles),
@@ -734,6 +743,18 @@ function createMusicStudioStore() {
     /** A library tone on the synth or keys (null goes back to the built-in patch). */
     setTone: (instrument: 'synth' | 'keys', tone: string | null) => set(instrument === 'synth' ? { synthTone: tone } : { keysTone: tone }),
     setDrumKit: (drumKit: string | null) => set({ drumKit }),
+    /** Move a live kit's room, crush or dub echo; null puts the kit's own back. */
+    setKitLive: (kitId: string, patch: Partial<KitLiveSettings> | null) =>
+      update((s) => {
+        const kitLive = { ...s.kitLive };
+        if (patch === null) delete kitLive[kitId];
+        else {
+          const kit = kitById(kitId);
+          if (!kit?.live) return s;
+          kitLive[kitId] = normalizeKitLive({ [kitId]: { ...kitLiveOf(kit, s.kitLive), ...patch } })[kitId];
+        }
+        return { ...s, kitLive };
+      }),
     setMachine: (machine: Beat) => set({ machine }),
     setVolume: (instrument: InstrumentId, volume: number) =>
       update((s) => ({ ...s, volumes: { ...s.volumes, [instrument]: clampGain(volume, s.volumes[instrument]) } })),
@@ -782,7 +803,9 @@ function createMusicStudioStore() {
         return { ...s, inputDevices };
       }),
     setInputStatus: (inputOn: boolean, inputError: string | null = null) => set({ inputOn, inputError }),
-    setLiveControl: (liveControl: boolean) => set({ liveControl }),
+    setLiveControl: (liveControl: boolean) => set({ liveControl, liveMode: liveControl ? 'follow' : 'standalone' }),
+    /** Standalone, Hybrid (Live and Audio Lab side by side) or Follow Live. */
+    setLiveMode: (liveMode: LiveMode) => set({ liveMode, liveControl: liveMode === 'follow' }),
     setVisualsHidden: (visualsHidden: boolean) => set({ visualsHidden }),
     /** Put a sound on one bowl (and move it up or down octaves). */
     setBowlSlot: (index: number, patch: Partial<BowlSlot>) =>
@@ -1047,6 +1070,7 @@ function createMusicStudioStore() {
         synthTone: s.synthTone,
         keysTone: s.keysTone,
         drumKit: s.drumKit,
+        kitLive: JSON.parse(JSON.stringify(s.kitLive)),
         machine: JSON.parse(JSON.stringify(s.machine)),
         volumes: { ...s.volumes },
         masterVolume: s.masterVolume,
@@ -1077,6 +1101,7 @@ function createMusicStudioStore() {
         mixer: JSON.parse(JSON.stringify(s.mixer)),
         liveInputs: s.liveInputs.map((input) => ({ ...input })),
         liveControl: s.liveControl,
+        liveMode: s.liveMode,
         visualsHidden: s.visualsHidden,
         liveRoles: { ...s.liveRoles },
         liveStacks: JSON.parse(JSON.stringify(s.liveStacks)),

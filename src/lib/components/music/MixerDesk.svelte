@@ -32,6 +32,9 @@
   import StudioKnob from './StudioKnob.svelte';
   import DeskFader from './DeskFader.svelte';
   import DeskMeter from './DeskMeter.svelte';
+  import { linkAudioPublish } from '../../music/linkAudioPublishApp';
+  import { publishStatusLabel } from '../../music/linkAudioPublish';
+  import { linkAudio } from '../../sync/linkAudio';
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -237,6 +240,15 @@
         <DeskFader label="Master level" gain={s.masterVolume} onchange={(v) => musicStudio.setMasterVolume(v)} midiPath="studio:mix.master" />
         <DeskMeter levels={master} peaks={masterPeak} clip={!!clips.master} onclear={() => (clips = { ...clips, master: false })} />
       </div>
+      <span class="section">Link Audio</span>
+      <div class="publish">
+        <button class="lit small" class:on={$linkAudioPublish.on} aria-pressed={$linkAudioPublish.on} onclick={() => linkAudioPublish.setOn(!$linkAudioPublish.on)}
+          title={$linkAudioPublish.on ? 'Publish to Link Audio: Enabled. This mix goes into the Ableton Link session as a channel Live 12.1 and later can record.' : $linkAudio.enabled ? 'Publish to Link Audio: Disabled. Send this mix into the Ableton Link session as a channel Live 12.1 and later can record, with no loopback driver.' : 'Publish to Link Audio: Disabled. Turn on Ableton Link Audio in Settings, then send this mix into the session as a channel Live 12.1 and later can record.'}>Publish</button>
+        <span class="led" class:ready={$linkAudioPublish.status === 'idle'} class:on={$linkAudioPublish.status === 'listening'} class:error={$linkAudioPublish.status === 'error'} title={publishStatusLabel($linkAudioPublish)}></span>
+      </div>
+      {#if $linkAudioPublish.on}
+        <input class="io-name" type="text" value={$linkAudioPublish.name} maxlength="64" spellcheck="false" aria-label="Link Audio channel name" title="The channel's name in the Ableton Link session" onchange={(e) => linkAudioPublish.setName(e.currentTarget.value)} />
+      {/if}
       <span class="scribble" style="--fam: var(--studio-ink)">Master</span>
     </div>
   </div>
@@ -283,6 +295,20 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), inset 0 -1px 0 rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.4);
   }
   .strip.master { flex-basis: 112px; border-color: var(--studio-edge); }
+  .publish { display: flex; align-items: center; gap: 6px; }
+  .io-name {
+    width: 100%;
+    min-width: 0;
+    height: 16px;
+    padding: 0 3px;
+    border: 1px solid rgba(0, 0, 0, 0.5);
+    border-radius: 2px;
+    background: var(--studio-slot, #050608);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.7);
+    color: var(--studio-ink);
+    font: inherit;
+    font-size: 9px;
+  }
   .strip.input { flex-basis: 108px; }
   .num { display: flex; align-items: center; gap: 4px; }
   .trim { display: flex; gap: 6px; }

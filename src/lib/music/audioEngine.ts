@@ -38,7 +38,7 @@ const MAX_FADER_GAIN = Math.pow(10, 10 / 20);
 import { DUB_SHOT_NOTE, type DubShot } from './dubShots';
 import { toneById } from './tone/tones';
 import type { DrumKit, DrumSound, DrumTweak } from './tone/toneTypes';
-import { kitById } from './tone/kits';
+import { kitById, kitWithLive, type KitLiveSettings } from './tone/kits';
 
 interface SubtractivePatch {
   osc1: OscillatorType;
@@ -253,6 +253,15 @@ export class MusicAudioEngine {
     this.keysPatch = patch;
   }
 
+  /** The player's room, crush and dub echo over the live kits' own. */
+  private kitLive: Record<string, KitLiveSettings> = {};
+
+  setKitLive(kitLive: Record<string, KitLiveSettings>): void {
+    if (kitLive === this.kitLive) return;
+    this.kitLive = kitLive;
+    this.applyTones();
+  }
+
   /** Tones for the synth and keys and a drum kit from the tone library; null keeps the built-in sound. */
   setTones(choice: { synth: string | null; keys: string | null; kit: string | null }): void {
     const c = this.toneChoice;
@@ -280,7 +289,8 @@ export class MusicAudioEngine {
     if (!host) return;
     const synth = toneById(this.toneChoice.synth);
     const keys = toneById(this.toneChoice.keys);
-    const kit = kitById(this.toneChoice.kit);
+    const base = kitById(this.toneChoice.kit);
+    const kit = base ? kitWithLive(base, this.kitLive) : undefined;
     if (synth || keys || kit) void host.load();
     if (synth) host.setPatch('synth', synth.patch);
     if (keys) host.setPatch('keys', keys.patch);
@@ -844,6 +854,11 @@ export class MusicAudioEngine {
     return this.output;
   }
 
+  /** The mix after the master, as it is now, without building the graph (null before audio starts). */
+  masterOutput(): AudioNode | null {
+    return this.ctx && this.ctx.state !== 'closed' ? this.output : null;
+  }
+
   /** Each channel's sound after its strip (fader, EQ, pan, mute): one stem each. */
   stemNodes(): Map<string, AudioNode> {
     this.ensure();
@@ -972,7 +987,7 @@ export class MusicAudioEngine {
         return;
       }
       if (event.type === 'on' && event.drum) {
-        if (this.toneChoice.kit && this.tones?.ready) this.hitKit(event.drum, event.velocity, time);
+        if (this.toneChoice.kit && this.tones?.ready) this.hitKit(event.drum, event.velocity, time, event.source !== 'sequencer' && event.source !== 'replay');
         else this.playDrum(event.drum, event.velocity, time);
       }
       return;
@@ -1433,9 +1448,9 @@ export class MusicAudioEngine {
   }
 
   /** A hit on the tone engine's kit, with the mixer's tune and level and the drum's own decay, tone and drive. */
-  private hitKit(voice: DrumVoice, velocity: number, time: number): void {
+  private hitKit(voice: DrumVoice, velocity: number, time: number, played = false): void {
     const p = this.params;
-    this.tones!.hit(DRUM_VOICES.indexOf(voice), velocity, time, {
+    this.tones!.hit(DRUM_VOICES.indexOf(voice), velocity, time, played, {
       tune: p[`mix.${voice}.tune`] ?? 0.5,
       level: (p[`mix.${voice}.level`] ?? 0.8) / 0.8,
       decay: p[`drum.${voice}.decay`] ?? 0.5,

@@ -243,6 +243,8 @@ pad('vellum', 'Vellum', 'Warm bowed layers with a thin octave sheen', 'saw', 112
   fx: ensemble,
 });
 pad('choir', 'Salt Choir', 'A breathy shifting vowel cloud', 'square', 980, 0.38, 2.2, {
+  // Three-voice unison through a formant filter per voice: six voices keep a laptop's audio thread clear.
+  poly: 6,
   filter: { mode: 'formant', cutoff: 980, res: 0.11, vowel: 0.29, vowelEnv: 0.27 },
   noise: 0.026,
   lfo2: { shape: 'tri', rate: 0.064, vowel: 0.21 },
@@ -309,6 +311,8 @@ voice('lead', 'foil', 'Cut Foil', 'Tight digital edge with a clipped tail', 'tri
   fx: { crush: { bits: 9, hold: 3 } },
 });
 voice('lead', 'neon', 'Neon Resin', 'Wide detuned festival brass', 'saw', 2480, sing, {
+  // Five-voice unison: six held notes at most.
+  poly: 6,
   unison: { voices: 5, detune: 32, spread: 0.93 },
   osc2: { wave: 'square', level: 0.18 },
   fx: ensemble,

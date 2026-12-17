@@ -129,3 +129,13 @@ describe('normalizeLiveInputs', () => {
     expect(liveInputLabel({ name: 'Bass' }, 0)).toBe('Bass');
   });
 });
+
+describe('a Link Audio channel as a band input', () => {
+  it('device ids name the channel, and nothing else reads as one', async () => {
+    const { linkAudioDeviceId, linkAudioChannelOf, SYSTEM_AUDIO_DEVICE } = await import('./liveInput');
+    expect(linkAudioChannelOf(linkAudioDeviceId('0123456789abcdef'))).toBe('0123456789abcdef');
+    expect(linkAudioChannelOf('')).toBeNull();
+    expect(linkAudioChannelOf(SYSTEM_AUDIO_DEVICE)).toBeNull();
+    expect(linkAudioChannelOf('link-audio:')).toBeNull();
+  });
+});

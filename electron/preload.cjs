@@ -397,6 +397,10 @@ contextBridge.exposeInMainWorld('ghostAbleton', {
   scriptStatus: () => ipcRenderer.invoke('ableton_script_status'),
   installScript: ({ chooseFolder = false } = {}) => ipcRenderer.invoke('ableton_script_install', { chooseFolder }),
   revealScript: () => ipcRenderer.invoke('ableton_script_reveal'),
+  // LAN mode: { enabled, pairingCode, peer, rejected, lastReject, addresses }.
+  lan: () => ipcRenderer.invoke('ableton_bridge_lan'),
+  setLan: ({ enabled, newKey = false } = {}) => ipcRenderer.invoke('ableton_bridge_lan_set', { enabled, newKey }),
+  exportLanScript: ({ appHost } = {}) => ipcRenderer.invoke('ableton_bridge_lan_export', { appHost }),
   onMessage: (cb) => {
     const handler = (_e, msgs) => { try { cb(msgs); } catch (err) { console.warn('[Ableton] renderer handler', err); } };
     ipcRenderer.on('ableton-bridge-msg', handler);

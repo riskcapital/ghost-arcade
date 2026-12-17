@@ -79,6 +79,9 @@
   import SongStrip from './SongStrip.svelte';
   import SceneBar from './SceneBar.svelte';
   import MidiOutControl from './MidiOutControl.svelte';
+  import { openShowPad } from '../../showpad/showPadStore';
+  import LiveHybridStrip from './LiveHybridStrip.svelte';
+  import { LIVE_MODES, type LiveMode } from '../../music/liveControl';
   import LiveSessionGrid from './LiveSessionGrid.svelte';
   import LiveShow from './LiveShow.svelte';
   import { abletonLink } from '../../sync/abletonLink';
@@ -210,12 +213,13 @@
   ensureLiveFeed();
   installLinkStartStop();
 
-  async function toggleLiveControl() {
-    const on = !s.liveControl;
-    musicStudio.setLiveControl(on);
-    if (on && !get(abletonBridge).enabled) await abletonBridge.enable();
-    // Link puts the studio on Live's beat, so instruments played on top land in time.
-    if (on && !get(abletonLink).enabled) void abletonLink.enable();
+  async function chooseLiveMode(mode: LiveMode) {
+    if (mode === s.liveMode) return;
+    musicStudio.setLiveMode(mode);
+    if (mode === 'standalone') return;
+    if (!get(abletonBridge).enabled) await abletonBridge.enable();
+    // Ableton Link puts the studio on Live's beat, so what Audio Lab plays lands in time.
+    if (!get(abletonLink).enabled) void abletonLink.enable();
   }
 
   function toggleAll() {
@@ -298,7 +302,13 @@
         <span class="lower-key">{lowerSubtitle}</span>
         {#if !s.liveControl}<button class="text-btn small" onclick={() => loopBrowser.set({ track: null, row: null })} title="Browse every loop: preview, star, and add">Loops</button>{/if}
         {#snippet liveButton()}
-          <button class="text-btn small" class:on={s.liveControl} aria-pressed={s.liveControl} onclick={toggleLiveControl} title={s.liveControl ? "Go back to Audio Lab's own loops and scenes" : "Play with Ableton Live: its clips and scenes launch from here, each Live track can drive visuals, and Audio Lab's instruments play on top"}><span class="live-led" class:on={s.liveControl} class:linked={s.liveControl && $abletonBridge.connected} aria-hidden="true"></span>Ableton Live</button>
+          <div class="ga-segmented small live-mode" role="radiogroup" aria-label="How Audio Lab plays with Ableton Live">
+            {#each LIVE_MODES as m (m.id)}
+              <button role="radio" aria-checked={s.liveMode === m.id} class:active={s.liveMode === m.id} onclick={() => chooseLiveMode(m.id)} title={m.title}>
+                {#if m.id !== 'standalone'}<span class="live-led" class:on={s.liveMode === m.id} class:linked={s.liveMode === m.id && $abletonBridge.connected} aria-hidden="true"></span>{/if}{m.label}
+              </button>
+            {/each}
+          </div>
         {/snippet}
         {#if !s.liveControl}<LoopRecordBar split extra={liveButton} />{:else}<div class="live-row">{@render liveButton()}</div>{/if}
       {/if}
@@ -307,7 +317,7 @@
       </button>
     {/snippet}
     {#if lowerTab === 'session'}
-      {#if s.liveControl}<LiveSessionGrid />{:else}<SongTimeline /><SessionGrid />{/if}
+      {#if s.liveControl}<LiveSessionGrid />{:else}{#if s.liveMode === 'hybrid'}<LiveHybridStrip />{/if}<SongTimeline /><SessionGrid />{/if}
     {:else if lowerTab === 'mixer'}
       <MixerPanel />
     {:else if lowerTab === 'band'}
@@ -408,6 +418,7 @@
         <button class="text-btn loops-running" onclick={() => (looperPage = true)} title="Loops are playing: back to the Looper tab"><span class="led" aria-hidden="true"></span>Loops {loopsRunning}</button>
       {/if}
       <div class="group">
+        <button class="text-btn" onclick={() => openShowPad(s.currentSongId ?? null)} title="Show Pad: one stage screen of the controls you need for this song or set">Show Pad</button>
         <button class="text-btn" class:on={$cableView !== 'show'} aria-pressed={$cableView !== 'show'} onclick={cycleCableView} title="{$cableView === 'show' ? 'Fade the cables' : $cableView === 'fade' ? 'Hide the cables' : 'Show the cables'} (connections keep working)">{CABLE_VIEW_LABELS[$cableView]}</button>
         <MidiOutControl />
         <button class="kill-btn" onclick={killAll} title="Silence everything now, echoes and reverb included" data-midi-path="studio:studio.kill" data-midi-label="Kill all sound" data-midi-mode="toggle">Kill</button>
@@ -903,7 +914,8 @@
   .cell.playing { border-color: var(--studio-accent); color: var(--studio-ink); }
   .scene-grid .icon-btn { display: grid; place-items: center; }
   .scene-grid .icon-btn svg { width: 12px; height: 12px; }
-  .live-led { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--studio-edge); }
+  .live-led { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--studio-edge); margin-right: 5px; vertical-align: middle; }
+  .live-mode button { display: inline-flex; align-items: center; }
   .live-led.on { background: var(--studio-muted); }
   .live-led.linked { background: var(--studio-accent); box-shadow: 0 0 6px var(--studio-accent); }
 </style>

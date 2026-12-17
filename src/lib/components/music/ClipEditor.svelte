@@ -8,6 +8,7 @@
    * hard it plays. The scale's notes are shaded so the key is easy to keep.
    */
   import { onDestroy } from 'svelte';
+  import KitPicker from './KitPicker.svelte';
   import { musicStudio, musicTransport } from '../../music/musicStudioStore';
   import { clipEditorId, insertEditorChannel, stackEditor } from '../../music/studioUi';
   import { TRACKS, clipFxKey, findClip, playableNotes, type NotesClip, type TrackId } from '../../music/session';
@@ -294,6 +295,18 @@
     musicStudio.updateSessionClip(clip.id, (c) => (c.kind === 'beat' ? { ...c, pattern: normalizePattern(change(c.pattern)) } : c));
   }
 
+  /** The beat's own kit (null: it plays on the set's drums). */
+  function setKit(kitId: string | null) {
+    if (!clip || clip.kind !== 'beat') return;
+    musicStudio.updateSessionClip(clip.id, (c) => {
+      if (c.kind !== 'beat') return c;
+      const { kit: _old, ...rest } = c;
+      return kitId ? { ...rest, kit: kitId } : rest;
+    });
+    // Playing now: the drums change with it.
+    if (playingIt && kitId) musicStudio.setDrumKit(kitId);
+  }
+
   function stepDown(e: PointerEvent, voice: (typeof DRUM_VOICES)[number], step: number) {
     e.preventDefault();
     const accent = e.button === 2 || e.shiftKey;
@@ -365,6 +378,9 @@
           </div>
           <button class="text-btn" onclick={clearNotes} title="Remove every note">Clear</button>
         {:else}
+          <span class="labelled">Kit
+            <KitPicker value={clip.kit} onchange={setKit} label="Kit for this beat" emptyLabel="The set's drums" />
+          </span>
           <label class="labelled">Grid
             <select value={noteGrid(clip.pattern.grid)} onchange={(e) => editPattern(p => changePatternGrid(p, +(e.target as HTMLSelectElement).value as NoteGrid))} title="Finer grids keep timing. Coarser grids quantize existing hits.">
               {#each NOTE_GRIDS as grid}<option value={grid}>1/{grid}</option>{/each}

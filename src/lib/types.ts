@@ -1,3 +1,4 @@
+import type { ShowPadLayout } from './showpad/showPad';
 import type * as THREE from 'three';
 import type { Fill, Stroke, Animation } from './drawing/types';
 import type { LineElement, LinesContent } from './lines/types';
@@ -6060,6 +6061,9 @@ export interface Project {
   /** Signal bus routes: live signals patched to parameters (control/signalBus.ts).
    *  Optional so older projects load unchanged. */
   signalRoutes?: SignalRoute[];
+  /** Show Pads (the gig cockpit): stage layouts of bound controls (showpad/showPad.ts).
+   *  Optional so older projects load unchanged. */
+  showPads?: ShowPadLayout[];
   /** Art-Net / sACN pixel mapping: LED fixtures sampled from the final
    *  composite and sent as DMX universes. Optional so older projects load
    *  unchanged. */

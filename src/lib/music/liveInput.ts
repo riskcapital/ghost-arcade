@@ -13,6 +13,7 @@
  */
 
 import { InputTracker, type TrackerEvent, type TrackerSettings } from './inputTracker';
+import { acquireLinkAudioInput, type LinkAudioTap } from '../sync/linkAudio';
 import { MAX_DEVICE_CHANNELS, channelError, coarseLevel, groupInputsByDevice, idleInputStatus, sameStatus, type BandInputStatus } from './bandInputs';
 
 const POLL_MS = 12;
@@ -33,6 +34,21 @@ export interface AudioInputDevice {
  * For a show with no feed from the desk: a DJ app, a stream, a playlist.
  */
 export const SYSTEM_AUDIO_DEVICE = 'system-audio';
+
+/**
+ * Device ids that mean a Link Audio channel from the Ableton Link session
+ * (a Live 12.1+ track or its master): `link-audio:<channel id>`.
+ */
+export const LINK_AUDIO_DEVICE_PREFIX = 'link-audio:';
+
+export function linkAudioDeviceId(channelId: string): string {
+  return LINK_AUDIO_DEVICE_PREFIX + channelId;
+}
+
+/** The Link Audio channel a device id names, or null. */
+export function linkAudioChannelOf(deviceId: string): string | null {
+  return deviceId.startsWith(LINK_AUDIO_DEVICE_PREFIX) ? deviceId.slice(LINK_AUDIO_DEVICE_PREFIX.length) || null : null;
+}
 
 export type InputKind = 'computer' | 'phone' | 'interface';
 
@@ -105,7 +121,9 @@ interface Device {
   /** Channels asked for. */
   channels: number;
   stream: MediaStream | null;
-  source: MediaStreamAudioSourceNode | null;
+  /** A Link Audio channel's reader, instead of a stream. */
+  link: LinkAudioTap | null;
+  source: AudioNode | null;
   splitter: ChannelSplitterNode | null;
   /** Channels it sends, once open. */
   delivered: number | null;
@@ -250,8 +268,13 @@ export class LiveInputs {
   }
 
   private async openDevice(ctx: AudioContext, deviceId: string, channels: number): Promise<void> {
-    const device: Device = { deviceId, channels, stream: null, source: null, splitter: null, delivered: null, error: null, opening: true, closed: false };
+    const device: Device = { deviceId, channels, stream: null, link: null, source: null, splitter: null, delivered: null, error: null, opening: true, closed: false };
     this.devices.set(deviceId, device);
+    const linkChannel = linkAudioChannelOf(deviceId);
+    if (linkChannel) {
+      await this.openLinkAudio(ctx, device, linkChannel);
+      return;
+    }
     let stream: MediaStream;
     try {
       stream = deviceId === SYSTEM_AUDIO_DEVICE ? await openSystemAudio() : await navigator.mediaDevices.getUserMedia({
@@ -298,6 +321,31 @@ export class LiveInputs {
     this.rewire();
   }
 
+  /** A Link Audio channel as a device: stereo, already digital, nothing to allow. */
+  private async openLinkAudio(ctx: AudioContext, device: Device, channelId: string): Promise<void> {
+    let tap: LinkAudioTap;
+    try {
+      tap = await acquireLinkAudioInput(ctx, channelId);
+    } catch (err) {
+      device.opening = false;
+      if (device.closed) return;
+      device.error = err instanceof Error && /in use/.test(err.message) ? err.message : 'That Link Audio channel is not in the session. Turn Link Audio on in Settings.';
+      this.rewire();
+      return;
+    }
+    device.opening = false;
+    if (device.closed || this.ctx !== ctx) {
+      tap.release();
+      return;
+    }
+    device.link = tap;
+    device.delivered = 2;
+    device.source = tap.node;
+    device.splitter = ctx.createChannelSplitter(2);
+    tap.node.connect(device.splitter);
+    this.rewire();
+  }
+
   /** Close a device and forget it (it is opened again when wanted). */
   private closeDevice(device: Device): void {
     device.closed = true;
@@ -307,7 +355,14 @@ export class LiveInputs {
 
   private releaseDevice(device: Device): void {
     for (const input of this.inputs) if (input.wiring?.device === device) this.unwire(input);
-    try { device.source?.disconnect(); } catch { /* gone */ }
+    // A Link Audio reader is shared: only our edges are taken down.
+    if (device.link) {
+      try { if (device.splitter) device.link.node.disconnect(device.splitter); } catch { /* gone */ }
+      device.link.release();
+      device.link = null;
+    } else {
+      try { device.source?.disconnect(); } catch { /* gone */ }
+    }
     try { device.splitter?.disconnect(); } catch { /* gone */ }
     device.stream?.getTracks().forEach((t) => t.stop());
     device.stream = null;

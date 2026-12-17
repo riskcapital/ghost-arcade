@@ -2,6 +2,8 @@
 // WebAudio API-based real-time audio analysis with FFT, beat detection, and BPM estimation
 // Designed for VJ performance: provides frequency bands, amplitude, beat triggers, and BPM
 
+// Type only: the Link Audio module is loaded when a channel is picked (it imports the Link store, which reaches back here).
+import type { LinkAudioTap } from '../sync/linkAudio';
 import { KICK_NEIGHBOUR_HZ, KICK_RANGE_HZ, SNARE_RANGE_HZ, SpectralFluxOnset } from './onsetDetector';
 
 export interface AudioBands {
@@ -89,6 +91,9 @@ export class AudioAnalyzer {
    *  rise of 2-3 dB; this one sees the attack. */
   private onsetNode: AnalyserNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | MediaElementAudioSourceNode | null = null;
+  /** A Link Audio channel the analyser listens to (instead of sourceNode). */
+  private linkTap: LinkAudioTap | null = null;
+  private lastLinkChannel: string | null = null;
   private stream: MediaStream | null = null;
 
   // Track the last-used source type so hotplug recovery can re-attach correctly.
@@ -97,7 +102,7 @@ export class AudioAnalyzer {
   // to the dead device, the analyser flatlines, and BPM silently drifts to 0 —
   // a VJ's beat sync goes dead mid-set. We capture the source type so we can
   // re-run startMicrophone() / startSystemAudio() with the same intent.
-  private lastSourceType: 'microphone' | 'system' | 'mediaElement' | 'clips' | null = null;
+  private lastSourceType: 'microphone' | 'system' | 'mediaElement' | 'clips' | 'linkAudio' | null = null;
   private lastMediaElement: HTMLAudioElement | HTMLVideoElement | null = null;
   private lastMicDeviceId: string | null = null;
   private deviceChangeHandler: (() => void) | null = null;
@@ -294,6 +299,48 @@ export class AudioAnalyzer {
     }
   }
 
+  /**
+   * Analyse a Link Audio channel (Ableton Live 12.1+ or another Link Audio
+   * app sharing a track or its master in the session): digital audio with no
+   * loopback driver. Link Audio must be on. Like a mic, it is not played out.
+   */
+  async startLinkAudio(channelId: string): Promise<void> {
+    await this.stop();
+    const stops = this._stopCount;
+    this.audioContext = this.getOrCreateAudioContext();
+    const { acquireLinkAudioInput } = await import('../sync/linkAudio');
+    const tap = await acquireLinkAudioInput(this.audioContext, channelId);
+    if (stops !== this._stopCount) {
+      // Stopped or switched while it opened.
+      tap.release();
+      return;
+    }
+    this.linkTap = tap;
+    this.analyserNode = this.createAnalysers(this.audioContext);
+    tap.node.connect(this.analyserNode);
+    const bufferLength = this.analyserNode.frequencyBinCount;
+    this.fftData = new Float32Array(bufferLength);
+    this.waveformData = new Float32Array(bufferLength);
+    this.onsetFftData = new Float32Array(bufferLength);
+    this.resetState();
+    this.isRunning = true;
+    this.lastSourceType = 'linkAudio';
+    this.lastLinkChannel = channelId;
+    this._installHotplugHandlers();
+    this._notifyGraphChange();
+    this.tick();
+  }
+
+  /** The Link Audio channel analysed now, or null. */
+  linkAudioChannel(): string | null {
+    return this.isRunning && this.lastSourceType === 'linkAudio' ? this.lastLinkChannel : null;
+  }
+
+  /** Underruns and latency of the Link Audio channel analysed now (null when none). */
+  linkAudioStats() {
+    return this.linkTap?.stats() ?? null;
+  }
+
   /** Start analyzing system/desktop audio via screen capture (for DAW, Spotify, etc.) */
   async startSystemAudio(): Promise<void> {
     await this.stop();
@@ -435,6 +482,7 @@ export class AudioAnalyzer {
       if (src === 'microphone') await this.startMicrophone(micId);
       else if (src === 'system') await this.startSystemAudio();
       else if (src === 'mediaElement' && el) await this.startMediaElement(el);
+      else if (src === 'linkAudio' && this.lastLinkChannel) await this.startLinkAudio(this.lastLinkChannel);
       if (this._stopCount === expectStops) this.onInputStatus?.('restored');
     } catch (err) {
       console.error('[AudioAnalyzer] Audio pipeline recovery failed:', err);
@@ -480,6 +528,13 @@ export class AudioAnalyzer {
     if (this.sourceNode) {
       this.sourceNode.disconnect();
       this.sourceNode = null;
+    }
+    if (this.linkTap) {
+      if (this.analyserNode) {
+        try { this.linkTap.node.disconnect(this.analyserNode); } catch { /* gone */ }
+      }
+      this.linkTap.release();
+      this.linkTap = null;
     }
 
     if (this.stream) {

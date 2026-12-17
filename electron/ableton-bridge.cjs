@@ -3,11 +3,21 @@
 // 127.0.0.1:11050 describing the set and every clip and scene launch; we
 // forward them to the renderer and send its requests back to the script on
 // 127.0.0.1:11051. Both ends stay on loopback.
+//
+// LAN mode (opt-in, for Live on a stage laptop and Ghost Arcade on the visuals
+// computer): the listener binds every interface, and anything that does not
+// come from this computer must be signed with the shared key
+// (ableton-lan-auth.cjs); unsigned or badly signed datagrams from the network
+// are dropped and counted. Replies go to the address the signed script last
+// spoke from, signed. The key goes to the Live computer inside the exported
+// script's config.json.
 
 const dgram = require('dgram');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { writeFileAtomicSync } = require('./atomic-write.cjs');
+const lanAuth = require('./ableton-lan-auth.cjs');
 
 // GA_ABLETON_APP_PORT / GA_ABLETON_SCRIPT_PORT move both ends for a test
 // copy (a fake Live peer), so it never talks to the Live set on this machine.
@@ -21,6 +31,17 @@ const HOST = '127.0.0.1';
 const SCRIPT_FOLDER = 'GhostArcade';
 const REMOTE_SCRIPTS = 'Remote Scripts';
 const SETTINGS_FILE = 'ableton-bridge.json';
+
+/** LAN mode: on, with its key (configureLan). */
+let lan = { enabled: false, key: null };
+/** The signed script on another computer that last spoke, and when. */
+let lanPeer = null;
+let lanRejected = 0;
+let lastRejectReason = null;
+const replayGuard = lanAuth.createReplayGuard();
+/** A busy port is tried again this often while the bridge is wanted. */
+const REBIND_MS = 2000;
+let rebindTimer = null;
 
 let socket = null;
 let lastError = null;
@@ -44,6 +65,11 @@ function flush() {
 }
 
 function stop() {
+  if (rebindTimer) {
+    clearTimeout(rebindTimer);
+    rebindTimer = null;
+  }
+  lanPeer = null;
   if (socket) {
     try { socket.close(); } catch { /* already closed */ }
     socket = null;
@@ -74,21 +100,27 @@ function start(win) {
   const sock = dgram.createSocket({ type: 'udp4' });
   socket = sock;
   sock.on('error', (err) => {
-    lastError = err?.code === 'EADDRINUSE'
-      ? `Port ${APP_PORT} is in use by another app`
+    const busy = err?.code === 'EADDRINUSE';
+    lastError = busy
+      ? `Port ${APP_PORT} is in use by another app (another copy of Ghost Arcade?). Trying again…`
       : String(err?.message || err);
     console.error('[Ableton] bridge socket error:', err);
     try { sock.close(); } catch { /* already closed */ }
     if (socket === sock) socket = null;
     emit('ableton-bridge-status', { listening: false, error: lastError });
     settle({ ok: false, error: lastError });
-  });
-  sock.on('message', (buf) => {
-    try {
-      queue.push(JSON.parse(buf.toString('utf8')));
-    } catch {
-      return;
+    // A busy port is usually a moment (Live or another copy letting go): try again while wanted.
+    if (busy && !rebindTimer) {
+      rebindTimer = setTimeout(() => {
+        rebindTimer = null;
+        if (!socket) void start(targetWindow);
+      }, REBIND_MS);
     }
+  });
+  sock.on('message', (buf, rinfo) => {
+    const message = accept(buf.toString('utf8'), rinfo);
+    if (!message) return;
+    queue.push(message);
     if (queue.length > 4096) queue.splice(0, queue.length - 4096);
     if (!flushScheduled) {
       flushScheduled = true;
@@ -100,21 +132,118 @@ function start(win) {
     emit('ableton-bridge-status', { listening: true, error: null });
     settle({ ok: true, port: APP_PORT });
   });
-  sock.bind({ port: APP_PORT, address: HOST, exclusive: true });
+  sock.bind({ port: APP_PORT, address: lan.enabled ? '0.0.0.0' : HOST, exclusive: true });
   return promise;
 }
 
+/**
+ * A datagram as a message, or null when it is dropped. From this computer,
+ * plain JSON is fine (the script in a local Live). From the network, only a
+ * signed one, and only in LAN mode.
+ */
+function accept(text, rinfo) {
+  const local = lanAuth.isLoopback(rinfo?.address ?? '');
+  if (lan.enabled && lanAuth.validKey(lan.key)) {
+    const opened = lanAuth.open(lan.key, text, replayGuard);
+    if (opened.message && typeof opened.message === 'object') {
+      if (!local) lanPeer = { address: rinfo.address, port: rinfo.port, at: Date.now() };
+      return opened.message;
+    }
+    if (!local || opened.reason !== 'unsigned') {
+      lanRejected += 1;
+      lastRejectReason = `${opened.reason} from ${rinfo?.address}`;
+      return null;
+    }
+  } else if (!local) {
+    return null;
+  }
+  try {
+    const message = JSON.parse(text);
+    return message && typeof message === 'object' ? message : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Turn LAN mode on or off with its key; a running listener is rebound to match. */
+function configureLan(next) {
+  const enabled = !!next?.enabled && lanAuth.validKey(next?.key);
+  const changed = enabled !== lan.enabled || next?.key !== lan.key;
+  lan = { enabled, key: lanAuth.validKey(next?.key) ? next.key : null };
+  if (!changed) return;
+  lanPeer = null;
+  if (socket || pendingStart) {
+    const win = targetWindow;
+    stop();
+    void start(win);
+  }
+}
+
+/** This computer's network addresses, for the exported script to send to. */
+function lanAddresses() {
+  const out = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    for (const a of list || []) if (a.family === 'IPv4' && !a.internal) out.push({ name, address: a.address });
+  }
+  return out;
+}
+
+/** A peer that has not spoken for this long is gone; requests go to the local script again. */
+const PEER_TIMEOUT_MS = 10000;
+
 function send(message) {
   if (!socket || !message || typeof message !== 'object') return { ok: false };
-  const data = Buffer.from(JSON.stringify(message), 'utf8');
-  socket.send(data, SCRIPT_PORT, HOST, (err) => {
+  const peer = lan.enabled && lanPeer && Date.now() - lanPeer.at < PEER_TIMEOUT_MS ? lanPeer : null;
+  const text = peer ? lanAuth.seal(lan.key, message) : JSON.stringify(message);
+  const data = Buffer.from(text, 'utf8');
+  socket.send(data, peer ? peer.port : SCRIPT_PORT, peer ? peer.address : HOST, (err) => {
     if (err) console.warn('[Ableton] send failed:', err.message || err);
   });
   return { ok: true };
 }
 
 function status() {
-  return { listening: socket !== null, port: APP_PORT, error: lastError };
+  return {
+    listening: socket !== null,
+    port: APP_PORT,
+    error: lastError,
+    lan: {
+      enabled: lan.enabled,
+      pairingCode: lanAuth.pairingCode(lan.key),
+      peer: lanPeer && Date.now() - lanPeer.at < PEER_TIMEOUT_MS ? lanPeer.address : null,
+      rejected: lanRejected,
+      lastReject: lastRejectReason,
+    },
+  };
+}
+
+/** LAN settings as saved (the key stays in the main process and the exported script). */
+function lanSettings(app) {
+  const saved = readSettings(app).lan || {};
+  return { enabled: !!saved.enabled && lanAuth.validKey(saved.key), key: lanAuth.validKey(saved.key) ? saved.key : null };
+}
+
+/** Save and apply LAN mode. A key is made the first time it is turned on; `newKey` makes a fresh one (the old script stops working). */
+function setLan(app, { enabled, newKey = false } = {}) {
+  const current = lanSettings(app);
+  const key = !current.key || newKey ? lanAuth.newKey() : current.key;
+  const next = { enabled: !!enabled, key };
+  writeSettings(app, { ...readSettings(app), lan: next });
+  configureLan(next);
+  return { ok: true, ...status().lan };
+}
+
+/** The script with a config.json for the Live computer: sends to `appHost`, signed with the key. */
+function exportLanScript(app, appRoot, dest, appHost) {
+  const source = bundledScriptFolder(app, appRoot);
+  if (!source) return { ok: false, error: 'The Live script is missing from this install' };
+  const settings = lanSettings(app);
+  if (!settings.key) return { ok: false, error: 'Turn on the LAN bridge first' };
+  if (typeof appHost !== 'string' || !/^[0-9a-zA-Z.:-]{1,253}$/.test(appHost)) return { ok: false, error: 'Pick this computer’s address' };
+  const target = installInto(source, dest);
+  const config = { app_host: appHost, app_port: APP_PORT, bind_host: '0.0.0.0', script_port: SCRIPT_PORT, key: settings.key };
+  fs.writeFileSync(path.join(target, 'config.json'), JSON.stringify(config, null, 2));
+  return { ok: true, path: target, pairingCode: lanAuth.pairingCode(settings.key) };
 }
 
 // ── Where Live looks for the script ─────────────────────────────────────
@@ -297,6 +426,11 @@ function installScript(app, appRoot, folder = null) {
 }
 
 module.exports = {
+  configureLan,
+  lanAddresses,
+  lanSettings,
+  setLan,
+  exportLanScript,
   APP_PORT,
   SCRIPT_PORT,
   start,
