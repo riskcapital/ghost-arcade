@@ -1,5 +1,6 @@
 <script context="module" lang="ts">
-  import { penTilt } from '$lib/forge/creative3d';
+  import { PAINT_BRUSHES_3D, creative3dLooksInUse, penTilt, strokeLook3d } from '$lib/forge/creative3d';
+  import { apparitionAvailable } from '$lib/features';
   import Creative3dControls from './Creative3dControls.svelte';
   import { writable } from 'svelte/store';
   import { LIGHT_PAINTING_BRUSH_TYPES } from '../lightpainting/brushTypes';
@@ -947,7 +948,19 @@
 
   function setBrushType(type: LightPaintingBrushType) {
     if (nativeBrushUnavailable(type)) return;
-    updateBrushAndMaybeStroke({ ...currentBrush, type });
+    // A 2D brush: the stroke leaves any lit 3D brush.
+    updateBrushAndMaybeStroke({ ...currentBrush, type, look3d: null });
+  }
+  /** A lit 3D brush: drawn with its 2D base brush as the light it shows. */
+  function setLitBrush(id: string, base: string) {
+    if (!apparitionAvailable()) return;
+    updateBrushAndMaybeStroke({ ...currentBrush, type: base as LightPaintingBrushType, look3d: id });
+  }
+  const canApparition = apparitionAvailable();
+  /** A lit brush's name in the stroke list (null: a 2D brush). */
+  function litLabel(brush: LightPaintingBrush): string | null {
+    const id = strokeLook3d(brush, content);
+    return id ? (PAINT_BRUSHES_3D.find((b) => b.id === id)?.label ?? `${brush.type} (lit)`) : null;
   }
   function setColor(color: [number, number, number]) { updateBrushAndMaybeStroke({ ...currentBrush, color }); }
   function setSecondaryColor(color: [number, number, number] | null) { updateBrushAndMaybeStroke({ ...currentBrush, secondaryColor: color }); }
@@ -1235,7 +1248,6 @@
       <div class="lp-header">
         <span class="lp-title">Light painting</span>
       </div>
-      {#if layer}<Creative3dControls {layer} inset={12} />{/if}
 
       <!-- Draw / Edit toggle -->
       <div class="lp-row">
@@ -1288,7 +1300,7 @@
             {#each brushTypes as bt}
               <button
                 class="brush-btn"
-                class:active={currentBrush.type === bt.type}
+                class:active={currentBrush.type === bt.type && !currentBrush.look3d}
                 class:unavailable={nativeBrushUnavailable(bt.type)}
                 disabled={nativeBrushUnavailable(bt.type)}
                 title={nativeBrushUnavailable(bt.type) ? 'Native renderer support pending' : bt.label}
@@ -1297,7 +1309,23 @@
                 {bt.label}
               </button>
             {/each}
+            <!-- Lit brushes: real 3D light, lit by the stroke's own drawing. -->
+            {#each PAINT_BRUSHES_3D as lit (lit.id)}
+              <button
+                class="brush-btn brush-lit"
+                class:active={currentBrush.look3d === lit.id}
+                class:unavailable={!canApparition}
+                disabled={!canApparition}
+                title={canApparition ? `${lit.label}: lit 3D light with its own particles` : 'Lit brushes are not part of this build'}
+                onclick={() => setLitBrush(lit.id, lit.base)}
+              >
+                {lit.label}<i class="lit-badge" aria-hidden="true"></i>
+              </button>
+            {/each}
           </div>
+          {#if layer && content && creative3dLooksInUse(layer)}
+            <Creative3dControls {layer} toggle={false} />
+          {/if}
 
           <div class="sec-label">Color</div>
           <div class="color-grid">
@@ -1577,6 +1605,7 @@
           </div>
 
           <div class="sec-label">Organic Motion</div>
+          {#if layer && creative3dLooksInUse(layer)}<p class="lit-note">Lit brushes stay on their stroke; this moves their glow and any 2D strokes.</p>{/if}
           <div class="slider-col">
             <div class="sc"><label>Wind sway <b>{(content.windSway ?? 0).toFixed(2)}</b></label><input type="range" min="0" max="1" step="0.01" value={content.windSway ?? 0} oninput={(e) => updateSetting('windSway', parseFloat((e.target as HTMLInputElement).value))} /></div>
             <div class="sc"><label>Wind speed <b>{(content.windSpeed ?? 1).toFixed(1)}x</b></label><input type="range" min="0.1" max="5" step="0.1" value={content.windSpeed ?? 1} oninput={(e) => updateSetting('windSpeed', parseFloat((e.target as HTMLInputElement).value))} /></div>
@@ -1602,6 +1631,7 @@
           <div class="check-row"><label><input type="checkbox" checked={content.multiColorGlow} onchange={(e) => updateSetting('multiColorGlow', (e.target as HTMLInputElement).checked)} /> Multi-color glow</label></div>
 
           <div class="sec-label">Echo Lines</div>
+          {#if layer && creative3dLooksInUse(layer)}<p class="lit-note">Lit brushes stay on their stroke; this moves their glow and any 2D strokes.</p>{/if}
           <div class="slider-col">
             <div class="sc"><label>Echo count <b>{content.echo}</b></label><input type="range" min="0" max="10" step="1" value={content.echo} oninput={(e) => updateSetting('echo', parseInt((e.target as HTMLInputElement).value))} /></div>
             <div class="sc"><label>Echo offset <b>{content.echoOffset.toFixed(2)}</b></label><input type="range" min="0.01" max="0.2" step="0.005" value={content.echoOffset} oninput={(e) => updateSetting('echoOffset', parseFloat((e.target as HTMLInputElement).value))} /></div>
@@ -1616,6 +1646,7 @@
           </div>
 
           <div class="sec-label">Distortion</div>
+          {#if layer && creative3dLooksInUse(layer)}<p class="lit-note">Lit brushes stay on their stroke; this moves their glow and any 2D strokes.</p>{/if}
           <div class="slider-col">
             <div class="sc"><label>Wave <b>{content.wave.toFixed(2)}</b></label><input type="range" min="0" max="1" step="0.01" value={content.wave} oninput={(e) => updateSetting('wave', parseFloat((e.target as HTMLInputElement).value))} /></div>
             <div class="sc"><label>Wave freq <b>{content.waveFreq.toFixed(1)}</b></label><input type="range" min="0.5" max="10" step="0.5" value={content.waveFreq} oninput={(e) => updateSetting('waveFreq', parseFloat((e.target as HTMLInputElement).value))} /></div>
@@ -1633,7 +1664,7 @@
         {:else if activeSection === 'strokes'}
           {#if isEditingStroke && selectedStroke}
             <div class="editing-banner">
-              <span>Editing: <b>Stroke {(content.strokes.findIndex(s => s.id === selectedStrokeId) ?? 0) + 1}</b> — {selectedStroke.brush.type}</span>
+              <span>Editing: <b>Stroke {(content.strokes.findIndex(s => s.id === selectedStrokeId) ?? 0) + 1}</b> — {litLabel(selectedStroke.brush) ?? selectedStroke.brush.type}</span>
               <button class="done-btn" onclick={deselectStroke}>Done</button>
             </div>
             <!-- Path-edit toggle row. Only meaningful when a stroke is
@@ -1716,7 +1747,7 @@
                   <div class="stroke-dot" style="background:rgb({stroke.brush.color[0]},{stroke.brush.color[1]},{stroke.brush.color[2]}); box-shadow:0 0 6px rgba({stroke.brush.color[0]},{stroke.brush.color[1]},{stroke.brush.color[2]},0.5)"></div>
                   <div class="stroke-info">
                     <span class="sname">{stroke.drawMode === 'pen' ? 'Pen ' : ''}Stroke {i+1}</span>
-                    <span class="smeta">{stroke.brush.type} / size {stroke.brush.size} / {stroke.points.length} pts</span>
+                    <span class="smeta">{litLabel(stroke.brush) ?? stroke.brush.type} / size {stroke.brush.size} / {stroke.points.length} pts</span>
                   </div>
                   <button class="del-btn" onclick={(e) => { e.stopPropagation(); removeStroke(stroke.id); }} aria-label="Delete stroke" title="Delete stroke">×</button>
                 </div>
@@ -1863,6 +1894,10 @@
   }
   .brush-btn:hover:not(.active) { color: var(--ga-ink-0); border-color: var(--ga-line-3); }
   .brush-btn.active { background: var(--ga-selection-bg); color: var(--ga-selection-ink); border-color: var(--ga-selection-line); }
+  /* A lit 3D brush: a small blue dot in its corner. */
+  .brush-btn.brush-lit { position: relative; }
+  .lit-note { margin: -2px 0 8px; font-size: var(--ga-text-meta); line-height: 1.45; color: var(--ga-ink-2); }
+  .lit-badge { position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--ga-blue); box-shadow: 0 0 5px var(--ga-blue); }
   .brush-btn.unavailable,
   .brush-btn.unavailable:hover {
     opacity: 0.38;

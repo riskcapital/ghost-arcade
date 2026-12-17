@@ -1032,6 +1032,8 @@ pub(crate) struct ForgeLayer {
     creative: Option<super::creative3d::Creative3d>,
     /// Lines and Light Painting in 3D: the layer's own 2D frame (`emissionSource`), every mip.
     pub(crate) creative_emission: Option<wgpu::TextureView>,
+    /// Lines and Light Painting in 3D: the particles they shed.
+    creative_sparks: Option<super::creative_sparks::CreativeSparks>,
     /// A lyric line as particles (creative `swarm`), and the line it was built for.
     lyric_field: Option<(String, super::particle_field::ParticleField)>,
     apparition: Vec<super::apparition::Runtime>,
@@ -1155,6 +1157,7 @@ impl ForgeLayer {
             mill: None,
             creative: None,
             creative_emission: None,
+            creative_sparks: None,
             lyric_field: None,
             apparition: Vec::new(),
             blocks: None,
@@ -1671,9 +1674,20 @@ impl ForgeLayer {
                 }
                 let creative = self.creative.get_or_insert_with(Default::default);
                 creative.update(device, queue, &spec, time);
+                if matches!(spec.body, super::creative3d::Body::Lines(_) | super::creative3d::Body::Paint(_)) {
+                    // The music pushes the particles: its swell and its hits.
+                    let [swell, hit] = creative.eased().map(|x| x * spec.music);
+                    let sparks = self.creative_sparks.get_or_insert_with(|| super::creative_sparks::CreativeSparks::new(device, queue));
+                    sparks.update(device, queue, encoder, &spec, time, swell * 0.8 + hit * 1.2, self.creative_emission.as_ref());
+                } else {
+                    self.creative_sparks = None;
+                }
                 meshes.extend(creative.draws(&spec, self.creative_emission.as_ref()));
             }
-            None => self.creative = None,
+            None => {
+                self.creative = None;
+                self.creative_sparks = None;
+            }
         }
         if let Some(settings) = desc.producers.iter().find_map(|p| match p {
             Producer::Mill(settings) => Some(settings),
@@ -2096,7 +2110,7 @@ impl ForgeLayer {
             optics: desc.optics,
             ambient: desc.ambient,
             meshes,
-            particles: None,
+            particles: self.creative_sparks.as_ref().and_then(|s| s.drawn()),
             swarm: self.sculpture.as_ref().map(|(swarm, _, _)| swarm).or(self.swarm.as_ref().map(|(swarm, _)| swarm)),
             particle_systems: self.particle_systems.iter().collect(),
             splats,

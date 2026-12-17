@@ -592,28 +592,187 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
             // fixture lit by the layer's own 2D frame at the surface uv of
             // its line (y down), drawn only where that line is lit now, in
             // its colour. p: gain, lit threshold (< 0: always drawn), mip,
-            // facing (below); look2.z: the frame's rows run bottom up (a
-            // Lines graph's do).
-            let fy = select(in.uv.y, 1.0 - in.uv.y, draw.look2.z > 0.5);
-            let s = textureSampleLevel(base_tex, base_smp, clamp(vec2f(in.uv.x, fy), vec2f(0.0), vec2f(1.0)), p.z);
+            // body (< 0: a surface round the light) or light. look3: style,
+            // animation rate, style setting, how much of the wide glow's hue
+            // it takes. Vertex colour: distance along the line (r, g), place
+            // around or across it (b), a tag (a).
+            // The far side of a tube is never seen: skip its shading.
+            // (The built normal, not the face-flipped one: ribbons wind either way.)
+            if (dot(normalize(in.normal), v) < -0.02) { discard; }
+            if (i32(draw.look3.x + 0.5) == 14) {
+                // A 2D line shown flat: the frame itself at this pixel,
+                // fading out at the edge of its footprint.
+                let fuv = vec2f(in.world.x / draw.look2.x + 0.5, 0.5 - (in.world.y - draw.look2.z) / draw.look2.y);
+                let f = textureSampleLevel(base_tex, base_smp, clamp(fuv, vec2f(0.0), vec2f(1.0)), 0.0);
+                if (max(f.r, max(f.g, f.b)) < p.y) { discard; }
+                let edge = smoothstep(0.0, 0.2, min(in.color.b, 1.0 - in.color.b));
+                glow = srgb_to_linear(f.rgb) * p.x * edge;
+                albedo = vec3f(0.0);
+                rough = 1.0;
+                metal = 0.0;
+                cc = 0.0;
+            } else {
+            let suv = clamp(in.uv, vec2f(0.0), vec2f(1.0));
+            let s = textureSampleLevel(base_tex, base_smp, suv, p.z);
             let lit = max(s.a * 0.25, max(s.r, max(s.g, s.b)));
             if (lit < p.y) { discard; }
-            // p.w >= 0: a glass tube, darker at its grazing rim; < 0: metal
-            // round the light, catching its colour toward its silhouette.
+            let wide = srgb_to_linear(textureSampleLevel(base_tex, base_smp, suv, p.z + 2.5).rgb);
+            let core = srgb_to_linear(s.rgb);
+            let level = max(core.r, max(core.g, core.b));
+            let hue = wide / max(1e-4, max(wide.r, max(wide.g, wide.b)));
+            var col = mix(core, hue * level, draw.look3.w * step(1e-3, max(wide.r, max(wide.g, wide.b))));
+            let white = vec3f(level);
             let nv = abs(dot(n, v));
-            let facing = select(mix(1.0, nv, p.w), pow(1.0 - nv, 2.0) * 1.6 + 0.08, p.w < 0.0);
-            glow = srgb_to_linear(s.rgb) * p.x * facing;
+            let style = i32(draw.look3.x + 0.5);
+            let along = (in.color.r * 255.0 + in.color.g * 65280.0) / 65535.0 * 40.0;
+            let around = in.color.b;
+            let tag = in.color.a * 255.0;
+            let tt = t * max(draw.look3.y, 0.05);
+            var k = 1.0;
+            if (p.w < 0.0) {
+                // Metal or glass round the light: its colour toward the silhouette.
+                k = pow(1.0 - nv, 2.0) * 1.6 + 0.08;
+                if (style == 3) {
+                    // Liquid chrome: slow bright bands running along it.
+                    let ripple = pow(0.5 + 0.5 * sin(along * 9.0 - tt * 2.2 + 3.0 * sin(along * 2.3 + tt * 0.7)), 6.0);
+                    k = k * (0.35 + 0.65 * ripple) + ripple * pow(nv, 3.0) * 2.4;
+                }
+            } else if (style == 1) {
+                // Neon glass: a tinted glass tube with its gas glowing down
+                // the middle (refracted wider than the gas itself), the gas
+                // light caught again at the rim, and two specular streaks
+                // from the room's softboxes along its length.
+                let off = around - 0.25;
+                let gas = exp(-off * off * 420.0);
+                let refract = exp(-off * off * 60.0);
+                let rim = pow(1.0 - nv, 3.0);
+                let streak = exp(-pow((around - 0.16) * 70.0, 2.0)) + 0.6 * exp(-pow((around - 0.36) * 90.0, 2.0));
+                col = mix(col, white, gas * 0.45);
+                k = 0.16 + 0.4 * refract + 1.3 * gas + 0.9 * rim;
+                glow = vec3f(1.0, 0.98, 0.95) * streak * 1.6 * level;
+            } else if (style == 2) {
+                // A white-hot core.
+                col = mix(col, white, 0.55);
+                k = 0.6 + 0.4 * nv;
+            } else if (style == 4) {
+                // Plasma: a thread twisting through the tube, charges running along it.
+                let wob = 0.25 + 0.1 * sin(along * 11.0 - tt * 4.0) + 0.08 * (value_noise(vec3f(along * 6.0, tt * 2.2, tag)) - 0.5);
+                let d = around - wob;
+                let thread = exp(-d * d * 1400.0);
+                let charge = pow(0.5 + 0.5 * cos(6.2831853 * (along / 0.45 - tt * 0.6)), 10.0);
+                col = mix(col, white, thread * 0.6);
+                k = 0.06 + 0.16 * pow(nv, 2.0) + 0.4 * pow(1.0 - nv, 3.0) + thread * (1.6 + 5.0 * charge) + charge * 1.2 * nv;
+                glow = vec3f(0.9, 0.95, 1.0) * exp(-pow((around - 0.15) * 70.0, 2.0)) * 0.8 * level;
+            } else if (style == 5) {
+                // A fibre: pulses running down it, each strand its own pace.
+                let ph = fract(along / 0.7 - tt * (0.45 + 0.3 * fract(tag * 0.618)) + tag * 0.37);
+                let pulse = exp(-(1.0 - ph) * 14.0);
+                col = mix(col, white, pulse * 0.5);
+                k = (0.08 + 0.25 * pow(nv, 2.0)) + pulse * 3.6;
+                glow = vec3f(1.0) * exp(-pow((around - 0.17) * 40.0, 2.0)) * 0.35 * level;
+            } else if (style == 6) {
+                // An LED pixel behind its lens, chasing.
+                let chase = pow(0.5 + 0.5 * cos(6.2831853 * (along / 0.24 - tt * 0.8)), 3.0);
+                col = mix(col, white, 0.25 * pow(nv, 4.0));
+                k = (0.3 + 0.7 * pow(nv, 1.5)) * (0.5 + 0.6 * chase);
+            } else if (style == 7) {
+                // Molten light in a cracked basalt shell, the cracks flowing along it.
+                let q = vec3f(along * 16.0 - tt * 0.5, around * 18.0, tag * 3.1);
+                let f = fbm(q);
+                let crack = 1.0 - smoothstep(0.0, 0.05, abs(f - 0.5));
+                let glowing = smoothstep(0.55, 0.75, fbm(q * 0.5 + vec3f(0.0, tt * 0.2, 0.0)));
+                let heat = mix(vec3f(1.0, 0.28, 0.04), hue, 0.35) * level;
+                col = mix(heat, vec3f(1.0, 0.85, 0.5) * level, crack * 0.4);
+                k = crack * 3.2 + glowing * 0.5 + 0.02;
+                albedo = vec3f(0.035, 0.032, 0.03);
+                rough = 0.82;
+                metal = 0.0;
+                cc = 0.0;
+            } else if (style == 8) {
+                // Arcs crackling round the line: thin bright filaments that
+                // jump 22 times a second, with gaps.
+                let step_t = floor(tt * 22.0);
+                let ph = step_t * 7.13 + tag * 1.7;
+                let aim1 = 0.25 + 0.17 * sin(along * 23.0 + ph) * sin(along * 9.3 - ph * 0.47);
+                let aim2 = 0.25 + 0.17 * sin(along * 17.0 - ph * 1.3) * sin(along * 6.1 + ph * 0.61);
+                let gap = fract(sin(dot(vec2f(floor(along * 6.0), step_t), vec2f(12.9898, 78.233))) * 43758.5453);
+                let band = (exp(-pow((around - aim1) * 60.0, 2.0)) + 0.7 * exp(-pow((around - aim2) * 60.0, 2.0))) * step(0.3, gap);
+                if (band < 0.04) { discard; }
+                col = mix(col, white, 0.55);
+                k = band * 3.5;
+            } else if (style == 9) {
+                // A hologram: a translucent sheet of scanlines (the gaps are
+                // see-through), colour fringes at its edges, a bright band
+                // sweeping along it, and a broken-signal flicker. The back
+                // sheet (look3.z > 0.5) is fainter and finer.
+                let back = draw.look3.z > 0.5;
+                let lines = fract(in.world.y * select(260.0, 380.0, back) + tt * 0.6);
+                if (lines > 0.55) { discard; }
+                let edge = min(around, 1.0 - around);
+                let fringe = exp(-pow(edge * 14.0, 2.0));
+                let tint = select(vec3f(1.0, 0.25, 0.85), vec3f(0.2, 0.95, 1.0), around < 0.5);
+                let sweep = pow(0.5 + 0.5 * cos(6.2831853 * (along / 0.7 - tt * 0.6)), 14.0);
+                let flick = select(1.0, 0.35, fract(sin(floor(tt * 13.0) * 91.7) * 4375.85) > 0.88);
+                col = mix(col, vec3f(0.35, 0.95, 1.0) * level, 0.3);
+                col = mix(col, tint * level, fringe * 0.8);
+                k = (0.55 + 1.6 * fringe + 2.2 * sweep) * flick * (1.0 - 0.6 * smoothstep(0.25, 0.55, lines));
+            } else if (style == 10) {
+                // A soft volume: brightest straight through it, nothing at its rim.
+                // Its rim falls away into the halo behind it, no edge.
+                k = pow(nv, max(draw.look3.z, 0.5));
+                if (k < 0.06) { discard; }
+                // Dust turning in the shaft (a wide, soft shaft only).
+                if (draw.look3.z < 2.5) { k *= 0.75 + 0.5 * value_noise(in.world * 38.0 + vec3f(0.0, -tt * 0.4, tt * 0.2)); }
+                // Tight beams (a laser) run white-hot down the middle; soft light keeps its colour.
+                col = mix(col, white, pow(nv, 10.0) * 0.5 * smoothstep(1.5, 2.5, draw.look3.z));
+            } else if (style == 11) {
+                // Flame: flicker rising through it, a hot heart.
+                let f = fbm(vec3f(along * 9.0, in.world.y * 16.0 - tt * 3.4, tt * 0.6 + tag));
+                let flick = 0.12 + 3.2 * f * f * f;
+                let heart = pow(nv, 4.0);
+                col = mix(mix(vec3f(1.0, 0.32, 0.05) * level, col, 0.5), vec3f(1.0, 0.85, 0.55) * level, heart * 0.6);
+                k = pow(nv, 1.2) * flick;
+            } else if (style == 12) {
+                // Aurora curtains rippling along a ribbon.
+                let curtain = pow(0.5 + 0.5 * sin(along * 30.0 + 2.0 * sin(along * 4.0 + tt * 0.8) + tt * 1.3), 3.0);
+                let across = sin(3.14159265 * around);
+                col = mix(col, col.gbr, around * 0.35);
+                k = (0.2 + 1.4 * curtain) * pow(across, 1.5) * (1.0 - 0.6 * around);
+            } else if (style == 13) {
+                // A soft-edged ribbon: brightest down its middle, no edge at all.
+                k = pow(sin(3.14159265 * around), 1.6) * (0.6 + 0.4 * nv);
+            } else if (style == 15) {
+                // Liquid chrome: mirror metal reflecting a studio (a bright
+                // sky over a dark floor, softbox strips), rippling as the
+                // metal flows along the line. No glow of its own: the line's
+                // light only tints the room a little and sets its level.
+                let rv = reflect(-v, n);
+                let flow = 0.18 * sin(along * 7.0 - tt * 1.4) + 0.08 * sin(along * 19.0 + tt * 0.9);
+                let y = rv.y + flow;
+                let sky = smoothstep(-0.08, 0.12, y);
+                let strips = pow(max(0.0, sin(rv.x * 7.0 + flow * 6.0)), 18.0);
+                let horizon = exp(-pow(y * 9.0, 2.0));
+                let room = vec3f(0.015) + vec3f(0.55, 0.57, 0.6) * sky * (0.25 + 0.75 * strips) + vec3f(1.0) * horizon * 0.9;
+                col = mix(room, room * hue, 0.25);
+                k = smoothstep(0.05, 0.3, lit);
+            } else {
+                k = mix(1.0, nv, 0.55);
+            }
+            glow += col * p.x * k;
+            }
         } else if (mode == 63) {
-            // Creative spill: the 2D frame's blurred light across the wall
-            // behind it, falling off with distance (three mip levels).
-            // p: surface width, height, centre height, gain; look2: first mip,
-            // step, rows bottom up.
-            let suv = vec2f(in.world.x / p.x + 0.5, 0.5 + select(-1.0, 1.0, draw.look2.z > 0.5) * (in.world.y - p.z) / p.y);
+            // Creative halo and spill: the 2D frame's blurred light in the
+            // air round every line (and across the wall behind), falling off
+            // with distance (three mip levels, and a wide fourth with haze).
+            // p: surface width, height, centre height, gain; look2: first
+            // mip, step, haze.
+            let suv = vec2f(in.world.x / p.x + 0.5, 0.5 - (in.world.y - p.z) / p.y);
             var spill = vec3f(0.0);
             for (var k = 0; k < 3; k++) {
                 let level = draw.look2.x + f32(k) * draw.look2.y;
                 spill += srgb_to_linear(textureSampleLevel(base_tex, base_smp, suv, level).rgb) * (0.6 / f32(k + 1));
             }
+            spill += srgb_to_linear(textureSampleLevel(base_tex, base_smp, suv, draw.look2.x + 3.5 * draw.look2.y).rgb) * (0.1 + 0.5 * draw.look2.z);
             glow = spill * p.w;
         } else if (mode == 0) {
             // Its own colours, times its texture where the vertex has one.

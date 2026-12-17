@@ -329,9 +329,9 @@ fn emission_frame(gpu: &TestGpu, paths: &[Drawn]) -> (wgpu::Texture, wgpu::Textu
         }
     }
     let to8 = |v: f32| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
-    // Rows bottom up, as the core's graph source frames hold them.
+    // Rows top down, as the app's Lines and Light Painting graphs leave them.
     let mut level: Vec<[u8; 4]> = (0..w * h).map(|i| {
-        let p = px[((h - 1 - i / w) * w + i % w) as usize];
+        let p = px[i as usize];
         [to8(p[0]), to8(p[1]), to8(p[2]), (p[3].clamp(0.0, 1.0) * 255.0) as u8]
     }).collect();
     let mips = 1 + w.max(h).ilog2();
@@ -441,10 +441,10 @@ fn creative_light_stills() {
     let (_pt, paint_view) = emission_frame(&gpu, &drawn);
     let mut cases: Vec<(String, Value, f32)> = Vec::new();
     for (m, haze) in [("frosted-neon", 0.5), ("fluted-chrome", 0.3), ("brass", 0.3), ("laser", 1.0)] {
-        cases.push((format!("al3d-1-light-lines-{m}"), json!({ "kind": "creative", "mode": "lines", "material": m, "lines": lines_json, "wall": 0.02, "glow": 1.0, "flipY": true }), haze));
+        cases.push((format!("al3d-1-light-lines-{m}"), json!({ "kind": "creative", "mode": "lines", "material": m, "lines": lines_json, "wall": 0.02, "glow": 1.0 }), haze));
     }
     for (m, haze) in [("neon-filament", 0.5), ("liquid-chrome", 0.3), ("glass-beads", 0.3), ("gold-leaf", 0.3)] {
-        cases.push((format!("al3d-2-light-paint-{m}"), json!({ "kind": "creative", "mode": "paint", "material": m, "strokes": strokes_json, "wall": 0.02, "glow": 1.0, "flipY": true }), haze));
+        cases.push((format!("al3d-2-light-paint-{m}"), json!({ "kind": "creative", "mode": "paint", "material": m, "strokes": strokes_json, "wall": 0.02, "glow": 1.0 }), haze));
     }
     // The live app's test layer: a frame and a zig-zag, 6 px lines.
     let repro = [
@@ -452,7 +452,7 @@ fn creative_light_stills() {
         Drawn { pts: vec![[0.15, 0.7], [0.3, 0.3], [0.45, 0.7], [0.6, 0.3], [0.75, 0.7], [0.85, 0.3]], width_px: 6.0, a: [0.1, 0.6, 1.0], b: [0.1, 0.6, 1.0], from: 0.0, to: 1.0, dash: None },
     ];
     let (_rt, repro_view) = emission_frame(&gpu, &repro);
-    cases.push(("al3d-9-repro-zigzag".into(), json!({ "kind": "creative", "mode": "lines", "material": "frosted-neon", "wall": 0.05, "glow": 1.0, "flipY": true,
+    cases.push(("al3d-9-repro-zigzag".into(), json!({ "kind": "creative", "mode": "lines", "material": "frosted-neon", "wall": 0.05, "glow": 1.0,
         "lines": [{ "p": [0.08, 0.12, 0.92, 0.12, 0.92, 0.88, 0.08, 0.88], "closed": true, "w": 0.0056 }, { "p": [0.15, 0.7, 0.3, 0.3, 0.45, 0.7, 0.6, 0.3, 0.75, 0.7, 0.85, 0.3], "w": 0.0056 }] }), 0.3));
     for (name, producer, haze) in cases {
         if !only.is_empty() && !name.contains(only.as_str()) { continue; }
@@ -486,7 +486,7 @@ fn creative_light_offline_matches_scrub_and_draws_only_what_is_lit() {
     // One line across the middle, its 2D frame lit on the left half only.
     let drawn = [Drawn { pts: vec![[0.1, 0.5], [0.9, 0.5]], width_px: 8.0, a: [1.0, 0.3, 0.1], b: [1.0, 0.3, 0.1], from: 0.0, to: 0.5, dash: None }];
     let (_t, emission) = emission_frame(&gpu, &drawn);
-    let producer = json!({ "kind": "creative", "mode": "lines", "material": "frosted-neon", "wall": 0.0, "music": 0.0, "flipY": true,
+    let producer = json!({ "kind": "creative", "mode": "lines", "material": "frosted-neon", "wall": 0.0, "music": 0.0,
         "lines": [{ "p": [0.1, 0.5, 0.9, 0.5], "w": 0.03 }] });
     let mut d = light_scene(producer, 0.0);
     d.optics.taa = false;
@@ -510,4 +510,188 @@ fn creative_light_offline_matches_scrub_and_draws_only_what_is_lit() {
     let at = |img: &[f32], x: f32| img[(0.5 * h as f32) as usize * w as usize + (x * w as f32) as usize];
     assert!(at(&a, 0.3) > 0.5, "the lit half glows: {}", at(&a, 0.3));
     assert!(at(&a, 0.75) < 0.1 * at(&a, 0.3), "the unlit half is not drawn: {}", at(&a, 0.75));
+}
+
+/// A line drawn on the left of the 2D frame lights on the left in 3D, and
+/// one near the top stays near the top: the 3D path matches 2D, unmirrored.
+#[test]
+fn creative_light_lands_where_2d_drew_it() {
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let (w, h) = (480u32, 270u32);
+    // An L in the upper-left quadrant (surface uv, y down), as the app sends it.
+    let drawn = [Drawn { pts: vec![[0.1, 0.15], [0.1, 0.4], [0.35, 0.4]], width_px: 8.0, a: [0.1, 1.0, 0.5], b: [0.1, 1.0, 0.5], from: 0.0, to: 1.0, dash: None }];
+    let (_t, emission) = emission_frame(&gpu, &drawn);
+    for material in ["frosted-neon", "fluted-chrome", "laser"] {
+        let producer = json!({ "kind": "creative", "mode": "lines", "material": material, "wall": 0.0, "music": 0.0,
+            "lines": [{ "p": [0.1, 0.15, 0.1, 0.4, 0.35, 0.4], "w": 0.03 }] });
+        let mut d = light_scene(producer, 0.0);
+        d.optics.taa = false;
+        let (_out, view) = output(&gpu, w, h);
+        let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, w, h, super::optics::OUTPUT_FORMAT);
+        layer.creative_emission = Some(emission.clone());
+        for f in 0..3 { frame(&gpu, &mut layer, &d, 1.0 + f as f32 / 60.0, &view); }
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let targets = layer.targets();
+        let hdr: Vec<f32> = read_texture(&gpu, &targets.hdr_color.0, 8).chunks(8)
+            .map(|c| (0..3).map(|k| half_to_f32(u16::from_le_bytes([c[k * 2], c[k * 2 + 1]]))).sum::<f32>()).collect();
+        let (mut quad, mut total) = ([0f32; 4], 0f32);
+        for y in 0..h {
+            for x in 0..w {
+                let v = hdr[(y * w + x) as usize];
+                quad[(if y < h / 2 { 0 } else { 2 }) + if x < w / 2 { 0 } else { 1 }] += v;
+                total += v;
+            }
+        }
+        // Top-left holds the light; its mirror images (top-right, bottom-left) stay dark.
+        assert!(total > 1.0, "{material}: nothing drawn");
+        assert!(quad[0] > 0.8 * total, "{material}: light not in the top-left: {quad:?}");
+        assert!(quad[1] < 0.05 * total && quad[2] < 0.1 * total, "{material}: mirrored: {quad:?}");
+        // Its vertical stroke is at the left edge of the quadrant (x ~ 0.1).
+        let col = |x: f32| (0..h / 2).map(|y| hdr[(y * w + (x * w as f32) as u32) as usize]).sum::<f32>();
+        assert!(col(0.1) > 4.0 * col(0.4), "{material}: the vertical stroke is not on the left");
+    }
+}
+
+
+/// A dark-room test drawing for the Lines looks: a wave, a frame and a
+/// zig-zag, in three colours (surface uv, y down), as drawn in 2D.
+fn sheet_lines() -> Vec<Drawn> {
+    let wave: Vec<[f32; 2]> = (0..=60).map(|i| { let t = i as f32 / 60.0; [0.1 + 0.8 * t, 0.3 + 0.08 * (t * 9.0).sin()] }).collect();
+    vec![
+        Drawn { pts: wave, width_px: 6.0, a: [1.0, 0.18, 0.55], b: [1.0, 0.35, 0.2], from: 0.0, to: 1.0, dash: None },
+        Drawn { pts: vec![[0.2, 0.48], [0.8, 0.48], [0.8, 0.86], [0.2, 0.86], [0.2, 0.48]], width_px: 6.0, a: [0.1, 0.55, 1.0], b: [0.3, 0.9, 1.0], from: 0.0, to: 1.0, dash: None },
+        Drawn { pts: vec![[0.28, 0.76], [0.38, 0.58], [0.48, 0.76], [0.58, 0.58], [0.68, 0.76], [0.72, 0.68]], width_px: 6.0, a: [1.0, 0.7, 0.15], b: [1.0, 0.5, 0.05], from: 0.0, to: 1.0, dash: None },
+    ]
+}
+
+fn drawn_json(d: &[Drawn], closed_last: bool) -> Vec<Value> {
+    d.iter().enumerate().map(|(i, x)| {
+        let closed = closed_last && i == 1;
+        let pts: Vec<[f32; 2]> = if closed { x.pts[..x.pts.len() - 1].to_vec() } else { x.pts.clone() };
+        json!({ "p": pts.iter().flatten().collect::<Vec<_>>(), "w": x.width_px / 1080.0 * 1.6, "closed": closed })
+    }).collect()
+}
+
+/// Render a scene at 1080p and return (pixels, GPU ms), capturing at `time`.
+fn shoot(gpu: &TestGpu, d: &ForgeSceneDesc, emission: &wgpu::TextureView, time: f32, timed: bool) -> (Vec<u8>, f64) {
+    let (w, h) = (1920u32, 1080u32);
+    let (out, view) = output(gpu, w, h);
+    let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, w, h, super::optics::OUTPUT_FORMAT);
+    layer.creative_emission = Some(emission.clone());
+    // The layer's own cost: its median GPU time over an empty light scene
+    // timed right before (on a shared GPU only the difference is the layer's).
+    let ms = if timed {
+        let empty = light_scene(json!({ "kind": "creative", "mode": "lines", "lines": [], "wall": 0.0, "haze": 0.3 }), 0.3);
+        let mut base = ForgeLayer::new(&gpu.device, &gpu.queue, w, h, super::optics::OUTPUT_FORMAT);
+        base.creative_emission = Some(emission.clone());
+        let b = gpu_frame_ms(gpu, &mut base, &empty, &view, 30).unwrap_or(f64::NAN);
+        let full = gpu_frame_ms(gpu, &mut layer, d, &view, 30).unwrap_or(f64::NAN);
+        eprintln!("[sheet]   empty {b:.2} ms, with the layer {full:.2} ms");
+        full - b
+    } else { f64::NAN };
+    for f in 0..12 { frame(gpu, &mut layer, d, time - (11 - f) as f32 / 60.0, &view); }
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    (read_texture(gpu, &out, 4), ms)
+}
+
+/// A tile: the 1080p shot shrunk to `tw` wide, captioned.
+fn tile(px: Vec<u8>, tw: u32, label: &str) -> image::RgbaImage {
+    let img = image::RgbaImage::from_raw(1920, 1080, px).unwrap();
+    let th = tw * 9 / 16;
+    let mut small = image::imageops::resize(&img, tw, th, image::imageops::FilterType::Triangle);
+    for p in small.pixels_mut() { p[3] = 255; }
+    let (w, h) = small.dimensions();
+    let mut raw = small.into_raw();
+    caption(&mut raw, w, h, &label.to_uppercase());
+    image::RgbaImage::from_raw(w, h, raw).unwrap()
+}
+
+fn sheet(tiles: &[image::RgbaImage], cols: u32) -> image::RgbaImage {
+    let (tw, th) = tiles[0].dimensions();
+    let rows = (tiles.len() as u32).div_ceil(cols);
+    let gap = 6;
+    let mut out = image::RgbaImage::from_pixel(cols * tw + (cols + 1) * gap, rows * th + (rows + 1) * gap, image::Rgba([40, 40, 44, 255]));
+    for (i, t) in tiles.iter().enumerate() {
+        let (c, r) = (i as u32 % cols, i as u32 / cols);
+        image::imageops::overlay(&mut out, t, (gap + c * (tw + gap)) as i64, (gap + r * (th + gap)) as i64);
+    }
+    out
+}
+
+/// The review sheets: the ten Lines looks, every Light Painting brush, and
+/// each particle style as a three-frame strip (wall 0, default framing).
+#[test]
+#[ignore = "benchmark: writes the Lines and Light Painting contact sheets"]
+fn creative_light_contact_sheets() {
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let dir = std::env::var("GA_FORGE_STILLS_DIR").map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/forge-stills"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let only = std::env::var("GA_CREATIVE_ONLY").unwrap_or_default();
+    let defaults = |mode: &str| json!({ "kind": "creative", "mode": mode, "wall": 0.0, "glow": 1.0, "haze": 0.3, "music": 0.0, "spill": 1.0 });
+    // Lines.
+    if only.is_empty() || only.contains("lines") {
+        let drawn = sheet_lines();
+        let (_t, emission) = emission_frame(&gpu, &drawn);
+        let lines = drawn_json(&drawn, true);
+        let mut tiles = Vec::new();
+        let looks = ["neon-glass", "laser", "liquid-chrome", "plasma", "fibre-optic", "led-tape", "molten-core", "electric-arc", "hologram", "volumetric"];
+        let n = std::env::var("GA_CREATIVE_LOOKS").ok().and_then(|v| v.parse().ok()).unwrap_or(looks.len());
+        for look in looks.into_iter().take(n) {
+            let mut p = defaults("lines");
+            p["material"] = json!(look);
+            p["lines"] = json!(lines);
+            let d = light_scene(p, 0.3);
+            let (px, ms) = shoot(&gpu, &d, &emission, 3.0, true);
+            eprintln!("[sheet] lines {look}: GPU {ms:.2} ms at 1080p");
+            image::save_buffer(dir.join(format!("lines-{look}.png")), &px, 1920, 1080, image::ColorType::Rgba8).unwrap();
+            tiles.push(tile(px, 640, &format!("{look}  +{ms:.1} ms")));
+        }
+        sheet(&tiles, 5).save(dir.join("sheet-lines-10-looks.png")).unwrap();
+    }
+    // Light Painting: three swooshes per brush.
+    let strokes = light_strokes();
+    let strokes_drawn: Vec<Drawn> = strokes.iter().map(|(_, d)| Drawn { from: 0.0, to: 1.0, ..Drawn { pts: d.pts.clone(), width_px: d.width_px, a: d.a, b: d.b, from: 0.0, to: 1.0, dash: None } }).collect();
+    let (_pt, paint_emission) = emission_frame(&gpu, &strokes_drawn);
+    let strokes_with = |brush: &str| -> Vec<Value> {
+        strokes.iter().map(|(p, _)| json!({ "p": p.iter().flatten().collect::<Vec<_>>(), "w": 0.02, "b": brush })).collect()
+    };
+    if only.is_empty() || only.contains("paint") {
+        let brushes = ["glow", "neon", "flame", "electric", "laser", "particle", "smoke", "lightning", "plasma", "aurora",
+            "ribbon", "calligraphy", "spray", "paintbrush", "marker", "watercolor", "spiral", "firefly", "sap-flow", "water",
+            "galaxy", "nebula", "sparkle", "vortex", "kaleido", "ink", "crystal", "bubbles", "orbit", "helix"];
+        let mut tiles = Vec::new();
+        for b in brushes {
+            let mut p = defaults("paint");
+            p["strokes"] = json!(strokes_with(b));
+            let d = light_scene(p, 0.3);
+            let (px, ms) = shoot(&gpu, &d, &paint_emission, 3.0, true);
+            eprintln!("[sheet] paint {b}: GPU {ms:.2} ms at 1080p");
+            if brushes[..10].contains(&b) { image::save_buffer(dir.join(format!("paint-{b}.png")), &px, 1920, 1080, image::ColorType::Rgba8).unwrap(); }
+            tiles.push(tile(px, 480, &format!("{b}  +{ms:.1} ms")));
+        }
+        sheet(&tiles[..10], 5).save(dir.join("sheet-paint-top10.png")).unwrap();
+        sheet(&tiles[10..], 5).save(dir.join("sheet-paint-other20.png")).unwrap();
+    }
+    if only.is_empty() || only.contains("particles") {
+        let mut tiles = Vec::new();
+        for shed in ["embers", "sparks", "pollen", "streamers", "glitter", "dissolve", "fireflies", "orbit", "motes", "smoke"] {
+            let mut p = defaults("paint");
+            p["strokes"] = json!(strokes_with("glow"));
+            p["particles"] = json!(shed);
+            let d = light_scene(p, 0.3);
+            for (k, t) in [3.0f32, 4.0, 5.0].into_iter().enumerate() {
+                let (px, ms) = shoot(&gpu, &d, &paint_emission, t, k == 0);
+                if k == 0 { eprintln!("[sheet] particles {shed}: GPU {ms:.2} ms at 1080p"); }
+                tiles.push(tile(px, 480, &format!("{shed}  t+{:.1}s", t - 3.0)));
+            }
+        }
+        sheet(&tiles, 3).save(dir.join("sheet-particles-strips.png")).unwrap();
+    }
 }
