@@ -48,12 +48,14 @@ describe('i18n extractor', () => {
   };
   export const RELEASE_MODE_LABELS = { instant: 'Cut', beat: 'Next beat' };
   const PARTICLE_PICKS = { pConnectors: [['glow', 'Line glow', 5]] };
+  export const SPLAT_FORGE_SLICE_AXES = ['Upward', 'Across', 'Front to back'] as const;
   const tcMismatchText = $derived(a ? \`\${name} is at \${bpm} BPM, the show's map at \${show} BPM.\` : '');
   const headers = { 'Content-Type': 'application/json', Authorization: \`Bearer \${key}\` };
 </script>`;
     const out = extractFrom(svelte, 'a.svelte');
     expect(out).toEqual(expect.arrayContaining([
       'At end: hold last look', 'At end: back to start', 'Link searching', 'Link', 'Cut', 'Next beat', 'Line glow',
+      'Upward', 'Across', 'Front to back',
       "{0} is at {1} BPM, the show's map at {2} BPM.",
     ]));
     expect(out).not.toContain('Authorization');
