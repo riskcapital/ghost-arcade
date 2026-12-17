@@ -53,11 +53,19 @@ impl Matter {
         let draws: Vec<_> = solvers.iter().filter(|s| s.active > 0).map(|s| self.mpm.prepare(device, s)).collect();
         forge.particle_pass.encode_simulate(encoder, &frame.lit_group, &frame.particle_systems);
         forge.splat_pass.encode_deform(encoder, &frame.lit_group, &frame.splats);
+        // Particle fields run the same four stages as the forge path
+        // (simulate, shadow, surfaces, points) so they render beside liquid.
+        for field in &frame.fields {
+            forge.field_pass.encode_simulate(encoder, &frame.lit_group, field);
+        }
         for (layer, group) in &frame.shadow_groups {
             let view = &forge.shadow.layers[*layer];
             forge.geometry.encode_shadows(encoder, view, group, &frame.draws);
             forge.particle_pass.encode_shadows(encoder, view, group, &frame.particle_systems);
             forge.splat_pass.encode_shadow(encoder, *layer, view, group, &frame.splats);
+            for field in &frame.fields {
+                forge.field_pass.encode_shadow(encoder, view, group, field);
+            }
             let slot = crate::pass_timing::slot("matter-shadow");
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Forge Matter Shadow"),
@@ -87,11 +95,19 @@ impl Matter {
             let mut pass = targets.begin_pass_timed(encoder, true, "matter-opaque (meshes + SDF)");
             self.backdrop.draw(&mut pass);
             forge.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws, frame.mirror_instances);
+            for field in &frame.fields {
+                forge.field_pass.draw_surfaces(&mut pass, &frame.lit_group, field);
+            }
             forge.particle_pass.draw_spheres(&mut pass, &frame.lit_group, &frame.particle_systems);
             forge.splat_pass.draw(&mut pass, &frame.lit_group, &frame.splats);
             for volume in volumes.iter().filter(|v| !v.is_glass()) {
                 self.sdf.draw_opaque(&mut pass, &frame.lit_group, volume);
             }
+        }
+        // Field points shade into the G-buffer against the opaque depth, so
+        // they land before the liquid and glass composites copy the frame.
+        for field in &frame.fields {
+            forge.field_pass.encode_points(encoder, &frame.lit_group, field, targets);
         }
         for draw in &draws {
             self.mpm.encode_grains(device, encoder, targets, &frame.lit_group, draw);
