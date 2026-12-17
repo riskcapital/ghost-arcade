@@ -69,7 +69,8 @@ let tapped: AudioNode | null = null;
 let release: (() => void) | null = null;
 let watch: ReturnType<typeof setInterval> | null = null;
 let offGraph: (() => void) | null = null;
-const loaded = new WeakSet<BaseAudioContext>();
+/** The detector's worklet module, added once per context (a second start waits on the first). */
+const modules = new WeakMap<BaseAudioContext, Promise<void>>();
 
 async function sourceNode(ctx: AudioContext, s: OnsetSource): Promise<{ node: AudioNode; release?: () => void } | null> {
   if (s.kind === 'input') {
@@ -91,32 +92,43 @@ let wiring: Promise<void> | null = null;
 /** Connect the detector to the source as it is now (a source that went or changed is followed). */
 function rewire(): Promise<void> {
   wiring = (wiring ?? Promise.resolve()).then(async () => {
-    if (!users || !node) return;
-    const ctx = node.context as AudioContext;
+    const detector = node;
+    if (!users || !detector) return;
+    const ctx = detector.context as AudioContext;
     const found = await sourceNode(ctx, get(onsetSource)).catch(() => null);
+    // Stopped (or restarted) while the source was opening: let it go.
+    if (!users || node !== detector) {
+      found?.release?.();
+      return;
+    }
     if (found?.node === tapped) {
       found?.release?.();
       return;
     }
     if (tapped) {
-      try { tapped.disconnect(node); } catch { /* gone */ }
+      try { tapped.disconnect(detector); } catch { /* gone */ }
     }
     release?.();
     tapped = found?.node ?? null;
     release = found?.release ?? null;
-    if (tapped && tapped.context === ctx) tapped.connect(node);
+    if (tapped && tapped.context === ctx) tapped.connect(detector);
     if (!tapped) onsetValues.fill(0);
+  }).catch((err) => {
+    // One failed rewire must not stop every later one.
+    console.warn('[Onsets] could not follow the source:', err);
   });
   return wiring;
 }
 
 async function start(): Promise<void> {
   const ctx = audioAnalyzer.getOrCreateAudioContext();
-  if (!loaded.has(ctx)) {
-    const { default: url } = await import('./stemOnsetWorklet.ts?worker&url');
-    await ctx.audioWorklet.addModule(url);
-    loaded.add(ctx);
+  let module = modules.get(ctx);
+  if (!module) {
+    module = import('./stemOnsetWorklet.ts?worker&url').then(({ default: url }) => ctx.audioWorklet.addModule(url));
+    modules.set(ctx, module);
+    module.catch(() => modules.delete(ctx));
   }
+  await module;
   if (!users || node) return;
   node = new AudioWorkletNode(ctx, 'ghost-stem-onsets', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 2, channelCountMode: 'explicit' });
   node.port.onmessage = (e: MessageEvent<Float32Array>) => {
