@@ -28,3 +28,14 @@ export function presenterFeatureEnabled(): boolean {
   if (env.VITE_FLAVOR === 'drostic') return true;
   return ['1', 'on', 'true'].includes(String(env.VITE_PRESENTER ?? '').toLowerCase());
 }
+
+/**
+ * Whether this build draws with Apparition (the native 3D engine). One
+ * check for every look that uses it: where it is false (a build without
+ * it, `VITE_APPARITION=off`), those looks are faded out and the layer's
+ * other looks carry on. Nothing else depends on a mode.
+ */
+export function apparitionAvailable(): boolean {
+  const env = (import.meta as { env?: Record<string, unknown> }).env ?? {};
+  return !['0', 'off', 'false'].includes(String(env.VITE_APPARITION ?? '').toLowerCase());
+}
