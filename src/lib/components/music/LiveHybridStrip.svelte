@@ -15,8 +15,8 @@
   const b = $derived($abletonBridge);
   const linked = $derived($abletonLink.enabled && $abletonLink.peers > 0);
 
-  onMount(() => abletonBridge.watchLoopers(true));
-  onDestroy(() => abletonBridge.watchLoopers(false));
+  onMount(() => abletonBridge.watchLoopers(true, 'hybrid-strip'));
+  onDestroy(() => abletonBridge.watchLoopers(false, 'hybrid-strip'));
 
   const status = $derived(
     !b.listening ? 'Not listening for Live' : !b.connected ? 'Waiting for Live' : linked ? 'Live · one clock over Ableton Link' : 'Live · Ableton Link disabled, tempo only',

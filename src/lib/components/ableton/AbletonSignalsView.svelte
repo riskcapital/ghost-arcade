@@ -44,9 +44,9 @@
   $: macroTargets = $macros.macros.map((m, i) => ({ path: `vj:macro:${i + 1}:value`, label: `Macro · ${m.name}`, min: 0, max: 1 }));
   $: if (adding && kind === 'param' && bridge.connected && !bridge.devices[track]) abletonBridge.requestDevices(track);
   // Live reports its Loopers only while something wants them.
-  $: abletonBridge.watchLoopers(adding && kind === 'looper');
+  $: abletonBridge.watchLoopers(adding && kind === 'looper', 'signals');
   $: if (kind === 'looper' && !bridge.loopers.some(l => l.path === looperPath)) looperPath = bridge.loopers[0]?.path ?? '';
-  onDestroy(() => abletonBridge.watchLoopers(false));
+  onDestroy(() => abletonBridge.watchLoopers(false, 'signals'));
 
   function startAdding(k: Kind) {
     kind = k;

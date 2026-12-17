@@ -178,3 +178,17 @@ describe('Setting up the Live set', () => {
     }
   });
 });
+
+describe('Watching Live\u2019s Loopers', () => {
+  it('keeps watching while anyone still wants them', async () => {
+    const bridge = await load();
+    deliver([hello(8)]);
+    sent.length = 0;
+    bridge.watchLoopers(true, 'hybrid-strip');
+    bridge.watchLoopers(true, 'signals');
+    bridge.watchLoopers(false, 'signals');
+    expect(sent.filter((m) => m.t === 'scan_loopers' && m.on === false)).toEqual([]);
+    bridge.watchLoopers(false, 'hybrid-strip');
+    expect(sent.filter((m) => m.t === 'scan_loopers').at(-1)).toEqual({ t: 'scan_loopers', on: false });
+  });
+});

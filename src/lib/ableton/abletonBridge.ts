@@ -533,6 +533,7 @@ function createAbletonBridge() {
 
   /** Someone asked for the Loopers (a picker is open), apart from pairs and signals. */
   let looperScanRequested = false;
+  const looperWatchers = new Set<string>();
   /** What the script was last told: following the Loopers or not. */
   let loopersFollowed = false;
   const looperCommands = new Map<string, (result: LooperCommandResult) => void>();
@@ -1592,9 +1593,15 @@ function createAbletonBridge() {
 
     // ── Live's Loopers (script protocol 8) ──────────────────────────
 
-    /** Follow Live's Loopers while a picker is open (pairs and looper signals follow them anyway). */
-    watchLoopers(on: boolean) {
-      looperScanRequested = on;
+    /**
+     * Follow Live's Loopers while something shows them (a picker, the Hybrid
+     * strip, an agent); pairs and looper signals follow them anyway. Each
+     * `who` asks on its own: one letting go leaves the others watching.
+     */
+    watchLoopers(on: boolean, who = 'picker') {
+      if (on) looperWatchers.add(who);
+      else looperWatchers.delete(who);
+      looperScanRequested = looperWatchers.size > 0;
       syncLoopers();
     },
 
