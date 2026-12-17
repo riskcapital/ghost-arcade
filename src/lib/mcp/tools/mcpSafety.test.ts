@@ -93,3 +93,16 @@ describe('a params call', () => {
     expect(layer(layerId).mapBlocksContent?.facadeMix).toBe(0.25);
   });
 });
+
+describe('a fresh mesh from an agent', () => {
+  it('starts as the app starts one: row 0 at the top, and keeps bezier', async () => {
+    const { layerId } = json(await call('create_layer', { type: 'media', name: 'Mesh' }));
+    setLiveOutputOverrideForTest(false);
+    const r = await call('update_layer', { layerId, warpMode: 'mesh', meshGrid: { rows: 3, cols: 2, bezier: true } });
+    expect(r.isError, r.text).toBeFalsy();
+    const grid = layer(layerId).meshGrid!;
+    expect(grid.points[0][0]).toEqual({ x: 0, y: 1 });
+    expect(grid.points[2][1]).toEqual({ x: 1, y: 0 });
+    expect(grid.bezier).toBe(true);
+  });
+});

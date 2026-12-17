@@ -8,7 +8,7 @@ import type {
   BlendMode, ContentFitMode, CropRegion, Effect, EffectType, ISFInputDef, Layer, MaskConfig, MediaSource,
   MeshWarpGrid, Point2D, WarpCorners,
 } from '../../types';
-import { BLEND_MODE_ORDER, DEFAULT_AUTO } from '../../types';
+import { BLEND_MODE_ORDER, DEFAULT_AUTO, createMeshGrid } from '../../types';
 import { EFFECT_CATALOG } from '../../effects/effectCatalog';
 import { EFFECT_PARAM_DEFS } from '../../effects/effectParamDefs';
 import { getDefaultEffectParams } from '../../renderer/effects';
@@ -100,13 +100,8 @@ function checkMesh(raw: unknown, errors: string[]): MeshWarpGrid | null {
   if (!Number.isInteger(cols) || cols < 2 || cols > 33) errors.push('meshGrid.cols must be an integer 2..33');
   if (errors.length) return null;
   if (raw.points === undefined) {
-    // An even grid over the layer, as a fresh mesh starts.
-    const points: Point2D[][] = [];
-    for (let r = 0; r < rows; r += 1) {
-      points.push([]);
-      for (let c = 0; c < cols; c += 1) points[r].push({ x: c / (cols - 1), y: r / (rows - 1) });
-    }
-    return { rows, cols, points };
+    // An even grid over the layer, exactly as a fresh mesh starts (row 0 at the top, y up).
+    return { ...createMeshGrid(rows, cols), bezier: raw.bezier === true };
   }
   if (!Array.isArray(raw.points) || raw.points.length !== rows) { errors.push(`meshGrid.points must have ${rows} rows`); return null; }
   const points: Point2D[][] = [];
