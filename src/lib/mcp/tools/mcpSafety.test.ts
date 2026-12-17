@@ -27,6 +27,7 @@ import { mediaLibrary } from '../../stores/media';
 import { executeMcpTool } from '../mcpTools';
 import { mcpPolicy, setLiveOutputOverrideForTest } from '../mcpPolicy';
 import { jsAnimationWalled } from '../../renderer/js-animation';
+import { MAP_BLOCKS_LOOKS } from '../../forge/mapBlocks';
 import type { JSAnimationSource } from '../../types';
 
 const call = (name: string, args: Record<string, unknown>) => executeMcpTool(name, args);
@@ -78,5 +79,17 @@ describe('shaders an agent can cast', () => {
       expect(r.text, ref).toMatch(/strobes|ISF file name/);
     }
     expect(layer(layerId).source).toBeFalsy();
+  });
+});
+
+describe('a params call', () => {
+  it('changes values only, never the Map Blocks look (a look swap is structural)', async () => {
+    const { layerId } = json(await call('create_layer', { type: 'map-blocks', name: 'Blocks' }));
+    const before = layer(layerId).mapBlocksContent?.look;
+    const other = MAP_BLOCKS_LOOKS.find((l) => l.id !== before)!.id;
+    const r = await call('set_layer_source', { layerId, kind: 'params', ref: other, params: { facadeMix: 0.25 } });
+    expect(r.isError, r.text).toBeFalsy();
+    expect(layer(layerId).mapBlocksContent?.look).toBe(before);
+    expect(layer(layerId).mapBlocksContent?.facadeMix).toBe(0.25);
   });
 });
