@@ -38,6 +38,10 @@
     type MapBlocksSymmetry,
     type MapBlocksWaveShape,
   } from '../forge/mapBlocks';
+  import { apparitionAvailable } from '../features';
+
+  // The wall is drawn by the Apparition engine: a build without it keeps the settings and draws nothing.
+  const engineReady = apparitionAvailable();
   import {
     duplicateMapBlocksPreset,
     mapBlocksPresets,
@@ -193,6 +197,9 @@
       <h3>{isClipEdit ? `Clip · ${blockTarget?.clip.media.name ?? 'Map Blocks'}` : 'Map Blocks'}</h3>
       <span class="mb-pill">{content.room === 'alpha' ? 'Transparent void' : content.room === 'black' ? 'Black void' : '3D Chamber'}</span>
     </div>
+    {#if !engineReady}
+      <p class="hint">Needs the Apparition engine, which this build does not include. The settings are kept.</p>
+    {/if}
 
     <!-- 1. TRANSPORT / TIMELINE CLIP TIMING -->
     {#if isClipEdit}

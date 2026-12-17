@@ -866,6 +866,14 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         }
         // standard (1), wireframe (2), matcap (11): the colour, roughness
         // and metalness as they are.
+        // A 3D model layer's Unlit lighting preset (look3.w): its own colour
+        // and texture as light, flat, the way the classic model graph draws it.
+        if (mode <= 16 && draw.look3.w > 0.5) {
+            glow += albedo;
+            albedo = vec3f(0.0);
+            metal = 0.0;
+            cc = 0.0;
+        }
     }
     if (micro > 0) {
         // Pits and streaks hold a little more roughness; frost much more.
