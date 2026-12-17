@@ -1000,6 +1000,8 @@ pub(crate) struct ForgeLayer {
     loom: Option<super::loom::Loom>,
     mill: Option<super::mill::Mill>,
     creative: Option<super::creative3d::Creative3d>,
+    /// Lines and Light Painting in 3D: the layer's own 2D frame (`emissionSource`), every mip.
+    pub(crate) creative_emission: Option<wgpu::TextureView>,
     /// A lyric line as particles (creative `swarm`), and the line it was built for.
     lyric_field: Option<(String, super::particle_field::ParticleField)>,
     apparition: Vec<super::apparition::Runtime>,
@@ -1116,6 +1118,7 @@ impl ForgeLayer {
             loom: None,
             mill: None,
             creative: None,
+            creative_emission: None,
             lyric_field: None,
             apparition: Vec::new(),
             blocks: None,
@@ -1607,7 +1610,7 @@ impl ForgeLayer {
                 }
                 let creative = self.creative.get_or_insert_with(Default::default);
                 creative.update(device, queue, &spec, time);
-                meshes.extend(creative.draws(&spec));
+                meshes.extend(creative.draws(&spec, self.creative_emission.as_ref()));
             }
             None => self.creative = None,
         }
@@ -2299,6 +2302,11 @@ impl crate::App {
         .map(|slot| renderer.slots.slot(slot).view("Forge Model Texture", 0, 1));
         // A logo pour: the flat layer's current frame (`logoSource`).
         let logo_params = scene_params(&graph_layer.params);
+        // Lines and Light Painting in 3D: the 2D graph's own frame, which the
+        // app renders into `emissionSource` with every animation applied.
+        layer.creative_emission = logo_params.get("emissionSource").and_then(serde_json::Value::as_str)
+            .and_then(|id| self.source_frame_slots.get(id).copied())
+            .map(|slot| renderer.slots.slot(slot).sample_view("Forge Creative Emission"));
         // Goo wears a layer's current frame (`gooSource`): a picture, a video, any layer.
         layer.goo_frame = logo_params.get("gooSource").and_then(serde_json::Value::as_str)
             .and_then(|id| id.strip_prefix("layer-frame:"))

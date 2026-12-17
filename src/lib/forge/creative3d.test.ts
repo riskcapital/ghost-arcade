@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  creative3dEmissionSourceId,
   creative3dForgeParams,
+  creative3dLitByFrame,
   creative3dOn,
   creative3dScene,
   linesCreative3dProducer,
@@ -12,7 +14,6 @@ import {
 } from './creative3d';
 import type { LinesContent } from '../lines/types';
 import type { LightPaintingContent } from '../types';
-import type { PatternLineState } from '../patterns/patternEval';
 
 const line = (id: string, points: { x: number; y: number }[], width = 6) => ({
   id,
@@ -38,17 +39,29 @@ describe('creative layers in Apparition 3D', () => {
     expect(normalizeCreative3d('text', null).bevelMaterial).toBe('chrome');
   });
 
-  it("drives the tubes from a playing pattern's trim and fade, on the line's own points", () => {
+  it("builds the tubes from the line's own points, its light left to the 2D frame", () => {
     const content = lines([line('a', [{ x: 0.1, y: 0.5 }, { x: 0.9, y: 0.5 }]), line('b', [{ x: 0.2, y: 0.2 }, { x: 0.2, y: 0.8 }])]);
-    const states = new Map<string, PatternLineState>([['a', { from: 0.6, to: 0.2, opacity: 0.5, reverse: false, feather: 0.3, look: null }]]);
-    const producer = linesCreative3dProducer(content, normalizeCreative3d('lines', {}), states) as { lines: Record<string, unknown>[] };
+    const producer = linesCreative3dProducer(content, normalizeCreative3d('lines', {})) as { lines: Record<string, unknown>[] };
     expect(producer.lines).toHaveLength(2);
-    const [a, b] = producer.lines;
+    const [a] = producer.lines;
     expect(a.p).toEqual([0.1, 0.5, 0.9, 0.5]);
-    expect([a.from, a.to, a.o, a.f]).toEqual([0.2, 0.6, 0.5, 0.3]);
-    // No pattern state: the whole line, fully lit.
-    expect([b.from, b.to, b.o]).toEqual([0, 1, 1]);
     expect(a.w).toBeCloseTo(6 / 1080, 4);
+    // Nothing that animates: trims, fades and colours all arrive in the emission.
+    expect(Object.keys(a).sort()).toEqual(['closed', 'p', 'w']);
+  });
+
+  it('lights Lines and Light Painting from their own 2D frame, with params that hold still while it animates', () => {
+    const content = lines([line('a', [{ x: 0, y: 0 }, { x: 1, y: 1 }])], { render: 'apparition3d', material: 'frosted-neon' });
+    const layer = { id: 'L', type: 'lines', linesContent: content };
+    expect(creative3dLitByFrame(layer as never)).toBe(true);
+    expect(creative3dLitByFrame({ ...layer, linesContent: lines([]) } as never)).toBe(false);
+    const a = creative3dForgeParams(layer as never) as { forge: { emissionSource: string; producers: unknown[] } };
+    expect(a.forge.emissionSource).toBe(creative3dEmissionSourceId('L'));
+    // The same object frame to frame: the sync keys it once.
+    expect(creative3dForgeParams(layer as never)).toBe(a);
+    // A new shape is a new scene.
+    const moved = { ...layer, linesContent: { ...content, elements: [line('a', [{ x: 0, y: 0 }, { x: 0.5, y: 1 }])] } };
+    expect(creative3dForgeParams(moved as never)).not.toBe(a);
   });
 
   it('turns pressure, tilt and pace into each stroke point', () => {
@@ -63,13 +76,14 @@ describe('creative layers in Apparition 3D', () => {
         ],
       }],
     } as unknown as LightPaintingContent;
-    const producer = paintCreative3dProducer(content, normalizeCreative3d('paint', {})) as { strokes: { p: number[]; c: number[] }[] };
+    const producer = paintCreative3dProducer(content, normalizeCreative3d('paint', {})) as { strokes: { p: number[]; c?: number[] }[] };
     const p = producer.strokes[0].p;
     expect(p.length).toBe(15);
     expect([p[2], p[3]]).toEqual([0.2, -0.5]);
     // The slow start is slower than the fast flick at the end.
     expect(p[4]).toBeLessThan(p[14]);
-    expect(producer.strokes[0].c[1]).toBe(0);
+    // Its colour is the 2D frame's (each stroke its own), not a parameter.
+    expect(producer.strokes[0].c).toBeUndefined();
   });
 
   it('adds a practical behind a backlit piece and frames the surface on a long lens', () => {
