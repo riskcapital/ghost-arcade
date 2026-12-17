@@ -162,7 +162,7 @@ export const mercurialLooks: GpuShaderLook[] = [
 
 export const mercurialDef: GpuShaderDef = {
   id: 'forge-mercurial',
-  label: 'Mercurial',
+  label: 'Abyssal Drift',
   description:
     'Fly through liquid mercury, living filaments and glowing gardens, or explore alien swarms and orbital knots.',
   category: APPARITION_CATEGORY,

@@ -2148,7 +2148,8 @@ impl SdfVolume {
             ],
         });
         let voxels = self.dims[0] * self.dims[1] * self.dims[2];
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge SDF Voxelize"), timestamp_writes: None });
+        let slot = crate::pass_timing::slot("matter-voxelize");
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge SDF Voxelize"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
         pass.set_bind_group(0, &group, &[]);
         pass.set_pipeline(&self.vox_clear);
         let clear_groups = voxels.div_ceil(256);

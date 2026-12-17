@@ -9,7 +9,7 @@ import { mercurialParams, SPECIES_OPTIONS } from '../forge/mercurial';
 import { plankton, thermocline } from '../forge/pelagic';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
-import { GOO_NUMBERS, PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
+import { GOO_COLORS, GOO_NUMBERS, PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
 const roomControls: ParamControl[] = [
   { kind: 'select', key: 'mirrorFloor', group: 'Reflections', label: 'Floor', default: 'water',
@@ -298,8 +298,8 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       gravity: [0, gn('gravity', 0), 0],
       center: g.center ?? [0, 1.2, 0],
       finish: g.finish ?? 'milk',
-      colorA: resolve<unknown>(g.colorA, [0.9, 0.1, 0.4]),
-      colorB: resolve<unknown>(g.colorB, [0.07, 0.3, 1]),
+      motion: g.motion ?? 'cloud',
+      ...Object.fromEntries(GOO_COLORS.filter((k) => g[k] !== undefined).map((k) => [k, resolve<unknown>(g[k], [1, 1, 1])])),
       colliders,
       ...(g.floor !== false ? { floor: plane ? plane.position[1] : 0 } : {}),
     });
