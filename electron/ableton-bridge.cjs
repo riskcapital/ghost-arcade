@@ -251,11 +251,18 @@ function exportLanScript(app, appRoot, dest, appHost) {
   if (!source) return { ok: false, error: 'The Live script is missing from this install' };
   const settings = lanSettings(app);
   if (!settings.key) return { ok: false, error: 'Turn on the LAN bridge first' };
-  if (typeof appHost !== 'string' || !/^[0-9a-zA-Z.:-]{1,253}$/.test(appHost)) return { ok: false, error: 'Pick this computer’s address' };
-  const target = installInto(source, dest);
-  const config = { app_host: appHost, app_port: APP_PORT, bind_host: '0.0.0.0', script_port: SCRIPT_PORT, key: settings.key };
-  fs.writeFileSync(path.join(target, 'config.json'), JSON.stringify(config, null, 2));
-  return { ok: true, path: target, pairingCode: lanAuth.pairingCode(settings.key) };
+  // An IPv4 address or a host name: the script's socket is IPv4 only.
+  if (typeof appHost !== 'string' || !/^[0-9a-zA-Z.-]{1,253}$/.test(appHost)) return { ok: false, error: 'Pick this computer’s address' };
+  // A GhostArcade folder picked as the destination is the script's own folder: no GhostArcade inside it.
+  const root = path.basename(path.resolve(dest)) === SCRIPT_FOLDER ? path.dirname(path.resolve(dest)) : dest;
+  const target = installInto(source, root);
+  const pairingCode = lanAuth.pairingCode(settings.key);
+  const config = { app_host: appHost, app_port: APP_PORT, bind_host: '0.0.0.0', script_port: SCRIPT_PORT, key: settings.key, pairing_code: pairingCode };
+  // The key is a secret: readable by its owner only.
+  const file = path.join(target, 'config.json');
+  fs.writeFileSync(file, JSON.stringify(config, null, 2), { mode: 0o600 });
+  try { fs.chmodSync(file, 0o600); } catch { /* not on this file system */ }
+  return { ok: true, path: target, pairingCode };
 }
 
 // ── Where Live looks for the script ─────────────────────────────────────

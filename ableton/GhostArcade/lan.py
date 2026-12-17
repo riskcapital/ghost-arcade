@@ -8,6 +8,7 @@
 # Works on Live 10 (Python 2.7) through Live 12 (Python 3.11).
 
 import binascii
+import collections
 import hashlib
 import hmac
 import json
@@ -59,16 +60,37 @@ def seal(key, message, now=None):
 
 
 class ReplayGuard(object):
+    """Signatures seen in the last window, oldest first: each packet costs O(1) on Live's thread."""
+
     def __init__(self):
-        self._seen = {}
+        self._seen = collections.OrderedDict()
 
     def first(self, sig, t, now):
-        if len(self._seen) > SEEN_LIMIT:
-            self._seen = dict((k, v) for k, v in self._seen.items() if abs(now - v) <= WINDOW_MS)
-        if sig in self._seen:
+        seen = self._seen
+        # Forget the oldest: past the window, or past the limit.
+        while seen:
+            oldest = next(iter(seen))
+            if len(seen) < SEEN_LIMIT and abs(now - seen[oldest]) <= WINDOW_MS:
+                break
+            seen.pop(oldest)
+        if sig in seen:
             return False
-        self._seen[sig] = t
+        seen[sig] = t
         return True
+
+
+def _finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return value == value and value not in (float("inf"), float("-inf"))
+
+
+def _is_long(value):
+    # Python 2's json gives big whole numbers as long.
+    try:
+        return isinstance(value, long)  # noqa: F821 (Python 2 only)
+    except NameError:
+        return False
 
 
 def open_packet(key, text, guard=None, now=None):
@@ -81,6 +103,9 @@ def open_packet(key, text, guard=None, now=None):
         return None, "unsigned"
     if not valid_key(key):
         return None, "no key"
+    # A time that is not a number would throw in the signature.
+    if not _finite_number(packet["t"]) and not _is_long(packet["t"]):
+        return None, "bad time"
     expected = _signature(key, packet["t"], packet["n"], packet["b"])
     if not _same(str(packet["s"]), str(expected)):
         return None, "bad signature"
@@ -122,4 +147,5 @@ def load_config(folder):
         "bind_host": str(raw.get("bind_host") or "0.0.0.0"),
         "script_port": port(raw.get("script_port"), 11051),
         "key": str(raw.get("key")),
+        "pairing_code": str(raw.get("pairing_code") or "")[:12],
     }

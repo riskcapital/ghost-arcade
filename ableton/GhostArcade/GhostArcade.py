@@ -70,8 +70,10 @@ NOTE_LIMIT = 512
 # Every datagram stays under this size: macOS drops UDP sends over 9216
 # bytes by default.
 CHUNK_BYTES = 8000
-# Signed datagrams are longer (the message is quoted inside): smaller chunks.
-LAN_CHUNK_BYTES = 6000
+# Signed datagrams are longer (the message is quoted inside), and across a
+# network one that fits a single Ethernet frame (1500 bytes) is never split
+# into IP fragments, which Wi-Fi loses: much smaller chunks.
+LAN_CHUNK_BYTES = 1000
 # A port that was busy is tried again this often (update_display ticks).
 REBIND_TICKS = 30
 # Windows reports an earlier send to a closed port as a reset on recvfrom.
@@ -163,6 +165,8 @@ class GhostArcade(ControlSurface):
         if self._lan is not None:
             global CHUNK_BYTES
             CHUNK_BYTES = LAN_CHUNK_BYTES
+            # The code Ghost Arcade's Settings shows: the same on both means the same key.
+            self._log("Ghost Arcade LAN: sending to %s, pairing code %s" % (self._lan["app_host"], self._lan.get("pairing_code") or "?"))
         self._scene_signature = None
         self._track_signatures = {}
         self._scan = 0
