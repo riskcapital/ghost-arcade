@@ -1,5 +1,8 @@
 import type { DrumKit } from './toneTypes';
 
+/** Flush to zero: a decaying tail this small is silence, and slow as x86 denormals. */
+const ftz = (x: number) => (x < 1e-15 && x > -1e-15 ? 0 : x);
+
 // Two short unequal reflection paths share a damped, cross-fed return.
 // Only the close mic carries sub. A separate band-limited loop takes selected
 // strikes to tape without sending the kick or every hi-hat around the loop.
@@ -53,8 +56,8 @@ export class DrumRoom {
         b = right[this.r];
       const earlyL = left[(this.l + this.tapL) % left.length];
       const earlyR = right[(this.r + this.tapR) % right.length];
-      left[this.l] = this.high + 0.33 * (a + b);
-      right[this.r] = this.high + 0.33 * (b - a);
+      left[this.l] = ftz(this.high + 0.33 * (a + b));
+      right[this.r] = ftz(this.high + 0.33 * (b - a));
       if (++this.l === left.length) this.l = 0;
       if (++this.r === right.length) this.r = 0;
       let echo = 0;
@@ -66,7 +69,7 @@ export class DrumRoom {
         this.returnLow += this.hp * (sample - this.returnLow);
         this.returnHigh += this.lp * (sample - this.returnLow - this.returnHigh);
         echo = this.returnHigh;
-        tape[this.w] = send[i] + (0.63 * echo) / (1 + 0.6 * Math.abs(echo));
+        tape[this.w] = ftz(send[i] + (0.63 * echo) / (1 + 0.6 * Math.abs(echo)));
         if (++this.w === tape.length) this.w = 0;
       }
       // Parallel crush keeps a dry transient above the compressed room.
@@ -75,5 +78,9 @@ export class DrumRoom {
       L[i] = body + live.room * (earlyL + 0.62 * a - 0.32 * b) + 0.51 * echo;
       R[i] = body + live.room * (earlyR + 0.62 * b - 0.32 * a) + 0.37 * echo;
     }
+    this.low = ftz(this.low);
+    this.high = ftz(this.high);
+    this.returnLow = ftz(this.returnLow);
+    this.returnHigh = ftz(this.returnHigh);
   }
 }

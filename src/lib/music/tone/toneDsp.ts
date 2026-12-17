@@ -23,6 +23,51 @@ const UNISON_MUL = new Float64Array(MAX_UNISON);
 
 const mtof = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 const clamp = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi : x);
+/** Flush to zero: a decaying filter state this small is silence, and on x86 its denormals are slow. */
+const ftz = (x: number) => (x < 1e-15 && x > -1e-15 ? 0 : x);
+function ftzAll(a: { length: number; [i: number]: number }): void {
+  for (let i = 0; i < a.length; i++) a[i] = ftz(a[i]);
+}
+
+/** Output under this (-120 dBFS) with nothing playing is silence. */
+export const TAIL_FLOOR = 1e-6;
+/** Silent this long (past the longest echo line) and an engine goes to sleep. */
+export const TAIL_SLEEP_SECONDS = 2.25;
+
+/**
+ * An engine's idle gate. Once nothing has played and its output has stayed
+ * under the floor for longer than any echo line, its effects are emptied (no
+ * denormal tails left decaying) and it skips its blocks until the next note.
+ */
+class TailGate {
+  private quiet = 0;
+  private readonly limit: number;
+  asleep = false;
+  constructor(sr: number) {
+    this.limit = Math.ceil(sr * TAIL_SLEEP_SECONDS);
+  }
+  wake(): void {
+    this.asleep = false;
+    this.quiet = 0;
+  }
+  /** After a block; true when the engine has just gone to sleep. */
+  settle(playing: boolean, L: Float32Array, R: Float32Array, n: number): boolean {
+    if (playing) {
+      this.quiet = 0;
+      return false;
+    }
+    for (let i = 0; i < n; i++) {
+      if (L[i] >= TAIL_FLOOR || L[i] <= -TAIL_FLOOR || R[i] >= TAIL_FLOOR || R[i] <= -TAIL_FLOOR) {
+        this.quiet = 0;
+        return false;
+      }
+    }
+    this.quiet += n;
+    if (this.quiet < this.limit) return false;
+    this.asleep = true;
+    return true;
+  }
+}
 
 /** A small fast tanh, close enough for saturation. */
 export function softClip(x: number): number {
@@ -448,11 +493,14 @@ class SpringTank {
         this.stages[j] = x + .79 * y;
         x = y;
       }
-      line[this.write] = x;
+      line[this.write] = ftz(x);
       if (++this.write === line.length) this.write = 0;
       l[i] += left * amount;
       r[i] += right * amount;
     }
+    this.low = ftz(this.low);
+    this.high = ftz(this.high);
+    ftzAll(this.stages);
   }
 }
 
@@ -611,14 +659,20 @@ class FxChain {
         this.dampL += (dl - this.dampL) * damp;
         this.dampR += (dr - this.dampR) * damp;
         // Ping-pong: each side feeds the other.
-        this.delayL[this.dWrite] = (L[i] + R[i]) * 0.5 + this.dampR * fb;
-        this.delayR[this.dWrite] = this.dampL * fb;
+        this.delayL[this.dWrite] = ftz((L[i] + R[i]) * 0.5 + this.dampR * fb);
+        this.delayR[this.dWrite] = ftz(this.dampL * fb);
         this.dWrite = (this.dWrite + 1) % size;
         L[i] += dl * mix;
         R[i] += dr * mix;
       }
     }
     if (fx.spring) this.tank?.run(L,R,n,fx.spring);
+    this.dampL = ftz(this.dampL);
+    this.dampR = ftz(this.dampR);
+    this.phFbL = ftz(this.phFbL);
+    this.phFbR = ftz(this.phFbR);
+    ftzAll(this.apL);
+    ftzAll(this.apR);
     if (fx.crush) {
       const levels = Math.pow(2, clamp(fx.crush.bits, 2, 16));
       const hold = Math.max(1, Math.round(fx.crush.hold));
@@ -658,10 +712,17 @@ export class ToneEngine {
   private arp: Arpeggiator | null = null;
   private L: Float32Array = new Float32Array(128);
   private R: Float32Array = new Float32Array(128);
+  private gate: TailGate;
 
   constructor(sr: number) {
     this.sr = sr;
     this.fx = new FxChain(sr);
+    this.gate = new TailGate(sr);
+  }
+
+  /** Asleep: nothing playing, its tails gone, its blocks skipped. */
+  get asleep(): boolean {
+    return this.gate.asleep;
   }
 
   message(msg: ToneMessage, now: number): void {
@@ -810,6 +871,13 @@ export class ToneEngine {
 
   /** Render `n` samples into L and R (added to what is there). `now` is the block's start in seconds. */
   process(outL: Float32Array, outR: Float32Array, n: number, now: number): void {
+    if (this.gate.asleep) {
+      if (!this.busy && !this.arp?.active) {
+        this.counter += n;
+        return;
+      }
+      this.gate.wake();
+    }
     if (this.L.length < n) {
       this.L = new Float32Array(n);
       this.R = new Float32Array(n);
@@ -847,6 +915,7 @@ export class ToneEngine {
       outR[j] += R[j];
     }
     this.counter += n;
+    if (this.gate.settle(this.busy || !!this.arp?.active, L, R, n)) this.fx.flush();
   }
 
   /** Queue the arpeggio's notes for this block, on a grid at the engine's tempo. */
@@ -1078,10 +1147,17 @@ export class DrumEngine {
   private bpm = 120;
   private L = new Float32Array(128);
   private R = new Float32Array(128);
+  private gate: TailGate;
 
   constructor(sr: number) {
     this.sr = sr;
     this.fx = new FxChain(sr);
+    this.gate = new TailGate(sr);
+  }
+
+  /** Asleep: nothing playing, its room and echoes gone, its blocks skipped. */
+  get asleep(): boolean {
+    return this.gate.asleep;
   }
 
   message(msg: ToneMessage, now: number): void {
@@ -1171,6 +1247,10 @@ export class DrumEngine {
   }
 
   process(outL: Float32Array, outR: Float32Array, n: number, now: number): void {
+    if (this.gate.asleep) {
+      if (!this.busy) return;
+      this.gate.wake();
+    }
     if (this.L.length < n) {
       this.L = new Float32Array(n);
       this.R = new Float32Array(n);
@@ -1204,6 +1284,10 @@ export class DrumEngine {
     for (let j = 0; j < n; j++) {
       outL[j] += L[j] * g;
       outR[j] += R[j] * g;
+    }
+    if (this.gate.settle(this.busy, L, R, n)) {
+      this.room?.flush();
+      this.fx.flush();
     }
   }
 
