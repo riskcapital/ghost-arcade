@@ -76,6 +76,9 @@ import { noteVideoSessionBackends, videoDecodeHealth } from '$lib/video/videoDec
 import { getVisualAudioSnapshot, silentVisualAudio, visualAudio, type VisualAudioState } from '$lib/audio/visualAudio';
 import { showAudioMotion } from '$lib/audio/audioMotion';
 import { mediaPipeSource } from '$lib/mediapipe/mediaPipeSource';
+import { apparitionFxKind, setApparitionFxHandSource, setApparitionFxOutputSize } from '$lib/forge/apparitionFxLayer';
+
+setApparitionFxHandSource(() => ({ frame: mediaPipeSource.getLastFrame(), mirror: mediaPipeSource.isMirrored() }));
 import { ghostAudioCommandFieldsFromVisualAudio } from '$lib/audio/ghostAudioUniform';
 import { createIsfAudioRowEncoder } from '$lib/audio/isfAudioRows';
 import { createAudioVisualPacker, type AudioVisualPacker } from '$lib/audio/audioVisualData';
@@ -2167,6 +2170,16 @@ export class NativeRendererSync {
     // Mode, or the world set to Classic) the Studio's own graph draws it.
     if (pluginKind === 'performer-world' && usesInteractiveStage(layer.source?.effectSource?.interactiveScene) && this.supportsNativeGraphRoute('forge')) {
       return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+    }
+    // A GhostFX or HandFX look drawn by Apparition (apparitionFx.ts).
+    const fxKind = pluginKind === 'ghostfx' || pluginKind === 'handfx' ? apparitionFxKind(layer.source?.effectSource) : null;
+    if (fxKind && this.supportsNativeGraphRoute('forge')) {
+      const route = this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+      // Show camera on a HandFX look: the camera is the layer's input, drawn under the scene.
+      const effect = layer.source?.effectSource as unknown as Record<string, unknown> | undefined;
+      const camera = fxKind === 'handfx' && effect?.handfxInput !== 'demo' && effect?.handfxCameraOn !== false
+        ? cameraNativeLayerSource('') : null;
+      return route && camera ? { ...route, inputSource: camera } : route;
     }
     if (pluginKind) {
       if (!this.supportsNativeGraphRoute(pluginKind)) return null;
@@ -5581,6 +5594,7 @@ export class NativeRendererSync {
       const nativePaintMask = nativeLayerPaintMaskState(layer);
       const nativeEdgeEffects = this.nativeEdgeEffectsStateFor(layer, width, height, edgeContext);
       const nativeGraphQuality = this.nativeGraphQuality();
+      if (nativeGraphRoute?.kind === 'forge') setApparitionFxOutputSize(width, height);
       const nativeGraphScaledParams = nativeGraphRoute
         ? nativeGraphParamsForLayer(layer, nativeGraphRoute.kind, nativeGraphQuality, this.latestLayers)
         : null;
@@ -5684,6 +5698,12 @@ export class NativeRendererSync {
         ? (layer.gpuLayerContent?.params?.source as any)
         : null;
       if (nativeGraphRoute?.kind === 'handfx' && nativeGraphScaledParams?.handfxInput !== 'demo') activeCameraDeviceIds.add('');
+      // A HandFX look drawn by Apparition still needs the camera and the trackers.
+      if (nativeGraphRoute?.kind === 'forge' && apparitionFxKind(layer.source?.effectSource) === 'handfx') {
+        const effect = layer.source!.effectSource as unknown as Record<string, any>;
+        if (effect.handfxInput !== 'demo') activeCameraDeviceIds.add('');
+        ensureHandFxTracking(effect);
+      }
       if (cameraParam?.type === 'camera') {
         activeCameraDeviceIds.add(String(cameraParam.deviceId ?? ''));
       }

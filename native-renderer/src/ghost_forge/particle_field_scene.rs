@@ -336,7 +336,7 @@ impl FieldDesc {
             core_size: num(v, "coreSize", 0.01, 2.0, d.core_size),
             loop_blend: num(v, "loopBlend", 0.02, 0.9, d.loop_blend),
             nuclei: v.get("nuclei").and_then(Value::as_array).map_or(Vec::new(), |a| {
-                a.iter().take(16).map(|n| {
+                a.iter().take(super::particle_field::MAX_NUCLEI).map(|n| {
                     let arr = n.as_array().cloned().unwrap_or_default();
                     std::array::from_fn(|k| arr.get(k).and_then(Value::as_f64).map_or([0.0, 1.6, 0.0, 0.2][k], |x| x as f32))
                 }).collect()
@@ -394,7 +394,7 @@ impl FieldDesc {
         let n = s.count as usize;
         let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ (u64::from(self.seed) << 17 | 1));
         let start = self.start.points(n, &mut rng);
-        let picture = s.target[0] > 2.5;
+        let picture = (2.5..3.5).contains(&s.target[0]);
         let morph: Option<Vec<Vec3>> = self.morph.as_ref().map(|m| {
             let target = m.points(n, &mut rng);
             let src: Vec<Vec3> = if picture { start.iter().map(|t| [(t[0] - 0.5) * s.layer[3], (0.5 - t[1]) * s.layer2[0], 0.0]).collect() } else { start.clone() };
@@ -484,7 +484,7 @@ impl FieldLayer {
             field.spec = desc.spec.clone();
             (field.spec.splat, field.spec.spheres, field.spec.meshes, field.spec.wires, field.spec.soft, field.spec.links, field.spec.neighbours, field.spec.count, field.spec.volume_res) = ranges;
             field.time = keep_time;
-            if desc.spec.target[0] > 2.5 {
+            if (2.5..3.5).contains(&desc.spec.target[0]) {
                 field.set_layer_rect(device, pass, picture.map(|(view, _)| view), picture.map_or([0.0, 0.0, 1.0, 1.0], |(_, r)| r));
             }
             if loop_period > 0.0 && *looped != Some(loop_period) {
@@ -530,6 +530,22 @@ mod tests {
         let init = d.init();
         assert_eq!(init.pos.len(), 1000);
         assert!(init.pos[0][3] >= 0.01 && init.pos[999][3] < 0.01);
+    }
+
+    #[test]
+    fn a_skeleton_keeps_every_tracked_joint_and_is_no_picture() {
+        // Two hands: two palms and 21 landmarks each (apparitionFx.ts `handJoints`).
+        let joints: Vec<Value> = (0..44).map(|k| serde_json::json!([k as f32 * 0.01, 1.6, 0.0, 0.03])).collect();
+        let v = serde_json::json!({ "count": 2000, "target": [4, 8, 1, 1], "target2": [3, 1, 0, 0.5], "nuclei": joints });
+        let d = FieldDesc::parse(&v);
+        assert_eq!(d.spec.nuclei.len(), 44);
+        assert!((d.spec.nuclei[43][0] - 0.43).abs() < 1e-5);
+        assert_eq!(d.spec.target[0], 4.0);
+        // Not laid out flat on a picture plane: starts in its ball.
+        let init = d.init();
+        assert!(init.pos.iter().filter(|p| p[2].abs() > 1e-3).count() > 1900);
+        let too_many: Vec<Value> = (0..60).map(|_| serde_json::json!([0, 0, 0, 0.1])).collect();
+        assert_eq!(FieldDesc::parse(&serde_json::json!({ "nuclei": too_many })).spec.nuclei.len(), super::super::particle_field::MAX_NUCLEI);
     }
 
     #[test]

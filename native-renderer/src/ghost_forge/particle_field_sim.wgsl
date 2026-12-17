@@ -44,6 +44,161 @@ fn lobe(kind: u32, d: vec3f) -> f32 {
     }
 }
 
+// Skeletons (target mode 4): the nuclei are tracked joints (xyz, radius; a
+// radius of 0 is a joint not seen) and every particle keeps one place on one
+// bone of a fixed topology for life, so the cloud moves with the performer
+// and trails behind a fast move. Bones: joints a and b, the running total of
+// their shares of the particles. Two hands: joint 0 and 1 are the palms'
+// centres (99 in the table), then each hand's 21 landmarks. A body: chest,
+// wrists, head, neck, pelvis, shoulders, elbows, hips, knees, ankles, hands.
+var<private> HAND_BONES: array<vec4u, 26> = array<vec4u, 26>(
+    vec4u(99u, 0u, 3u, 0u),
+    vec4u(99u, 5u, 6u, 0u),
+    vec4u(99u, 9u, 9u, 0u),
+    vec4u(99u, 13u, 12u, 0u),
+    vec4u(99u, 17u, 15u, 0u),
+    vec4u(5u, 9u, 17u, 0u),
+    vec4u(9u, 13u, 19u, 0u),
+    vec4u(13u, 17u, 21u, 0u),
+    vec4u(0u, 5u, 23u, 0u),
+    vec4u(0u, 17u, 25u, 0u),
+    vec4u(0u, 1u, 27u, 0u),
+    vec4u(1u, 2u, 29u, 0u),
+    vec4u(2u, 3u, 31u, 0u),
+    vec4u(3u, 4u, 33u, 0u),
+    vec4u(5u, 6u, 35u, 0u),
+    vec4u(6u, 7u, 37u, 0u),
+    vec4u(7u, 8u, 39u, 0u),
+    vec4u(9u, 10u, 41u, 0u),
+    vec4u(10u, 11u, 43u, 0u),
+    vec4u(11u, 12u, 45u, 0u),
+    vec4u(13u, 14u, 47u, 0u),
+    vec4u(14u, 15u, 49u, 0u),
+    vec4u(15u, 16u, 51u, 0u),
+    vec4u(17u, 18u, 53u, 0u),
+    vec4u(18u, 19u, 54u, 0u),
+    vec4u(19u, 20u, 55u, 0u),
+);
+var<private> BODY_BONES: array<vec4u, 18> = array<vec4u, 18>(
+    vec4u(3u, 3u, 5u, 0u),
+    vec4u(3u, 4u, 6u, 0u),
+    vec4u(4u, 0u, 9u, 0u),
+    vec4u(0u, 5u, 15u, 0u),
+    vec4u(6u, 7u, 17u, 0u),
+    vec4u(6u, 10u, 22u, 0u),
+    vec4u(7u, 11u, 27u, 0u),
+    vec4u(10u, 11u, 29u, 0u),
+    vec4u(6u, 8u, 32u, 0u),
+    vec4u(8u, 1u, 35u, 0u),
+    vec4u(7u, 9u, 38u, 0u),
+    vec4u(9u, 2u, 41u, 0u),
+    vec4u(1u, 16u, 42u, 0u),
+    vec4u(2u, 17u, 43u, 0u),
+    vec4u(10u, 12u, 47u, 0u),
+    vec4u(12u, 14u, 51u, 0u),
+    vec4u(11u, 13u, 55u, 0u),
+    vec4u(13u, 15u, 59u, 0u),
+);
+const HAND_BONE_TOTAL: u32 = 55u;
+const BODY_BONE_TOTAL: u32 = 59u;
+
+/// Where on the skeleton particle `s` lives (xyz) and how hard it is drawn
+/// there (w); w < 0 when its bone is not seen.
+fn skeleton_target(s: u32) -> vec4f {
+    var a = 0u;
+    var b = 0u;
+    var group = 0u;
+    if (field.goal.w > 0.5) {
+        group = pcg(s ^ 0x2f6b1c3du) & 1u;
+        let pick = pcg(s ^ 0x6a09e667u) % HAND_BONE_TOTAL;
+        var bone = HAND_BONES[0];
+        for (var k = 0u; k < 26u; k++) {
+            bone = HAND_BONES[k];
+            if (pick < bone.z) { break; }
+        }
+        let base = 2u + group * 21u;
+        a = select(base + bone.x, group, bone.x == 99u);
+        b = select(base + bone.y, group, bone.y == 99u);
+    } else {
+        let pick = pcg(s ^ 0x6a09e667u) % BODY_BONE_TOTAL;
+        var bone = BODY_BONES[0];
+        for (var k = 0u; k < 18u; k++) {
+            bone = BODY_BONES[k];
+            if (pick < bone.z) { break; }
+        }
+        a = bone.x;
+        b = bone.y;
+    }
+    let ja = field.nuclei[a];
+    let jb = field.nuclei[b];
+    let presence = select(field.goal2.y, field.goal2.w, group == 1u);
+    if (ja.w <= 0.0 || jb.w <= 0.0 || presence <= 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+    let t = rnd(s ^ 0x3c6ef372u);
+    let axis = jb.xyz - ja.xyz;
+    let len = length(axis);
+    var d = rand_dir(s ^ 0xa54ff53au);
+    if (len > 1e-4) {
+        // Round the bone, not along it: a limb, not a string of beads.
+        let u = axis / len;
+        let q = d - u * dot(d, u);
+        let ql = length(q);
+        if (ql > 1e-3) { d = q / ql; }
+    }
+    // Most near the skin, so the outline reads, the rest filling the limb.
+    let r = mix(ja.w, jb.w, t) * field.goal.z * (0.35 + 0.65 * sqrt(rnd(s ^ 0x510e527fu)));
+    return vec4f(ja.xyz + axis * t + d * r, field.goal.y * presence);
+}
+
+// The particle's age, for targets that move along its life (the disc).
+var<private> g_age: f32 = 0.0;
+
+/// A curtain (topology 2): the first `atoms.x` nuclei are a polyline (xyz,
+/// height; a height of 0 or less breaks it). Particles hang above it in
+/// vertical rays, densest at the lower edge; with height 0 they lie on the
+/// line itself, `atoms.w` thick (a filament).
+fn curtain_target(s: u32) -> vec4f {
+    let n = min(u32(field.atoms.x), 48u);
+    if (n < 2u) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+    var k = pcg(s ^ 0x6a09e667u) % (n - 1u);
+    // A break between two lines: take the segment two along instead.
+    if (field.nuclei[k].w < 0.0 || field.nuclei[k + 1u].w < 0.0) { k = (k + 2u) % (n - 1u); }
+    let a = field.nuclei[k];
+    let b = field.nuclei[k + 1u];
+    if (a.w < 0.0 || b.w < 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+    // Rays: most particles gather on eight lines a segment, the rest between.
+    var t = rnd(s ^ 0x3c6ef372u);
+    if (rnd(s ^ 0x9b05688cu) < 0.85) {
+        t = (floor(t * 8.0) + 0.5 + (rnd(s ^ 0x1f83d9abu) - 0.5) * 0.3) / 8.0;
+    }
+    let base = mix(a.xyz, b.xyz, t);
+    let height = mix(a.w, b.w, t) * field.goal.z;
+    let h = pow(rnd(s ^ 0x5be0cd19u), 2.2);
+    let j = rand_dir(s ^ 0xa54ff53au) * field.atoms.w * (0.3 + 0.7 * rnd(s ^ 0x510e527fu));
+    return vec4f(base + vec3f(0.0, h * height, 0.0) + j, field.goal.y * field.goal2.y);
+}
+
+/// An accretion disc (topology 3): nucleus 0 is the centre (xyz, outer
+/// radius), nucleus 1 the axis (xyz, inner radius). Each particle is born
+/// on the outer edge and spirals in over its life at Kepler's pace.
+fn disc_target(s: u32) -> vec4f {
+    let c = field.nuclei[0];
+    let ax = field.nuclei[1];
+    if (c.w <= 0.0 || field.goal2.y <= 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+    let axis = normalize(ax.xyz + vec3f(0.0, 1e-4, 0.0));
+    let u = normalize(cross(axis, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(axis.x) > 0.9)));
+    let v = cross(axis, u);
+    let life = max(mix(field.emit.y, field.emit.z, rnd(s ^ 0x51ed270bu)), 0.05);
+    let f = clamp(g_age / life, 0.0, 1.0);
+    let r0 = c.w * (0.8 + 0.2 * rnd(s ^ 0x2545f491u));
+    let ri = max(ax.w, 0.01);
+    let r = mix(r0, ri, pow(f, 0.8));
+    // Angle swept so far: the integral of a Kepler rate along the fall.
+    let spin = field.goal.z * 2.4;
+    let angle = rnd(s ^ 0x7feb352du) * 6.2831853 + spin * life * (pow(r0 / r, 1.5) * f * 0.6 + f);
+    let lift = (rnd(s ^ 0x165667b1u) - 0.5) * r * 0.06;
+    return vec4f(c.xyz + (u * cos(angle) + v * sin(angle)) * r + axis * lift, field.goal.y * field.goal2.y);
+}
+
 /// Where particle `i` is drawn to (xyz) and how hard (w, 0 = free).
 fn target_of(i: u32, seed: f32, p: vec3f) -> vec4f {
     let mode = u32(field.goal.x + 0.5);
@@ -141,6 +296,14 @@ fn target_of(i: u32, seed: f32, p: vec3f) -> vec4f {
         let wob = (vec3f(rnd(s ^ 3u), rnd(s ^ 5u), rnd(s ^ 7u)) - 0.5) * field.atoms2.y * radius * 0.4;
         return vec4f(nuc.xyz + rotate((u * cos(a) + v * sin(a)) * radius + wob, axis, turn), field.goal.y);
     }
+    if (mode == 4u) {
+        var g = vec4f(0.0, 0.0, 0.0, -1.0);
+        if (field.goal.w > 2.5) { g = disc_target(s); }
+        else if (field.goal.w > 1.5) { g = curtain_target(s); }
+        else { g = skeleton_target(s); }
+        if (g.w < 0.0) { return vec4f(p, 0.0); }
+        return g;
+    }
     if (mode == 3u) {
         // Born from a picture: a relief of the layer's frame (brightness
         // lifts toward the camera), then a sweep across it into the form.
@@ -170,9 +333,16 @@ fn respawn(i: u32, s: u32) -> array<vec3f, 2> {
         p += vec3f(cos(a), 0.0, sin(a)) * field.emit.w + d * 0.05;
         v = vec3f(-sin(a), 0.25, cos(a)) * field.emit_c.w;
     } else if (mode == 1u) {
-        let goal = target_of(i, rnd(i * 7919u + 13u), p);
+        g_age = 0.0;
+        let seed = rnd(i * 7919u + 13u);
+        let goal = target_of(i, seed, p);
         p = goal.xyz + d * field.emit.w;
         v = d * field.emit_c.w;
+        // Two hands: a particle born moving with its hand (layer2.z of the palm's velocity).
+        if (u32(field.goal.x + 0.5) == 4u && u32(field.goal.w + 0.5) == 1u) {
+            let group = pcg(seed_u(seed) ^ 0x2f6b1c3du) & 1u;
+            v += select(field.atoms2.xyz, field.layer.xyz, group == 1u) * field.layer2.z;
+        }
     }
     return array<vec3f, 2>(p, v);
 }
@@ -223,7 +393,21 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
         }
     }
 
+    g_age = age;
     let goal = target_of(i, seed, p);
+    // Two hands push what is near their palms along with them (layer2.w;
+    // the palms' velocities in atoms2.xyz and layer.xyz).
+    if (u32(field.goal.x + 0.5) == 4u && u32(field.goal.w + 0.5) == 1u && field.layer2.w > 0.0) {
+        for (var g = 0u; g < 2u; g++) {
+            let palm = field.nuclei[g];
+            let presence = select(field.goal2.y, field.goal2.w, g == 1u);
+            if (palm.w <= 0.0 || presence <= 0.0) { continue; }
+            let d = p - palm.xyz;
+            let reach = palm.w * 6.0;
+            let w = exp(-dot(d, d) / (reach * reach)) * presence;
+            acc += (select(field.atoms2.xyz, field.layer.xyz, g == 1u) - v) * field.layer2.w * w;
+        }
+    }
     if (goal.w > 0.0) {
         let breath = field.goal2.z * (0.5 + 0.5 * sin(lf(0.6, field.time.z) * field.time.x + seed * 6.28));
         acc += (goal.xyz - p) * goal.w * (1.0 - breath) - v * field.goal2.x;
@@ -330,7 +514,7 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     }
     pos[i] = vec4f(p, pos[i].w);
     vel[i] = vec4f(v, age);
-    if (field.goal.x > 2.5 && field.layer2.z > 0.5) {
+    if (u32(field.goal.x + 0.5) == 3u && field.layer2.z > 0.5) {
         // Keep the picture's colour, live, on every particle it bore.
         let c = textureSampleLevel(layer_tex, vsmp, field.rect.xy + home[i].xy * field.rect.zw, 0.0).rgb;
         home_b[i].w = bitcast<f32>(pack4x8unorm(vec4f(sqrt(max(c, vec3f(0.0))), 1.0)));

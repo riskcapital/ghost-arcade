@@ -30,7 +30,7 @@ export interface PluginParamDef {
   max?: number;
   step?: number;
   default: any;
-  options?: { value: any; label: string; disabled?: boolean; unavailableReason?: string }[];
+  options?: { value: any; label: string; disabled?: boolean; unavailableReason?: string; engine?: 'apparition' }[];
   /** Optional conditional visibility. When set, the param only shows in
    *  the panel if the current value of `showWhen.param` is in
    *  `showWhen.values`. Used by GhostFX to show scene-specific knobs
@@ -248,9 +248,16 @@ registerPlugin({
         { value: 'tidal', label: 'Tidal — Luminous Wave Terrain' },
         { value: 'mandala', label: 'Mandala — Harmonic Chambers' },
         { value: 'corona', label: 'Corona — Solar Filaments' },
+        // Drawn by Apparition (forge/apparitionFx.ts).
+        { value: 'nebula', label: 'Nebula — Particle Galaxy', engine: 'apparition' },
+        { value: 'aurora3d', label: 'Aurora — Light Curtains', engine: 'apparition' },
+        { value: 'orbs3d', label: 'Glass Orbs — Refracting Flow', engine: 'apparition' },
+        { value: 'quicksilver', label: 'Quicksilver — Mirror Droplets', engine: 'apparition' },
+        { value: 'prism', label: 'Prism — Laser Vault', engine: 'apparition' },
+        { value: 'sun', label: 'Sun — Solar Core', engine: 'apparition' },
       ]},
     { name: 'Motion', param: 'ghostfxVoyageMotion', type: 'slider', min: 0, max: 2, step: 0.01, default: 0.6,
-      showWhen: { param: 'ghostfxScenePreset', values: ['hyperdrive', 'tidal', 'mandala', 'corona'] } },
+      showWhen: { param: 'ghostfxScenePreset', values: ['hyperdrive', 'tidal', 'mandala', 'corona', 'prism'] } },
     { name: 'Structure', param: 'ghostfxVoyageDetail', type: 'slider', min: 3, max: 16, step: 1, default: 6,
       showWhen: { param: 'ghostfxScenePreset', values: ['hyperdrive', 'tidal', 'mandala', 'corona'] } },
     { name: 'Depth / scale', param: 'ghostfxVoyageDepth', type: 'slider', min: 0.4, max: 2, step: 0.01, default: 1,
@@ -259,7 +266,7 @@ registerPlugin({
       { value: 0, label: 'Deep Ocean' }, { value: 1, label: 'Ember Gold' },
       { value: 2, label: 'Ultraviolet' }, { value: 3, label: 'Jade' },
       { value: 4, label: 'Silver Ice' }, { value: 5, label: 'Spectrum' },
-    ], showWhen: { param: 'ghostfxScenePreset', values: ['hyperdrive', 'tidal', 'mandala', 'corona'] } },
+    ], showWhen: { param: 'ghostfxScenePreset', values: ['hyperdrive', 'tidal', 'mandala', 'corona', 'nebula', 'aurora3d', 'orbs3d', 'quicksilver', 'prism', 'sun'] } },
     // ── Global (all scenes) ──
     { name: 'Sensitivity', param: 'ghostfxSensitivity', type: 'slider', min: 0.25, max: 4, step: 0.05, default: 1.4 },
     { name: 'Hue drift', param: 'ghostfxHueDriftSpeed', type: 'slider', min: 0, max: 2, step: 0.05, default: 0.15 },
@@ -267,7 +274,7 @@ registerPlugin({
 
     // ── Drift-only ──
     { name: 'Vortex strength', param: 'ghostfxVortexStrength', type: 'slider', min: 0, max: 6, step: 0.05, default: 2.0,
-      showWhen: { param: 'ghostfxScenePreset', values: ['drift'] } },
+      showWhen: { param: 'ghostfxScenePreset', values: ['drift', 'nebula'] } },
     { name: 'Trail intensity', param: 'ghostfxTrailIntensity', type: 'slider', min: 0, max: 2, step: 0.05, default: 1.0,
       showWhen: { param: 'ghostfxScenePreset', values: ['drift'] } },
     { name: 'Lattice range', param: 'ghostfxLatticeThreshold', type: 'slider', min: 0, max: 6, step: 0.05, default: 2.5,
@@ -275,7 +282,7 @@ registerPlugin({
 
     // ── Ribbons-only ──
     { name: 'Ribbon width', param: 'ghostfxRibbonWidth', type: 'slider', min: 0.02, max: 0.30, step: 0.005, default: 0.10,
-      showWhen: { param: 'ghostfxScenePreset', values: ['ribbons'] } },
+      showWhen: { param: 'ghostfxScenePreset', values: ['ribbons', 'aurora3d'] } },
     { name: 'Spawn density', param: 'ghostfxRibbonSpawn', type: 'slider', min: 0.2, max: 3.0, step: 0.05, default: 1.0,
       showWhen: { param: 'ghostfxScenePreset', values: ['ribbons'] } },
     { name: 'Translucency', param: 'ghostfxRibbonTranslucency', type: 'slider', min: 0, max: 1, step: 0.02, default: 0.35,
@@ -302,9 +309,9 @@ registerPlugin({
 
     // ── Spheres-only ──
     { name: 'Flow speed', param: 'ghostfxSpheresFlow', type: 'slider', min: 0.2, max: 3, step: 0.05, default: 1.0,
-      showWhen: { param: 'ghostfxScenePreset', values: ['spheres'] } },
+      showWhen: { param: 'ghostfxScenePreset', values: ['spheres', 'orbs3d'] } },
     { name: 'Sphere size', param: 'ghostfxSpheresSize', type: 'slider', min: 0.4, max: 2.2, step: 0.05, default: 1.0,
-      showWhen: { param: 'ghostfxScenePreset', values: ['spheres'] } },
+      showWhen: { param: 'ghostfxScenePreset', values: ['spheres', 'orbs3d'] } },
     { name: 'Fluid mass', param: 'ghostfxSpheresPuffs', type: 'slider', min: 0, max: 2, step: 0.05, default: 1.0,
       showWhen: { param: 'ghostfxScenePreset', values: ['spheres'] } },
     { name: 'Palette', param: 'ghostfxSpheresPalette', type: 'select', default: 0,
@@ -327,7 +334,7 @@ registerPlugin({
     { name: 'Bass drop rate', param: 'ghostfxLiquidBassRate', type: 'slider', min: 0, max: 2, step: 0.05, default: 1.0,
       showWhen: { param: 'ghostfxScenePreset', values: ['liquid'] } },
     { name: 'Swirl', param: 'ghostfxLiquidVorticity', type: 'slider', min: 0, max: 3, step: 0.05, default: 1.3,
-      showWhen: { param: 'ghostfxScenePreset', values: ['liquid'] } },
+      showWhen: { param: 'ghostfxScenePreset', values: ['liquid', 'quicksilver'] } },
     { name: 'Gloss', param: 'ghostfxLiquidGloss', type: 'slider', min: 0, max: 1, step: 0.02, default: 0.7,
       showWhen: { param: 'ghostfxScenePreset', values: ['liquid'] } },
     { name: 'Depth', param: 'ghostfxLiquidDepth', type: 'slider', min: 0.05, max: 1, step: 0.01, default: 0.35,
@@ -715,6 +722,14 @@ registerPlugin({
         { value: 'bodyaura', label: 'Body: Aura' },
         { value: 'facemask', label: 'Face: Mask' },
         { value: 'facestream', label: 'Face: Breath' },
+        // Drawn by Apparition (forge/apparitionFx.ts).
+        { value: 'phantom', label: 'Phantom hands', engine: 'apparition' },
+        { value: 'arcs', label: 'Arc conduit', engine: 'apparition' },
+        { value: 'comet', label: 'Comet silk', engine: 'apparition' },
+        { value: 'searchlights', label: 'Searchlights', engine: 'apparition' },
+        { value: 'singularity', label: 'Singularity', engine: 'apparition' },
+        { value: 'smoke', label: 'Ink smoke', engine: 'apparition' },
+        { value: 'phantombody', label: 'Body: Phantom', engine: 'apparition' },
       ]},
     { name: 'Input', param: 'handfxInput', type: 'select', default: 'live', options: [
       { value: 'live', label: 'Live camera' }, { value: 'demo', label: 'Rehearsal · no camera' },
@@ -729,16 +744,16 @@ registerPlugin({
     { name: 'Brightness', param: 'handfxBrightness', type: 'slider', min: 0, max: 2, step: 0.01, default: 1 },
     { name: 'Audio response', param: 'handfxAudioResponse', type: 'slider', min: 0, max: 2, step: 0.01, default: 0.65 },
     { name: 'Field size', param: 'handfxScale', type: 'slider', min: 0.3, max: 3, step: 0.01, default: 1,
-      showWhen: { param: 'handfxMode', values: ['bridge','orbit','lasers','portal','web','silk','bodyswarm','bodyflow','bodyaura'] } },
+      showWhen: { param: 'handfxMode', values: ['bridge','orbit','lasers','portal','web','silk','bodyswarm','bodyflow','bodyaura', 'phantom', 'phantombody', 'searchlights', 'singularity', 'smoke'] } },
     // ── Body and face modes ──
     { name: 'Particles', param: 'handfxQuality', type: 'select', default: 'high', options: [
       { value: 'low', label: '130 thousand' }, { value: 'medium', label: '260 thousand' },
       { value: 'high', label: '520 thousand' }, { value: 'ultra', label: '1 million' }, { value: 'max', label: '2 million' },
-    ], showWhen: { param: 'handfxMode', values: ['bodyswarm', 'bodyflow', 'bodyaura', 'facemask', 'facestream'] } },
+    ], showWhen: { param: 'handfxMode', values: ['bodyswarm', 'bodyflow', 'bodyaura', 'facemask', 'facestream', 'phantom', 'phantombody', 'singularity'] } },
     { name: 'Trails', param: 'handfxTrails', type: 'slider', min: 0, max: 1, step: 0.01, default: 0.5,
-      showWhen: { param: 'handfxMode', values: ['bodyswarm', 'bodyflow', 'bodyaura', 'facemask', 'facestream'] } },
+      showWhen: { param: 'handfxMode', values: ['bodyswarm', 'bodyflow', 'bodyaura', 'facemask', 'facestream', 'phantom', 'phantombody', 'smoke'] } },
     { name: 'Swirl', param: 'handfxSwirl', type: 'slider', min: 0, max: 1, step: 0.01, default: 0.5,
-      showWhen: { param: 'handfxMode', values: ['bodyswarm', 'bodyflow', 'bodyaura', 'facemask', 'facestream'] } },
+      showWhen: { param: 'handfxMode', values: ['bodyswarm', 'bodyflow', 'bodyaura', 'facemask', 'facestream', 'phantom', 'phantombody', 'singularity', 'smoke'] } },
     { name: 'Strands / rings', param: 'handfxDetail', type: 'slider', min: 1, max: 8, step: 1, default: 5,
       showWhen: { param: 'handfxMode', values: ['bridge','orbit','portal','silk'] } },
     { name: 'Show camera', param: 'handfxCameraOn', type: 'toggle', default: true },
@@ -764,9 +779,9 @@ registerPlugin({
       ],
       showWhen: { param: 'handfxMode', values: ['trails'] } },
     { name: 'Linger', param: 'handfxTrailFade', type: 'slider', min: 0.9, max: 0.999, step: 0.001, default: 0.985,
-      showWhen: { param: 'handfxMode', values: ['trails'] } },
+      showWhen: { param: 'handfxMode', values: ['trails', 'comet'] } },
     { name: 'Stroke width', param: 'handfxTrailThickness', type: 'slider', min: 1, max: 8, step: 0.5, default: 3,
-      showWhen: { param: 'handfxMode', values: ['trails', 'bridge', 'orbit', 'lasers', 'web', 'silk'] } },
+      showWhen: { param: 'handfxMode', values: ['trails', 'bridge', 'orbit', 'lasers', 'web', 'silk', 'arcs', 'comet'] } },
     { name: 'Velocity → width', param: 'handfxTrailVelocityScale', type: 'slider', min: 0, max: 3, step: 0.05, default: 1.5,
       showWhen: { param: 'handfxMode', values: ['trails'] } },
     { name: 'Spark density', param: 'handfxTrailSparkDensity', type: 'slider', min: 0, max: 2, step: 0.05, default: 0.5,

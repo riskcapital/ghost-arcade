@@ -19,8 +19,8 @@ struct Field {
     boids: vec4f,      // align, cohesion, separation, max speed
     sph: vec4f,        // rest neighbours, pressure, viscosity, volume pressure
     phys: vec4f,       // gravity, floor y, bounce, damping
-    goal: vec4f,       // mode, seek, morph, spread
-    goal2: vec4f,     // seek damping, unused, breath, unused
+    goal: vec4f,       // mode, seek, morph (skeleton: thickness), spread (skeleton: topology)
+    goal2: vec4f,     // seek damping, turn (skeleton: presence 0), breath, (skeleton: presence 1)
     emit: vec4f,       // mode, life min, life max, radius
     emit_c: vec4f,     // centre xyz, speed
     pal_a: vec4f,      // palette a, driver
@@ -47,7 +47,7 @@ struct Field {
     loopv: vec4f,      // loop start time, blend share of the period, on, unused
     rect: vec4f,       // the picture's uv rect in its frame (x, y, w, h)
     deformation: vec4f, // family, amplitude, frequency, speed
-    nuclei: array<vec4f, 16>,
+    nuclei: array<vec4f, 48>,
 };
 
 fn pcg(v: u32) -> u32 {
