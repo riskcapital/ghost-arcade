@@ -25,7 +25,7 @@
   import { studioCodeTick, studioVoiceCode } from '../../music/studioPlugin';
   import { shaderInputs, type ShaderInput } from '../../music/visualScenes';
   import { isVoiceDrivenInput, liveSource, LIVE_DRUMS, voiceSourcesFor } from '../../music/visualVoices';
-  import { liveTrackKeys, isDrumTrack } from '../../music/liveControl';
+  import { liveTrackKeys, liveTracksFollowable, isDrumTrack } from '../../music/liveControl';
   import { abletonBridge } from '../../ableton/abletonBridge';
   import { STUDIO_PALETTE_LIST } from '../../music/studioPalettes';
   import { DEFAULT_FINISH, STUDIO_GRADES, type StudioGrade } from '../../music/studioFinish';
@@ -200,9 +200,9 @@
   const percent = (v: number) => `${Math.round(v * 100)}%`;
   const shown = (v: number, input: ShaderInput) => ((input.MAX ?? 1) - (input.MIN ?? 0) > 4 ? String(Math.round(v)) : v.toFixed(2));
 
-  // What an audio shader can follow: the studio's sounds, and Live's tracks while Live is in control.
+  // What an audio shader can follow: the studio's sounds, and Live's tracks in Hybrid and Follow Live.
   const liveTracks = $derived.by(() => {
-    if (!s.liveControl || !$abletonBridge.connected) return [];
+    if (!liveTracksFollowable(s.liveMode, $abletonBridge.connected)) return [];
     const keys = liveTrackKeys($abletonBridge.tracks);
     return $abletonBridge.tracks.map((t, i) => ({ name: keys[i], drums: isDrumTrack(t, s.liveRoles[keys[i]] ?? null) }));
   });
