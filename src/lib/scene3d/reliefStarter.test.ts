@@ -9,22 +9,26 @@ const shapes: StageShape[] = [
 ];
 
 describe('Interactive 3D in the Studio', () => {
-  it('starts a new layer with the mapped shapes standing out of a lit wall', () => {
+  it('starts a new layer with the mapped shapes standing out of a lit wall, made for the Apparition stage', () => {
     const scene = validateScene(reliefStarterScene(shapes));
     expect(scene.world?.enabled).toBe(true);
-    expect(scene.surfaces.map((s) => [s.name, s.behavior])).toEqual([['Left', 'solid'], ['Right', 'solid']]);
-    expect(scene.surfaces.map((s) => s.finish?.preset)).toEqual(['stone', 'chrome']);
-    expect(scene.surfaces[1].points).toEqual(shapes[1].points);
-    expect(scene.effects?.map((e) => e.kind)).toContain('balls3d');
-    expect(scene.effects?.find((e) => e.kind === 'drips')?.target).toBe(scene.surfaces[0].id);
-    expect(scene.effects?.find((e) => e.kind === 'flames')?.target).toBe(scene.surfaces[1].id);
-    expect(scene.effects?.some((e) => e.kind !== 'balls3d')).toBe(true);
+    expect(scene.world?.apparition?.engine).toBe('apparition');
+    const solids = scene.surfaces.filter((s) => s.behavior === 'solid');
+    expect(solids.map((s) => s.name)).toEqual(['Left', 'Right']);
+    expect(solids.map((s) => s.finish?.preset)).toEqual(['glass', 'stone']);
+    expect(solids[1].points).toEqual(shapes[1].points);
+    // One Bouncing Balls and nothing only Classic draws.
+    expect(scene.effects?.map((e) => e.kind)).toEqual(['balls3d']);
+    expect(scene.effects?.[0].mods.flow?.source).toBeTruthy();
+    // A touch zone over the top drops a handful.
+    expect(scene.surfaces.find((s) => s.behavior === 'trigger')?.trigger?.actions).toEqual([{ kind: 'world', what: 'balls' }]);
   });
 
-  it('stands three plinths up when nothing is mapped', () => {
+  it('stands a cascade of ledges and crystal up when nothing is mapped', () => {
     const scene = validateScene(reliefStarterScene([]));
-    expect(scene.surfaces).toHaveLength(3);
-    expect(scene.surfaces.every((s) => s.behavior === 'solid' && !!s.finish)).toBe(true);
+    const solids = scene.surfaces.filter((s) => s.behavior === 'solid');
+    expect(solids).toHaveLength(5);
+    expect(solids.every((s) => !!s.finish)).toBe(true);
   });
 
   it('brings an older 3D world in on the same outlines, with its sun', () => {

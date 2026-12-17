@@ -33,6 +33,11 @@ pub(crate) const MAX_FACES: usize = 64;
 pub(crate) const MAX_POINTS: usize = 64;
 pub(crate) const MAX_ORBS: u32 = 1024;
 const SUBSTEPS: u32 = 4;
+/// Wet marks kept at once (a ring), and vertices per mark (centre + rim).
+const STAMPS: u32 = 1536;
+const STAMP_VERTS: u32 = 13;
+/// Touches the orbs feel at once.
+pub(crate) const MAX_TOUCHES: usize = 8;
 /// Shell sphere: rings x segments (smooth enough for a mirror at 1080p).
 const RINGS: u32 = 20;
 const SEGMENTS: u32 = 32;
@@ -217,12 +222,21 @@ pub(crate) struct Settings {
     pub(crate) orbs: Orbs,
     /// Key, rim and practical power (0..), the practical's procedural gobo (0..1).
     pub(crate) key: f32,
+    /// Key and rim colours (linear rgb): the world's sun and fill.
+    pub(crate) key_color: Vec3,
+    pub(crate) rim_color: Vec3,
     pub(crate) rim: f32,
     pub(crate) practical: f32,
     pub(crate) gobo: f32,
     pub(crate) motion: AudioMotion,
     /// The wall was laid out at aspect 1: its x scales to the output's.
     pub(crate) aspect_free: bool,
+    /// Fingers on the output this frame (0..1, y down): x, y, velocity x, y (per second), tool, strength.
+    pub(crate) touches: Vec<[f32; 6]>,
+    /// Orbs thrown from the output: number (only grows), x, y, velocity x, y.
+    pub(crate) throws: Vec<(u32, [f32; 4])>,
+    /// Seconds a wet mark takes to dry (0: no marks).
+    pub(crate) wet: f32,
 }
 
 fn num(v: &Value, key: &str, lo: f32, hi: f32, fallback: f32) -> f32 {
@@ -315,11 +329,16 @@ impl Settings {
             f_stop: num(v, "fStop", 1.0, 32.0, 5.6),
             orbs,
             key: num(v, "key", 0.0, 4.0, 1.0),
+            key_color: vec3(v.get("keyColor"), [1.0, 0.8, 0.6]).map(|c| c.clamp(0.0, 4.0)),
+            rim_color: vec3(v.get("rimColor"), [0.45, 0.74, 1.0]).map(|c| c.clamp(0.0, 4.0)),
             rim: num(v, "rim", 0.0, 4.0, 1.0),
             practical: num(v, "practical", 0.0, 4.0, 0.6),
             gobo: num(v, "gobo", 0.0, 1.0, if look == Look::Sculpture { 0.65 } else { 0.0 }),
             motion: AudioMotion::parse(v),
             aspect_free: wall && v.get("aspectFree").and_then(Value::as_bool).unwrap_or(false),
+            touches: parse_touches(v.get("input")),
+            throws: parse_throws(v.get("input")),
+            wet: num(v, "wet", 0.0, 30.0, 9.0),
         }
     }
 
@@ -349,6 +368,21 @@ impl Settings {
         out.orbs.spawn.0[0] *= k;
         out.orbs.spawn.1[0] *= k;
         out
+    }
+
+    /// A point of the output (0..1, y down) on the plane the orbs spawn in,
+    /// and a velocity on the output (per second) there, in the Studio frame.
+    pub(crate) fn output_to_world(&self, uv: [f32; 2], vel: [f32; 2]) -> (Vec3, Vec3) {
+        let (eye, target, fov) = self.eye;
+        let fwd = normalize(sub(target, eye));
+        let right = normalize(cross(fwd, [0.0, 1.0, 0.0]));
+        let up = cross(right, fwd);
+        let t = (fov.to_radians() * 0.5).tan();
+        let depth = dot(sub(self.orbs.spawn.0, eye), fwd).max(0.5);
+        let (sx, sy) = (2.0 * t * self.aspect * depth, 2.0 * t * depth);
+        let at = std::array::from_fn(|k| eye[k] + (fwd[k] + right[k] * (2.0 * uv[0] - 1.0) * t * self.aspect + up[k] * (1.0 - 2.0 * uv[1]) * t) * depth);
+        let v = std::array::from_fn(|k| right[k] * vel[0] * sx - up[k] * vel[1] * sy);
+        (at, v)
     }
 
     /// How far the world is lifted when drawn.
@@ -431,8 +465,8 @@ impl Settings {
         let key_power = 6.5 * self.key * (0.88 + 0.24 * swell) * if catcher { 0.4 } else { 1.0 };
         let rim_power = 8.0 * self.rim * if catcher { 0.45 } else { 1.0 };
         let mut lights = vec![
-            spot(if catcher { at(-1.25, 1.35, 1.6) } else { at(-1.7, 1.5, 0.45) }, at(0.05, -0.1, 0.0), [1.0, 0.8, 0.6], key_power * if catcher { 1.0 } else { 1.5 }, if catcher { 0.2 } else { 0.32 }, if catcher { 0.5 } else { 0.0 }, 2.2),
-            spot(at(2.1, 1.0, 0.06), at(-0.4, -0.15, 0.12), [0.45, 0.74, 1.0], rim_power, if catcher { 0.16 } else { 0.3 }, 0.0, 1.0),
+            spot(if catcher { at(-1.25, 1.35, 1.6) } else { at(-1.7, 1.5, 0.45) }, at(0.05, -0.1, 0.0), self.key_color, key_power * if catcher { 1.0 } else { 1.5 }, if catcher { 0.2 } else { 0.32 }, if catcher { 0.5 } else { 0.0 }, 2.2),
+            spot(at(2.1, 1.0, 0.06), at(-0.4, -0.15, 0.12), self.rim_color, rim_power, if catcher { 0.16 } else { 0.3 }, 0.0, 1.0),
         ];
         if self.practical > 0.0 {
             lights.push(spot(at(0.35, 2.2, 0.75), at(0.2, -0.35, 0.0), [1.0, 0.9, 0.74], 14.0 * self.practical * (1.0 + 0.6 * pulse), 0.2, self.gobo, 3.0));
@@ -463,13 +497,13 @@ impl Settings {
                 "bloom": num(producer, "bloom", 0.0, 0.2, 0.04), "streak": 0.0, "dispersion": 0.0015,
                 "vignette": if catcher { 0.0 } else { 0.4 }, "shutter": 0.35, "maxCoc": num(producer, "maxCoc", 0.0, 32.0, 10.0),
                 "taa": producer.get("taa").and_then(Value::as_bool).unwrap_or(true),
-                "ssr": num(producer, "ssr", 0.0, 1.0, if catcher { 0.6 } else { 1.0 }),
+                "ssr": num(producer, "ssr", 0.0, 1.0, 0.6),
                 "exposure": num(producer, "exposure", 0.1, 8.0, 1.0),
             },
             "ambient": if catcher {
                 json!({ "sky": [0.0, 0.0, 0.0], "ground": [0.0, 0.0, 0.0], "strips": 0.0 })
             } else {
-                json!({ "sky": [0.004, 0.0045, 0.006], "ground": [0.002, 0.0018, 0.0016], "strips": 0.06 })
+                json!({ "sky": [0.004, 0.0045, 0.006], "ground": [0.002, 0.0018, 0.0016], "strips": 0.12 })
             },
             "producers": producers,
         })
@@ -504,6 +538,28 @@ pub(crate) fn scene(stage: &Value) -> Value {
         p.insert("kind".into(), json!("interactive"));
     }
     Settings::parse(&producer).scene(&producer)
+}
+
+fn parse_touches(v: Option<&Value>) -> Vec<[f32; 6]> {
+    let Some(list) = v.and_then(|v| v.get("pointers")).and_then(Value::as_array) else { return Vec::new() };
+    list.iter().take(MAX_TOUCHES).filter_map(|p| {
+        let g = |k: &str| p.get(k).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite());
+        let tool = match p.get("tool").and_then(Value::as_str).unwrap_or("push") {
+            "attract" => 2.0,
+            "repel" => 3.0,
+            "vortex" => 4.0,
+            _ => 1.0,
+        };
+        Some([g("x")?.clamp(0.0, 1.0), g("y")?.clamp(0.0, 1.0), g("vx").unwrap_or(0.0).clamp(-20.0, 20.0), g("vy").unwrap_or(0.0).clamp(-20.0, 20.0), tool, g("strength").unwrap_or(1.0).clamp(0.0, 1.0)])
+    }).collect()
+}
+
+fn parse_throws(v: Option<&Value>) -> Vec<(u32, [f32; 4])> {
+    let Some(list) = v.and_then(|v| v.get("throws")).and_then(Value::as_array) else { return Vec::new() };
+    list.iter().take(8).filter_map(|p| {
+        let g = |k: &str| p.get(k).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite());
+        Some((g("n")? as u32, [g("x")?.clamp(0.0, 1.0), g("y")?.clamp(0.0, 1.0), g("vx").unwrap_or(0.0).clamp(-20.0, 20.0), g("vy").unwrap_or(0.0).clamp(-20.0, 20.0)]))
+    }).collect()
 }
 
 // ── Geometry ────────────────────────────────────────────────────────────
@@ -775,6 +831,8 @@ struct Params {
     spawn_e: [f32; 4],
     look: [f32; 4],
     drive: [f32; 4],
+    input: [f32; 4],
+    touch: [[f32; 4]; 16],
 }
 
 struct OrbBuffers {
@@ -786,12 +844,19 @@ struct OrbBuffers {
     band: wgpu::BindGroup,
     shell: GpuMesh,
     ring: GpuMesh,
+    trail: wgpu::BindGroup,
 }
 
 pub(crate) struct Engine {
     step: wgpu::ComputePipeline,
     skin_shell: wgpu::ComputePipeline,
     skin_band: wgpu::ComputePipeline,
+    skin_trail: wgpu::ComputePipeline,
+    stamps: wgpu::Buffer,
+    stamp_head: wgpu::Buffer,
+    /// The wet marks, skinned each frame.
+    pub(crate) trails: GpuMesh,
+    last_throw: u32,
     params: wgpu::Buffer,
     shell_t: wgpu::Buffer,
     band_t: wgpu::Buffer,
@@ -827,6 +892,30 @@ impl Engine {
             step: pipe("step"),
             skin_shell: pipe("skin_shell"),
             skin_band: pipe("skin_band"),
+            skin_trail: pipe("skin_trail"),
+            stamps: {
+                // Unborn marks: radius 0 and no normal, drawn as nothing.
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Interactive Wet Marks"), contents: bytemuck::cast_slice(&vec![[0.0f32; 4]; STAMPS as usize * 2]), usage: wgpu::BufferUsages::STORAGE,
+                })
+            },
+            stamp_head: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("Interactive Wet Head"), contents: &[0u8; 4], usage: wgpu::BufferUsages::STORAGE }),
+            trails: {
+                let idx: Vec<u32> = (0..STAMPS).flat_map(|m| (0..STAMP_VERTS - 1).flat_map(move |k| {
+                    let b = m * STAMP_VERTS;
+                    [b, b + 1 + k, b + 1 + (k + 1) % (STAMP_VERTS - 1)]
+                })).collect();
+                GpuMesh {
+                    vertices: device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("Interactive Wet Marks Mesh"), size: (STAMPS * STAMP_VERTS) as u64 * VERTEX_BYTES,
+                        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false,
+                    }),
+                    indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("Interactive Wet Marks Mesh"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX }),
+                    index_count: idx.len() as u32,
+                    generation: 0,
+                }
+            },
+            last_throw: 0,
             params: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Interactive Stage Params"), size: std::mem::size_of::<Params>() as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
@@ -906,10 +995,11 @@ impl Engine {
             label: None, layout: &pipeline.get_bind_group_layout(0),
             entries: &entries.iter().map(|(b, buf)| wgpu::BindGroupEntry { binding: *b, resource: buf.as_entire_binding() }).collect::<Vec<_>>(),
         });
-        let step = group(&self.step, &[(0, &self.params), (1, &balls), (2, &prev), (3, &self.blocks)]);
+        let step = group(&self.step, &[(0, &self.params), (1, &balls), (2, &prev), (3, &self.blocks), (8, &self.stamps), (9, &self.stamp_head)]);
+        let trail = group(&self.skin_trail, &[(0, &self.params), (8, &self.stamps), (10, &self.trails.vertices)]);
         let skin = group(&self.skin_shell, &[(0, &self.params), (1, &balls), (4, &self.shell_t), (6, &shell.vertices)]);
         let band = group(&self.skin_band, &[(0, &self.params), (1, &balls), (5, &self.band_t), (7, &ring.vertices)]);
-        self.orbs = Some(OrbBuffers { count, balls, prev, step, skin, band, shell, ring });
+        self.orbs = Some(OrbBuffers { count, balls, prev, step, skin, band, shell, ring, trail });
     }
 
     /// Step the orbs to `time` (paused or scrubbed back: no step) and skin them.
@@ -948,7 +1038,29 @@ impl Engine {
             spawn_e: [o.spawn.1[0], o.spawn.1[1], o.spawn.1[2], o.friction],
             look: [s.lift(), self.shell_verts as f32, self.band_verts as f32, o.radius],
             drive: [pulse * 14.0, o.variety, 0.35, o.lifetime],
+            input: [s.touches.len().min(MAX_TOUCHES) as f32, s.wet, STAMP_VERTS as f32, if s.wet > 0.0 { STAMPS as f32 } else { 0.0 }],
+            touch: {
+                let mut t = [[0.0f32; 4]; 16];
+                for (i, touch) in s.touches.iter().take(MAX_TOUCHES).enumerate() {
+                    let (at, vel) = s.output_to_world([touch[0], touch[1]], [touch[2], touch[3]]);
+                    t[i * 2] = [at[0], at[1], at[2], touch[4]];
+                    t[i * 2 + 1] = [vel[0], vel[1], vel[2], touch[5]];
+                }
+                t
+            },
         };
+        // Throws: each new one takes an orb and sends it from the finger.
+        for (number, [x, y, vx, vy]) in s.throws.iter().copied() {
+            if number <= self.last_throw {
+                continue;
+            }
+            let (at, vel) = s.output_to_world([x, y], [vx, vy]);
+            let slot = (number.wrapping_mul(2_654_435_761) % count) as u64;
+            let seed = ((number.wrapping_mul(747_796_405) >> 8) & 0xffff) as f32 / 65_536.0;
+            let ball: [f32; 16] = [at[0], at[1], at[2], o.radius * (1.0 + (seed - 0.5) * o.variety * 0.7), vel[0], vel[1], vel[2], 0.0, seed, number as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+            queue.write_buffer(&orbs.balls, slot * 64, bytemuck::cast_slice(&ball));
+        }
+        self.last_throw = self.last_throw.max(s.throws.iter().map(|t| t.0).max().unwrap_or(0));
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         if h > 0.0 {
             for _ in 0..SUBSTEPS {
@@ -968,6 +1080,11 @@ impl Engine {
             pass.set_pipeline(&self.skin_band);
             pass.set_bind_group(0, &orbs.band, &[]);
             pass.dispatch_workgroups((count * self.band_verts).div_ceil(64), 1, 1);
+        }
+        if s.wet > 0.0 {
+            pass.set_pipeline(&self.skin_trail);
+            pass.set_bind_group(0, &orbs.trail, &[]);
+            pass.dispatch_workgroups((STAMPS * STAMP_VERTS).div_ceil(64), 1, 1);
         }
     }
 
@@ -1010,6 +1127,11 @@ impl Engine {
             if let Some(band) = band {
                 let band = Material { emissive: band.emissive.map(|c| c * glow), ..band };
                 out.push(MeshDraw { mesh: &orbs.ring, model: id, prev_model: id, material: band, casts_shadow: false, look: None, texture: None });
+            }
+            // Wet marks: dark, glass-smooth, catching every highlight.
+            if s.wet > 0.0 {
+                let wet = Material { albedo: [0.012, 0.012, 0.014], roughness: 0.035, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 0.0, finish: super::gbuffer::Finish::NONE };
+                out.push(MeshDraw { mesh: &self.trails, model: id, prev_model: id, material: wet, casts_shadow: false, look: None, texture: None });
             }
         }
         out
@@ -1094,6 +1216,25 @@ mod tests {
         let dark = scene(&json!({ "look": "realObjects" }));
         assert_eq!(dark["ambient"]["strips"], json!(0.0));
         assert_eq!(dark["fog"]["ambient"], json!(0.0));
+    }
+
+    #[test]
+    fn a_throw_sends_an_orb_from_the_finger_and_touches_map_onto_the_spawn_plane() {
+        let Some(gpu) = super::super::test_gpu() else { eprintln!("no GPU adapter: skipped"); return };
+        let mut s = Settings::parse(&json!({ "aspectFree": true, "orbs": { "count": 32, "radius": 0.08 },
+            "input": { "throws": [{ "n": 5, "x": 0.5, "y": 0.5, "vx": 0, "vy": 0 }], "pointers": [{ "x": 0.5, "y": 0.5, "tool": "attract" }] } })).at_aspect(16.0 / 9.0);
+        assert_eq!(s.touches.len(), 1);
+        let (at, _) = s.output_to_world([0.5, 0.5], [0.0, 0.0]);
+        assert!(at[0].abs() < 1e-4 && at[1].abs() < 1e-4, "the middle of the output is the middle of the wall: {at:?}");
+        let mut engine = Engine::new(&gpu.device);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        engine.update(&gpu.device, &gpu.queue, &mut encoder, &s, 0.0);
+        gpu.queue.submit([encoder.finish()]);
+        let orbs = engine.read_orbs(&gpu.device, &gpu.queue);
+        assert!(orbs.iter().any(|b| b[3] > 0.0 && b[9] == 5.0 && (b[0] - at[0]).abs() < 0.05 && (b[1] - at[1]).abs() < 0.05), "a thrown orb at the finger");
+        // The same throw listed again next frame spawns nothing more.
+        s.throws.clear();
+        assert_eq!(engine.last_throw, 5);
     }
 
     #[test]

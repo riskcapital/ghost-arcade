@@ -21,6 +21,7 @@ import { floorDepth, reliefFrame, WALL_HEIGHT } from '$lib/scene3d/relief';
 import { unprojectAt, worldGeometry, type WorldGeo } from '$lib/scene3d/worldGeometry';
 import { defaultApparitionStage, type ReliefWorld } from '$lib/scene3d/worldModel';
 import { audioMotionPayload, type AudioMotion } from '$lib/audio/audioMotion';
+import type { WorldInputState } from '$lib/interactive/worldInput';
 
 /**
  * What in this scene the Apparition stage cannot draw. The stage draws the
@@ -67,6 +68,13 @@ const LEGACY_FINISH: Record<string, string | undefined> = {
 
 /** Metres the floor ledge stands inside the bottom of the frame. */
 const FLOOR_INSET = 0.3;
+
+/** A #rrggbb colour as linear rgb, kept bright: a light's colour, not its power. */
+function linearRgb(hex: string): [number, number, number] {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  const peak = Math.max(...c, 1e-3);
+  return c.map((v) => Math.round((v / peak) * 1000) / 1000) as [number, number, number];
+}
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 
@@ -115,6 +123,8 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
     bloom: Math.min(0.08, 0.025 + world.bloom * 0.025),
     exposure: Math.pow(2, world.exposure),
     key: world.sun.power / 1.4,
+    keyColor: linearRgb(world.sun.color),
+    rimColor: linearRgb(world.fill.color),
     rim: Math.max(0.4, world.fill.power / 0.9),
     practical: 0.6,
     orbs: {
@@ -132,6 +142,22 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
 }
 
 /** The forge layer's params for an Interactive layer on the Apparition stage. */
-export function interactiveStageForgeParams(scene: InteractiveScene, motion?: AudioMotion | null): Record<string, unknown> {
-  return { apparition: { interactiveStage: interactiveStageDescription(scene, motion) } };
+/**
+ * Live touches on the stage (worldInput.ts), for the core: points and
+ * velocities on the output, rounded so a still finger is a still param.
+ * Pour and ignite are Classic tools; on the stage they sweep.
+ */
+export function interactiveStageInput(input: WorldInputState | undefined | null): Record<string, unknown> | undefined {
+  if (!input || (!input.pointers.length && !input.throws.length)) return undefined;
+  const r = (x: number) => Math.round(x * 1000) / 1000;
+  return {
+    pointers: input.pointers.map((p) => ({ x: r(p.point.x), y: r(p.point.y), vx: r(p.velocity.x), vy: r(p.velocity.y), tool: p.tool, strength: r(p.strength) })),
+    throws: input.throws.map((t) => ({ n: t.number, x: r(t.point.x), y: r(t.point.y), vx: r(t.velocity.x), vy: r(t.velocity.y) })),
+  };
+}
+
+export function interactiveStageForgeParams(scene: InteractiveScene, motion?: AudioMotion | null, input?: WorldInputState | null): Record<string, unknown> {
+  const description = interactiveStageDescription(scene, motion);
+  const live = interactiveStageInput(input);
+  return { apparition: { interactiveStage: live ? { ...description, input: live } : description } };
 }

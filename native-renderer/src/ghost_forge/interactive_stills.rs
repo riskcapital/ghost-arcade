@@ -122,7 +122,7 @@ fn interactive_stage_stills_and_budget() {
         }
     }
     let only = std::env::var("GA_INTERACTIVE_STAGE_ONLY").ok();
-    for (name, look) in [("mercury-cascade", "sculpture"), ("crystal", "sculpture"), ("real-objects", "realObjects")] {
+    for (name, look) in [("mercury-cascade", "sculpture"), ("crystal", "sculpture"), ("real-objects", "realObjects"), ("default-3d", "sculpture")] {
         if only.as_deref().is_some_and(|o| o != name) { continue; }
         let mut s = stage(&dir, name, look);
         if let Ok(extra) = std::env::var("GA_INTERACTIVE_STAGE_PATCH")
