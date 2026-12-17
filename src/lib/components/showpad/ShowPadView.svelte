@@ -248,7 +248,7 @@
               <span class="label small">{it.label}<em>{Math.round(v * 100)}%</em></span>
             {:else if it.kind === 'knob'}
               {@const v = values[it.id] ?? 0}
-              <svg class="knob" viewBox="0 0 40 40" aria-hidden="true">
+              <svg class="dial" viewBox="0 0 40 40" aria-hidden="true">
                 <circle cx="20" cy="20" r="15" class="ring" />
                 <path class="arc" d="M {20 + 15 * Math.cos(Math.PI * 0.75)} {20 + 15 * Math.sin(Math.PI * 0.75)} A 15 15 0 {v * 1.5 * Math.PI > Math.PI ? 1 : 0} 1 {20 + 15 * Math.cos(Math.PI * 0.75 + v * 1.5 * Math.PI)} {20 + 15 * Math.sin(Math.PI * 0.75 + v * 1.5 * Math.PI)}" />
               </svg>
@@ -259,7 +259,7 @@
               <span class="label small corner">{it.label}</span>
             {:else if it.kind === 'meter'}
               <span class="label small">{it.label}</span>
-              <span class="meter"><span class="fill" style="transform: scaleX({meters[it.id] ?? 0})"></span></span>
+              <span class="level"><span class="fill" style="transform: scaleX({meters[it.id] ?? 0})"></span></span>
             {:else if it.kind === 'section-bar'}
               <div class="sections">
                 {#if it.source === 'song'}
@@ -411,13 +411,13 @@
   .track.vertical { width: 18px; max-height: none; }
   .track .fill { position: absolute; left: 0; bottom: 0; height: 100%; background: var(--c); }
   .track.vertical .fill { width: 100%; }
-  .knob { width: 56px; height: 56px; }
-  .knob .ring { fill: none; stroke: var(--ga-slot, #050607); stroke-width: 4; }
-  .knob .arc { fill: none; stroke: var(--c); stroke-width: 4; stroke-linecap: round; }
+  .dial { width: 56px; height: 56px; max-width: 100%; max-height: 70%; }
+  .dial .ring { fill: none; stroke: var(--ga-slot, #050607); stroke-width: 4; }
+  .dial .arc { fill: none; stroke: var(--c); stroke-width: 4; stroke-linecap: round; }
   .item.xy { background: color-mix(in srgb, var(--c) 6%, var(--ga-slot, #050607)); cursor: crosshair; }
   .dot { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 12px var(--c); pointer-events: none; }
-  .meter { width: 100%; height: 10px; border-radius: 3px; background: var(--ga-slot, #050607); overflow: hidden; }
-  .meter .fill { display: block; height: 100%; background: var(--c); transform-origin: left center; will-change: transform; }
+  .level { width: 100%; height: 10px; border-radius: 3px; background: var(--ga-slot, #050607); overflow: hidden; }
+  .level .fill { display: block; height: 100%; background: var(--c); transform-origin: left center; will-change: transform; }
   .item.section-bar { align-items: stretch; padding: 6px; cursor: default; }
   .sections { display: flex; gap: 6px; height: 100%; }
   .section { flex: 1; min-width: 0; border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12)); border-radius: var(--ga-r-hard, 4px); background: var(--ga-card, #13161c); color: var(--ga-ink-0, #eef0f4); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

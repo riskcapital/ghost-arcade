@@ -390,6 +390,7 @@
   }
   .aip-onset { margin: 2px 8px 4px; min-width: 0; }
   .aip-popover-hint {
+    white-space: normal;
     margin-top: 4px;
     padding: 6px 8px;
     border-top: 1px solid var(--ga-line, rgba(255, 255, 255, 0.07));
