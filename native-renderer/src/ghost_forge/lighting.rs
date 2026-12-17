@@ -365,22 +365,50 @@ fn cluster_light_mask(clip: vec4f, world: vec3f) -> u32 {
 }
 
 // Short-range screen-space contact shadow along light vector `l` using last
-// frame's depth pyramid (when SSR depth is live). Grounds thin ribs, strands
-// and petals where 1024^2 shadow-map bias leaves small gaps.
+// frame's depth. Grounds thin ribs, strands, petals and stacked blocks where
+// 1024^2 shadow-map bias leaves small gaps.
+// `frame.cinema.y` > 0: six steps over a reach that grows with distance (a
+// close-up detail and a facade metres away both stay grounded), with or
+// without reflections. Otherwise the original four short steps, only while
+// reflections are on.
 fn contact_shadow(world: vec3f, n: vec3f, l: vec3f) -> f32 {
-    if (frame.taa.w <= 0.0) { return 1.0; }
+    let wide = frame.cinema.y > 0.0;
+    if (!wide && frame.taa.w <= 0.0) { return 1.0; }
     let jitter = hash3(floor(world * 517.0) + vec3f(frame.misc.z * 0.381));
     let origin = world + n * 0.006;
     var occ = 0.0;
-    for (var s = 1; s <= 4; s++) {
-        let dist = (f32(s) - 0.5 + 0.5 * jitter) * 0.035;
+    if (!wide) {
+        for (var s = 1; s <= 4; s++) {
+            let dist = (f32(s) - 0.5 + 0.5 * jitter) * 0.035;
+            let sample_p = origin + l * dist;
+            let sc = ssr_prev_screen(sample_p);
+            if (sc.z <= 0.0 || sc.z >= 1.0 || any(sc.xy < vec2f(0.0)) || any(sc.xy > vec2f(1.0))) { break; }
+            let scene_z = ssr_scene_depth(sc.xy, 0);
+            let gap = linear_depth(sc.z) - linear_depth(scene_z);
+            if (gap > 0.004 && gap < 0.075) {
+                occ = max(occ, 1.0 - smoothstep(0.045, 0.075, gap));
+            }
+        }
+        return 1.0 - occ * 0.65;
+    }
+    let distance = max(-(frame.view * vec4f(world, 1.0)).z, 0.05);
+    let reach = clamp(distance * 0.006, 0.03, 0.12);
+    // Thickness a caster is assumed to have, and the depth error a surface
+    // may show against last frame's copy of itself (relief finer than it,
+    // tiles a centimetre proud of their neighbours, casts nothing here).
+    let thick = max(0.05, reach * 0.6);
+    let bias = 0.008 + distance * 0.0012;
+    for (var s = 1; s <= 6; s++) {
+        let dist = (f32(s) - 0.5 + 0.5 * jitter) / 6.0 * reach;
         let sample_p = origin + l * dist;
         let sc = ssr_prev_screen(sample_p);
         if (sc.z <= 0.0 || sc.z >= 1.0 || any(sc.xy < vec2f(0.0)) || any(sc.xy > vec2f(1.0))) { break; }
         let scene_z = ssr_scene_depth(sc.xy, 0);
         let gap = linear_depth(sc.z) - linear_depth(scene_z);
-        if (gap > 0.004 && gap < 0.075) {
-            occ = max(occ, 1.0 - smoothstep(0.045, 0.075, gap));
+        if (gap > bias && gap < thick) {
+            // Nearer the receiver counts fully; at the end of the reach it fades.
+            let along = 1.0 - smoothstep(0.6, 1.0, f32(s) / 6.0);
+            occ = max(occ, (1.0 - smoothstep(thick * 0.6, thick, gap)) * mix(0.6, 1.0, along));
         }
     }
     return 1.0 - occ * 0.65;
