@@ -177,6 +177,8 @@ export type ToneMessage =
   | { t: 'panic'; flush?: boolean }
   /** Let go of everything held, a latched arpeggio included; tails ring out. */
   | { t: 'release' }
+  /** A new song comes in at `at`: the echoes held from before fade out there. */
+  | { t: 'tails'; at: number }
   /** The host is done with this engine: its processor ends. */
   | { t: 'dispose' };
 

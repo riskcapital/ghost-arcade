@@ -159,3 +159,89 @@ describe('clip engines on the host', () => {
     expect(made.at(-1)!.posted.map((m) => m.t)).toEqual(['tempo', 'patch', 'on']);
   });
 });
+
+describe('a new song coming in', () => {
+  const tone = toneById('keys.sound-return')!;
+  const engine = (bpm: number) => {
+    const e = new ToneEngine(SR);
+    e.message({ t: 'tempo', bpm }, 0);
+    e.message({ t: 'patch', patch: tone.patch }, 0);
+    e.message({ t: 'on', note: 60, vel: 0.9, at: 0 }, 0);
+    e.message({ t: 'off', note: 60, at: 0.3 }, 0);
+    return e;
+  };
+  /** Mono samples of `seconds` from `from`. */
+  const take = (e: ToneEngine, from: number, seconds: number, at?: (now: number) => void) => {
+    const out = new Float32Array(Math.ceil((seconds * SR) / BLOCK) * BLOCK);
+    const L = new Float32Array(BLOCK);
+    const R = new Float32Array(BLOCK);
+    for (let b = 0; b < out.length / BLOCK; b++) {
+      const now = from + (b * BLOCK) / SR;
+      at?.(now);
+      L.fill(0);
+      R.fill(0);
+      e.process(L, R, BLOCK, now);
+      out.set(L, b * BLOCK);
+    }
+    return out;
+  };
+  const peak = (x: Float32Array, a = 0, b = x.length) => x.subarray(a, b).reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  const jump = (x: Float32Array, a: number, b: number) => {
+    let m = 0;
+    for (let i = Math.max(1, a); i < b; i++) m = Math.max(m, Math.abs(x[i] - x[i - 1]));
+    return m;
+  };
+
+  it('fades the old echo out where it comes in, while what it plays still echoes', () => {
+    const ringing = engine(97);
+    take(ringing, 0, 2);
+    const faded = engine(97);
+    take(faded, 0, 2);
+    faded.message({ t: 'tails', at: 2 }, 2);
+    faded.message({ t: 'on', note: 67, vel: 0.9, at: 3 }, 2);
+    faded.message({ t: 'off', note: 67, at: 3.05 }, 2);
+    const after = take(faded, 2, 2.6);
+    // Without a fade the old chord still rings most of a second on; with it, it is gone
+    // (the short spring settles too) before the new note.
+    const gone = [Math.round(0.75 * SR), Math.round(0.98 * SR)] as const;
+    expect(peak(take(ringing, 2, 1), ...gone)).toBeGreaterThan(0.002);
+    expect(peak(after, ...gone)).toBeLessThan(1e-4);
+    // The new note's echoes (3/4 of a beat at 97 BPM, about 0.46 s apart) still come back.
+    const echo = Math.round((3.05 + 0.46 + 0.1 - 2) * SR);
+    expect(peak(after, echo, echo + Math.round(0.3 * SR))).toBeGreaterThan(0.005);
+  });
+
+  it('fades a live kit\'s tape echo out the same way', () => {
+    const kit = () => {
+      const e = new DrumEngine(SR);
+      e.message({ t: 'kit', kit: kitById('kit.veranda')! }, 0);
+      e.message({ t: 'tempo', bpm: 90 }, 0);
+      e.message({ t: 'hit', slot: 6, vel: 1, at: 0, tweak }, 0);
+      return e;
+    };
+    const ringing = kit();
+    const faded = kit();
+    run(ringing, 0, 1);
+    run(faded, 0, 1);
+    faded.message({ t: 'tails', at: 1 }, 1);
+    run(faded, 1, 0.5);
+    run(ringing, 1, 0.5);
+    expect(run(ringing, 1.5, 1).peak).toBeGreaterThan(0.002);
+    expect(run(faded, 1.5, 1).peak).toBeLessThan(1e-4);
+  });
+
+  it('moves the echo to a new tempo with no click', () => {
+    const e = engine(97);
+    take(e, 0, 1.2);
+    let changed = false;
+    const x = take(e, 1.2, 0.4, (now) => {
+      if (!changed && now >= 1.4) {
+        changed = true;
+        e.message({ t: 'tempo', bpm: 140 }, now);
+      }
+    });
+    const at = Math.round(0.2 * SR);
+    const before = jump(x, 0, at);
+    expect(jump(x, at, at + Math.round(0.05 * SR))).toBeLessThan(before * 1.5);
+  });
+});

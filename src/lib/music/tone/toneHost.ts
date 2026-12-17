@@ -193,6 +193,11 @@ export class ToneHost {
     for (const node of this.all()) this.post(node, { t: 'tempo', bpm });
   }
 
+  /** A new song comes in at `at` (context seconds): every engine's echoes from before fade out there. */
+  fadeTails(at: number): void {
+    for (const node of this.all()) this.post(node, { t: 'tails', at });
+  }
+
   /** Silence one part's engine, or all of them. `flush` (Kill, all engines) also empties their own echoes. */
   panic(slot?: ToneSlot, flush = false): void {
     const msg: ToneMessage = flush && !slot ? { t: 'panic', flush: true } : { t: 'panic' };

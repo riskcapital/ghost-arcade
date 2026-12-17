@@ -13,6 +13,8 @@ import { setAddonsStatusForTests } from '../addons/addonAccess';
 setAddonsStatusForTests({ 'addon.audio-lab': true });
 
 const clock = vi.hoisted(() => ({ link: false, tempo: 120, wait: 1000 }));
+/** Times the tone engines were told to fade their echoes (a new song coming in). */
+const fades = vi.hoisted(() => [] as number[]);
 
 // The launch clock, held still: its tempo, whether Link has it, and how far off the next bar is.
 vi.mock('../stores/launchClock', async (importOriginal) => {
@@ -29,7 +31,7 @@ vi.mock('../stores/launchClock', async (importOriginal) => {
 vi.mock('./audioEngine', () => ({
   MusicAudioEngine: class {
     constructor() {
-      return new Proxy(this, { get: (_t, key) => (key === 'then' ? undefined : () => 0) });
+      return new Proxy(this, { get: (_t, key) => (key === 'then' ? undefined : key === 'fadeToneTails' ? (at: number) => void fades.push(at) : () => 0) });
     }
   },
 }));
@@ -444,6 +446,18 @@ describe('undo history', () => {
     expect(state().currentSongId).toBe(b.id);
     expect(runtime.studioTransportPlaying()).toBe(true);
     runtime.killAll();
+  });
+
+  it('fades the old song\'s echoes when another song comes up, and not when the same one is called again', () => {
+    const a = songs.saveSong('A')!;
+    const b = songs.saveSong('B')!;
+    songs.callSong(a.id, { now: true });
+    fades.length = 0;
+    // Nothing playing: the echoes fade now (the clock reads 0 here).
+    songs.callSong(b.id, { now: true });
+    expect(fades).toEqual([0]);
+    songs.callSong(b.id, { now: true });
+    expect(fades).toEqual([0]);
   });
 
   it('plays an idle song through from now, on a bar line of the shared clock', async () => {

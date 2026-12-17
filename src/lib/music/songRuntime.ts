@@ -12,7 +12,7 @@
 
 import { get, writable, type Readable } from 'svelte/store';
 import { isStudioPlaying, musicStudio, type MusicStudioState } from './musicStudioStore';
-import { ensureMusicRuntime, freshStart, launchRow, launchScene, onKill, playAll, registerHostSongHooks, stopAll, studioTransportPlaying } from './musicRuntime';
+import { ensureMusicRuntime, fadeEchoTails, freshStart, launchRow, launchScene, onKill, playAll, registerHostSongHooks, stopAll, studioTransportPlaying } from './musicRuntime';
 import { nextBar } from './loops';
 import {
   MAX_SONG_BPM,
@@ -233,7 +233,12 @@ function applySong(song: Song, cursor: number, history: boolean): void {
   const another = before.currentSongId !== song.id;
   const wasPlaying = isStudioPlaying(before);
   const wasPlayingThrough = get(playback) !== null;
-  if (another) keepGrid();
+  if (another) {
+    keepGrid();
+    // The old song's echoes fade out where the new one comes in: on the next
+    // bar with music playing, now otherwise.
+    fadeEchoTails(wasPlaying ? nextBar(launchClockPosition().beat) : undefined);
+  }
   runAsLiveControl(() => {
     // A song is a new song: when it brings up another set, what was playing
     // stops and nothing is left held. (The set buttons alone keep the music
