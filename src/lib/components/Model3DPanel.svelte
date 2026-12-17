@@ -34,6 +34,7 @@
   } from '../types';
   import { createAssetRefFromFile } from '../storage/assetRegistry';
   import { MODEL3D_APPARITION_FINISHES, model3dClassicReason } from '../renderer/model3dApparition';
+  import { ENVIRONMENT_ROOMS } from '../forge/environmentRooms';
   import type { Model3DApparitionFinish } from '../types';
 
   // Material types with descriptions
@@ -441,6 +442,21 @@
               >
                 {#each MODEL3D_APPARITION_FINISHES as finish}
                   <option value={finish.value} title={finish.description}>{finish.label}</option>
+                {/each}
+              </select>
+            </div>
+            <div class="property-row">
+              <label>Room</label>
+              <select
+                value={mc.apparitionRoom ?? ''}
+                onchange={(e) => updateContent({ apparitionRoom: (e.target as HTMLSelectElement).value || undefined })}
+                data-midi-path="map:model3d:apparitionRoom"
+                data-midi-label="Room"
+                data-midi-discrete=",studio-softbox,cathedral,neon-corridor,brutalist,stage-rig,void"
+              >
+                <option value="">Dark studio</option>
+                {#each ENVIRONMENT_ROOMS as room}
+                  <option value={room.value}>{room.label}</option>
                 {/each}
               </select>
             </div>

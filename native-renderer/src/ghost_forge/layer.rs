@@ -594,7 +594,7 @@ pub(crate) struct ForgeSceneDesc {
     /// A generated sky (`dusk_hdri`: azimuth, elevation, sun, strips; a
     /// negative sun is a dark studio); `None` is the ambient studio.
     pub(crate) environment: Option<[f32; 4]>,
-    /// A preset room instead (`environment.preset`, ibl.rs), which wins.
+    /// A preset room instead (`environment.preset` or `.kind`, ibl.rs), which wins.
     pub(crate) room: Option<super::ibl::PresetRoom>,
     /// Camera motion: orbit (rad/s about the target), dolly (m, toward and
     /// away from the target), dolly period (s), drift (m of slow wander).
@@ -839,7 +839,8 @@ impl ForgeSceneDesc {
             None => default_stage(),
         };
         let room = p.get("environment").and_then(|e| {
-            let preset = super::ibl::IblPreset::parse(e.get("preset")?.as_str()?)?;
+            // `preset`, or a room named as the environment's `kind`.
+            let preset = super::ibl::IblPreset::parse(e.get("preset").or_else(|| e.get("kind"))?.as_str()?)?;
             Some(super::ibl::PresetRoom {
                 preset,
                 intensity: f(e, "intensity", 0.0, 16.0, 1.0),
