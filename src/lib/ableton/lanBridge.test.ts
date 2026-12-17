@@ -185,8 +185,31 @@ describe('Export LAN Remote Script', () => {
       const read = execFileSync('python3', ['-c', 'import sys, json; sys.path.insert(0, sys.argv[1]); import lan; print(json.dumps(lan.load_config(sys.argv[1])))', r.path]).toString();
       expect(JSON.parse(read)).toMatchObject({ app_host: '192.168.1.42', app_port: APP_PORT, key: config.key });
     }
+    // Turning it on or making a key keeps the addresses Settings lists.
+    expect(on.addresses).toEqual(bridge.lanAddresses());
     // A new key: the exported script no longer pairs.
     expect(bridge.setLan(app, { enabled: true, newKey: true }).pairingCode).not.toBe(on.pairingCode);
     bridge.stop();
+  });
+});
+
+describe('LAN mode after a restart', () => {
+  it('reads as saved before the bridge has started', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const userData = mkdtempSync(join(tmpdir(), 'ga-lan-restart-'));
+    const app = { getPath: () => userData, isPackaged: false };
+    // A fresh process: the bridge module as main.js loads it, nothing configured yet.
+    const fresh = (() => {
+      const id = require.resolve(join(ROOT, 'electron/ableton-bridge.cjs'));
+      delete require.cache[id];
+      return require(id);
+    })();
+    writeFileSync(join(userData, 'ableton-bridge.json'), JSON.stringify({ lan: { enabled: true, key: auth.newKey() } }));
+    const s = fresh.lanStatus(app);
+    expect(s.enabled).toBe(true);
+    expect(s.pairingCode).toMatch(/^[A-Z2-9]{6}$/);
+    expect(s.addresses).toEqual(fresh.lanAddresses());
+    fresh.stop();
   });
 });
