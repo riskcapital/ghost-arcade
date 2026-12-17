@@ -99,7 +99,11 @@
       "renderScale": "1",
       "reflections": 1,
       "caustics": "off",
-      "causticStrength": 1
+      "causticStrength": 1,
+      "cinematic": false,
+      "grain": 0.25,
+      "tone": "punchy",
+      "rackTime": 0.8
     },
     "fog": {
       "density": 0.002
