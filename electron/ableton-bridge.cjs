@@ -166,7 +166,9 @@ function accept(text, rinfo) {
 }
 
 /** Turn LAN mode on or off with its key; a running listener is rebound to match. */
+let lanLoaded = false;
 function configureLan(next) {
+  lanLoaded = true;
   const enabled = !!next?.enabled && lanAuth.validKey(next?.key);
   const changed = enabled !== lan.enabled || next?.key !== lan.key;
   lan = { enabled, key: lanAuth.validKey(next?.key) ? next.key : null };
@@ -230,7 +232,17 @@ function setLan(app, { enabled, newKey = false } = {}) {
   const next = { enabled: !!enabled, key };
   writeSettings(app, { ...readSettings(app), lan: next });
   configureLan(next);
-  return { ok: true, ...status().lan };
+  return { ok: true, ...status().lan, addresses: lanAddresses() };
+}
+
+/**
+ * LAN mode as Settings shows it, with this computer's addresses. Read from
+ * the saved settings the first time, so it is right after a restart before
+ * the bridge has started (the listener still binds only when started).
+ */
+function lanStatus(app) {
+  if (!lanLoaded) configureLan(lanSettings(app));
+  return { ...status().lan, addresses: lanAddresses() };
 }
 
 /** The script with a config.json for the Live computer: sends to `appHost`, signed with the key. */
@@ -429,6 +441,7 @@ module.exports = {
   configureLan,
   lanAddresses,
   lanSettings,
+  lanStatus,
   setLan,
   exportLanScript,
   APP_PORT,

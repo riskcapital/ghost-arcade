@@ -40,7 +40,7 @@ function register(ctx) {
     return abletonBridge.start(ctx.mainWindow);
   });
   // LAN mode: Live on another computer, every datagram signed with a shared key.
-  ipcMain.handle('ableton_bridge_lan', () => ({ ...abletonBridge.status().lan, addresses: abletonBridge.lanAddresses() }));
+  ipcMain.handle('ableton_bridge_lan', () => abletonBridge.lanStatus(app));
   ipcMain.handle('ableton_bridge_lan_set', (_, args = {}) => abletonBridge.setLan(app, { enabled: !!args.enabled, newKey: !!args.newKey }));
   ipcMain.handle('ableton_bridge_lan_export', async (_, args = {}) => {
     const picked = await dialog.showOpenDialog(ctx.mainWindow, {
