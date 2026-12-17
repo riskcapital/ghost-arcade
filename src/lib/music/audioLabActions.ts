@@ -181,6 +181,8 @@ export async function routeLinkAudioChannel(channelId: string, to: { visuals: tr
   const { startLiveInput } = await import('./musicRuntime');
   if (!Number.isInteger(to.bandInput) || to.bandInput < 0 || to.bandInput >= get(musicStudio).liveInputs.length) return fail('No such band input');
   musicStudio.setInputDevice(to.bandInput, linkAudioDeviceId(channelId));
+  // Already heard where it plays; monitored here it doubles, or howls when it is our own master.
+  musicStudio.setLiveInput(to.bandInput, { monitor: false });
   if (!get(musicStudio).inputOn) await startLiveInput();
   return ok();
 }
