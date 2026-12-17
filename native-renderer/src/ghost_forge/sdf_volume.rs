@@ -1509,6 +1509,10 @@ pub(crate) struct SdfVolume {
     pub(crate) group: wgpu::BindGroup,
     has_mesh: bool,
     stage_contact: bool,
+    /// Per voxelize pass in a frame (a stage's meshes, or one model, or a
+    /// liquid's particles): the source it bound (vertices, indices), its
+    /// parameters and bind group, kept while the source is the same.
+    vox_slots: Vec<(wgpu::Buffer, wgpu::Buffer, wgpu::Buffer, wgpu::BindGroup)>,
     desc: Option<SdfDesc>,
     /// Drawn over a backdrop picture (`backdrop.rs`): rays that leave the
     /// screen take the picture's edge, not the environment.
@@ -1743,6 +1747,11 @@ impl SdfPasses {
     /// Group 0 of a shadow draw from layer `layer`'s light (after `write_lights`).
     pub(crate) fn light_group(&self, layer: usize) -> &wgpu::BindGroup {
         &self.light_groups[layer]
+    }
+
+    /// GPU bytes of the copied lit frame and depth.
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        self.scene_copy.as_ref().map_or(0, |(_, _, color, depth, _)| super::mpm_solver::texture_bytes(color) + super::mpm_solver::texture_bytes(depth))
     }
 
     /// The copied lit frame and depth (after `copy_scene`).
@@ -1991,6 +2000,7 @@ impl SdfVolume {
             depth,
             has_mesh: false,
             stage_contact: false,
+            vox_slots: Vec::new(),
             place: super::camera::IDENTITY,
             desc: None,
         }
@@ -2123,6 +2133,7 @@ impl SdfVolume {
     pub(crate) fn encode_voxelize(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         vertices: &wgpu::Buffer,
         indices: &wgpu::Buffer,
@@ -2131,49 +2142,82 @@ impl SdfVolume {
         shell: f32,
         parts: &[u32],
     ) {
-        self.voxelize_part(device, encoder, vertices, indices, index_count, model, shell, parts, true, true);
+        self.voxelize_part(device, queue, encoder, 0, vertices, indices, index_count, model, shell, parts, true, true);
+    }
+
+    /// Mark the stage's contact shells present before the `update` that
+    /// precedes `stage_shells`, so that one upload carries them.
+    pub(crate) fn mark_stage_contact(&mut self) {
+        self.stage_contact = true;
+        self.has_mesh = true;
+    }
+
+    /// Mark a mesh source present (a liquid's field) before its `update`.
+    pub(crate) fn mark_mesh(&mut self) {
+        self.has_mesh = true;
     }
 
     /// Accumulate unsigned triangle distances in one field. Resolve the shell
     /// once after the last mesh so overlapping pieces never cancel by parity.
-    pub(crate) fn stage_shells(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
+    pub(crate) fn stage_shells(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder,
         meshes: &[(&super::gbuffer::GpuMesh, Mat4)]) {
         // Stage geometry is already in world space. Warp the preset forms only.
         self.stage_contact = true;
         for (i, (mesh, model)) in meshes.iter().enumerate() {
-            self.voxelize_part(device, encoder, &mesh.vertices, &mesh.indices, mesh.index_count,
+            self.voxelize_part(device, queue, encoder, i, &mesh.vertices, &mesh.indices, mesh.index_count,
                 *model, 0.027, &[], i == 0, i + 1 == meshes.len());
         }
+        // A stage that lost meshes lets their buffers go.
+        self.vox_slots.truncate(meshes.len());
+    }
+
+    /// Voxelize pass `slot`'s bind group, its parameters uploaded: made
+    /// once per source, not every pass.
+    fn vox_slot(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, slot: usize, vertices: &wgpu::Buffer, indices: &wgpu::Buffer, params: &VoxelizeUniforms) -> wgpu::BindGroup {
+        let fresh = self.vox_slots.get(slot).is_none_or(|(v, i, ..)| v != vertices || i != indices);
+        if fresh {
+            super::mpm_solver::note_made();
+            let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Forge SDF Voxelize"),
+                size: std::mem::size_of::<VoxelizeUniforms>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Forge SDF Voxelize"),
+                layout: &self.vox_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: uniforms.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: vertices.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: indices.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: self.mesh_field.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: self.mesh_parity.as_entire_binding() },
+                ],
+            });
+            let entry = (vertices.clone(), indices.clone(), uniforms, group);
+            if slot < self.vox_slots.len() {
+                self.vox_slots[slot] = entry;
+            } else {
+                self.vox_slots.push(entry);
+            }
+        }
+        let (_, _, uniforms, group) = &self.vox_slots[slot.min(self.vox_slots.len() - 1)];
+        queue.write_buffer(uniforms, 0, bytemuck::bytes_of(params));
+        group.clone()
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn voxelize_part(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
+    fn voxelize_part(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, slot: usize,
         vertices: &wgpu::Buffer, indices: &wgpu::Buffer, index_count: u32, model: Mat4,
         shell: f32, parts: &[u32], first: bool, last: bool) {
-        use wgpu::util::DeviceExt;
         // Three voxels, but never under 3 cm: on a fine glass grid the march
         // inside the glass steps by the band, and a thin band never gets through.
         let band = self.desc.as_ref().map_or(0.05, |d| (self.voxel_size(d.min, d.max) * 3.0).max(0.03));
         let triangles = index_count / 3;
         let (slots, part_count) = part_slots(parts, triangles);
         let params = VoxelizeUniforms { model, params: [band, shell.max(0.0), 0.0, 0.0], counts: [triangles, part_count, 0, 0], parts: slots };
-        let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Forge SDF Voxelize"),
-            contents: bytemuck::bytes_of(&params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.vox_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: vertices.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: indices.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: self.mesh_field.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: self.mesh_parity.as_entire_binding() },
-            ],
-        });
+        let group = self.vox_slot(device, queue, slot, vertices, indices, &params);
         let voxels = self.dims[0] * self.dims[1] * self.dims[2];
         let slot = crate::pass_timing::slot("matter-voxelize");
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge SDF Voxelize"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
@@ -2214,40 +2258,27 @@ impl SdfVolume {
 
     /// A liquid's surface as this volume's mesh source: `particles` (an
     /// MPM particle buffer, `count` live) placed by `cells_to_world`, at
-    /// `per_voxel` particles a voxel at rest, the skin at relative density
-    /// `iso`. Call `update` first (it sets the grid bounds), then again
-    /// after (it marks the mesh present), then `encode_build`.
+    /// `per_voxel` particles a voxel at rest (`slot`: which of the
+    /// solver's two particle buffers it is), the skin at relative density
+    /// `iso`. Call `mark_mesh` and `update` first (the grid bounds and the
+    /// mesh present in one upload), then `encode_build`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn encode_liquid_field(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         particles: &wgpu::Buffer,
+        slot: usize,
         count: u32,
         cells_to_world: Mat4,
         per_voxel: f32,
         iso: f32,
     ) {
-        use wgpu::util::DeviceExt;
         let vox = self.desc.as_ref().map_or(0.01, |d| self.voxel_size(d.min, d.max));
         let band = vox * 3.0;
         let params = VoxelizeUniforms { model: cells_to_world, params: [band, iso, 1.0 / per_voxel.max(1e-3), vox * 2.5], counts: [count, 0, 0, 0], parts: [[0; 4]; 8] };
-        let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Forge Liquid Field"),
-            contents: bytemuck::bytes_of(&params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.vox_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: particles.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: particles.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: self.mesh_field.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: self.mesh_parity.as_entire_binding() },
-            ],
-        });
+        let group = self.vox_slot(device, queue, slot, particles, particles, &params);
         let voxels = self.dims[0] * self.dims[1] * self.dims[2];
         let slot = crate::pass_timing::slot("matter-liquid-field");
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Liquid Field"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
@@ -2398,7 +2429,7 @@ mod tests {
         volume.update(&gpu.queue, &desc);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let model = crate::ghost_forge::camera::scale([0.6, 0.6, 0.6]);
-        volume.encode_voxelize(&gpu.device, &mut encoder, &vb, &ib, idx.len() as u32, model, 0.0, &[]);
+        volume.encode_voxelize(&gpu.device, &gpu.queue, &mut encoder, &vb, &ib, idx.len() as u32, model, 0.0, &[]);
         gpu.queue.submit([encoder.finish()]);
         volume.update(&gpu.queue, &desc);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -2417,7 +2448,7 @@ mod tests {
         let mut shells = SdfVolume::new(&gpu.device, &passes, [n; 3], adapter_r16_storage(&gpu.adapter));
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         shells.update(&gpu.queue, &desc);
-        shells.stage_shells(&gpu.device, &mut encoder, &[
+        shells.stage_shells(&gpu.device, &gpu.queue, &mut encoder, &[
             (&cube, model), (&cube, crate::ghost_forge::camera::scale([1.4; 3])),
         ]);
         shells.update(&gpu.queue, &desc);
@@ -2438,7 +2469,7 @@ mod tests {
         let ib2 = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&both_idx), usage });
         let mut overlap = |parts: &[u32]| {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            volume.encode_voxelize(&gpu.device, &mut encoder, &vb2, &ib2, both_idx.len() as u32, model, 0.0, parts);
+            volume.encode_voxelize(&gpu.device, &gpu.queue, &mut encoder, &vb2, &ib2, both_idx.len() as u32, model, 0.0, parts);
             gpu.queue.submit([encoder.finish()]);
             volume.update(&gpu.queue, &desc);
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
