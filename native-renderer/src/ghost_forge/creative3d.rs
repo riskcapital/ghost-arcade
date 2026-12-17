@@ -218,6 +218,10 @@ pub(crate) struct Line {
     pub(crate) to: f32,
     pub(crate) opacity: f32,
     pub(crate) feather: f32,
+    /// Its 3D look (None: a 2D line, shown flat from the frame).
+    pub(crate) look: Option<super::creative_light::LineLook>,
+    /// A 2D line's footprint: half its width with its glow (surface heights).
+    pub(crate) reach: f32,
 }
 
 /// A painted stroke: x, y (uv), pressure, tilt (0..1), speed (0..1) per point.
@@ -226,6 +230,15 @@ pub(crate) struct Stroke {
     pub(crate) points: Vec<[f32; 5]>,
     pub(crate) width: f32,
     pub(crate) color: Vec3,
+    /// Its 3D brush: the light, the body and the particles it has (None:
+    /// a 2D stroke, shown flat from the frame).
+    pub(crate) brush: Option<super::creative_light::Brush>,
+    /// A 2D stroke's footprint: half its width with its glow (surface heights).
+    pub(crate) reach: f32,
+    /// Its brush's particle count against the default (0..5).
+    pub(crate) particles: f32,
+    /// The brush's own animation speed (its 2D speed setting).
+    pub(crate) speed: f32,
 }
 
 /// A flat picture's alpha, standing on `rect` (uv x, y, w, h) of the surface.
@@ -301,8 +314,6 @@ pub(crate) struct Spec {
     pub(crate) fixtures: bool,
     /// Lines and paint: how much of their light falls on the wall (0..2).
     pub(crate) spill: f32,
-    /// Lines and paint: the emission source's rows run bottom up (a Lines graph's do).
-    pub(crate) flip_y: bool,
     /// Pieces: their colour tints the metals and glass too, not only what glows
     /// (a Text layer's fill colour).
     pub(crate) tint: bool,
@@ -312,6 +323,15 @@ pub(crate) struct Spec {
     pub(crate) side_color: Option<Vec3>,
     /// Slabs: the wall's own colour (a text's background) instead of its grey.
     pub(crate) wall_color: Option<Vec3>,
+    /// Lines: which of the light looks (creative_light.rs).
+    pub(crate) line_look: super::creative_light::LineLook,
+    /// Lines and paint: the particles they shed (None: each look's or
+    /// brush's own; Some(None): none).
+    pub(crate) particles: Option<Option<super::creative_light::Shed>>,
+    /// Lines and paint: how many particles (0..2).
+    pub(crate) particle_amount: f32,
+    /// Haze in the air (0..1): how far the light's glow reaches.
+    pub(crate) haze: f32,
 }
 
 /// A lyric line as a particle field: particles start scattered and are
@@ -455,6 +475,13 @@ impl Spec {
                         points: p.chunks_exact(5).take(MAX_POINTS).map(|c| [c[0], c[1], c[2].clamp(0.0, 1.0), c[3].clamp(-1.0, 1.0), c[4].clamp(0.0, 1.0)]).collect(),
                         width: num(s, "w", 0.0005, 0.5, 0.02),
                         color: rgb(s, "c", color),
+                        brush: match s.get("b").and_then(Value::as_str) {
+                            Some("flat") => None,
+                            name => Some(super::creative_light::Brush::parse(name.unwrap_or(""))),
+                        },
+                        reach: num(s, "hw", 0.0, 0.5, 0.0),
+                        particles: num(s, "pc", 0.0, 5.0, 1.0),
+                        speed: num(s, "sp", 0.1, 5.0, 1.0),
                     }
                 }).collect()
             })),
@@ -487,6 +514,12 @@ impl Spec {
                         to: num(l, "to", 0.0, 1.0, 1.0),
                         opacity: num(l, "o", 0.0, 1.0, 1.0),
                         feather: num(l, "f", 0.0, 1.0, 0.0),
+                        look: match l.get("look").and_then(Value::as_str) {
+                            Some("flat") => None,
+                            Some(name) => Some(super::creative_light::LineLook::parse(name)),
+                            None => Some(super::creative_light::LineLook::parse(v.get("material").and_then(Value::as_str).unwrap_or(""))),
+                        },
+                        reach: num(l, "hw", 0.0, 0.5, 0.0),
                     }
                 }).collect()
             })),
@@ -514,11 +547,14 @@ impl Spec {
             swarm: v.get("swarm").and_then(parse_swarm),
             fixtures: v.get("fixtures").and_then(Value::as_bool).unwrap_or(false),
             spill: num(v, "spill", 0.0, 2.0, 1.0),
-            flip_y: v.get("flipY").and_then(Value::as_bool).unwrap_or(false),
             tint: v.get("tint").and_then(Value::as_bool).unwrap_or(false),
             bevel_color: v.get("bevelColor").map(|_| rgb(v, "bevelColor", [1.0; 3])),
             side_color: v.get("sideColor").map(|_| rgb(v, "sideColor", [1.0; 3])),
             wall_color: v.get("wallColor").map(|_| rgb(v, "wallColor", [0.05; 3])),
+            line_look: super::creative_light::LineLook::parse(v.get("material").and_then(Value::as_str).unwrap_or("")),
+            particles: super::creative_light::Shed::parse(v.get("particles").and_then(Value::as_str).unwrap_or("auto")),
+            particle_amount: num(v, "particleAmount", 0.0, 2.0, 1.0),
+            haze: num(v, "haze", 0.0, 1.0, 0.3),
         }
     }
 
@@ -804,7 +840,8 @@ impl Creative3d {
             let rate = if target[k] > self.eased[k] { 9.0 } else { 2.2 };
             self.eased[k] += (target[k] - self.eased[k]) * (1.0 - (-rate * dt).exp());
         }
-        if spec.wall > 0.0 {
+        // Lines and paint always have the plane: their halo is on it, wall or not.
+        if spec.wall > 0.0 || matches!(spec.body, Body::Lines(_) | Body::Paint(_)) {
             if self.wall.is_none() { self.wall = Some(wall_mesh(device, spec.aspect)); }
         } else {
             self.wall = None;
@@ -899,13 +936,16 @@ impl Creative3d {
         if let Some(wall) = &self.wall {
             let a = spec.wall;
             if light {
-                // Black lacquer: it reflects the fixtures and takes their spill.
-                // A Light Painting frame carries its own wide glow: less spill on top.
-                let base = if matches!(spec.body, Body::Paint(_)) { 0.2 } else { 0.55 };
+                // The halo: the frame's blurred light in the air round every
+                // line. With a wall it falls on black lacquer that also
+                // reflects the fixtures; without, the plane is pure black and
+                // only the light shows.
+                let base = if matches!(spec.body, Body::Paint(_)) { 0.45 } else { 0.7 };
                 let spill = emission.map(|_| super::creative_light::spill_look(spec, base * spec.spill * spec.glow * boost));
+                let (rough, coat) = if a > 0.0 { (0.16, 1.0) } else { (1.0, 0.0) };
                 out.push(MeshDraw {
                     mesh: wall, model: IDENTITY, prev_model: IDENTITY,
-                    material: Material { albedo: [a, a * 0.98, a * 0.96], roughness: 0.16, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 0.0, finish: Finish::NONE },
+                    material: Material { albedo: [a, a * 0.98, a * 0.96], roughness: rough, metallic: 0.0, emissive: [0.0; 3], clearcoat: coat, fade: 0.0, finish: Finish::NONE },
                     casts_shadow: false, look: spill, texture: spill.and(emission),
                 });
             } else {

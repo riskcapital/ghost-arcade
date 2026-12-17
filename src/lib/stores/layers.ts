@@ -1,5 +1,6 @@
 import { hasShaderContent } from '$lib/types';
 import { migrateSplatForgeMode } from '../splat/splatForge';
+import { migrateCreative3dLayer } from '../forge/creative3d';
 import { layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
 import {sanitizeStoredInteractive} from '../mobile/studio/interactive';
 import { safetyList } from '../community/blocklist';
@@ -6645,8 +6646,9 @@ void main() {
      * Helper to import a layer with proper defaults
      */
     _importLayer(storedLayer: any): Layer {
-      // A layer from a plugin this build no longer ships opens empty.
-      const layer = dropRetiredLayerSource(storedLayer);
+      // A layer from a plugin this build no longer ships opens empty. An
+      // old "Apparition 3D" Lines or Light Painting layer opens as 3D looks.
+      const layer = migrateCreative3dLayer(dropRetiredLayerSource(storedLayer));
       // Migrate old 'generative' type to 'lines'
       const migratedType = layer.type === 'generative' ? 'lines' : (layer.type || 'media');
 

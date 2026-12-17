@@ -1067,8 +1067,11 @@ export type SVGConnectionStyle = 'arc' | 'straight' | 'electric' | 'orbital' | '
 export interface SVGContent {
   // SVG source data
   svgSource: string; // The raw SVG content
-  /** Render: 2D (default) or Apparition 3D (forge/creative3d.ts). */
+  /** Lit 3D settings (forge/creative3d.ts): depth, bevel, faces, light. */
   apparition3d?: Partial<import('./forge/creative3d').Creative3dSettings>;
+  /** A lit 3D look (forge/creative3d.ts SVG_LOOKS_3D) in the Render mode
+   *  picker, drawn by the Apparition engine; null or absent: its 2D mode. */
+  look3d?: string | null;
 
   // Manual positioning and scaling (for user adjustment)
   panX: number;      // -1 to 1, horizontal offset (0 = centered)
@@ -1442,6 +1445,10 @@ export interface LightPaintingBrush {
   pressureSensitive: boolean;         // Use pressure for size
   smoothing: number;                  // Stroke smoothing 0-1 (0=raw, 1=max)
   speed: number;                      // Brush animation speed 0.1-5 (flame flicker, electric sparks, etc.)
+  /** A lit 3D brush (forge/creative3d.ts PAINT_BRUSHES_3D), drawn by the
+   *  Apparition engine and lit by this stroke's own 2D drawing; null or
+   *  absent: the 2D brush alone. */
+  look3d?: string | null;
   /** Per-stroke width multiplier at the START of the stroke
    *  (progress = 0). 1.0 = full brush width, 0.0 = pinched to a
    *  point. Combined with taperEnd this lets a single stroke paint

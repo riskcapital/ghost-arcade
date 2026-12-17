@@ -1,5 +1,7 @@
 <script lang="ts">
   import Creative3dControls from './Creative3dControls.svelte';
+  import { SVG_LOOKS_3D, svgLook3d } from '$lib/forge/creative3d';
+  import { apparitionAvailable } from '$lib/features';
   import { project, selectedSVGLayer, selectedSVGContent, layers, recordDiscreteAction } from '../stores/layers';
   import type {
     Layer, SVGFillMode, SVGColorMode, SVGContent,
@@ -118,6 +120,20 @@
   // Update a numeric parameter. A schema param also goes to the keyframe
   // timeline (autoRecord is a no-op unless its track is armed), as in
   // SplatPanel and Model3DPanel.
+  const canApparition = apparitionAvailable();
+  const RENDER_GROUP_LABELS = { lit: 'Lit looks' };
+  /** The Render mode picker: a 2D mode, or a lit look (`lit:<id>`). */
+  function setRenderLook(value: string) {
+    if (!$selectedSVGLayer) return;
+    if (value.startsWith('lit:')) {
+      if (!canApparition) return;
+      project.updateSVGContent($selectedSVGLayer.id, { look3d: value.slice(4) });
+    } else {
+      project.updateSVGContent($selectedSVGLayer.id, { look3d: null, renderMode: value as SVGRenderMode });
+    }
+    recordDiscreteAction();
+  }
+
   function updateParam(key: keyof SVGContent, value: number | boolean | string) {
     if ($selectedSVGLayer) {
       project.setSVGParam($selectedSVGLayer.id, key, value);
@@ -505,7 +521,6 @@
         <p class="hint">Select an SVG layer in the Layers panel</p>
       </div>
     {:else}
-      <Creative3dControls layer={$selectedSVGLayer} />
       <!-- SVG Source Section -->
       <div class="section">
         <button class="section-header" onclick={() => toggleSection('source')}>
@@ -677,12 +692,19 @@
             <div class="param-row">
               <label>Render mode</label>
               <select
-                value={$selectedSVGContent.renderMode ?? 'source'}
-                onchange={(e) => updateParam('renderMode', (e.target as HTMLSelectElement).value)}
+                value={svgLook3d($selectedSVGContent) ? `lit:${svgLook3d($selectedSVGContent)}` : ($selectedSVGContent.renderMode ?? 'source')}
+                onchange={(e) => setRenderLook((e.target as HTMLSelectElement).value)}
               >
                 {#each renderModes as m}<option value={m.value}>{m.label}</option>{/each}
+                <!-- Lit looks: the Apparition engine, real light and shadow. -->
+                <optgroup label={RENDER_GROUP_LABELS.lit}>
+                  {#each SVG_LOOKS_3D as l (l.id)}<option value={`lit:${l.id}`} disabled={!canApparition}>{l.label}</option>{/each}
+                </optgroup>
               </select>
             </div>
+            {#if $selectedSVGLayer && svgLook3d($selectedSVGContent)}
+              <Creative3dControls layer={$selectedSVGLayer} toggle={false} inset={0} />
+            {/if}
 
             {#if ($selectedSVGContent.renderMode ?? 'source') === 'extrude'}
               <div class="param-row">

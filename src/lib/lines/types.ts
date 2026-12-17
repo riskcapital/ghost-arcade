@@ -332,6 +332,10 @@ export interface LineElement {
   warpEnabled: boolean;
   meshWarp: ShapeMeshWarp;
   meshWarpEnabled: boolean;
+  /** A lit 3D look (forge/creative3d.ts LINE_LOOKS_3D), drawn by the
+   *  Apparition engine and lit by this line's own 2D drawing; null or
+   *  absent: the 2D style alone. */
+  look3d?: string | null;
   // Compositing
   blendMode: 'normal' | 'add' | 'multiply' | 'screen';
   opacity: number;

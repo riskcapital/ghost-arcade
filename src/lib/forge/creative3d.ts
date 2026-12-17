@@ -7,8 +7,8 @@
 //
 // The core frames the surface from the output's aspect itself, so the
 // geometry lands exactly where the 2D layer drew and never leaves it.
-import type { Layer, LightPaintingContent, SVGContent, TextContent } from '../types';
-import type { LinesContent } from '../lines/types';
+import type { Layer, LightPaintingBrush, LightPaintingContent, SVGContent, TextContent } from '../types';
+import type { LineElement, LinesContent } from '../lines/types';
 import { lineShapeRenderPoints } from '../lines/geometry';
 import { apparitionAvailable } from '../features';
 
@@ -43,6 +43,10 @@ export interface Creative3dSettings {
   fixtures: boolean;
   /** Lines and paint: how much of their light falls on the wall (0-2). */
   spill: number;
+  /** Lines and paint: the particles they shed ('auto': each look's or brush's own). */
+  particles: string;
+  /** Lines and paint: how many particles (0-2). */
+  particleAmount: number;
 }
 
 /** Surface height in metres (creative3d.rs SURFACE_H, SURFACE_Y). */
@@ -53,11 +57,63 @@ const REFERENCE_H = 1080;
 const MASK_MAX = 1024;
 
 export const CREATIVE3D_MATERIALS: Record<Creative3dKind, readonly string[]> = {
-  lines: ['fluted-chrome', 'brass', 'frosted-neon', 'laser'],
-  paint: ['liquid-chrome', 'glass-beads', 'neon-filament', 'gold-leaf'],
+  lines: ['neon-glass', 'laser', 'liquid-chrome', 'plasma', 'fibre-optic', 'led-tape', 'molten-core', 'electric-arc', 'hologram', 'volumetric'],
+  // Light Painting has no material: each stroke's brush is its look in 3D.
+  paint: ['brush'],
   text: ['chrome', 'brass', 'frosted-glass', 'neon'],
   svg: ['chrome', 'brass', 'glass', 'emissive'],
 };
+
+/** What Lines and Light Painting can shed (creative_sparks.rs). */
+export const CREATIVE3D_PARTICLES = ['auto', 'none', 'embers', 'sparks', 'pollen', 'streamers', 'glitter', 'dissolve', 'fireflies', 'orbit', 'motes', 'smoke'] as const;
+
+/** The lit 3D line looks: entries in the Lines style picker beside the 2D
+ *  styles. A line keeps its 2D style too: it is the light the look shows. */
+export const LINE_LOOKS_3D: readonly { id: string; label: string }[] = [
+  { id: 'neon-glass', label: 'Neon glass' },
+  { id: 'laser', label: 'Laser through haze' },
+  { id: 'liquid-chrome', label: 'Liquid chrome' },
+  { id: 'plasma', label: 'Plasma tube' },
+  { id: 'fibre-optic', label: 'Fibre optic' },
+  { id: 'led-tape', label: 'LED pixel tape' },
+  { id: 'molten-core', label: 'Molten core' },
+  { id: 'electric-arc', label: 'Electric arc' },
+  { id: 'hologram', label: 'Hologram bridge' },
+  { id: 'volumetric', label: 'Volumetric light' },
+];
+
+/** The lit 3D brushes: entries in the Light Painting brush grid beside the
+ *  2D ones. `base` is the 2D brush that draws the stroke's light. */
+export const PAINT_BRUSHES_3D: readonly { id: string; label: string; base: string }[] = [
+  { id: 'glow', label: 'Glow light', base: 'glow' },
+  { id: 'neon', label: 'Neon tube', base: 'neon' },
+  { id: 'flame', label: 'Ember flame', base: 'flame' },
+  { id: 'electric', label: 'Arc light', base: 'electric' },
+  { id: 'laser', label: 'Laser beam', base: 'laser' },
+  { id: 'lightning', label: 'Lightning bolt', base: 'lightning' },
+  { id: 'plasma', label: 'Plasma jet', base: 'plasma' },
+  { id: 'aurora', label: 'Aurora veil', base: 'aurora' },
+  { id: 'smoke', label: 'Smoke trail', base: 'smoke' },
+  { id: 'particle', label: 'Pollen drift', base: 'particle' },
+  { id: 'firefly', label: 'Firefly swarm', base: 'firefly' },
+  { id: 'sparkle', label: 'Glitter trail', base: 'sparkle' },
+  { id: 'ink', label: 'Ink dissolve', base: 'ink' },
+  { id: 'orbit', label: 'Orbit trail', base: 'orbit' },
+  { id: 'ribbon', label: 'Light ribbon', base: 'ribbon' },
+  { id: 'bubbles', label: 'Glass bubbles', base: 'bubbles' },
+];
+
+/** The lit SVG looks: entries in the SVG Render mode picker. Each sets the
+ *  front face; bevel and sides are the look's own options. */
+export const SVG_LOOKS_3D: readonly { id: string; label: string }[] = [
+  { id: 'chrome', label: 'Lit chrome' },
+  { id: 'brass', label: 'Lit brass' },
+  { id: 'glass', label: 'Lit glass' },
+  { id: 'emissive', label: 'Lit emissive' },
+];
+
+/** Earlier Lines looks, carried to the nearest of the ten. */
+const LINES_RENAMED: Record<string, string> = { 'frosted-neon': 'neon-glass', 'fluted-chrome': 'liquid-chrome', brass: 'liquid-chrome' };
 
 export function defaultCreative3d(kind: Creative3dKind): Creative3dSettings {
   const glowing = false;
@@ -71,11 +127,14 @@ export function defaultCreative3d(kind: Creative3dKind): Creative3dSettings {
     glow: 1,
     haze: 0.3,
     focus: 0.3,
-    wall: 0.05,
+    // Light carries Lines and Light Painting on its own: no wall unless asked.
+    wall: kind === 'lines' || kind === 'paint' ? 0 : 0.05,
     backlight: glowing,
     music: 0.5,
     fixtures: false,
     spill: 1,
+    particles: 'auto',
+    particleAmount: 1,
   };
 }
 
@@ -92,7 +151,7 @@ export function normalizeCreative3d(kind: Creative3dKind, value: Partial<Creativ
   const faces = [...CREATIVE3D_MATERIALS.text, ...CREATIVE3D_MATERIALS.svg];
   return {
     render: v.render === 'apparition3d' ? 'apparition3d' : '2d',
-    material: pick(v.material, CREATIVE3D_MATERIALS[kind], d.material),
+    material: pick(kind === 'lines' && typeof v.material === 'string' ? LINES_RENAMED[v.material] ?? v.material : v.material, CREATIVE3D_MATERIALS[kind], d.material),
     ...(kind === 'text' || kind === 'svg'
       ? { bevelMaterial: pick(v.bevelMaterial, faces, d.bevelMaterial!), sideMaterial: pick(v.sideMaterial, faces, d.sideMaterial!) }
       : {}),
@@ -107,6 +166,8 @@ export function normalizeCreative3d(kind: Creative3dKind, value: Partial<Creativ
     music: clamp(v.music, 0, 1, d.music),
     fixtures: v.fixtures === true,
     spill: clamp(v.spill, 0, 2, d.spill),
+    particles: pick(v.particles, CREATIVE3D_PARTICLES, d.particles),
+    particleAmount: clamp(v.particleAmount, 0, 2, d.particleAmount),
   };
 }
 
@@ -141,12 +202,79 @@ export function creative3dSettings(layer: CreativeLayer): Creative3dSettings | n
 
 /** Whether the layer renders through Apparition 3D (else its 2D path, untouched). */
 export function creative3dOn(layer: CreativeLayer): boolean {
+  // Lines, Light Painting and SVG: on when a 3D look is picked.
+  if (layer.type === 'lines' || layer.type === 'lightpainting') return apparitionAvailable() && creative3dLooksInUse(layer);
+  if (layer.type === 'svg') return apparitionAvailable() && !!layer.svgContent?.svgSource && svgLook3d(layer.svgContent) !== null;
   const content = contentOf(layer);
   if (content?.apparition3d?.render !== 'apparition3d') return false;
   // No engine in this build: the layer draws its flat look.
-  if (!apparitionAvailable()) return false;
-  if (layer.type === 'svg') return !!layer.svgContent?.svgSource;
-  return true;
+  return apparitionAvailable();
+}
+
+type LitContent = { apparition3d?: Partial<Creative3dSettings> };
+
+/** A line's 3D look, or null for its 2D style. A project saved with the old
+ *  "Apparition 3D" render switch gives every line the layer's look. */
+export function lineLook3d(e: Pick<LineElement, 'look3d'>, content?: LitContent | null): string | null {
+  if (typeof e.look3d === 'string') return LINE_LOOKS_3D.some((l) => l.id === e.look3d) ? e.look3d : LINES_RENAMED[e.look3d] ?? 'neon-glass';
+  if (e.look3d === null) return null;
+  if (content?.apparition3d?.render !== 'apparition3d') return null;
+  const m = String(content.apparition3d.material ?? '');
+  return LINES_RENAMED[m] ?? (LINE_LOOKS_3D.some((l) => l.id === m) ? m : 'neon-glass');
+}
+
+/** A stroke's 3D brush, or null for its 2D brush. A project saved with the
+ *  old render switch gives every stroke the 3D treatment of its brush. */
+export function strokeLook3d(brush: Pick<LightPaintingBrush, 'look3d' | 'type'>, content?: LitContent | null): string | null {
+  if (typeof brush.look3d === 'string') return brush.look3d;
+  if (brush.look3d === null) return null;
+  return content?.apparition3d?.render === 'apparition3d' ? brush.type : null;
+}
+
+/** An SVG layer's lit look, or null for its 2D mode. A project saved with
+ *  the old render switch keeps the front face it showed. */
+export function svgLook3d(content: Pick<SVGContent, 'look3d' | 'apparition3d'> | null | undefined): string | null {
+  if (!content) return null;
+  if (typeof content.look3d === 'string') return SVG_LOOKS_3D.some((l) => l.id === content.look3d) ? content.look3d : 'chrome';
+  if (content.look3d === null) return null;
+  if (content.apparition3d?.render !== 'apparition3d') return null;
+  const m = String(content.apparition3d.material ?? '');
+  return SVG_LOOKS_3D.some((l) => l.id === m) ? m : 'chrome';
+}
+
+/** Whether any visible line or stroke of the layer has a 3D look. */
+export function creative3dLooksInUse(layer: CreativeLayer): boolean {
+  if (layer.type === 'lines') {
+    const c = layer.linesContent;
+    return !!c?.elements?.some((e) => e.visible !== false && lineLook3d(e, c) !== null);
+  }
+  if (layer.type === 'lightpainting') {
+    const c = layer.lightPaintingContent;
+    return !!c?.strokes?.some((s) => s.visible !== false && strokeLook3d(s.brush, c) !== null);
+  }
+  return false;
+}
+
+/** An old project's "Apparition 3D" layer, as looks: every line or stroke
+ *  takes the 3D look the layer showed, and the switch goes. The picture is
+ *  the same. Other layers come back unchanged. */
+export function migrateCreative3dLayer<T extends CreativeLayer>(layer: T): T {
+  if (layer.type === 'lines' && layer.linesContent?.apparition3d?.render === 'apparition3d') {
+    const c = layer.linesContent;
+    const { render: _render, ...rest } = c.apparition3d!;
+    return { ...layer, linesContent: { ...c, apparition3d: rest, elements: (c.elements ?? []).map((e) => ({ ...e, look3d: lineLook3d(e, c) })) } };
+  }
+  if (layer.type === 'svg' && layer.svgContent?.apparition3d?.render === 'apparition3d') {
+    const c = layer.svgContent;
+    const { render: _render, ...rest } = c.apparition3d!;
+    return { ...layer, svgContent: { ...c, apparition3d: rest, look3d: svgLook3d(c) } };
+  }
+  if (layer.type === 'lightpainting' && layer.lightPaintingContent?.apparition3d?.render === 'apparition3d') {
+    const c = layer.lightPaintingContent;
+    const { render: _render, ...rest } = c.apparition3d!;
+    return { ...layer, lightPaintingContent: { ...c, apparition3d: rest, strokes: (c.strokes ?? []).map((st) => ({ ...st, brush: { ...st.brush, look3d: strokeLook3d(st.brush, c) } })) } };
+  }
+  return layer;
 }
 
 /** sRGB 0-1 to linear. */
@@ -193,24 +321,35 @@ export function linesCreative3dProducer(content: LinesContent, settings: Creativ
     .slice(0, 512)
     .map((e) => {
       const pts = lineShapeRenderPoints(e, REFERENCE_H * 16 / 9, REFERENCE_H);
-      const stroke = e.stroke as { width?: number };
+      const stroke = e.stroke as { width?: number; glowSize?: number };
+      const look = lineLook3d(e, content);
+      // A 2D line: shown flat from its own frame, over its width and glow.
+      const flat = look === null ? { hw: round4((clamp(stroke.width, 0.5, 200, 3) / 2 + clamp(stroke.glowSize, 0, 200, 12) * 1.5 + 10) / REFERENCE_H) } : {};
       return {
-        p: pts.flatMap((p) => [round4(p.x), round4(p.y)]),
+        look: look ?? 'flat',
+        ...flat,
+        // Line points are y up (the 2D layer draws y = 0 at the bottom);
+        // the surface's uv runs y down.
+        p: pts.flatMap((p) => [round4(p.x), round4(1 - p.y)]),
         closed: e.shape.type === 'pointClick' && !!e.shape.closed,
         w: round4(clamp(stroke.width, 0.5, 200, 3) / REFERENCE_H),
       };
     });
-  // The Lines graph's source frame holds its rows bottom up.
-  return { kind: 'creative', mode: 'lines', material: settings.material, lines, flipY: true, ...common(settings) };
+  return { kind: 'creative', mode: 'lines', lines, ...common(settings) };
 }
 
 /** A Light Painting layer's ribbons: per point x, y, pressure, tilt and
  *  speed (from the stroke's own timing). */
 export function paintCreative3dProducer(content: LightPaintingContent, settings: Creative3dSettings): Record<string, unknown> {
-  const strokes = (content.strokes ?? [])
+  // The stroke being drawn shows flat, exactly as 2D, until it is finished.
+  const live = content.livePreviewStroke && (content.livePreviewStroke.points?.length ?? 0) >= 2
+    ? [{ ...content.livePreviewStroke, visible: true, live: true } as unknown as LightPaintingContent['strokes'][number] & { live?: boolean }]
+    : [];
+  const strokes = [...(content.strokes ?? []), ...live]
     .filter((s) => s.visible !== false && (s.points?.length ?? 0) >= 2)
     .slice(0, 512)
     .map((s) => {
+      const look = (s as { live?: boolean }).live ? null : strokeLook3d(s.brush ?? {}, content);
       const pts = s.points.length > 4096 ? s.points.filter((_, i) => i % Math.ceil(s.points.length / 4096) === 0) : s.points;
       const p: number[] = [];
       for (let i = 0; i < pts.length; i++) {
@@ -222,13 +361,26 @@ export function paintCreative3dProducer(content: LightPaintingContent, settings:
         const pressure = s.brush.pressureSensitive === false ? 0.7 : clamp(pts[i].pressure, 0, 1, 0.5);
         p.push(round4(pts[i].x), round4(pts[i].y), round4(pressure), round4(clamp(pts[i].tilt, -1, 1, 0)), round4(speed));
       }
-      return { p, w: round4(clamp(s.brush.size, 1, 200, 12) / REFERENCE_H) };
+      return {
+        p,
+        w: round4(clamp(s.brush.size, 1, 200, 12) / REFERENCE_H),
+        // Its 3D brush (a 2D one shows flat from its frame, over its width
+        // and glow); its speed paces that look; its particle count scales
+        // what it sheds.
+        b: look ?? 'flat',
+        ...(look === null ? { hw: round4((clamp(s.brush.size, 1, 200, 12) * (1 + clamp(s.brush.glow, 0, 10, 2) * 0.5) + 12) / REFERENCE_H) } : {}),
+        sp: round4(clamp(s.brush.speed, 0.1, 5, 1)),
+        pc: round4(clamp((s.brush.gpuParticleCount ?? 800) / 800, 0, 5, 1)),
+      };
     });
-  return { kind: 'creative', mode: 'paint', material: settings.material, strokes, ...common(settings) };
+  return { kind: 'creative', mode: 'paint', strokes, ...common(settings) };
 }
 
 function common(settings: Creative3dSettings) {
-  return { glow: settings.glow, thickness: settings.thickness, wall: settings.wall, music: settings.music, fixtures: settings.fixtures, spill: settings.spill };
+  return {
+    glow: settings.glow, thickness: settings.thickness, wall: settings.wall, music: settings.music, fixtures: settings.fixtures, spill: settings.spill,
+    haze: settings.haze, particles: settings.particles, particleAmount: settings.particleAmount,
+  };
 }
 
 /** A pen's tilt as one signed amount (-1..1), for a ribbon's twist. */
@@ -470,14 +622,16 @@ export function creative3dForgeParams(layer: CreativeLayer & Pick<Layer, 'id'>):
   const content = layer.type === 'text' ? layer.textContent : layer.svgContent;
   if (!content) return {};
   const mask = layer.type === 'text' ? textCreative3dMask(layer.textContent!) : svgCreative3dMask(layer.svgContent!);
-  const key = `${JSON.stringify(content.apparition3d ?? null)}|${mask ? mask.b64.length + ':' + mask.rect.join(',') : 'none'}`;
+  const svgFront = layer.type === 'svg' ? svgLook3d(layer.svgContent) : null;
+  const key = `${JSON.stringify(content.apparition3d ?? null)}|${svgFront}|${mask ? mask.b64.length + ':' + mask.rect.join(',') : 'none'}`;
   const memo = sceneMemo.get(content);
   if (memo && memo.key === key) return memo.params;
   const color = layer.type === 'text' ? cssLinear(layer.textContent?.color, [1, 0.4, 0.15]) : [0.3, 0.65, 1];
   const producer = {
     kind: 'creative',
     mode: 'extrude',
-    material: settings.material,
+    // An SVG's front is its lit look from the picker.
+    material: svgFront ?? settings.material,
     bevelMaterial: settings.bevelMaterial,
     sideMaterial: settings.sideMaterial,
     depth: round4(settings.depth * SURFACE_H),
