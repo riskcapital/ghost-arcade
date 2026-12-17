@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   creative3dForgeParams,
   creative3dOn,
@@ -7,6 +7,8 @@ import {
   normalizeCreative3d,
   paintCreative3dProducer,
   penTilt,
+  textCreative3dMask,
+  textCreative3dMaskKey,
 } from './creative3d';
 import type { LinesContent } from '../lines/types';
 import type { LightPaintingContent } from '../types';
@@ -91,5 +93,41 @@ describe('creative layers in Apparition 3D', () => {
     expect(penTilt({ pointerType: 'mouse', tiltX: 40 })).toBe(0);
     expect(penTilt({ pointerType: 'pen', tiltX: -45, tiltY: 0 })).toBe(-0.5);
     expect(penTilt({ pointerType: 'pen', tiltX: 90, tiltY: 90 })).toBe(1);
+  });
+});
+
+describe('text mask cache', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reads the canvas once per drawn text, not once per cloned content', () => {
+    let reads = 0;
+    class FakeCanvas {
+      constructor(public width: number, public height: number) {}
+      getContext() {
+        const { width: w, height: h } = this;
+        return {
+          font: '', textAlign: '', textBaseline: '', fillStyle: '',
+          fillText() {},
+          getImageData() {
+            reads++;
+            const data = new Uint8ClampedArray(w * h * 4);
+            data[(Math.floor(h / 2) * w + Math.floor(w / 2)) * 4 + 3] = 255;
+            return { data };
+          },
+        };
+      }
+    }
+    vi.stubGlobal('OffscreenCanvas', FakeCanvas);
+    const content = { text: 'CACHE ME', fontFamily: 'Arial', fontSize: 120, apparition3d: { render: 'apparition3d', haze: 0.1 } } as never;
+    const first = textCreative3dMask(content);
+    expect(first).not.toBeNull();
+    // A slider tick clones the content with new 3D settings: same mask, no readback.
+    const cloned = { ...(content as object), apparition3d: { render: 'apparition3d', haze: 0.6 } } as never;
+    expect(textCreative3dMask(cloned)).toBe(first);
+    expect(reads).toBe(1);
+    expect(textCreative3dMaskKey(cloned)).toBe(textCreative3dMaskKey(content));
+    // Changing what is drawn does read again.
+    textCreative3dMask({ ...(content as object), text: 'NEW' } as never);
+    expect(reads).toBe(2);
   });
 });

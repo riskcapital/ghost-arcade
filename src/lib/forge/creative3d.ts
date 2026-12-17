@@ -301,11 +301,28 @@ function fitMask(m: Creative3dMask | null): Creative3dMask | null {
   return { ...m, w, h, b64: bytesToBase64(out) };
 }
 
-const textMasks = new WeakMap<object, Creative3dMask | null>();
+/** Text masks by what they draw, not by object: a slider edit clones the
+ *  text content, and a mask is a full canvas readback. Least recent go first. */
+const textMasks = new Map<string, Creative3dMask | null>();
+const TEXT_MASKS_MAX = 16;
+
+/** What a text mask depends on (only the fields the drawing reads). */
+export function textCreative3dMaskKey(content: TextContent): string {
+  return JSON.stringify([
+    content.text ?? '', content.fontFamily ?? '', content.fontSize ?? null, content.fontWeight ?? null,
+    content.fontStyle ?? '', content.lineHeight ?? null, content.alignment ?? '', content.letterSpacing ?? null,
+  ]);
+}
 
 /** The text drawn flat, centred as the 2D layer draws it, as alpha. */
 export function textCreative3dMask(content: TextContent): Creative3dMask | null {
-  if (textMasks.has(content)) return textMasks.get(content) ?? null;
+  const cacheKey = textCreative3dMaskKey(content);
+  if (textMasks.has(cacheKey)) {
+    const hit = textMasks.get(cacheKey) ?? null;
+    textMasks.delete(cacheKey);
+    textMasks.set(cacheKey, hit);
+    return hit;
+  }
   const ref = referenceCanvas();
   let mask: Creative3dMask | null = null;
   if (ref && (content.text ?? '').trim()) {
@@ -324,7 +341,8 @@ export function textCreative3dMask(content: TextContent): Creative3dMask | null 
     lines.forEach((line, i) => ctx.fillText(line, x, h / 2 + (i - (lines.length - 1) / 2) * lh));
     mask = fitMask(cropMask(ctx.getImageData(0, 0, w, h).data, w, h, scale));
   }
-  textMasks.set(content, mask);
+  textMasks.set(cacheKey, mask);
+  if (textMasks.size > TEXT_MASKS_MAX) textMasks.delete(textMasks.keys().next().value!);
   return mask;
 }
 
