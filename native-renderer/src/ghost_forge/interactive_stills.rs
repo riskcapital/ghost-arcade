@@ -147,10 +147,12 @@ fn interactive_stage_stills_and_budget() {
             }
         }
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        // GA_INTERACTIVE_STAGE_QUICK: stills only, no timing.
+        let quick = std::env::var("GA_INTERACTIVE_STAGE_QUICK").is_ok();
         // Throughput with two frames in flight: GPU-bound frame time.
         let mut samples = Vec::new();
         let mut in_flight = std::collections::VecDeque::new();
-        for block in 0..5 {
+        for block in 0..if quick { 0 } else { 5 } {
             let start = std::time::Instant::now();
             for f in 0..30 {
                 t += 1.0 / 60.0;
@@ -166,8 +168,8 @@ fn interactive_stage_stills_and_budget() {
             samples.push(start.elapsed().as_secs_f64() * 1000.0 / 30.0);
         }
         samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let (best, median) = (samples[0], samples[samples.len() / 2]);
-        let (gpu_best, gpu_median) = median_gpu_ms(&gpu, &mut layer, &desc, &mut t, &view, 60);
+        let (best, median) = if samples.is_empty() { (f64::NAN, f64::NAN) } else { (samples[0], samples[samples.len() / 2]) };
+        let (gpu_best, gpu_median) = if quick { (f64::NAN, f64::NAN) } else { median_gpu_ms(&gpu, &mut layer, &desc, &mut t, &view, 60) };
         eprintln!("[interactive-stage] {name}: GPU {gpu_best:.2} ms best, {gpu_median:.2} ms median (timestamps)");
         let orbs = s["orbs"]["count"].as_u64().unwrap_or(0);
         let faces = s["faces"].as_array().map_or(0, Vec::len);

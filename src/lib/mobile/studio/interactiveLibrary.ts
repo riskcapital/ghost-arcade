@@ -301,9 +301,9 @@ function presetSpec(id: ApparitionPresetId): PresetSpec {
           block('Prop 2', box(0.46, 0.56, 0.6, 0.88), 0.4, 'real-object'),
           block('Prop 3', pts([[0.68, 0.88], [0.76, 0.46], [0.84, 0.88]]), 0.45, 'real-object'),
         ],
-        stage: { surface: 'real-object', orbs: 'mercury', wallSurface: 'catcher', heroShare: 0.1 },
+        stage: { surface: 'real-object', orbs: 'mercury', wallSurface: 'catcher', heroShare: 0.1, practical: 0.35, gobo: 0.7 },
         balls: { x: 0.5, y: 0.03, radius: 0.4, amount: 160, size: 0.3, variety: 0.5, bounce: 0.55, friction: 0.25, lifetime: 14 },
-        world: { sun: { azimuth: -40, elevation: 38, color: '#fff0dc', power: 1.3, sway: 4 }, fill: { color: '#9ad0ff', power: 0.9 }, wall: { color: '#2a2826', rough: 0.85, catcher: true } },
+        world: { exposure: -1.2, sun: { azimuth: -40, elevation: 38, color: '#fff0dc', power: 1.0, sway: 4 }, fill: { color: '#9ad0ff', power: 0.9 }, wall: { color: '#2a2826', rough: 0.85, catcher: true } },
       };
     case 'hand-arena':
       return {
