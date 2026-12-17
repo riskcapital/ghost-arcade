@@ -65,6 +65,47 @@ describe('auto-mix with clip visual stacks', () => {
     bringStack({ track: 'studio:lead', order: 2, trackName: 'Lead', clipName: 'Hook', clipId: 'c1', resolve: () => stack() }, 0);
   };
 
+  it('lets live playing bring in a clip accent without reserving a silent turn', () => {
+    const item = voiceItem('accent', 'VX-LightLines.fs', 'played');
+    item.voice!.auto = true;
+    bringStack({ track: 'studio:chords', order: 1, trackName: 'Keys', clipName: 'Light', clipId: 'lit',
+      resolve: () => ({ ...stack(), items: [item] }) }, 0);
+    const render = (presence: number) => expandStudioLayers([host('all', 0)], {
+      ...inputs, driven: (id, auto) => ({ vxPresence: id === 'played' && auto ? presence : 1 }),
+    }).find(l => l.id.endsWith(':accent'));
+    expect(render(0)).toBeUndefined();
+    expect(render(0.0001)).toBeUndefined();
+    expect(render(0.64)?.source?.shaderValues).toMatchObject({ vxAuto: true, vxPresence: 0.64 });
+  });
+
+  it('carries notes, swell and hits separately and shares the quality budget across a fade', () => {
+    let now = 0;
+    setStackClock(() => now);
+    const item = voiceItem('mill', 'specter:forge-mill', 'lead');
+    item.voice!.bind = { swell: 'bass', hits: 'snare' };
+    const scene = { ...stack(), items: [item] };
+    const add = (clipId: string) => bringStack({
+      track: 'studio:bass', order: 1, trackName: 'Bass', clipName: 'Mill', clipId, resolve: () => scene,
+    }, 100);
+    const render = () => expandStudioLayers([host('all', 0)], {
+      ...inputs, driven: (source) => ({
+        vxSwell: source === 'bass' ? 0.7 : 0, vxPulse: source === 'snare' ? 0.4 : 0,
+        vxNote0: 0.5, vxNoteE0: source === 'lead' ? 0.8 : 0,
+      }),
+    }).filter(l => l.gpuLayerContent);
+    add('first');
+    now = 100;
+    const [first] = render();
+    expect(first.gpuLayerContent!.params.detail).toBe('full');
+    expect(first.gpuLayerContent!.audioMotion).toMatchObject({ swell: 0.7, pulse: 0.4 });
+    expect(first.gpuLayerContent!.audioMotion!.notes[0]).toEqual([0.5, 0.8]);
+    add('second');
+    now = 150;
+    expect(render().map(l => l.gpuLayerContent!.params.detail)).toEqual(['balanced', 'balanced']);
+    now = 201;
+    expect(render().map(l => l.gpuLayerContent!.params.detail)).toEqual(['full']);
+  });
+
   it('All: the stack shows with its own blend and opacity, as before', () => {
     bring();
     const { stacks } = rowsAt(host('all'), 0.5);

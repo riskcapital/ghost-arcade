@@ -20,6 +20,15 @@ describe('sourcesForEvent', () => {
     expect(sourcesForEvent({ instrument: 'drums', note: 46, drum: 'hatOpen' }, ctx)).toEqual(['all', 'hats']);
   });
 
+  it('separates clip roles on a shared keyboard and reserves played for the player', () => {
+    const shared: SourceContext = { ...ctx, played: 'keys' };
+    const part = { instrument: 'keys', note: 41 } as const;
+    expect(sourcesForEvent({ ...part, loopRole: 'lead' }, shared)).toEqual(['all', 'lead']);
+    expect(sourcesForEvent({ ...part, loopRole: 'chords' }, shared)).toEqual(['all', 'chords']);
+    expect(sourcesForEvent({ instrument: 'drone', note: 65, loopRole: 'texture' }, shared)).toEqual(['all', 'pad', 'drone']);
+    expect(sourcesForEvent(part, shared)).toContain('played');
+  });
+
   it('follows the parts each instrument plays, and what is on the keys', () => {
     expect(sourcesForEvent({ instrument: 'dubbass', note: 36 }, ctx).sort()).toEqual(['all', 'bass', 'dubbass', 'played']);
     expect(sourcesForEvent({ instrument: 'keys', note: 64 }, ctx).sort()).toEqual(['all', 'chords', 'lead']);
