@@ -878,6 +878,10 @@
   .slider-col { display: flex; flex-direction: column; gap: 0; }
   .slider-col > .toggle-row, .slider-col > .select-row, .slider-col > .color-row { padding: 6px 0; border-bottom: 1px solid var(--ga-line-1); }
   .slider-col > :last-child { border-bottom: none; }
+  /* Background opacity (NumericInput) reads like the parameter rows below it:
+     same row padding, value in the same blue and size. */
+  .slider-col > :global(.ni) { padding: 6px 0; gap: 4px; }
+  .slider-col > :global(.ni) :global(.ni-display) { color: var(--ga-blue-300); font-family: inherit; font-size: 12px; min-width: 52px; text-align: right; }
   .toggle-row { display: grid; grid-template-columns: minmax(70px, 1fr) auto; align-items: center; column-gap: 8px; min-height: var(--ga-control-h-sm); font-size: var(--ga-text-control); color: var(--ga-ink-1); cursor: pointer; }
   .toggle-row .row-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .toggle-row input { accent-color: var(--ga-selection-line); margin: 0; justify-self: end; width: 14px; height: 14px; }
