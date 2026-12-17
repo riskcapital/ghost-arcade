@@ -1,3 +1,5 @@
+import { hasShaderContent } from '$lib/types';
+import { layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
 import {sanitizeStoredInteractive} from '../mobile/studio/interactive';
 import { safetyList } from '../community/blocklist';
 import { dropRetiredLayerSource, isRetiredEffectClip } from '../plugins/retiredEffects';
@@ -469,7 +471,7 @@ function sanitizeInteractiveLayers<T extends { source?: { effectSource?: unknown
   });
 }
 
-const NATIVE_READY_LAYER_TYPES = new Set<LayerType>(['interactive', 'media', 'gpu', 'color', 'lines', 'svg', 'lightpainting', 'text', 'splat', 'model3d', 'group', 'screen', 'mask', 'map-blocks']);
+const NATIVE_READY_LAYER_TYPES = new Set<LayerType>(['interactive', 'media', 'gpu', 'apparition', 'color', 'lines', 'svg', 'lightpainting', 'text', 'splat', 'model3d', 'group', 'screen', 'mask', 'map-blocks']);
 
 function nativeLayerTypePending(type: LayerType): boolean {
   return NATIVE_ENGINE_ONLY && Boolean(get(settings).experimental?.outputNativeCore) && !NATIVE_READY_LAYER_TYPES.has(type);
@@ -1487,15 +1489,18 @@ void main() {
      *  particle, etc). The selected shader's defaults are populated
      *  by the renderer on first frame so the new layer starts with
      *  a useful look immediately. */
-    addGPULayer(name?: string, shaderId = 'planet') {
-      if (blockNativePendingLayerType('gpu')) return;
+    addGPULayer(name?: string, shaderId = 'planet'): string | undefined {
+      if (blockNativePendingLayerType(layerTypeForShader(shaderId))) return;
+      const id = generateUUID();
       update((project) => {
-        const id = generateUUID();
-        const layerName = name || `GPU ${project.layers.filter(l => l.type === 'gpu').length + 1}`;
+        const type = layerTypeForShader(shaderId);
+        const layerName = name || (type === 'apparition'
+          ? `Apparition ${project.layers.filter(l => l.type === 'apparition').length + 1}`
+          : `GPU ${project.layers.filter(l => l.type === 'gpu').length + 1}`);
         const gpuLayerContent = createDefaultGPULayerContent();
         gpuLayerContent.shaderId = shaderId;
         const newLayer: Layer = {
-          ...createLayer(id, layerName, 'gpu'),
+          ...createLayer(id, layerName, type),
           gpuLayerContent,
         };
         return {
@@ -1505,6 +1510,7 @@ void main() {
         };
       });
       recordDiscreteAction();
+      return id;
     },
 
     /** Patch a gpu layer's content (shader id and/or params).
@@ -1515,10 +1521,21 @@ void main() {
         ...project,
         layers: project.layers.map((layer) =>
           layer.id === layerId && layer.gpuLayerContent
-            ? { ...layer, gpuLayerContent: { ...layer.gpuLayerContent, ...updates } }
+            ? {
+                ...layer,
+                // A shader lives on its own kind of layer: Forge Specters, Stages and
+                // Studio systems on Apparition 3D, everything else on GPU Shader.
+                ...(updates.shaderId !== undefined ? { type: layerTypeForShader(updates.shaderId) } : {}),
+                gpuLayerContent: { ...layer.gpuLayerContent, ...updates },
+              }
             : layer
         ),
       }));
+    },
+
+    /** Add an Apparition 3D layer showing a Specter, Stage or Studio system. */
+    addApparitionLayer(name?: string, shaderId = 'forge-mill') {
+      return project.addGPULayer(name, shaderId);
     },
 
     /** Patch the params of a gpu layer (shorthand — merges into
@@ -8116,7 +8133,7 @@ export const selectedPixelFXLayer = derived(project, ($project) => {
 // GPU layer helpers — selected layer + content for the GPULayerPanel.
 export const selectedGPULayer = derived(project, ($project) => {
   const layer = $project.layers.find((l) => l.id === $project.selectedLayerId);
-  return layer?.type === 'gpu' ? layer : null;
+  return hasShaderContent(layer?.type) ? layer : null;
 });
 
 export const selectedPixelFXContent = derived(project, ($project) => {

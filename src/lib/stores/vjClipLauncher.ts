@@ -1,3 +1,4 @@
+import { layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
 import { isPhoneFeedUri } from '../mobile/phoneFeeds';
 import { engineNowMs } from '../recording/renderClock';
 import { normalizeMusicMotion } from '../audio/musicMotion';
@@ -4975,7 +4976,7 @@ export function buildVJClipLayer(activeLayer: ActiveVJLayer, launcherState: VJCl
   let layerType: Layer['type'] = 'media';
   if (clip.type === 'splat') layerType = 'splat';
   else if (clip.type === 'model3d') layerType = 'model3d';
-  else if (clip.type === 'gpu') layerType = 'gpu';
+  else if (clip.type === 'gpu') layerType = layerTypeForShader(clip.gpuLayerContent?.shaderId);
   else if (clip.type === 'text') layerType = 'text';
   else if (clip.type === 'svg') layerType = 'svg';
   // Mapping-layer clips are drawn as the layer kind they came from, so the

@@ -24,19 +24,19 @@ fn mesh0(index: u32) -> BlockState {
     {
     let rd = apparitionField(b.center, u.core);
     let push = clamp(1.0 - rd / 0.51, 0.0, 1.0);
-    b.center += fieldNormal(b.center) * push * param(7u);
+    b.center += fieldNormal(b.center) * push * 0.53;
     b.rotation.x += push * hashU(index) * 1.2;
     }
     // Tectonic Shatter & Cleave (shatter)
     {
     let away = normalize(b.center - vec3f(0.0, 0.9, 0.0) + vec3f(1e-4));
-    let crack = u.released * param(8u);
+    let crack = u.released * 0.19;
     b.center += away * crack * (0.3 + hashU(index));
     b.rotation += vec3f(hashU(index + 1u), hashU(index + 2u), hashU(index + 3u)) * crack * 1.19 * 6.0;
     }
     // Emission Tint (tintA)
     {
-    b.glow += (max(vec3f(0.0), (vec3f(0.72, 0.64, 0.56) + vec3f(0.22, 0.18, 0.15) * cos(TAU * (vec3f(1.0, 1.0, 1.0) * ((exp(-abs(apparitionField(b.center, u.core)) * param(9u))) * 1.0 + param(10u)) + vec3f(0.0, 0.08, 0.18))))) * 1.18) * exp(-abs(apparitionField(b.center, u.core)) * param(9u));
+    b.glow += (max(vec3f(0.0), (vec3f(0.72, 0.64, 0.56) + vec3f(0.22, 0.18, 0.15) * cos(TAU * (vec3f(1.0, 1.0, 1.0) * ((exp(-abs(apparitionField(b.center, u.core)) * 5.63)) * 1.0 + 0.0) + vec3f(0.0, 0.08, 0.18))))) * 1.18) * exp(-abs(apparitionField(b.center, u.core)) * 5.63);
     }
     return b;
 }
@@ -57,11 +57,11 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     // Standing-Wave Harmonics (stand)
     {
     let side = normalize(cross(s.dir, vec3f(0.0, 0.0, 1.0)) + vec3f(1e-4, 0.0, 0.0));
-    s.p += side * sin(round(param(13u)) * PI * t) * sin(u.phase * 3.61 + f32(strip) * 0.37) * (u.audio.x * 1.79);
+    s.p += side * sin(round(4.0) * PI * t) * sin(u.phase * 3.61 + f32(strip) * 0.37) * (u.audio.x * 1.79);
     }
     // Inner Reveal Glow (glowB)
     {
-    s.glow += (max(vec3f(0.0), (vec3f(0.72, 0.64, 0.56) + vec3f(0.22, 0.18, 0.15) * cos(TAU * (vec3f(1.0, 1.0, 1.0) * ((exp(-abs(apparitionField(s.p, u.core)) * param(9u))) * 1.0 + param(10u)) + vec3f(0.0, 0.08, 0.18))))) * 1.18) * exp(-abs(t - fract(u.phase * param(14u) + hashU(strip + 3u))) * 24.0) * 0.62;
+    s.glow += (max(vec3f(0.0), (vec3f(0.72, 0.64, 0.56) + vec3f(0.22, 0.18, 0.15) * cos(TAU * (vec3f(1.0, 1.0, 1.0) * ((exp(-abs(apparitionField(s.p, u.core)) * 5.63)) * 1.0 + 0.0) + vec3f(0.0, 0.08, 0.18))))) * 1.18) * exp(-abs(t - fract(u.phase * 0.27 + hashU(strip + 3u))) * 24.0) * 0.62;
     }
     return s;
 }

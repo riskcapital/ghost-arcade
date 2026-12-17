@@ -9,6 +9,8 @@
  * stealing; the engine's effects run once on the summed stereo signal.
  */
 
+import { stroke } from './hits/pocket';
+import { DrumRoom } from './drumRoom';
 import { Arpeggiator } from '../arp';
 import type { DrumKit, DrumSound, DrumTweak, Env, Lfo, Osc, TonePatch, ToneFx, ToneMessage, Wave } from './toneTypes';
 
@@ -311,7 +313,60 @@ function whiteNoise(): number {
   return noiseSeed / 2147483648 - 1;
 }
 
+// Six damped complex oscillators per voice. Rotation follows pitch at control
+// rate. The anti-alias taper sits outside the feedback path so bends recover.
+const MODES = 6;
+class Resonances {
+  private x = new Float64Array(MODES);
+  private y = new Float64Array(MODES);
+  private c = new Float64Array(MODES);
+  private s = new Float64Array(MODES);
+  private ratio = new Float64Array(MODES);
+  private loss = new Float64Array(MODES);
+  private weight = new Float64Array(MODES);
+  private count = 0;
+  private last = -1;
+
+  strike(modes: TonePatch['partials'], vel: number, sr: number): void {
+    this.count = 0;
+    if (!modes) return;
+    this.count = Math.min(MODES, modes.length);
+    this.last = -1;
+    for (let i = 0; i < this.count; i++) {
+      const mode = modes[i];
+      this.ratio[i] = mode[0];
+      const hardness = clamp((mode[0] - 1) / 4, 0, 1);
+      this.x[i] = mode[1] * (1 - hardness * 0.92 * (1 - vel * vel));
+      this.y[i] = 0;
+      this.loss[i] = Math.exp(-1 / Math.max(1, sr * mode[2]));
+    }
+  }
+
+  tune(step: number): void {
+    if (step === this.last) return;
+    this.last = step;
+    for (let i = 0; i < this.count; i++) {
+      const f = this.ratio[i] * step;
+      this.c[i] = Math.cos(2 * Math.PI * f) * this.loss[i];
+      this.s[i] = Math.sin(2 * Math.PI * f) * this.loss[i];
+      this.weight[i] = clamp((0.47 - f) / 0.09, 0, 1);
+    }
+  }
+
+  next(): number {
+    let out = 0;
+    for (let i = 0; i < this.count; i++) {
+      const x = this.x[i], y = this.y[i];
+      this.x[i] = x * this.c[i] - y * this.s[i];
+      this.y[i] = y * this.c[i] + x * this.s[i];
+      out += this.y[i] * this.weight[i];
+    }
+    return out;
+  }
+}
+
 class Voice {
+  readonly resonances = new Resonances();
   note = -1;
   vel = 0;
   age = 0;
@@ -357,6 +412,50 @@ class Voice {
   }
 }
 
+// Short unequal returns with a cascade of allpasses. Higher frequencies
+// travel at different speeds, smearing a chop into a spring-like splash.
+class SpringTank {
+  private buffer: Float32Array;
+  private write = 0;
+  private stages = new Float32Array(12);
+  private hp: number;
+  private lp: number;
+  private low = 0;
+  private high = 0;
+  private tap: number;
+  constructor(sr: number) {
+    this.buffer = new Float32Array(Math.round(sr * .0573));
+    this.tap = Math.round(sr * .0146);
+    this.hp = 1 - Math.exp(-TAU * 370 / sr);
+    this.lp = 1 - Math.exp(-TAU * 3700 / sr);
+  }
+  clear() {
+    this.buffer.fill(0);
+    this.stages.fill(0);
+    this.low = this.high = 0;
+  }
+  run(l: Float32Array, r: Float32Array, n: number, amount: number) {
+    const line = this.buffer;
+    for (let i = 0; i < n; i++) {
+      const left = line[this.write];
+      const right = line[(this.write + this.tap) % line.length];
+      const input = .5 * (l[i] + r[i]) + .52 * left - .29 * right;
+      this.low += this.hp * (input - this.low);
+      this.high += this.lp * (input - this.low - this.high);
+      let x = this.high;
+      for (let j = 0; j < this.stages.length; j++) {
+        const y = this.stages[j] - .79 * x;
+        this.stages[j] = x + .79 * y;
+        x = y;
+      }
+      line[this.write] = x;
+      if (++this.write === line.length) this.write = 0;
+      l[i] += left * amount;
+      r[i] += right * amount;
+    }
+  }
+}
+
 /** Effects on the engine's stereo sum. */
 class FxChain {
   private sr: number;
@@ -375,6 +474,7 @@ class FxChain {
   private apR = [0, 0, 0, 0, 0, 0];
   private phFbL = 0;
   private phFbR = 0;
+  private tank?: SpringTank;
   private wahEnv = 0;
   private wahL = new Svf();
   private wahR = new Svf();
@@ -396,6 +496,7 @@ class FxChain {
     this.buf.fill(0);
     this.delayL.fill(0);
     this.delayR.fill(0);
+    this.tank?.clear();
     this.dampL = this.dampR = 0;
     this.apL.fill(0);
     this.apR.fill(0);
@@ -404,6 +505,10 @@ class FxChain {
     this.wahL = new Svf();
     this.wahR = new Svf();
     this.holdL = this.holdR = 0;
+  }
+
+  prepare(fx?: ToneFx) {
+    if (fx?.spring) this.tank ??= new SpringTank(this.sr);
   }
 
   private tap(delaySamples: number): number {
@@ -513,6 +618,7 @@ class FxChain {
         R[i] += dr * mix;
       }
     }
+    if (fx.spring) this.tank?.run(L,R,n,fx.spring);
     if (fx.crush) {
       const levels = Math.pow(2, clamp(fx.crush.bits, 2, 16));
       const hold = Math.max(1, Math.round(fx.crush.hold));
@@ -567,6 +673,7 @@ export class ToneEngine {
     if (msg.t === 'patch') {
       const was = this.patch;
       this.patch = msg.patch;
+      this.fx.prepare(msg.patch.fx);
       if (!was || !!was.mono !== !!msg.patch.mono || !!was.arp !== !!msg.patch.arp) this.panic();
       if (msg.patch.arp) {
         if (this.arp) this.arp.settings = msg.patch.arp;
@@ -651,6 +758,7 @@ export class ToneEngine {
 
   private trigger(v: Voice, p: TonePatch, vel: number, sliding: boolean): void {
     v.vel = vel;
+    v.resonances.strike(p.partials, vel, this.sr);
     v.startedAt = this.counter;
     v.time = 0;
     v.amp.set(p.aenv, this.sr);
@@ -830,6 +938,7 @@ export class ToneEngine {
       const pw2 = o2 ? clamp((o2.pw ?? 0.5) + pwMod * 0.4, 0.05, 0.95) : 0.5;
       const uDet = p.unison?.detune ?? 0;
       const spread = p.unison?.spread ?? 0;
+      if (p.partials) v.resonances.tune(v.freq * pitchMul * m1 / sr);
       const uLevel = 1 / Math.sqrt(unison);
       // Each unison copy's detune ratio, once per block, not per sample.
       for (let u = 0; u < unison; u++) {
@@ -860,6 +969,11 @@ export class ToneEngine {
         if (o2) {
           if (p.sync && v.copies[0].wrapped) v.osc2.reset(0);
           const y = v.osc2.next(o2.wave, (hz * m2) / sr, pw2, 0, whiteNoise) * o2.level;
+          xl += y;
+          if (stereo) xr += y;
+        }
+        if (p.partials) {
+          const y = v.resonances.next();
           xl += y;
           if (stereo) xr += y;
         }
@@ -912,7 +1026,22 @@ export class ToneEngine {
 /** Hat and cymbal partials, as ratios of the base frequency. */
 const METAL = [1, 1.4836, 1.8, 2.546, 2.63, 3.897];
 
+// Shell modes [relative frequency, amplitude, e-folding time in seconds].
+const skin = [[1.63,.31,.035],[2.14,.17,.021],[2.65,.15,.017],[3.56,.11,.009],[4.83,.08,.014]] as const;
+const stick = [[.44,.56,.021],[1,.68,.014],[1.64,.36,.009],[2.83,.25,.008],[4.27,.11,.004]] as const;
+const head = [[1.87,.26,.03],[2.83,.13,.019],[4.2,.09,.012],[11.6,.07,.005]] as const;
+
 class DrumHit {
+  layer?: Int16Array;
+  speed = 1;
+  damping = 1;
+  layerGain = 1;
+  cursor = 0;
+  live = false;
+  send = 0;
+  modes = new Resonances();
+  wire = new Svf();
+  air = new Svf();
   sound!: DrumSound;
   slot = 0;
   t = 0;
@@ -942,7 +1071,9 @@ export class DrumEngine {
   readonly sr: number;
   private kit: DrumKit | null = null;
   private hits: DrumHit[] = Array.from({ length: 16 }, () => new DrumHit());
-  private queue: Array<{ at: number; slot: number; vel: number; tweak: DrumTweak }> = [];
+  private room?: DrumRoom;
+  private send = new Float32Array(128);
+  private queue: Array<{ kit: DrumKit | null; at: number; slot: number; vel: number; tweak: DrumTweak }> = [];
   private fx: FxChain;
   private bpm = 120;
   private L = new Float32Array(128);
@@ -954,14 +1085,19 @@ export class DrumEngine {
   }
 
   message(msg: ToneMessage, now: number): void {
-    if (msg.t === 'kit') this.kit = msg.kit;
-    else if (msg.t === 'hit') {
-      this.queue.push({ at: Math.max(now, msg.at), slot: msg.slot, vel: msg.vel, tweak: msg.tweak });
+    if (msg.t === 'kit') {
+      if (this.kit?.id !== msg.kit.id && this.kit?.live) this.room?.flush();
+      if (msg.kit.live) this.room ??= new DrumRoom(this.sr);
+      this.kit = msg.kit;
+      this.fx.prepare(msg.kit.fx);
+    } else if (msg.t === 'hit') {
+      this.queue.push({ kit: this.kit, at: Math.max(now, msg.at), slot: msg.slot, vel: msg.vel, tweak: msg.tweak });
       this.queue.sort((a, b) => a.at - b.at);
     } else if (msg.t === 'tempo') this.bpm = msg.bpm;
     else if (msg.t === 'panic') {
       this.queue = [];
       for (const h of this.hits) h.done = true;
+      if (msg.flush) this.room?.flush();
       if (msg.flush) this.fx.flush();
     }
   }
@@ -970,8 +1106,7 @@ export class DrumEngine {
     return this.queue.length > 0 || this.hits.some((h) => !h.done);
   }
 
-  private strike(slot: number, vel: number, tw: DrumTweak): void {
-    const kit = this.kit;
+  private strike(kit: DrumKit | null, slot: number, vel: number, tw: DrumTweak): void {
     const sound = kit?.sounds[slot];
     if (!sound) return;
     // A closed hat cuts an open one.
@@ -1012,8 +1147,27 @@ export class DrumEngine {
     } else if (m === 'rise') h.bp.set(h.freq * 3, 0.5, sr);
     else if (m === 'rattle') h.bp.set(h.freq, 0.85, sr);
     else h.hp.set(2500 + h.tone * 4000, 0.1, sr);
-    h.held = 0;
+    h.held = h.prevNoise = 0;
     h.phase3 = 0;
+    h.live = !!kit?.live;
+    h.send = kit?.live?.echo ? (m === 'tom' ? .86 : m === 'rim' && vel >= .96 ? .94 : 0) : 0;
+    if (h.live) {
+      h.layer = stroke(slot,vel,kit!.id);
+      h.cursor = 0;
+      const rate = kit!.id === 'kit.splice' ? 1.17 : kit!.id === 'kit.veranda' ? .925 : 1;
+      h.speed = 32000/sr * rate * h.freq/sound.freq * (1+jitter()*.016);
+      h.layerGain = 1;
+      h.damping = Math.exp(-1/(sr*h.decay*.73));
+      h.wire.clear();
+      h.air.clear();
+      const brass = m === 'hat' || m === 'cymbal';
+      h.wire.set(brass ? h.freq * 15 : 1450 + h.tone * 1400, brass ? .61 : .45, sr);
+      h.air.set(brass ? 6600 + h.tone * 6700 : 4200 + h.tone * 4600, .14, sr);
+      if (m === 'rim' || m === 'snare' || m === 'kick' || m === 'tom') {
+        h.modes.strike(m === 'rim' ? stick : m === 'snare' ? skin : head, vel, sr);
+        h.modes.tune(h.freq * (1 + .021*jitter()) / sr);
+      }
+    }
   }
 
   process(outL: Float32Array, outR: Float32Array, n: number, now: number): void {
@@ -1023,6 +1177,8 @@ export class DrumEngine {
     }
     const L = this.L;
     L.fill(0, 0, n);
+    if (this.send.length < n) this.send = new Float32Array(n);
+    this.send.fill(0, 0, n);
     const sr = this.sr;
     const dt = 1 / sr;
     let i = 0;
@@ -1030,7 +1186,7 @@ export class DrumEngine {
       const t = now + i / sr;
       while (this.queue.length && this.queue[0].at <= t + 0.5 / sr) {
         const q = this.queue.shift()!;
-        this.strike(q.slot, q.vel, q.tweak);
+        this.strike(q.kit, q.slot, q.vel, q.tweak);
       }
       let end = n;
       if (this.queue.length) {
@@ -1041,7 +1197,8 @@ export class DrumEngine {
       i = end;
     }
     const R = this.R;
-    R.set(L.subarray(0, n));
+    if (this.kit?.live) this.room!.mix(L, R, this.send, n, this.bpm, this.kit.live);
+    else R.set(L.subarray(0, n));
     if (this.kit) this.fx.run(this.kit.fx, L, R, n, this.bpm);
     const g = this.kit?.gain ?? 1;
     for (let j = 0; j < n; j++) {
@@ -1063,13 +1220,16 @@ export class DrumEngine {
         case 'kick':
         case 'tom':
         case 'zap': {
-          const bendTime = s.model === 'zap' ? 0.012 : s.model === 'kick' ? 0.028 + (1 - h.tone) * 0.03 : 0.06;
+          const bendTime = h.live && s.model === 'kick' ? .012 : s.model === 'zap' ? 0.012 : s.model === 'kick' ? 0.028 + (1 - h.tone) * 0.03 : 0.06;
           const hz = h.freq * Math.pow(2, (s.bend ?? 1.5) * Math.exp(-t / bendTime));
           h.phase += hz * dt;
           if (h.phase >= 1) h.phase -= 1;
           const amp = Math.exp(-t / (h.decay * 0.3));
           y = Math.sin(TAU * h.phase) * amp;
-          if (s.click && t < 0.006) {
+          if (h.live && s.model !== 'zap') {
+            h.wire.process(whiteNoise());
+            y += h.modes.next() + (s.click ?? .18)*h.wire.bp*Math.exp(-t/.005)*1.8;
+          } else if (s.click && t < 0.006) {
             const nz = whiteNoise();
             y += (nz - h.prevNoise) * s.click * (1 - t / 0.006) * 0.6;
             h.prevNoise = nz;
@@ -1087,6 +1247,14 @@ export class DrumEngine {
           h.hp.process(whiteNoise());
           const snap = h.hp.hp * Math.exp(-t / (h.decay * 0.3));
           y = body * (1 - h.tone * 0.6) * 0.8 + snap * (0.4 + h.tone * 0.8);
+          if (h.live) {
+            // Short shell crack followed by noisy wires excited by the lower head.
+            h.wire.process(h.hp.hp);
+            h.air.process(h.hp.hp);
+            const wire = (.97*h.wire.bp + .93*h.air.lp) * (1 - Math.exp(-t/.0012));
+            y = .63*body + h.modes.next() + wire*(.7 + .65*h.tone)*(.67+.33*h.vel)
+              * Math.exp(-t/(h.decay*.34))*(1+.24*Math.sin(TAU*h.phase2));
+          }
           alive = t < h.decay * 2.5;
           break;
         }
@@ -1105,6 +1273,19 @@ export class DrumEngine {
         }
         case 'hat':
         case 'cymbal': {
+          if (h.live) {
+            // Excite two bands of brass with a noisy stick edge. The top band
+            // damps first, and a foot close damps both remaining bands.
+            const nz = whiteNoise();
+            h.wire.process(nz);
+            h.air.process(nz);
+            h.hp.process(h.air.lp);
+            h.chokeGain *= h.choke;
+            const env = Math.exp(-t/(h.decay*.31))*h.chokeGain;
+            y = (h.wire.bp*.68 + h.hp.hp*(1.38+1.65*Math.exp(-t/.008)))*env;
+            alive = env > .001;
+            break;
+          }
           let sq = 0;
           for (let p = 0; p < 6; p++) {
             h.metal[p] += h.freq * METAL[p] * dt;
@@ -1137,7 +1318,7 @@ export class DrumEngine {
           if (h.phase >= 1) h.phase -= 1;
           h.bp.process(Math.sin(TAU * h.phase) + whiteNoise() * 0.6);
           const env = Math.exp(-t / (h.decay * 0.25));
-          y = h.bp.bp * env * 1.8;
+          y = h.live ? h.modes.next() + h.bp.bp*env*.68 : h.bp.bp * env * 1.8;
           alive = env > 1e-3;
           break;
         }
@@ -1256,8 +1437,22 @@ export class DrumEngine {
           break;
         }
       }
+      if(h.live && h.layer) {
+        const j=Math.floor(h.cursor);
+        const weight= h.slot===0 ? .59 : h.slot===1 ? .84 : .89;
+        y *= 1-weight;
+        if(j+1<h.layer.length) {
+          const sample=h.layer[j]+(h.cursor-j)*(h.layer[j+1]-h.layer[j]);
+          y += weight * sample/32768 * h.layerGain * h.chokeGain * 1.42;
+          h.cursor += h.speed;
+          h.layerGain *= h.damping;
+          alive ||= h.layerGain*h.chokeGain>.001;
+        }
+      }
       if (h.drive > 0) y = softClip(y * drive) * norm;
-      out[i] += y * h.level * 0.8;
+      const value = y * h.level * .8;
+      out[i] += value;
+      if (h.send) this.send[i] += h.send * value;
       t += dt;
       if (!alive) {
         h.done = true;

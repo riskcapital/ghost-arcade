@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "capabilities": [
+    "fluid"
+  ],
+  "id": "specter-kit-5",
+  "label": "Specter Kit 5",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Ferro Needles",
+      "kind": "strip",
+      "maxStrips": 520,
+      "steps": 24,
+      "lanes": 6,
+      "count": 520,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.6388,
+          0.68,
+          0.7299
+        ],
+        "metallic": 1,
+        "roughness": 0.085,
+        "clearcoat": 0.3,
+        "glow": 4,
+        "finish": {
+          "iridescence": 0.4,
+          "filmThicknessNm": 450,
+          "anisotropy": 0.3,
+          "sss": 0,
+          "sheen": 0,
+          "microPattern": "liquid",
+          "microStrength": 0.3,
+          "microScale": 90
+        }
+      }
+    },
+    {
+      "name": "Fault Slabs",
+      "kind": "blocks",
+      "maxStrips": 160,
+      "steps": 1,
+      "lanes": 1,
+      "count": 160,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.6388,
+          0.68,
+          0.7299
+        ],
+        "metallic": 0.1,
+        "roughness": 0.085,
+        "clearcoat": 0.3,
+        "glow": 4,
+        "finish": {
+          "iridescence": 0,
+          "filmThicknessNm": 450,
+          "anisotropy": 0,
+          "sss": 0.4,
+          "sheen": 0
+        }
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.2,
+      "distance": 3.3,
+      "height": 0.25,
+      "target": [
+        0,
+        0.85,
+        0
+      ],
+      "lens": 50,
+      "focus": 3.2,
+      "fStop": 3.2
+    },
+    "lights": [
+      {
+        "position": [
+          0.9,
+          2.3,
+          0.6
+        ],
+        "color": [
+          1,
+          0.5604991522043282,
+          0.267358060183772
+        ],
+        "intensity": 420,
+        "angle": 1,
+        "lamp": {
+          "radius": 0.035,
+          "glow": 60
+        }
+      },
+      {
+        "position": [
+          -2,
+          3.9,
+          1.4
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1100,
+        "angle": 0.47
+      }
+    ],
+    "smoke": {
+      "density": 0.75,
+      "lift": 0.48,
+      "swirl": 1.15,
+      "smokeSpeed": 1,
+      "smokeWind": 0.08,
+      "smokeTurbulence": 0.67,
+      "smokeWrap": 0.88,
+      "smokeLife": 2.8,
+      "smokeWidth": 0.58,
+      "smokeX": 0,
+      "smokeY": 0.19,
+      "smokeZ": 0.08,
+      "smokeTint": [
+        0.5174,
+        0.6592,
+        0.9075
+      ]
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}

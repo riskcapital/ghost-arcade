@@ -7,13 +7,13 @@ fn sdf_glass(v: vec3f) -> f32 {
 
 // SDF Shape (sdf2)
 fn sdf_sdf2(v: vec3f) -> f32 {
-    return max(length((v - vec3f(0.0, 0.95, 0.0))) - param(9u), abs(dot(sin((v - vec3f(0.0, 0.95, 0.0)) * 9.0 / param(9u)), cos((v - vec3f(0.0, 0.95, 0.0)).zxy * 9.0 / param(9u)))) * param(9u) / 14.0 - 0.01);
+    return max(length((v - vec3f(0.0, 0.95, 0.0))) - 0.79, abs(dot(sin((v - vec3f(0.0, 0.95, 0.0)) * 9.0 / 0.79), cos((v - vec3f(0.0, 0.95, 0.0)).zxy * 9.0 / 0.79))) * 0.79 / 14.0 - 0.01);
 }
 
 // SDF Domain Warp (warp2)
 fn sdf_warp2(v: vec3f) -> f32 {
     let rel = v - vec3f(0.0, 0.9, 0.0);
-    let q = rotY(rel, param(10u) * rel.y + u.phase * 0.71) + vec3f(0.0, 0.9, 0.0);
+    let q = rotY(rel, 0.85 * rel.y + u.phase * 0.71) + vec3f(0.0, 0.9, 0.0);
     return sdf_sdf2(q);
 }
 

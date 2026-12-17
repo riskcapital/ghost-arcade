@@ -58,30 +58,55 @@ function createApparitionStore(root) {
     return { id, files: readFolder(dirOf(id)) };
   }
 
-  /** Write a bundle's files (replacing the folder's), atomically per file. */
-  function save(id, files) {
+  /**
+   * Write a bundle as one unit. Every file is checked first, the complete
+   * version is staged in a hidden sibling folder, then switched in with one
+   * rename. The replaced version stays as `.rollback-<id>` until the next
+   * save of that id. With `exclusive`, an existing id is never replaced.
+   */
+  function save(id, files, options = {}) {
     const dir = dirOf(id);
-    fs.mkdirSync(dir, { recursive: true });
-    const put = (name, data) => {
-      const tmp = path.join(dir, `.${name}.tmp`);
-      fs.writeFileSync(tmp, data);
-      fs.renameSync(tmp, path.join(dir, name));
+    const out = [];
+    const text = (key, name, required) => {
+      const value = String(files?.[key] ?? '');
+      if (Buffer.byteLength(value) > TEXT_LIMIT) throw new Error(`${name} is too large`);
+      if (required && !value.trim()) throw new Error(`${name} is empty`);
+      if (value.trim()) out.push([name, value]);
     };
-    for (const name of ['manifest.json', 'mesh.wgsl']) {
-      const text = String(files?.[name === 'manifest.json' ? 'manifest' : 'mesh'] ?? '');
-      if (text.length > TEXT_LIMIT) throw new Error(`${name} is too large`);
-      put(name, text);
-    }
-    for (const [key, name] of [['field', 'field.wgsl'], ['graph', 'graph.json']]) {
-      const text = String(files?.[key] ?? '');
-      if (text.length > TEXT_LIMIT) throw new Error(`${name} is too large`);
-      if (text.trim()) put(name, text);
-      else fs.rmSync(path.join(dir, name), { force: true });
-    }
+    text('manifest', 'manifest.json', true);
+    text('mesh', 'mesh.wgsl', true);
+    text('field', 'field.wgsl', false);
+    text('graph', 'graph.json', false);
     const thumb = typeof files?.thumbnail === 'string' ? /^data:image\/jpeg;base64,(.+)$/.exec(files.thumbnail) : null;
     if (thumb) {
       const bytes = Buffer.from(thumb[1], 'base64');
-      if (bytes.length <= THUMB_LIMIT) put('thumbnail.jpg', bytes);
+      if (bytes.length > THUMB_LIMIT) throw new Error('thumbnail.jpg is too large');
+      out.push(['thumbnail.jpg', bytes]);
+    }
+    ensure();
+    if (options.exclusive && fs.existsSync(dir)) throw new Error(`A system with the id ${id} already exists`);
+    // Hidden names never match ID_PATTERN, so list() and watch() ignore them.
+    const stage = path.join(root, `.stage-${id}-${process.pid}-${Date.now().toString(36)}`);
+    const rollback = path.join(root, `.rollback-${id}`);
+    fs.mkdirSync(stage);
+    try {
+      for (const [name, data] of out) fs.writeFileSync(path.join(stage, name), data);
+      if (options.exclusive && fs.existsSync(dir)) throw new Error(`A system with the id ${id} already exists`);
+      if (fs.existsSync(dir)) {
+        fs.rmSync(rollback, { recursive: true, force: true });
+        fs.renameSync(dir, rollback);
+        try {
+          fs.renameSync(stage, dir);
+        } catch (err) {
+          fs.renameSync(rollback, dir);
+          throw err;
+        }
+      } else {
+        fs.renameSync(stage, dir);
+      }
+    } catch (err) {
+      fs.rmSync(stage, { recursive: true, force: true });
+      throw err;
     }
     return { id, dir };
   }

@@ -15,10 +15,14 @@
       "maxStrips": 71,
       "steps": 96,
       "lanes": 9,
-      "count": "node_12lbfyb",
+      "count": 71,
       "castsShadow": true,
       "material": {
-        "albedo": "$node_88hj8c",
+        "albedo": [
+          0.82,
+          0.586,
+          0.5418
+        ],
         "metallic": 0.76,
         "roughness": 0.09,
         "clearcoat": 0.8,
@@ -38,10 +42,14 @@
       "maxStrips": 180,
       "steps": 1,
       "lanes": 1,
-      "count": "node_2kpbpp",
+      "count": 180,
       "castsShadow": true,
       "material": {
-        "albedo": "$node_x6keex",
+        "albedo": [
+          0.2888,
+          0.6253,
+          0.5234
+        ],
         "metallic": 0.56,
         "roughness": 0.11,
         "clearcoat": 0.75,
@@ -58,7 +66,7 @@
     }
   ],
   "motion": {
-    "speed": "$node_nzweie",
+    "speed": 1.06,
     "pressure": 0.4,
     "fracture": "$shatter",
     "memory": 0.5,
@@ -84,148 +92,6 @@
       "max": 1,
       "step": 0.005,
       "default": 0.44
-    },
-    {
-      "key": "node_12lbfyb",
-      "group": "Torus Knot Braid",
-      "label": "Strands",
-      "kind": "slider",
-      "min": 1,
-      "max": 71,
-      "step": 1,
-      "default": 71
-    },
-    {
-      "key": "node_hazedi",
-      "group": "Vortex & Swirl",
-      "label": "Radial pull",
-      "kind": "slider",
-      "min": -1,
-      "max": 1,
-      "step": 0.01,
-      "default": -0.25
-    },
-    {
-      "key": "node_cdfq4k",
-      "group": "Inner Reveal Glow",
-      "label": "Speed",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 0.47
-    },
-    {
-      "key": "node_88hj8c",
-      "group": "PBR Metal / Stone",
-      "label": "Base color",
-      "kind": "color",
-      "default": [
-        233,
-        200,
-        193
-      ]
-    },
-    {
-      "key": "node_2kpbpp",
-      "group": "Monolith Field",
-      "label": "Monoliths",
-      "kind": "slider",
-      "min": 8,
-      "max": 180,
-      "step": 1,
-      "default": 180
-    },
-    {
-      "key": "node_nzweie",
-      "group": "Asymmetric Memory",
-      "label": "Speed",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 1.06
-    },
-    {
-      "key": "node_1kbm1y5",
-      "group": "Tectonic Shatter & C",
-      "label": "Distance (m)",
-      "kind": "slider",
-      "min": 0,
-      "max": 2,
-      "step": 0.01,
-      "default": 0.37
-    },
-    {
-      "key": "node_x6keex",
-      "group": "PBR Metal / Stone 2",
-      "label": "Base color",
-      "kind": "color",
-      "default": [
-        145,
-        206,
-        190
-      ]
-    },
-    {
-      "key": "node_k82ykk",
-      "group": "Audio Bands",
-      "label": "Gain",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 1.3
-    },
-    {
-      "key": "node_cy5gn8",
-      "group": "Kick & Snare",
-      "label": "Gain",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 1.34
-    },
-    {
-      "key": "node_18ipom",
-      "group": "Math",
-      "label": "Mix amount",
-      "kind": "slider",
-      "min": 0,
-      "max": 1,
-      "step": 0.01,
-      "default": 0.5
-    },
-    {
-      "key": "node_umeuc",
-      "group": "Cosine Color Palette",
-      "label": "Phase shift",
-      "kind": "slider",
-      "min": -2,
-      "max": 2,
-      "step": 0.01,
-      "default": 0
-    },
-    {
-      "key": "node_lwd5d4",
-      "group": "GPU Particle Swarm",
-      "label": "Particles",
-      "kind": "slider",
-      "min": 1000,
-      "max": 268091,
-      "step": 1,
-      "default": 268091
-    },
-    {
-      "key": "node_vpfecc",
-      "group": "Stage Floor / Plinth",
-      "label": "Spin",
-      "kind": "slider",
-      "min": -4,
-      "max": 4,
-      "step": 0.01,
-      "default": 0
     }
   ],
   "looks": [],
@@ -313,7 +179,7 @@
           1,
           30
         ],
-        "spin": "$node_vpfecc",
+        "spin": 0,
         "material": {
           "albedo": [
             0.0012,
@@ -328,7 +194,7 @@
       }
     ],
     "particles": {
-      "count": "$node_lwd5d4",
+      "count": 268091,
       "center": [
         0,
         1,

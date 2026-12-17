@@ -11,7 +11,7 @@
  * works on `s` (StrandState) with `strip` and `t` (0 root .. 1 tip); block
  * code works on `b` (BlockState) with `index`.
  */
-import type { ClothDecl, EnvironmentDecl, GlassDecl, LightDecl, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
+import type { ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
 import { apparitionControls } from '../../forge/apparitionLook';
 import { mercurialControls, SPECIES_OPTIONS } from '../../forge/mercurial';
 import type { Family, ParamValue, PortType } from './graph';
@@ -97,6 +97,7 @@ export interface NodeDef {
   cloth?(c: EmitContext): ClothDecl;
   surface?(c: EmitContext): SurfaceDecl;
   particles?(c: EmitContext): ParticlesDecl;
+  goo?(c: EmitContext): GooDecl;
   environment?(c: EmitContext): { environment: EnvironmentDecl; optics?: StageDecl['optics'] };
   light?(c: EmitContext): LightDecl;
   camera?(c: EmitContext): Record<string, unknown>;
@@ -126,26 +127,7 @@ const stripShape = (c: EmitContext): MeshShape => ({ kind: 'strip', maxStrips: N
 
 // ── Forms & Emitters ───────────────────────────────────────────────────
 const forms: NodeDef[] = [
-  {
-    type: 'tide', label: 'Porcelain Courses', family: 'form',
-    description: 'Nested elliptical rims flare in a traveling pressure wave, with a delayed ripple at the lip.',
-    inputs: [], outputs: [{ key: 'out', label: 'Shells', type: 'strands' }],
-    params: [int('count','Courses',8,90,36),num('flare','Opening',0,0.45,0.17),num('pace','Travel',0,3,0.72),
-      num('edge','Rim width',0.005,0.055,0.022,0.001),num('lobes','Folds',1,9,3,1),DETAIL,LANES],
-    shape: stripShape,
-    strand: (c) => `let h = f32(strip) / max(1.0, f32(u.stripCount) - 1.0);
-    let a = TAU * t;
-    let phase0 = u.phase * ${c.n('pace')} - h * 4.8;
-    let fold0 = a * round(${c.n('lobes')}) + h * 3.4;
-    let pulse0 = pow(0.5 + 0.5 * cos(phase0 + 0.34 * sin(fold0)), 6.0);
-    let ring0 = 0.34 + 0.21 * sin(PI * h) + 0.04 * cos(fold0)
-        + ${c.n('flare')} * pulse0 + 0.012 * sin(phase0 * 4.0 + fold0);
-    s.dir = vec3f(cos(a),0.0,sin(a));
-    s.root = vec3f(0.0,0.17 + 1.48 * h,0.0);
-    s.p = s.root + vec3f(ring0 * cos(a),0.035 * sin(fold0) + pulse0 * 0.07,0.76 * ring0 * sin(a));
-    s.radius = ${c.n('edge')} * (0.91 + 0.09 * cos(fold0));
-    s.glow = vec3f(0.34,0.095,0.019) * pulse0 * pulse0;`,
-  },
+
   {
     type: 'ribbonArray', label: 'Ribbon / Cable Array', family: 'form',
     description: 'Strands that rise from a ring, line, grid, sphere or spiral: cables, foils, wires.',
@@ -556,6 +538,35 @@ const forms: NodeDef[] = [
       size: c.m('size'),
       flow: c.m('flow'),
       color: c.mc('color') as never,
+    }),
+  },
+  {
+    type: 'goo', label: 'Goo', family: 'form',
+    description: 'Stylised liquid: blobs that drift on a current in zero gravity, string out, split and merge, splash onto the floor and stage spheres, and burst on the beat. Pink and blue swirls, chrome, glass or glow; a picture can ride it. Connect to Goo on Output.',
+    inputs: [], outputs: [{ key: 'out', label: 'Goo', type: 'goo' }],
+    params: [
+      select('finish', 'Finish', [['milk', 'Milk'], ['chrome', 'Chrome'], ['iridescent', 'Iridescent'], ['glass', 'Glass'], ['glow', 'Glow']], 'milk'),
+      color('colorA', 'Color A', [245, 92, 172]), color('colorB', 'Color B', [72, 150, 255]),
+      num('swirl', 'Swirl', 0, 3, 0.6), num('swirlScale', 'Swirl scale', 0.1, 8, 1.6),
+      int('count', 'Blobs', 4, 256, 72), num('sizeMin', 'Smallest (m)', 0.01, 0.5, 0.05, 0.005), num('sizeMax', 'Largest (m)', 0.02, 1, 0.22, 0.01),
+      num('centerY', 'Height (m)', -1, 5, 1.2), num('spread', 'Spread (m)', 0.2, 4, 1.1),
+      num('flow', 'Current', 0, 6, 1.2), num('flowScale', 'Current scale', 0.1, 6, 1.3), num('speed', 'Speed', 0, 4, 1),
+      num('cohesion', 'Cohesion', 0, 6, 0.9), num('merge', 'Merge', 0.01, 0.5, 0.12, 0.005), num('stretch', 'Stretch', 0, 1.5, 0.35),
+      num('wobble', 'Wobble', 0, 2, 0.6), num('gravity', 'Gravity (m/s²)', -20, 20, 0), num('drag', 'Drag', 0, 8, 0.9),
+      { key: 'floor', label: 'Splash on the floor', kind: 'toggle', default: true },
+      num('splash', 'Beat splash', 0, 12, 3), num('react', 'Kick reaction', 0, 2, 0.6),
+      num('roughness', 'Roughness', 0.01, 1, 0.08), num('glow', 'Glow', 0, 8, 0), num('ior', 'Glass IOR', 1, 2.5, 1.33),
+      num('pictureMix', 'Picture', 0, 1, 0), num('pictureScale', 'Picture scale', 0.1, 8, 1),
+      int('seed', 'Seed', 0, 9999, 7),
+    ],
+    goo: (c) => ({
+      finish: String(c.v('finish')) as GooDecl['finish'],
+      colorA: c.mc('colorA') as never, colorB: c.mc('colorB') as never,
+      center: [0, Number(c.v('centerY')), 0],
+      floor: !!c.v('floor'),
+      ...Object.fromEntries(['swirl', 'swirlScale', 'count', 'sizeMin', 'sizeMax', 'spread', 'flow', 'flowScale', 'speed', 'cohesion',
+        'merge', 'stretch', 'wobble', 'gravity', 'drag', 'splash', 'react', 'roughness', 'glow', 'ior', 'pictureMix', 'pictureScale', 'seed']
+        .map((k) => [k, c.m(k)])),
     }),
   },
   {
@@ -1146,6 +1157,7 @@ const output: NodeDef = {
     { key: 'cloth', label: 'Cloth', type: 'cloth', multi: true },
     { key: 'surfaces', label: 'Stage', type: 'surface', multi: true },
     { key: 'particles', label: 'Swarm', type: 'particles' },
+    { key: 'goo', label: 'Goo', type: 'goo' },
     { key: 'lights', label: 'Lights', type: 'light', multi: true },
     { key: 'environment', label: 'Sky & Optics', type: 'environment' },
     { key: 'pelagic', label: 'Life', type: 'pelagic' }, { key: 'school', label: 'School', type: 'school' },
@@ -1154,6 +1166,219 @@ const output: NodeDef = {
   ],
   outputs: [], params: [],
 };
+
+// ── Built-in Specter vocabulary ────────────────────────────────────────
+// Forms, motions, surfaces and lamps taken from the hand-made Specters
+// (Molting Mill, Cathedral Loom, Obsidian Flora, Fracture Engine, Chrono
+// Orrery), so a graph, and Random, can reach the same look.
+const MICRO = select('micro', 'Micro surface', [['none', 'Smooth'], ['brushed', 'Brushed'], ['hammered', 'Hammered'], ['frost', 'Frosted'], ['stone', 'Stone'], ['liquid', 'Liquid']], 'none');
+const specterForms: NodeDef[] = [
+  {
+    type: 'peelFoils', label: 'Peeling Foils', family: 'form',
+    description: 'Foils and wires rooted on a sphere, peeling back in families like Molting Mill. A share of the wires run hot.',
+    inputs: [], outputs: [{ key: 'out', label: 'Foils', type: 'strands' }],
+    params: [int('count', 'Strands', 4, 600, 140), num('radiusM', 'Core radius (m)', 0.1, 1.5, 0.48), num('length', 'Length (m)', 0.1, 2.5, 0.95),
+      num('peel', 'Peel', -2, 2, 0.9), int('families', 'Families', 1, 7, 5), num('width', 'Foil width (mm)', 0.5, 60, 14, 0.5), num('wires', 'Wire share', 0, 1, 0.55),
+      num('hot', 'Hot share', 0, 0.4, 0.08, 0.005), color('hotColor', 'Hot color', [185, 255, 14]), DETAIL, LANES],
+    shape: stripShape,
+    strand: (c) => `let k = f32(strip);
+    let n = max(f32(u.stripCount), 1.0);
+    let y0 = 1.0 - 2.0 * (k + 0.5) / n;
+    let ring = sqrt(max(0.0, 1.0 - y0 * y0));
+    let a = k * 2.39996323;
+    let normal = vec3f(cos(a) * ring, y0, sin(a) * ring);
+    let fam = f32(strip % max(1u, u32(${c.n('families')})));
+    let side = normalize(cross(normal, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4, 0.0, 0.0));
+    let yaw = (fam / max(1.0, ${c.n('families')}) - 0.5) * 1.4;
+    let along = rotY(side, yaw);
+    let bendA = ${c.n('peel')} * t * t * (0.7 + 0.6 * hashU(strip + 9u));
+    s.dir = normalize(normal * cos(bendA) + along * sin(bendA));
+    s.root = ${HUB} + normal * ${c.n('radiusM')};
+    s.p = s.root + (normal * t * (1.0 - 0.3 * abs(bendA)) + along * 0.45 * bendA * t) * ${c.n('length')};
+    let wire = hashU(strip + 31u) < ${c.n('wires')};
+    s.radius = select(${c.n('width')} * 0.001 * pow(sin(PI * clamp(t, 0.02, 0.98)), 0.5), 0.0012, wire);
+    s.flat = select(1.0, 0.0, wire);
+    if (hashU(strip + 77u) < ${c.n('hot')}) { s.glow += ${c.col('hotColor')} * 0.8; }`,
+  },
+  {
+    type: 'whorl', label: 'Golden Whorl Blades', family: 'form',
+    description: 'Cupped blades on a golden spiral, inner ones closed and outer ones open, like Obsidian Flora.',
+    inputs: [], outputs: [{ key: 'out', label: 'Blades', type: 'strands' }],
+    params: [int('count', 'Blades', 3, 400, 55), num('length', 'Length (m)', 0.1, 2, 0.75), num('open', 'Open', 0, 1.6, 0.85), num('closed', 'Heart closed', 0, 1.6, 0.15),
+      num('cup', 'Cup', -1, 1, 0.35), num('width', 'Width (mm)', 2, 200, 70, 1), num('rise', 'Rise (m)', 0, 1, 0.22), DETAIL, LANES],
+    shape: stripShape,
+    strand: (c) => `let k = f32(strip);
+    let f = (k + 0.5) / max(f32(u.stripCount), 1.0);
+    let a = k * 2.39996323;
+    let lift = mix(${c.n('closed')}, ${c.n('open')}, sqrt(f));
+    s.dir = vec3f(cos(a) * sin(1.5707963 - lift), cos(1.5707963 - lift), sin(a) * sin(1.5707963 - lift));
+    s.root = ${HUB} + vec3f(0.0, -${c.n('rise')} * (1.0 - f), 0.0);
+    let out = vec3f(cos(a), 0.0, sin(a));
+    s.p = s.root + s.dir * t * ${c.n('length')} * (0.55 + 0.45 * f) - out * ${c.n('cup')} * t * t * 0.25 * ${c.n('length')};
+    s.radius = ${c.n('width')} * 0.0005 * pow(sin(PI * clamp(t, 0.01, 0.99)), 0.7) * (0.6 + 0.4 * f);
+    s.flat = 1.0;`,
+  },
+  {
+    type: 'gimbalRings', label: 'Gimbal Rings', family: 'form',
+    description: 'Nested flat bands that counter-rotate on tilted axes, like Chrono Orrery.',
+    inputs: [], outputs: [{ key: 'out', label: 'Rings', type: 'strands' }],
+    params: [int('count', 'Rings', 1, 24, 7), num('radiusM', 'Inner radius (m)', 0.1, 2, 0.42), num('gap', 'Gap (m)', 0.02, 0.6, 0.12), num('band', 'Band (mm)', 2, 120, 34, 1),
+      num('spin', 'Spin', -3, 3, 0.61), num('tilt', 'Precession', 0, 1.5, 0.82), select('detail', 'Detail', [['96', 'Fine · 96 rows'], ['144', 'Ultra · 144 rows'], ['192', 'Max · 192 rows']], '144'), LANES],
+    shape: stripShape,
+    strand: (c) => `let k = f32(strip);
+    let a = TAU * t;
+    let r = ${c.n('radiusM')} + k * ${c.n('gap')};
+    let dirSign = select(1.0, -1.0, (strip % 2u) == 1u);
+    let spin = u.phase * ${c.n('spin')} * (1.0 + 0.13 * k) * dirSign;
+    let tilt = ${c.n('tilt')} * (0.35 + 0.65 * hashU(strip + 4u)) * sin(u.phase * 0.21 + k);
+    var q = vec3f(cos(a) * r, 0.0, sin(a) * r);
+    q = rotY(rotX(rotY(q, spin), tilt), k * 0.9);
+    s.root = ${HUB};
+    s.dir = normalize(q + vec3f(1e-4));
+    s.p = ${HUB} + q;
+    s.radius = ${c.n('band')} * 0.0005;
+    s.flat = 1.0;`,
+  },
+  {
+    type: 'archStrings', label: 'Arch Strings', family: 'form',
+    description: 'Banks of strings strung from a floor rail up to an arch, like Cathedral Loom.',
+    inputs: [], outputs: [{ key: 'out', label: 'Strings', type: 'strands' }],
+    params: [int('count', 'Strings', 2, 800, 230), int('banks', 'Banks', 1, 9, 5), num('span', 'Span (m)', 0.3, 6, 2.6), num('top', 'Arch top (m)', 0.4, 4, 2.3),
+      num('curve', 'Arch curve', 0, 1.5, 0.45), num('depth', 'Bank depth (m)', 0, 1, 0.16), num('slack', 'Slack (m)', 0, 0.3, 0.03), num('radius', 'Thickness (mm)', 0.2, 12, 1.4, 0.1), DETAIL, select('lanes', 'Sides', [['6', '6'], ['8', '8']], '8')],
+    shape: stripShape,
+    strand: (c) => `let banks = max(1u, u32(${c.n('banks')}));
+    let perBank = max(1u, u.stripCount / banks);
+    let b = f32(strip % banks);
+    let i = f32(strip / banks);
+    let x = (i / max(1.0, f32(perBank) - 1.0) - 0.5) * ${c.n('span')};
+    let z = (b - (f32(banks) - 1.0) * 0.5) * ${c.n('depth')};
+    let top = ${c.n('top')} - ${c.n('curve')} * x * x;
+    s.root = vec3f(x, 0.05, z);
+    s.dir = vec3f(0.0, 1.0, 0.0);
+    s.p = mix(s.root, vec3f(x, top, z), t) + vec3f(0.0, 0.0, ${c.n('slack')} * sin(PI * t));
+    s.radius = ${c.n('radius')} * 0.001;`,
+  },
+  {
+    type: 'needles', label: 'Ferro Needles', family: 'form',
+    description: 'Tapered spikes standing out of a sphere, growing with the bass, like the Fracture Engine needles.',
+    inputs: [], outputs: [{ key: 'out', label: 'Needles', type: 'strands' }],
+    params: [int('count', 'Needles', 8, 2000, 520), num('radiusM', 'Sphere radius (m)', 0.1, 1.5, 0.5), num('length', 'Length (m)', 0.02, 1.2, 0.32), num('react', 'Bass growth', 0, 2, 0.8),
+      num('radius', 'Base (mm)', 0.5, 40, 9, 0.5), select('detail', 'Detail', [['24', 'Light'], ['48', 'Fine']], '24'), select('lanes', 'Sides', [['6', '6'], ['9', '9']], '6')],
+    shape: stripShape,
+    strand: (c) => `let k = f32(strip);
+    let n = max(f32(u.stripCount), 1.0);
+    let y0 = 1.0 - 2.0 * (k + 0.5) / n;
+    let ring = sqrt(max(0.0, 1.0 - y0 * y0));
+    let a = k * 2.39996323;
+    s.dir = vec3f(cos(a) * ring, y0, sin(a) * ring);
+    s.root = ${HUB} + s.dir * ${c.n('radiusM')};
+    let grow = ${c.n('length')} * (0.35 + hashU(strip + 2u) * 0.65) * (1.0 + ${c.n('react')} * u.audio.y);
+    s.p = s.root + s.dir * t * grow;
+    s.radius = ${c.n('radius')} * 0.001 * (1.0 - t * 0.96);`,
+  },
+  {
+    type: 'faultSlabs', label: 'Fault Slabs', family: 'form',
+    description: 'A drum, obelisk or hourglass of slabs cut along staggered fault lines, like the Fracture Engine shell.',
+    inputs: [], outputs: [{ key: 'out', label: 'Slabs', type: 'blocks' }],
+    params: [int('rings', 'Rings', 2, 40, 10), int('lanes', 'Lanes', 3, 64, 16), select('silhouette', 'Silhouette', [['drum', 'Drum'], ['obelisk', 'Obelisk'], ['hourglass', 'Hourglass'], ['diamond', 'Diamond']]),
+      num('radiusM', 'Radius (m)', 0.2, 2.5, 0.75), num('height', 'Height (m)', 0.3, 4, 1.9), num('depth', 'Thickness (m)', 0.01, 0.5, 0.09), num('gap', 'Gap', 0, 0.5, 0.07), num('stagger', 'Fault stagger', 0, 1, 0.5)],
+    shape: (c) => ({ kind: 'blocks', maxStrips: Number(c.v('rings')) * Number(c.v('lanes')), steps: 1, lanes: 1 }),
+    block: (c) => {
+      const lanes = Math.max(3, Math.round(Number(c.v('lanes'))));
+      const sil: Record<string, string> = {
+        drum: '1.0', obelisk: '(1.0 - 0.7 * h)', hourglass: '(0.45 + 0.55 * abs(h * 2.0 - 1.0))', diamond: '(1.0 - abs(h * 2.0 - 1.0) * 0.85)',
+      };
+      return `let lanes = ${lanes}u;
+    let rings = max(1.0, ceil(f32(u.stripCount) / f32(lanes)));
+    let ri = f32(index / lanes);
+    let h = (ri + 0.5) / rings;
+    let shift = ${c.n('stagger')} * select(0.0, 0.5, (index / lanes) % 2u == 1u) + 0.15 * hashU(index / lanes + 40u);
+    let a = (f32(index % lanes) + shift) / f32(lanes) * TAU;
+    let r = ${c.n('radiusM')} * ${sil[String(c.v('silhouette'))] ?? sil.drum};
+    let ringH = ${c.n('height')} / rings;
+    b.center = vec3f(cos(a) * r, 0.08 + (ri + 0.5) * ringH, sin(a) * r);
+    b.size = vec3f(TAU * r / f32(lanes) * (1.0 - ${c.n('gap')}), ringH * (1.0 - ${c.n('gap')}), ${c.n('depth')});
+    b.rotation = vec3f(0.0, 1.5707963 - a, 0.0);
+    b.root = b.center;`;
+    },
+  },
+];
+
+const specterDeformers: NodeDef[] = [
+  {
+    type: 'pluck', label: 'Pluck', family: 'deform',
+    description: 'Strings ring in a harmonic when the kick (or any wired signal) strikes, then decay, like Cathedral Loom.',
+    inputs: GEO_IN, outputs: GEO_OUT,
+    params: [num('mode', 'Harmonic', 1, 7, 3, 1), num('amplitude', 'Amplitude (m)', 0, 0.3, 0.05), num('strike', 'Strike', 0, 1, 1), num('pitch', 'Pitch', 1, 40, 14)],
+    strand: (c) => `let side = normalize(cross(s.dir, vec3f(0.0, 0.0, 1.0)) + vec3f(1e-4, 0.0, 0.0));
+    let hit = max(kick(), 0.0) * ${c.n('strike')} * (0.6 + 0.4 * hashU(strip + 61u));
+    s.p += side * sin(round(${c.n('mode')}) * PI * t) * sin(u.time * ${c.n('pitch')} + f32(strip)) * hit * ${c.n('amplitude')};
+    s.glow += vec3f(0.9, 0.75, 0.5) * hit * 0.08 * sin(PI * t);`,
+    block: (c) => `b.center.z += sin(u.time * ${c.n('pitch')} + f32(index)) * kick() * ${c.n('strike')} * ${c.n('amplitude')};`,
+  },
+  {
+    type: 'counterRotate', label: 'Counter-Rotate', family: 'deform',
+    description: 'Turns alternate strands or blocks in opposite directions about the vertical axis.',
+    inputs: GEO_IN, outputs: GEO_OUT,
+    params: [num('speed', 'Speed', -3, 3, 0.35), num('spread', 'Speed spread', 0, 1, 0.3)],
+    strand: (c) => `let dirSign = select(1.0, -1.0, (strip % 2u) == 1u);
+    let turn = u.phase * ${c.n('speed')} * dirSign * (1.0 + ${c.n('spread')} * hashU(strip + 5u));
+    s.p = ${HUB} + rotY(s.p - ${HUB}, turn);
+    s.root = ${HUB} + rotY(s.root - ${HUB}, turn);
+    s.dir = rotY(s.dir, turn);`,
+    block: (c) => `let dirSign = select(1.0, -1.0, (index % 2u) == 1u);
+    let turn = u.phase * ${c.n('speed')} * dirSign * (1.0 + ${c.n('spread')} * hashU(index + 5u));
+    b.center = ${HUB} + rotY(b.center - ${HUB}, turn);
+    b.rotation.y += turn;`,
+  },
+];
+
+/** Named surfaces from the built-ins: [albedo, metallic, roughness, clearcoat, glow, finish]. */
+export const SURFACES: Record<string, { label: string; albedo: [number, number, number]; metallic: number; roughness: number; clearcoat: number; glow: number; iridescence?: number; film?: number; anisotropy?: number; sss?: number; sheen?: number; micro?: string; microStrength?: number }> = {
+  chrome: { label: 'Mill chrome', albedo: [208, 214, 221], metallic: 1, roughness: 0.085, clearcoat: 0.3, glow: 4 },
+  steel: { label: 'Loom steel', albedo: [222, 232, 243], metallic: 1, roughness: 0.1, clearcoat: 0.35, glow: 3, anisotropy: 0.55, micro: 'brushed', microStrength: 0.35 },
+  silver: { label: 'Flora silver', albedo: [196, 198, 204], metallic: 0.92, roughness: 0.145, clearcoat: 0.38, glow: 4, iridescence: 0.25, film: 420 },
+  porcelain: { label: 'Orrery porcelain', albedo: [241, 225, 199], metallic: 0.03, roughness: 0.39, clearcoat: 0.52, glow: 1.5, sss: 0.35 },
+  obsidian: { label: 'Obsidian', albedo: [22, 22, 26], metallic: 0.2, roughness: 0.06, clearcoat: 0.9, glow: 6, iridescence: 0.45, film: 640 },
+  oilslick: { label: 'Oil slick', albedo: [60, 62, 70], metallic: 1, roughness: 0.12, clearcoat: 0.6, glow: 5, iridescence: 0.9, film: 520 },
+  gold: { label: 'Brushed gold', albedo: [232, 188, 112], metallic: 1, roughness: 0.2, clearcoat: 0.2, glow: 3, anisotropy: 0.7, micro: 'brushed', microStrength: 0.45 },
+  slate: { label: 'Fracture slate', albedo: [74, 72, 70], metallic: 0.15, roughness: 0.55, clearcoat: 0.1, glow: 8, micro: 'stone', microStrength: 0.5 },
+  pearl: { label: 'Pearl', albedo: [236, 232, 226], metallic: 0.2, roughness: 0.22, clearcoat: 0.8, glow: 2, iridescence: 0.55, film: 380, sheen: 0.4 },
+  copper: { label: 'Hammered copper', albedo: [214, 134, 96], metallic: 1, roughness: 0.24, clearcoat: 0.15, glow: 4, micro: 'hammered', microStrength: 0.5 },
+};
+
+const specterLooks: NodeDef[] = [
+  {
+    type: 'surface', label: 'Surface Finish', family: 'look',
+    description: 'A full surface: base color, metal and roughness, plus thin-film iridescence, brushed anisotropy, subsurface glow, sheen and a micro pattern.',
+    inputs: [], outputs: [{ key: 'out', label: 'Material', type: 'material' }],
+    params: [select('preset', 'Start from', Object.entries(SURFACES).map(([k, s]) => [k, s.label]), 'chrome'),
+      color('albedo', 'Base color', [208, 214, 221]), num('metallic', 'Metallic', 0, 1, 1), num('roughness', 'Roughness', 0.02, 1, 0.085), num('clearcoat', 'Clear coat', 0, 1, 0.3), num('glow', 'Glow', 0, 40, 4, 0.1),
+      num('iridescence', 'Iridescence', 0, 1, 0), num('film', 'Film (nm)', 50, 1200, 450, 5), num('anisotropy', 'Brushed', -1, 1, 0), num('sss', 'Subsurface', 0, 1, 0), num('sheen', 'Sheen', 0, 1, 0),
+      MICRO, num('microStrength', 'Micro strength', 0, 1, 0.3)],
+    material: (c) => ({
+      albedo: c.mc('albedo') as never, metallic: c.m('metallic'), roughness: c.m('roughness'), clearcoat: c.m('clearcoat'), glow: c.m('glow'),
+      finish: {
+        iridescence: Number(c.v('iridescence')), filmThicknessNm: Number(c.v('film')), anisotropy: Number(c.v('anisotropy')),
+        sss: Number(c.v('sss')), sheen: Number(c.v('sheen')),
+        ...(c.v('micro') !== 'none' ? { microPattern: String(c.v('micro')) as MaterialFinish['microPattern'], microStrength: Number(c.v('microStrength')), microScale: 90 } : {}),
+      },
+    }),
+  },
+  {
+    type: 'practicalLamp', label: 'Practical Lamp', family: 'look',
+    description: 'A lamp you can see: a glowing bulb in the scene that also casts a shadowing spot, like the Mill and Loom lamps.',
+    inputs: [], outputs: [{ key: 'out', label: 'Light', type: 'light' }],
+    params: [num('x', 'X (m)', -4, 4, 0.9), num('y', 'Height (m)', 0, 5, 2.3), num('z', 'Z (m)', -4, 4, 0.6), color('color', 'Color', [255, 196, 140]),
+      num('intensity', 'Power', 0, 4000, 420, 10), num('angle', 'Cone (rad)', 0.2, 1.6, 1.0), num('bulb', 'Bulb (m)', 0.005, 0.3, 0.035, 0.005), num('glowAmount', 'Bulb glow', 0, 200, 60, 1)],
+    light: (c) => ({
+      position: [Number(c.v('x')), Number(c.v('y')), Number(c.v('z'))],
+      color: (c.v('color') as number[]).map((x) => Math.pow(x / 255, 2.2)) as [number, number, number],
+      intensity: c.m('intensity'), angle: Number(c.v('angle')),
+      lamp: { radius: Number(c.v('bulb')), glow: Number(c.v('glowAmount')) },
+    }),
+  },
+];
 
 // Keep the ranges, units and defaults of the native Specter. Counts live in
 // the inspector and can also be published to the layer like other integers.
@@ -1195,8 +1420,8 @@ const worlds: NodeDef[] = [
       num('bloom', 'Bloom', 0, 0.6, 0.095, 0.005), ...worldSettings('bankStrength'),
       select('recallSlot', 'Saved view', [['0','Passage flank'], ['1','Western shoal'], ['2','Deep drift'], ['3','Overhead']]),
       ...worldSettings('freeX', 'freeY', 'freeZ', 'freeYaw', 'freePitch')]),
-  part('mercury', 'Liquid Mercury', 'Colliding mirror bodies with glass inclusions and incandescent seams.',
-    worldSettings('fusion', 'glassShare', 'mirrors', 'lavaGlow')),
+  part('mercury', 'Liquid Mercury', 'Colliding mirror bodies with glass inclusions and incandescent seams. Shape them wider, longer or deeper; Trail stretches them back into space as they flow, and Breakup lets the tail pinch off and rejoin.',
+    worldSettings('fusion', 'glassShare', 'mirrors', 'lavaGlow', 'mercuryWidth', 'mercuryLength', 'mercuryDepth', 'mercuryTrail', 'mercuryBreakup')),
   part('creatures', 'Tendril Creatures', 'Choose a head form and blend in other species. Attach Flowing Tendrils to sculpt the motion.',
     [select('species', 'Head shape', SPECIES_OPTIONS.map((s, i) => [String(i), s.label])),
       ...worldSettings('medusae', 'headVariety', 'anemoneGlow')], [socket('tendrils', 'Tendrils')]),
@@ -1211,7 +1436,7 @@ const worlds: NodeDef[] = [
     worldSettings('audioDrive', 'impact', 'bassForce', 'spark', 'release')),
 ];
 
-export const NODE_DEFS: NodeDef[] = [...forms, ...worlds, ...deformers, ...looks, ...signals, output];
+export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...signals, output];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 /** Nodes that become a parameter slot (an inspector control). */
 export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc']);

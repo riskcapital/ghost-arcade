@@ -5,7 +5,7 @@ import { buildDemoSongs } from './demoSongs';
 import { TRACK_IDS } from './session';
 import { normalizeSong } from './songs';
 import { isPaletteId } from './studioPalettes';
-import { patternBeats } from './drumPattern';
+import { patternBeats, stepsBetween } from './drumPattern';
 
 const clips = (session: ReturnType<typeof defaultProjectState>['session']) => TRACK_IDS.flatMap((t) => session[t]).filter(Boolean);
 
@@ -77,18 +77,41 @@ describe('the demo songs', () => {
     }
   });
 
-  it('ends an eight-bar phrase in a fill: the snare plays through the last beat', () => {
-    let phrases = 0;
+  it('keeps distinct drum phrasing and intentional cuts through the scheduler', () => {
+    const patterns = new Set<string>();
     for (const song of songs) {
-      for (const clip of song.session.beats) {
-        if (clip?.kind !== 'beat' || patternBeats(clip.pattern) !== 32 || clip.name.startsWith('Bridge')) continue;
-        phrases++;
-        const steps = clip.pattern.steps;
-        const lastBeat = clip.pattern.tracks.snare.slice(steps - steps / 32);
-        expect(lastBeat.filter((v) => v > 0).length, `${song.name} ${clip.name}`).toBeGreaterThanOrEqual(2);
+      const drums = (name: string) => {
+        const clip = song.session.beats[song.sections.find(s => s.name === name)!.row];
+        if (clip?.kind !== 'beat') throw new Error(song.name);
+        expect(patternBeats(clip.pattern)).toBe(32);
+        return stepsBetween(clip.pattern, 0, 32);
+      };
+      const verse = drums('Verse');
+      patterns.add(JSON.stringify(verse));
+      if (song.bpm >= 160) {
+        expect(verse.some(h => h.voice === 'snare' && h.velocity < 0.4)).toBe(true);
+        expect(verse.every(h => h.beat < 31.25)).toBe(true);
+        expect(drums('Chorus').some(h => h.beat > 31.5)).toBe(true);
+      } else if (song.bpm < 90) {
+        expect(verse.some(h => h.voice === 'rim' && h.beat === 2)).toBe(true);
+        const dub = drums('Dub');
+        expect(dub.some(h => h.beat >= 12 && h.beat < 16)).toBe(false);
+        expect(dub.some(h => h.beat >= 24 && h.beat < 28)).toBe(false);
+        expect(song.session.chords[3]?.kind === 'notes' && song.session.chords[3].tone).toBe('keys.sound-return');
       }
     }
-    expect(phrases).toBeGreaterThan(10);
+    expect(patterns.size).toBe(10);
+  });
+
+  it('keeps all note gates in bounds and gives each arrangement a credited source', () => {
+    for (const song of songs) {
+      expect(song.notes).toContain('Jamaican Song and Story');
+      for (const clip of clips(song.session)) {
+        if (clip?.kind !== 'notes') continue;
+        expect(clip.tone).toBeTruthy();
+        expect(clip.notes.every(n => Number.isInteger(n.note) && n.dur > 0 && n.beat + n.dur <= clip.beats + 1e-6)).toBe(true);
+      }
+    }
   });
 
   it('draws every look on something solid: the bottom layer of a clip\'s visuals is never see-through', () => {

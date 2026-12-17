@@ -22,20 +22,20 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     }
     let centered = vec3f(q.x, q.z - 0.35, q.y) * 0.68;
     s.root = vec3f(0.0, 0.9, 0.0);
-    s.p = s.root + rotY(centered * param(1u), u.phase * 0.22);
+    s.p = s.root + rotY(centered * 1.05, u.phase * 0.22);
     s.dir = normalize(s.p - s.root + vec3f(1e-4, 0.0, 0.0));
     s.radius = 5.5 * 0.001 * (0.4 + 0.6 * sin(PI * clamp(t, 0.02, 0.98)));
     s.flat = 0.35;
     }
     // 3D Noise Displace (noise)
     {
-    let np = s.p * param(2u) + vec3f(0.0, u.phase * 0.4, 0.0);
+    let np = s.p * 1.8 + vec3f(0.0, u.phase * 0.4, 0.0);
     let disp = vec3f(noise3(np), noise3(np + vec3f(19.3, 7.1, 3.7)), noise3(np + vec3f(5.2, 23.8, 11.4)));
-    s.p += disp * (u.audio.z * param(10u)) * (0.15 + 0.85 * t);
+    s.p += disp * (u.audio.z * 1.2) * (0.15 + 0.85 * t);
     }
     // Inner Reveal Glow (glowA)
     {
-    s.glow += (max(vec3f(0.0), (vec3f(0.18, 0.48, 0.56) + vec3f(0.28, 0.45, 0.44) * cos(TAU * (vec3f(1.0, 1.0, 0.8) * ((t) * 1.2 + param(11u)) + vec3f(0.42, 0.12, 0.04))))) * 1.2) * exp(-abs(t - fract(u.phase * param(3u) + hashU(strip + 3u))) * 16.0) * 1.25;
+    s.glow += (max(vec3f(0.0), (vec3f(0.18, 0.48, 0.56) + vec3f(0.28, 0.45, 0.44) * cos(TAU * (vec3f(1.0, 1.0, 0.8) * ((t) * 1.2 + 0.0) + vec3f(0.42, 0.12, 0.04))))) * 1.2) * exp(-abs(t - fract(u.phase * 0.32 + hashU(strip + 3u))) * 16.0) * 1.25;
     }
     return s;
 }
@@ -62,7 +62,7 @@ fn mesh1(index: u32) -> BlockState {
     }
     // Emission Tint (tintB)
     {
-    b.glow += (max(vec3f(0.0), (vec3f(0.18, 0.48, 0.56) + vec3f(0.28, 0.45, 0.44) * cos(TAU * (vec3f(1.0, 1.0, 0.8) * ((t) * 1.2 + param(11u)) + vec3f(0.42, 0.12, 0.04))))) * 1.2) * exp(-abs(apparitionField(b.center, u.core)) * param(8u));
+    b.glow += (max(vec3f(0.0), (vec3f(0.18, 0.48, 0.56) + vec3f(0.28, 0.45, 0.44) * cos(TAU * (vec3f(1.0, 1.0, 0.8) * ((t) * 1.2 + 0.0) + vec3f(0.42, 0.12, 0.04))))) * 1.2) * exp(-abs(apparitionField(b.center, u.core)) * 4.5);
     }
     return b;
 }

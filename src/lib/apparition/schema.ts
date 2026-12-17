@@ -27,15 +27,49 @@ export type GlassCore = 'lattice' | 'blobs' | 'fold' | 'still';
 /** A number, or `$key` for a control's value. */
 export type Ref<T> = T | string;
 
+/** Surface finish the render core reads per mesh (thin film, brushed metal,
+ *  subsurface, sheen, micro pattern). Plain values, not control refs. */
+export interface MaterialFinish {
+  iridescence?: number;
+  filmThicknessNm?: number;
+  filmIor?: number;
+  anisotropy?: number;
+  sss?: number;
+  sheen?: number;
+  anisotropyRotation?: number;
+  microPattern?: 'brushed' | 'hammered' | 'frost' | 'stone' | 'liquid';
+  microScale?: number;
+  microStrength?: number;
+  /** Coating over the base: how much of it, its tint, roughness, glaze, metal. */
+  coverage?: number;
+  coatTint?: [number, number, number];
+  coatRoughness?: number;
+  coatGlaze?: number;
+  coatMetal?: number;
+  sssColor?: [number, number, number];
+  attenuation?: number;
+}
+const FINISH_NUMBERS: Record<string, [number, number]> = {
+  iridescence: [0, 1], filmThicknessNm: [50, 1200], filmIor: [1, 3], anisotropy: [-1, 1], anisotropyRotation: [-360, 360], sss: [0, 1], sheen: [0, 1],
+  microScale: [1, 400], microStrength: [0, 1], coverage: [0, 1], coatRoughness: [0, 1], coatGlaze: [0, 1], coatMetal: [0, 1], attenuation: [0, 200],
+};
+const FINISH_COLORS = ['coatTint', 'sssColor'];
+/** The named finishes earlier bundles stored as a string (`finish: "mercury"`).
+ *  They still load: the scene converts them to the object form when it renders. */
+export const FINISH_PRESETS = ['polished', 'porcelain', 'velvet', 'opal', 'wax', 'wet-rock', 'mercury', 'brushed', 'turned', 'hammered', 'iridescent', 'frosted'] as const;
+const MICRO_PATTERNS = ['brushed', 'hammered', 'frost', 'stone', 'liquid'];
+
 export interface MeshMaterial {
+  /** The finish as plain settings; a preset name from older bundles (with
+   *  finishAmount, coatingColor, lightReach) is converted when rendered. */
+  finish?: MaterialFinish | string;
   albedo?: Ref<[number, number, number]>;
   metallic?: Ref<number>;
   roughness?: Ref<number>;
   clearcoat?: Ref<number>;
   /** Emission strength; the kernel's emission color is multiplied by it. */
   glow?: Ref<number>;
-  /** Physical micro-surface / coating finish (brushed, iridescent, porcelain, opal, velvet, wax, wet-rock, mercury, etc.). */
-  finish?: string;
+  /** For a preset-name finish only. */
   finishAmount?: Ref<number>;
   coatingColor?: Ref<[number, number, number]>;
   lightReach?: Ref<number>;
@@ -82,6 +116,8 @@ export interface LightDecl {
   color?: [number, number, number];
   intensity?: Ref<number>;
   angle?: number;
+  /** A visible bulb at the light: a glowing sphere of this radius (m). */
+  lamp?: { radius: number; glow: number };
   gobo?: number;
   goboScale?: number;
   softness?: number;
@@ -153,6 +189,22 @@ export interface ParticlesDecl {
   flow?: Ref<number>;
 }
 
+/** Goo: stylised zero-gravity liquid, traced exactly per pixel (native `goo.rs`). */
+export interface GooDecl {
+  /** Numbers: count, sizeMin, sizeMax, spread, flow, flowScale, speed, cohesion, merge, stretch,
+   *  wobble, drag, splash, react, roughness, glow, ior, swirl, swirlScale, pictureMix, pictureScale, seed. */
+  [key: string]: unknown;
+  center?: [number, number, number];
+  gravity?: Ref<number>;
+  floor?: boolean;
+  finish?: 'milk' | 'chrome' | 'iridescent' | 'glass' | 'glow';
+  colorA?: Ref<[number, number, number]>;
+  colorB?: Ref<[number, number, number]>;
+}
+export const GOO_NUMBERS = ['count', 'sizeMin', 'sizeMax', 'spread', 'flow', 'flowScale', 'speed', 'cohesion', 'merge', 'stretch',
+  'wobble', 'drag', 'splash', 'react', 'roughness', 'glow', 'ior', 'swirl', 'swirlScale', 'pictureMix', 'pictureScale', 'seed', 'gravity'] as const;
+const GOO_FINISHES = ['milk', 'chrome', 'iridescent', 'glass', 'glow'];
+
 /** Reflected HDR sky/studio environment & ambient balance. */
 export interface EnvironmentDecl {
   kind?: 'studio' | 'dusk';
@@ -208,6 +260,7 @@ export interface StageDecl {
   matter?: MatterDecl;
   surfaces?: SurfaceDecl[];
   particles?: ParticlesDecl;
+  goo?: GooDecl;
 }
 
 /** Engine services a bundle opts into: the shared 64³ fluid (its smoke
@@ -358,13 +411,30 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
     refOk(`${where}.material.albedo`, mat.albedo, isVec3);
     refOk(`${where}.material.coatingColor`, mat.coatingColor, isVec3);
     for (const k of ['metallic', 'roughness', 'clearcoat', 'glow', 'finishAmount', 'lightReach']) refOk(`${where}.material.${k}`, mat[k], isNum);
+    let finish: MaterialFinish | string | undefined;
+    if (typeof mat.finish === 'string' && mat.finish) {
+      if ((FINISH_PRESETS as readonly string[]).includes(mat.finish)) finish = mat.finish;
+      else bad(`${where}.material.finish must be finish settings or one of ${FINISH_PRESETS.join(', ')}`);
+    } else if (isObject(mat.finish)) {
+      finish = {};
+      for (const [k, v] of Object.entries(mat.finish)) {
+        if (k === 'microPattern') {
+          if (MICRO_PATTERNS.includes(v as string)) finish.microPattern = v as MaterialFinish['microPattern'];
+          else bad(`${where}.material.finish.microPattern must be one of ${MICRO_PATTERNS.join(', ')}`);
+        } else if (FINISH_COLORS.includes(k) && isVec3(v)) {
+          (finish as Record<string, unknown>)[k] = (v as number[]).map((c) => Math.min(4, Math.max(0, c)));
+        } else if (FINISH_NUMBERS[k] && isNum(v)) {
+          (finish as Record<string, number>)[k] = Math.min(FINISH_NUMBERS[k][1], Math.max(FINISH_NUMBERS[k][0], v as number));
+        } else bad(`${where}.material.finish.${k} is not a finish setting`);
+      }
+    }
     return [{
       name: typeof m.name === 'string' && m.name ? m.name.slice(0, 40) : `Mesh ${i + 1}`,
       kind, maxStrips, steps, lanes, count,
       castsShadow: m.castsShadow !== false,
       material: {
         albedo: mat.albedo, metallic: mat.metallic, roughness: mat.roughness, clearcoat: mat.clearcoat, glow: mat.glow,
-        ...(typeof mat.finish === 'string' && mat.finish ? { finish: mat.finish } : {}),
+        ...(finish ? { finish } : {}),
         ...(mat.finishAmount !== undefined ? { finishAmount: mat.finishAmount } : {}),
         ...(mat.coatingColor !== undefined ? { coatingColor: mat.coatingColor } : {}),
         ...(mat.lightReach !== undefined ? { lightReach: mat.lightReach } : {}),
@@ -400,7 +470,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
 
   const stage: StageDecl = isObject(raw.stage) ? normalizeStage(raw.stage, bad, refOk) : {};
   const hasWorld = !!(stage.pelagic && ['mirrors', 'medusae', 'crystals', 'plants'].some(k => stage.pelagic?.[k] !== undefined));
-  const hasSubsystem = !!(stage.matter || stage.cloth?.length || stage.surfaces?.length || stage.particles);
+  const hasSubsystem = !!(stage.matter || stage.cloth?.length || stage.surfaces?.length || stage.particles || stage.goo);
   if (!rawMeshes.length && !hasWorld && !hasSubsystem)
     bad('declares no meshes or Mercurial world');
   const capabilities: ApparitionCapability[] = (Array.isArray(raw.capabilities) ? raw.capabilities : []).flatMap((c: unknown) => {
@@ -468,6 +538,8 @@ function normalizeStage(
         ...(isNum(l.goboScale) ? { goboScale: l.goboScale } : {}),
         ...(isNum(l.softness) ? { softness: l.softness } : {}),
         ...(typeof l.shadow === 'boolean' ? { shadow: l.shadow } : {}),
+        ...(isObject(l.lamp) && isNum(l.lamp.radius) && isNum(l.lamp.glow)
+          ? { lamp: { radius: Math.min(0.5, Math.max(0.002, l.lamp.radius)), glow: Math.min(400, Math.max(0, l.lamp.glow)) } } : {}),
       }];
     });
   }
@@ -624,6 +696,27 @@ function normalizeStage(
       ...(pt.color !== undefined ? { color: pt.color } : {}),
       ...(pt.flow !== undefined ? { flow: pt.flow } : {}),
     };
+  }
+  if (isObject(s.goo)) {
+    const g = s.goo;
+    const goo: GooDecl = {};
+    for (const k of GOO_NUMBERS) {
+      if (g[k] === undefined) continue;
+      refOk(`stage.goo.${k}`, g[k], isNum);
+      goo[k] = g[k];
+    }
+    for (const k of ['colorA', 'colorB']) {
+      if (g[k] === undefined) continue;
+      refOk(`stage.goo.${k}`, g[k], isVec3);
+      goo[k] = g[k];
+    }
+    if (isVec3(g.center)) goo.center = g.center;
+    if (typeof g.floor === 'boolean') goo.floor = g.floor;
+    if (typeof g.finish === 'string') {
+      if (GOO_FINISHES.includes(g.finish)) goo.finish = g.finish as GooDecl['finish'];
+      else bad(`stage.goo.finish must be one of ${GOO_FINISHES.join(', ')}`);
+    }
+    out.goo = goo;
   }
   return out;
 }

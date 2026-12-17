@@ -2,8 +2,9 @@ import { compileGraph } from '../compiler';
 import { compatible, newNodeId, type ApparitionGraph, type GraphWire, type GraphNode, type ParamValue, type PortType } from './graph';
 import { NODE_BY_TYPE, inputPins, defaultValues, type NodeDef } from './nodes';
 import { buildGraph, layoutGraph, worldGraph } from './templates';
+import { keepLayout, nextWireId } from './document';
 
-const MANIFEST_ONLY_NODES = new Set(['fluidSmoke', 'matterSystem', 'clothSheet', 'stageSurface', 'particleSwarm', 'environment']);
+const MANIFEST_ONLY_NODES = new Set(['fluidSmoke', 'matterSystem', 'clothSheet', 'stageSurface', 'particleSwarm', 'goo', 'environment']);
 
 export function acceptsControl(dest: NodeDef, type: PortType, source?: string): boolean {
   // Per-vertex signals cannot modulate an entire simulation or stage producer.
@@ -13,7 +14,13 @@ export function acceptsControl(dest: NodeDef, type: PortType, source?: string): 
   return true;
 }
 
-export function connect(g: ApparitionGraph, wire: GraphWire, moving = -1) {
+/**
+ * Add `wire`, replacing whatever occupies a single input. `moving` is the id
+ * (or index, for old callers) of a wire being rerouted: it is removed in the
+ * same step, so a fan-out reroutes only that branch. Rejects incompatible
+ * types, cycles and exact duplicates without touching the graph.
+ */
+export function connect(g: ApparitionGraph, wire: GraphWire, moving: string | number = -1) {
   const { from, to } = wire;
   const def = (id: string) => NODE_BY_TYPE.get(g.nodes.find((n) => n.id === id)?.type ?? '');
   const source = def(from.node)?.outputs.find((p) => p.key === from.port);
@@ -21,21 +28,24 @@ export function connect(g: ApparitionGraph, wire: GraphWire, moving = -1) {
   const pin = dest && inputPins(dest).find((p) => p.key === to.port);
   if (!pin || !source || !compatible(source.type, pin.type)) return false;
   if (!acceptsControl(dest!, pin.type, def(from.node)?.type)) return false;
-  const remaining = g.wires.filter((_, i) => i !== moving);
+  const remaining = g.wires.filter((w, i) => (typeof moving === 'number' ? i !== moving : w.id !== moving));
   const seen = new Set([to.node]);
   for (const id of seen) for (const w of remaining) if (w.from.node === id) seen.add(w.to.node);
   if (seen.has(from.node)) return false;
   const same = (w: GraphWire) => w.to.node === to.node && w.to.port === to.port;
   if (remaining.some((w) => same(w) && w.from.node === from.node && w.from.port === from.port)) return false;
-  g.wires = remaining.filter((w) => pin.multi || !same(w)).concat(wire);
+  const old = typeof moving === 'number' ? g.wires[moving] : g.wires.find((w) => w.id === moving);
+  const id = wire.id ?? old?.id ?? nextWireId(g);
+  g.wires = remaining.filter((w) => pin.multi || !same(w)).concat({ ...wire, id });
   return true;
 }
 
-export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wireIndex: number | null) {
+export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wireId: string | null) {
+  const picked = wireId === null ? undefined : g.wires.find((w) => w.id === wireId);
   const output = g.nodes.find((n) => n.type === 'output');
   const list: { label: string; apply: () => ApparitionGraph }[] = [];
   if (!output) return list;
-  const node = selected ?? g.nodes.find((n) => n.id === g.wires[wireIndex ?? -1]?.from.node);
+  const node = selected ?? g.nodes.find((n) => n.id === picked?.from.node);
   const source = node && NODE_BY_TYPE.get(node.type)?.outputs[0];
   const copy = (): ApparitionGraph => JSON.parse(JSON.stringify(g));
   function insert(type: string, label: string, edge?: GraphWire, target?: string, parent = output!.id) {
@@ -48,7 +58,7 @@ export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wire
         next.nodes.push({ id, type, x: 0, y: 0, values: defaultValues(def) });
         if (edge) connect(next, { from: edge.from, to: { node: id, port: 'in' } });
         connect(next, { from: { node: id, port: 'out' }, to: edge?.to ?? { node: parent, port: target! } });
-        return layoutGraph(next);
+        return keepLayout(g, next);
       },
     });
   }
@@ -58,9 +68,7 @@ export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wire
   const free = (id: string, key: string) => !g.wires.some(w => w.to.node === id && w.to.port === key);
   if (node && source) {
     const edge =
-      wireIndex === null
-        ? g.wires.find((w) => w.from.node === node.id && w.from.port === source.key)
-        : g.wires[wireIndex];
+      picked ?? g.wires.find((w) => w.from.node === node.id && w.from.port === source.key);
     if (['geo', 'blocks', 'strands'].includes(source.type) && edge && edge.from.port === source.key) {
       insert('vortex', 'Swirl into a vortex', edge);
       insert('curl', 'Let the tips drift', edge);
@@ -76,7 +84,7 @@ export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wire
           apply: () => {
             const next = copy();
             connect(next, { from: { node: node.id, port: source.key }, to: { node: dest.id, port: pin.key } });
-            return layoutGraph(next);
+            return keepLayout(g, next);
           },
         });
       if (source.type === 'scalar' || source.type === 'color') {
@@ -93,7 +101,7 @@ export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wire
               apply: () => {
                 const next = copy();
                 connect(next, wire);
-                return layoutGraph(next);
+                return keepLayout(g, next);
               },
             });
             if (list.length === 3) return list;
@@ -222,7 +230,6 @@ function randomSculpture(seed: number) {
     });
     connect(g, { from: { node: 'satellites', port: 'out' }, to: { node: 'out', port: 'meshB' } });
   }
-  g.autoControls = true;
   return layoutGraph(g);
 }
 
@@ -358,7 +365,6 @@ function buildRefractiveSanctuary(seed: number, r: Rng, tag: string): Apparition
     g.nodes.push({ id: 'swarm', type: 'particleSwarm', x: 0, y: 0, values: { ...defaultValues(NODE_BY_TYPE.get('particleSwarm')!), count: r.count(80000, 240000), color: mood.rim, flow: r.range(0.15, 0.55) } });
     connect(g, { from: { node: 'swarm', port: 'out' }, to: { node: 'out', port: 'particles' } });
   }
-  g.autoControls = true;
   return layoutGraph(g);
 }
 
@@ -411,7 +417,6 @@ function buildAttractorEngine(seed: number, r: Rng, tag: string): ApparitionGrap
     ['key', 'out.lights'], ['rim', 'out.lights'], ['accent', 'out.lights'],
     ['cam', 'out.camera'], ['haze', 'out.smoke'],
   ], 'GPU strange attractor trajectories with an orbiting SDF proximity probe and volumetric nebula.');
-  g.autoControls = true;
   return layoutGraph(g);
 }
 
@@ -471,7 +476,6 @@ function buildBrutalistMonoliths(seed: number, r: Rng, tag: string): ApparitionG
     ['key', 'out.lights'], ['rim', 'out.lights'], ['accent', 'out.lights'],
     ['cam', 'out.camera'], ['haze', 'out.smoke'],
   ], 'Brutalist monolith array parted by a warped SDF wave, tensile strands, and architectural gobo beams.');
-  g.autoControls = true;
   return layoutGraph(g);
 }
 
@@ -524,7 +528,6 @@ function buildAlchemicalMatter(seed: number, r: Rng, tag: string): ApparitionGra
     ['env', 'out.environment'], ['key', 'out.lights'], ['rim', 'out.lights'], ['accent', 'out.lights'],
     ['cam', 'out.camera'], ['haze', 'out.smoke'],
   ], 'MLS-MPM liquid pour or morphing glass core framed by a procedural WGSL sculpture.');
-  g.autoControls = true;
   return layoutGraph(g);
 }
 
@@ -572,7 +575,6 @@ function buildClothCathedral(seed: number, r: Rng, tag: string): ApparitionGraph
     });
     connect(g, { from: { node: 'cloth2', port: 'out' }, to: { node: 'out', port: 'cloth' } });
   }
-  g.autoControls = true;
   return layoutGraph(g);
 }
 
@@ -580,9 +582,10 @@ function buildClothCathedral(seed: number, r: Rng, tag: string): ApparitionGraph
 function buildBotanicalRelic(seed: number, r: Rng, tag: string): ApparitionGraph {
   const mood = r.pick(LIGHT_MOODS);
   const vessel = r.next() < 0.5;
-  const g = buildGraph('wild-' + (seed >>> 0), `${r.pick(vessel ? ['Porcelain Kiln', 'Opal Amphora', 'Alabaster Tide'] : ['Wax Bloom', 'Opal Corolla', 'Velvet Flora'])} ${tag}`, [
-    ['formA', vessel ? 'tide' : 'petals', vessel
-      ? { count: r.count(28, 64), flare: r.range(0.12, 0.36), pace: r.range(0.45, 1.5), edge: r.range(0.016, 0.036), lobes: r.count(2, 7), detail: '96' }
+  const g = buildGraph('wild-' + (seed >>> 0), `${r.pick(vessel ? ['Porcelain Kiln', 'Opal Amphora', 'Alabaster Whorl'] : ['Wax Bloom', 'Opal Corolla', 'Velvet Flora'])} ${tag}`, [
+    // The vessel is a closed whorl of cupped blades (the Porcelain Courses node was retired).
+    ['formA', vessel ? 'whorl' : 'petals', vessel
+      ? { count: r.count(28, 64), length: r.range(0.5, 0.9), open: r.range(0.3, 0.9), closed: r.range(0.05, 0.25), cup: r.range(0.2, 0.7), width: r.range(50, 120), rise: r.range(0.1, 0.3), detail: '96' }
       : { count: r.count(42, 128), length: r.range(0.65, 1.25), open: r.range(-0.2, 0.85), curl: r.range(-1.2, 1.4), width: r.range(24, 62), detail: '96' }],
     ['deformA', r.pick(['noiseDisplace', 'twist', 'radialWave']), { amount: r.range(0.04, 0.16), amplitude: r.range(0.04, 0.16), scale: r.range(1.4, 3.2), speed: r.range(0.25, 0.8) }],
     ['glowA', 'glowPulse', { speed: r.range(0.14, 0.4), sharpness: r.count(8, 24), gain: r.range(0.45, 1.3) }],
@@ -612,7 +615,6 @@ function buildBotanicalRelic(seed: number, r: Rng, tag: string): ApparitionGraph
     ['swarm', 'out.particles'], ['plinth', 'out.surfaces'], ['floor', 'out.surfaces'], ['env', 'out.environment'],
     ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera'], ['haze', 'out.smoke'],
   ], 'Subsurface porcelain or botanical sculpture on a museum plinth with warped-SDF crystal pollen.');
-  g.autoControls = true;
   return layoutGraph(g);
 }
 
@@ -659,7 +661,6 @@ function buildKineticOrrery(seed: number, r: Rng, tag: string): ApparitionGraph 
     ['key', 'out.lights'], ['rim', 'out.lights'], ['accent', 'out.lights'],
     ['cam', 'out.camera'], ['haze', 'out.smoke'],
   ], 'Harmonic torus-knot vortex with radial symmetry, audio-reactive shattering ring, and anamorphic optics.');
-  g.autoControls = true;
   return layoutGraph(g);
 }
 

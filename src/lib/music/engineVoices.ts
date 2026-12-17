@@ -21,6 +21,7 @@
  * Instruments are native-only: without the core (or before its manifest
  * arrives) a voice draws a plain placeholder instead.
  */
+import { layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
 import { get } from 'svelte/store';
 import { audioReactiveInstrumentsAvailable } from '../plugins/addons';
 import { nativeGraphParamDefs } from '../renderer/manifestParams';
@@ -218,5 +219,5 @@ export function engineVoiceLayer(id: string, file: string, params: Record<string
   // No scan: the core draws its bundled default.
   if (inst.cloud && scan) coreParams.path = scan;
   content.params = coreParams as typeof content.params;
-  return { ...createLayer(id, inst.name, 'gpu'), opacity: 0, gpuLayerContent: content, [ENGINE_VOICE_MARK]: true } as Layer;
+  return { ...createLayer(id, inst.name, layerTypeForShader(content.shaderId)), opacity: 0, gpuLayerContent: content, [ENGINE_VOICE_MARK]: true } as Layer;
 }

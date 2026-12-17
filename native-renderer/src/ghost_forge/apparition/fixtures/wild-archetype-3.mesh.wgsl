@@ -19,27 +19,27 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     }
     // SDF Surface Anchor (anchor)
     {
-    let moved = (anchor_glass(s.root) - s.root) * param(4u);
+    let moved = (anchor_glass(s.root) - s.root) * 1.0;
     s.p += moved;
     s.root += moved;
-    s.dir = normalize(mix(s.dir, normal_glass(s.root), param(4u)));
+    s.dir = normalize(mix(s.dir, normal_glass(s.root), 1.0));
     }
     // Vortex & Swirl (deformA)
     {
     let vrel = s.p - vec3f(0.0, 0.9, 0.0);
     let vr = length(vrel.xz);
-    let vang = ((u.audio.y * param(15u)) / (0.35 + vr) + u.phase * 0.21) * (0.2 + 0.8 * t);
-    let vrad = max(0.15, 1.0 - param(5u) * t * 0.4);
+    let vang = ((u.audio.y * 1.21) / (0.35 + vr) + u.phase * 0.21) * (0.2 + 0.8 * t);
+    let vrad = max(0.15, 1.0 - 0.15 * t * 0.4);
     let vspun = rotY(vrel, vang);
     s.p = vec3f(0.0, 0.9, 0.0) + vec3f(vspun.x * vrad, vspun.y + 0.2 * t * sin(vr * 2.5 - u.phase), vspun.z * vrad);
     }
     // Taper & Thickness (taper)
     {
-    s.radius *= param(6u) * mix(1.0, 0.18, t);
+    s.radius *= 1.41 * mix(1.0, 0.18, t);
     }
     // Inner Reveal Glow (glowA)
     {
-    s.glow += (max(vec3f(0.0), (vec3f(0.24, 0.52, 0.42) + vec3f(0.32, 0.46, 0.48) * cos(TAU * (vec3f(1.0, 0.9, 1.0) * ((t) * 0.95 + param(1u)) + vec3f(0.22, 0.05, 0.58))))) * 1.1) * exp(-abs(t - fract(u.phase * param(7u) + hashU(strip + 3u))) * 27.0) * param(0u);
+    s.glow += (max(vec3f(0.0), (vec3f(0.24, 0.52, 0.42) + vec3f(0.32, 0.46, 0.48) * cos(TAU * (vec3f(1.0, 0.9, 1.0) * ((t) * 0.95 + param(1u)) + vec3f(0.22, 0.05, 0.58))))) * 1.1) * exp(-abs(t - fract(u.phase * 0.53 + hashU(strip + 3u))) * 27.0) * param(0u);
     }
     return s;
 }
@@ -66,11 +66,11 @@ fn mesh1(index: u32) -> BlockState {
     }
     // Kick Burst (burst)
     {
-    b.center += normalize(b.center - vec3f(0.0, 0.9, 0.0) + vec3f(1e-4)) * kick() * param(12u);
+    b.center += normalize(b.center - vec3f(0.0, 0.9, 0.0) + vec3f(1e-4)) * kick() * 0.21;
     }
     // Emission Tint (tintB)
     {
-    b.glow += (max(vec3f(0.0), (vec3f(0.24, 0.52, 0.42) + vec3f(0.32, 0.46, 0.48) * cos(TAU * (vec3f(1.0, 0.9, 1.0) * ((t) * 0.95 + param(1u)) + vec3f(0.22, 0.05, 0.58))))) * 1.1) * param(13u);
+    b.glow += (max(vec3f(0.0), (vec3f(0.24, 0.52, 0.42) + vec3f(0.32, 0.46, 0.48) * cos(TAU * (vec3f(1.0, 0.9, 1.0) * ((t) * 0.95 + param(1u)) + vec3f(0.22, 0.05, 0.58))))) * 1.1) * 0.18;
     }
     return b;
 }

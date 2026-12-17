@@ -15,10 +15,14 @@
       "maxStrips": 84,
       "steps": 48,
       "lanes": 9,
-      "count": "node_shdq85",
+      "count": 84,
       "castsShadow": true,
       "material": {
-        "albedo": "$node_88hj8c",
+        "albedo": [
+          0.687,
+          0.7519,
+          0.8751
+        ],
         "metallic": 0.92,
         "roughness": 0.08,
         "clearcoat": 0.8,
@@ -33,10 +37,14 @@
       "maxStrips": 240,
       "steps": 1,
       "lanes": 1,
-      "count": "node_1nm6z2q",
+      "count": 240,
       "castsShadow": true,
       "material": {
-        "albedo": "$node_x6keex",
+        "albedo": [
+          0.5542,
+          0.7227,
+          0.9158
+        ],
         "metallic": 0.85,
         "roughness": 0.1,
         "clearcoat": 0.85,
@@ -58,170 +66,7 @@
     "memory": 0.5,
     "regrowth": 0.5
   },
-  "controls": [
-    {
-      "key": "node_shdq85",
-      "group": "Strange Attractor",
-      "label": "Trajectories",
-      "kind": "slider",
-      "min": 4,
-      "max": 84,
-      "step": 1,
-      "default": 84
-    },
-    {
-      "key": "node_w53e4k",
-      "group": "Strange Attractor",
-      "label": "Scale",
-      "kind": "slider",
-      "min": 0.15,
-      "max": 2.5,
-      "step": 0.01,
-      "default": 1.05
-    },
-    {
-      "key": "node_12qezq4",
-      "group": "3D Noise Displace",
-      "label": "Scale",
-      "kind": "slider",
-      "min": 0.2,
-      "max": 8,
-      "step": 0.01,
-      "default": 1.8
-    },
-    {
-      "key": "node_cdfq4k",
-      "group": "Inner Reveal Glow",
-      "label": "Speed",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 0.32
-    },
-    {
-      "key": "node_88hj8c",
-      "group": "PBR Metal / Stone",
-      "label": "Base color",
-      "kind": "color",
-      "default": [
-        215,
-        224,
-        240
-      ]
-    },
-    {
-      "key": "node_15091iz",
-      "group": "SDF Shape",
-      "label": "Size (m)",
-      "kind": "slider",
-      "min": 0.05,
-      "max": 3,
-      "step": 0.01,
-      "default": 0.95
-    },
-    {
-      "key": "node_14hyh5p",
-      "group": "SDF Domain Warp",
-      "label": "Speed",
-      "kind": "slider",
-      "min": -3,
-      "max": 3,
-      "step": 0.01,
-      "default": 0.35
-    },
-    {
-      "key": "node_1nm6z2q",
-      "group": "SDF Surface Scatter",
-      "label": "Shards",
-      "kind": "slider",
-      "min": 16,
-      "max": 240,
-      "step": 1,
-      "default": 240
-    },
-    {
-      "key": "node_1ck4toa",
-      "group": "Field Distance Probe",
-      "label": "Falloff",
-      "kind": "slider",
-      "min": 0.2,
-      "max": 20,
-      "step": 0.01,
-      "default": 4.5
-    },
-    {
-      "key": "node_x6keex",
-      "group": "PBR Metal / Stone 2",
-      "label": "Base color",
-      "kind": "color",
-      "default": [
-        195,
-        220,
-        245
-      ]
-    },
-    {
-      "key": "node_k82ykk",
-      "group": "Audio Bands",
-      "label": "Gain",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 1.2
-    },
-    {
-      "key": "node_umeuc",
-      "group": "Cosine Color Palette",
-      "label": "Phase shift",
-      "kind": "slider",
-      "min": -2,
-      "max": 2,
-      "step": 0.01,
-      "default": 0
-    },
-    {
-      "key": "node_lwd5d4",
-      "group": "GPU Particle Swarm",
-      "label": "Particles",
-      "kind": "slider",
-      "min": 1000,
-      "max": 160000,
-      "step": 1,
-      "default": 160000
-    },
-    {
-      "key": "node_vpfecc",
-      "group": "Stage Floor / Plinth",
-      "label": "Spin",
-      "kind": "slider",
-      "min": -4,
-      "max": 4,
-      "step": 0.01,
-      "default": 0
-    },
-    {
-      "key": "node_iu3vvb",
-      "group": "Spotlight",
-      "label": "Power",
-      "kind": "slider",
-      "min": 0,
-      "max": 6000,
-      "step": 10,
-      "default": 1900
-    },
-    {
-      "key": "node_1tbq5dk",
-      "group": "Rim Light",
-      "label": "Power",
-      "kind": "slider",
-      "min": 0,
-      "max": 6000,
-      "step": 10,
-      "default": 2100
-    }
-  ],
+  "controls": [],
   "looks": [],
   "stage": {
     "camera": {
@@ -259,7 +104,7 @@
           0.7817506777739623,
           0.5604991522043282
         ],
-        "intensity": "$node_iu3vvb",
+        "intensity": 1900,
         "angle": 0.47,
         "gobo": 0.55,
         "goboScale": 3
@@ -275,7 +120,7 @@
           0.6523701054108211,
           1
         ],
-        "intensity": "$node_1tbq5dk",
+        "intensity": 2100,
         "angle": 0.47
       }
     ],
@@ -292,7 +137,7 @@
           1,
           28
         ],
-        "spin": "$node_vpfecc",
+        "spin": 0,
         "material": {
           "albedo": [
             0.0017,
@@ -307,7 +152,7 @@
       }
     ],
     "particles": {
-      "count": "$node_lwd5d4",
+      "count": 160000,
       "center": [
         0,
         1.3,

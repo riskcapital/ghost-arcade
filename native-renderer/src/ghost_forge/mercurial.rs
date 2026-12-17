@@ -59,6 +59,13 @@ pub(crate) struct Settings {
     crystals: f32,
     water: f32,
     fusion: f32,
+    /// Mercury body shape: width, length and depth scales, how far the tail
+    /// trails back into space, and how readily it pinches off and rejoins.
+    mercury_width: f32,
+    mercury_length: f32,
+    mercury_depth: f32,
+    mercury_trail: f32,
+    mercury_breakup: f32,
     glass: f32,
     mirrors: f32,
     medusae: f32,
@@ -115,6 +122,11 @@ impl Default for Settings {
             crystals: 40.,
             water: 1.,
             fusion: 0.8,
+            mercury_width: 1.0,
+            mercury_length: 1.0,
+            mercury_depth: 1.0,
+            mercury_trail: 0.7,
+            mercury_breakup: 0.35,
             glass: 0.23,
             mirrors: 64.0,
             medusae: 24.0,
@@ -201,6 +213,11 @@ impl Settings {
                 },
             ),
             fusion: f("fusion", 0., 1., d.fusion),
+            mercury_width: f("mercuryWidth", 0.3, 3., d.mercury_width),
+            mercury_length: f("mercuryLength", 0.3, 4., d.mercury_length),
+            mercury_depth: f("mercuryDepth", 0.3, 3., d.mercury_depth),
+            mercury_trail: f("mercuryTrail", 0., 2., d.mercury_trail),
+            mercury_breakup: f("mercuryBreakup", 0., 1., d.mercury_breakup),
             glass: f("glassShare", 0., 1., d.glass),
             mirrors: f("mirrors", 0.0, 128.0, d.mirrors),
             medusae: f("medusae", 0.0, 48.0, d.medusae),
@@ -500,8 +517,15 @@ impl MercurialRuntime {
                 ],
             ]
         };
+        // The mercury pass reads its body shape where the other passes read garden and variety.
+        let mut silver = data(0.);
+        silver[7][0] = settings.mercury_width;
+        silver[7][1] = settings.mercury_length;
+        silver[7][2] = settings.mercury_depth;
+        silver[6][1] = settings.mercury_trail;
+        silver[6][2] = settings.mercury_breakup;
         self.silver
-            .dispatch(queue, encoder, 2 * settings.mirrors as u32, data(0.));
+            .dispatch(queue, encoder, 2 * settings.mirrors as u32, silver);
         self.heads
             .dispatch(queue, encoder, settings.medusae as u32, data(1.));
         self.silk

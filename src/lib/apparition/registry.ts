@@ -28,6 +28,8 @@ export interface InstalledSystem {
   issues: BundleIssue[];
   /** The Apparition Studio graph it was compiled from, when it was. */
   graph?: ApparitionGraph;
+  /** Its library picture (thumbnail.jpg as a data URL), when it has one. */
+  thumbnail?: string;
 }
 
 export const apparitionSystems = writable<InstalledSystem[]>([]);
@@ -100,7 +102,7 @@ async function check(stored: StoredBundle): Promise<InstalledSystem> {
   const wgslIssues = core && !core.ok ? core.diagnostics : [];
   // A layer playing a bundle that now fails keeps its last good kernels in
   // the core, which reports the error; the card shows it here.
-  return { id: stored.id, shaderId, bundle, issues: wgslIssues, def: bundleDef(bundle), graph };
+  return { id: stored.id, shaderId, bundle, issues: wgslIssues, def: bundleDef(bundle), graph, thumbnail: stored.files.thumbnail };
 }
 
 function publish(list: InstalledSystem[]): void {

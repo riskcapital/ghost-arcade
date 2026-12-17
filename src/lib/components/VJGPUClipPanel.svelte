@@ -5,7 +5,7 @@
   import MusicMotionControl from './MusicMotionControl.svelte';
   import { isAudioMotionSpecter, SPECTER_MOTION_INPUTS } from '../audio/audioMotion';
   import { createAssetRefFromFile } from '../storage/assetRegistry';
-  import { GPU_SHADER_CATALOG, getShaderDef } from '../renderer/gpuShaderCatalog';
+  import { GPU_SHADER_CATALOG, getShaderDef, layerTypeForShader } from '../renderer/gpuShaderCatalog';
   import { carryGpuShaderInput, gpuLayerAwaitingInput } from '../renderer/gpuShaderInput';
   import type { GPULayerContent } from '../types';
   import type { MediaItem } from '../stores/media';
@@ -118,7 +118,7 @@
 
 <div data-help-page="gpu-instruments" class="gpu-clip-panel">
   <div class="section-label">Shader</div>
-  <GpuShaderPicker shaders={GPU_SHADER_CATALOG} currentId={content.shaderId} onPick={setShader} />
+  <GpuShaderPicker shaders={GPU_SHADER_CATALOG.filter((s) => layerTypeForShader(s.id) === layerTypeForShader(content.shaderId))} currentId={content.shaderId} onPick={setShader} />
   {#if shaderDef.looks?.length}
     <div class="section-label">Looks</div>
     <div class="look-row">

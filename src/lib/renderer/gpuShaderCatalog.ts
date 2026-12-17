@@ -932,6 +932,18 @@ export function isNativeReadyGpuShaderId(id: string | undefined | null): boolean
   return NATIVE_READY_GPU_SHADER_IDS.has(key) || isApparitionShaderId(key);
 }
 
+/** Apparition 3D content: the Forge Specters, the Stage and Studio systems.
+ *  These live on Apparition 3D layers; everything else on GPU Shader layers. */
+export function isApparition3DShaderId(id: string | undefined | null): boolean {
+  const key = String(id ?? '').trim().toLowerCase();
+  return key.startsWith('forge-') || key === 'apparition-stage' || isApparitionShaderId(key);
+}
+
+/** The layer type a shader belongs on. */
+export function layerTypeForShader(id: string | undefined | null): 'apparition' | 'gpu' {
+  return isApparition3DShaderId(id) ? 'apparition' : 'gpu';
+}
+
 const BY_ID: Map<string, GpuShaderDef> = new Map(GPU_SHADER_CATALOG.map((s) => [s.id, s]));
 
 export function getShaderDef(id: string): GpuShaderDef | undefined {

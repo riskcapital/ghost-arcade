@@ -15,10 +15,14 @@
       "maxStrips": 186,
       "steps": 96,
       "lanes": 9,
-      "count": "node_1fvt1sg",
+      "count": 186,
       "castsShadow": true,
       "material": {
-        "albedo": "$node_88hj8c",
+        "albedo": [
+          0.7372,
+          0.4479,
+          0.548
+        ],
         "metallic": 0.9,
         "roughness": 0.04,
         "clearcoat": 0.41,
@@ -33,10 +37,14 @@
       "maxStrips": 281,
       "steps": 1,
       "lanes": 1,
-      "count": "node_vg0bor",
+      "count": 281,
       "castsShadow": true,
       "material": {
-        "albedo": "$node_x6keex",
+        "albedo": [
+          0.5989,
+          0.6055,
+          0.4535
+        ],
         "metallic": 0.99,
         "roughness": 0.32,
         "clearcoat": 0.73,
@@ -49,7 +57,7 @@
   "glass": {
     "enabled": true,
     "core": "blobs",
-    "ior": "$node_1bj858",
+    "ior": 1.75,
     "dispersion": 0.03,
     "frost": 0.02,
     "rotation": 0.38,
@@ -83,148 +91,6 @@
       "max": 1,
       "step": 0.01,
       "default": 0.06
-    },
-    {
-      "key": "node_1bj858",
-      "group": "Refractive Glass",
-      "label": "IOR",
-      "kind": "slider",
-      "min": 1,
-      "max": 2.4,
-      "step": 0.01,
-      "default": 1.75
-    },
-    {
-      "key": "node_1fvt1sg",
-      "group": "Ribbon / Cable Array",
-      "label": "Strands",
-      "kind": "slider",
-      "min": 1,
-      "max": 186,
-      "step": 1,
-      "default": 186
-    },
-    {
-      "key": "node_8lm2zi",
-      "group": "SDF Surface Anchor",
-      "label": "Strength",
-      "kind": "slider",
-      "min": 0,
-      "max": 1,
-      "step": 0.01,
-      "default": 1
-    },
-    {
-      "key": "node_evz9c2",
-      "group": "Vortex & Swirl",
-      "label": "Radial pull",
-      "kind": "slider",
-      "min": -1,
-      "max": 1,
-      "step": 0.01,
-      "default": 0.15
-    },
-    {
-      "key": "node_1rrxwqf",
-      "group": "Taper & Thickness",
-      "label": "Thickness",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 1.41
-    },
-    {
-      "key": "node_cdfq4k",
-      "group": "Inner Reveal Glow",
-      "label": "Speed",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 0.53
-    },
-    {
-      "key": "node_88hj8c",
-      "group": "PBR Metal / Stone",
-      "label": "Base color",
-      "kind": "color",
-      "default": [
-        222,
-        177,
-        194
-      ]
-    },
-    {
-      "key": "node_1ia3wmj",
-      "group": "SDF Shape",
-      "label": "Size (m)",
-      "kind": "slider",
-      "min": 0.05,
-      "max": 3,
-      "step": 0.01,
-      "default": 0.79
-    },
-    {
-      "key": "node_1083k3q",
-      "group": "SDF Domain Warp",
-      "label": "Amount",
-      "kind": "slider",
-      "min": -3,
-      "max": 3,
-      "step": 0.01,
-      "default": 0.85
-    },
-    {
-      "key": "node_vg0bor",
-      "group": "SDF Surface Scatter",
-      "label": "Shards",
-      "kind": "slider",
-      "min": 16,
-      "max": 281,
-      "step": 1,
-      "default": 281
-    },
-    {
-      "key": "node_1s2ijav",
-      "group": "Kick Burst",
-      "label": "Distance (m)",
-      "kind": "slider",
-      "min": 0,
-      "max": 1,
-      "step": 0.01,
-      "default": 0.21
-    },
-    {
-      "key": "node_13xpq2y",
-      "group": "Emission Tint",
-      "label": "Amount",
-      "kind": "slider",
-      "min": 0,
-      "max": 1,
-      "step": 0.01,
-      "default": 0.18
-    },
-    {
-      "key": "node_x6keex",
-      "group": "PBR Metal / Stone 2",
-      "label": "Base color",
-      "kind": "color",
-      "default": [
-        202,
-        203,
-        178
-      ]
-    },
-    {
-      "key": "node_k82ykk",
-      "group": "Audio Bands",
-      "label": "Gain",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 1.21
     }
   ],
   "looks": [],

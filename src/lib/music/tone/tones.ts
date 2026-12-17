@@ -1,3 +1,4 @@
+import { PRISM_TONES } from './prismTones';
 /**
  * The tone library: basses, pads, leads and keys for the tone engine, built
  * from our own oscillators, filters and effects. Each is plain patch data.
@@ -18,6 +19,17 @@ export interface Tone {
 }
 
 const env = (a: number, d: number, s: number, r: number): Env => ({ a, d, s, r });
+
+// Keep the upstroke and its return identical before the effects so the
+// transition into a dub section sounds like opening a send on the same desk.
+const upstroke: TonePatch = {
+  osc1: { wave: 'saw', level: 0.29 }, osc2: { wave: 'square', pw: .19, level: .125, detune: -4 },
+  partials: [[2, 0.28, 0.07], [3.02, 0.18, 0.028], [6.1, 0.12, 0.012]],
+  noise: 0.078,
+  filter: { mode: 'lp', cutoff: 970, res: 0.16, env: 1.65, keyTrack: 0.5, vel: 0.6 },
+  fenv: env(0.002, 0.085, 0.1, 0.03), aenv: env(0.002, 0.15, 0.12, 0.045),
+  poly: 8, vel: 0.83, gain: 0.63, fx: { spring: .29 },
+};
 
 export const TONES: Tone[] = [
   ...FLOOR_TONES,
@@ -559,6 +571,60 @@ export const TONES: Tone[] = [
       poly: 8, vel: 0.85, fx: { chorus: { mix: 0.2, mode: 2 } }, gain: 0.42,
     },
   },
+  ...PRISM_TONES,
+  {
+    id: 'bass.below', name: 'Underpass', family: 'bass',
+    blurb: 'A centred sine under moving octave saws. Pressure opens the filter.',
+    patch: {
+      osc1: { wave: 'saw', oct: 1, level: .29 }, osc2: { wave: 'sine', level: .84 },
+      unison: { voices: 3, detune: 31, spread: .74 },
+      filter: { mode: 'lp', cutoff: 242, res: .25, keyTrack: .21, env: 1.61, vel: .92 },
+      aenv: env(.004,.22,.87,.052), fenv: env(.04,.32,.15,.12),
+      lfo1: { rate: .23, beats: 3, shape: 'sine', cutoff: .83 },
+      lfo2: { rate: .14, beats: 8, shape: 'tri', cutoff: .68 },
+      mono: true, legato: true, glide: .059, wheel: 'cutoff', vel: .81, fx: { drive: .14 }, gain: .51,
+    },
+  },
+  {
+    id: 'bass.flatwound', name: 'Flatwound', family: 'bass',
+    blurb: 'Thick muted string with a short finger attack, a little fret buzz and a soft low end',
+    patch: {
+      osc1: { wave: 'sine', level: .78 }, partials: [[2.001,.41,.19],[3.01,.32,.109],[4.03,.15,.055],[7.1,.19,.026],[11.3,.12,.012]],
+      filter: { mode: 'lp', cutoff: 440, res: .12, keyTrack: .28, env: 1.56, vel: .82 },
+      fenv: env(.003,.126,.04,.08), aenv: env(.007,.97,.63,.105),
+      pitchEnv: { cents: 31, time: .022 }, mono: true, glide: .028, vel: .88, fx: {drive:.11}, gain: .54,
+    },
+  },
+  {
+    id: 'lead.reed-throw', name: 'Reed Throw', family: 'lead',
+    blurb: 'Breathy keyed reed with a bent attack and a dark echo',
+    patch: {
+      osc1: { wave: 'square', pw: .36, level: .34 }, osc2:{wave:'tri', level:.24, detune:6}, noise:.037,
+      filter: { mode: 'lp', cutoff: 1420, res: .21, keyTrack: .67, env: .58, vel: .47 },
+      aenv: env(.021,.29,.69,.11), fenv: env(.038,.18,.13,.15),
+      lfo1: {rate:5.2,shape:'sine',pitch:11,delay:.39}, pitchEnv:{cents:-52,time:.074},
+      fx: {spring:.26,delay:{beats:.75,mix:.43,fb:.53,tone:.13}}, mono: true, glide: .029, gain:.46,
+    },
+  },
+  {
+    id: 'bass.sound-system', name: 'Sound System', family: 'bass',
+    blurb: 'Single sine fundamental with a short upper knock and a warm sustained edge',
+    patch: {
+      osc1: { wave: 'sine', level: 0.84 }, partials: [[2, 0.19, 0.19], [3, 0.1, 0.075], [5, 0.06, 0.02]],
+      filter: { mode: 'lp', cutoff: 365, res: 0.04, env: 1.2, keyTrack: 0.36 },
+      fenv: env(0.006, 0.13, 0.15, 0.08), aenv: env(0.007, 0.43, 0.79, 0.085),
+      mono: true, glide: 0.016, vel: 0.78, fx: { drive: 0.12 }, gain: 0.56,
+    },
+  },
+  {
+    id: 'keys.sound-chop', name: 'Sound Chop', family: 'lead',
+    blurb: 'Muted upstroke with a sharp pick attack', patch: upstroke,
+  },
+  {
+    id: 'keys.sound-return', name: 'Sound Return', family: 'lead',
+    blurb: 'The same upstroke with a dark dotted-eighth return',
+    patch: { ...upstroke, fx: { spring: .42, delay: { beats: 0.75, mix: 0.77, fb: 0.71, tone: 0.12 } } },
+  },
 ];
 
 const BY_ID = new Map(TONES.map((t) => [t.id, t]));
@@ -568,3 +634,18 @@ export function toneById(id: string | null | undefined): Tone | undefined {
 }
 
 export const TONE_FAMILY_LABELS: Record<ToneFamily, string> = { bass: 'Basses', pad: 'Pads', lead: 'Leads and keys', arp: 'Arps (hold a chord)' };
+
+/** Keep saved family IDs and original patch order independent of browser sections. */
+export function toneGroups(families: readonly ToneFamily[]) {
+  const sections = new Map<string, Tone[]>();
+  for (const t of PRISM_TONES) {
+    if (!families.includes(t.family)) continue;
+    const label = 'Prism · ' + (t.id.startsWith('keys.') ? 'Keys and mallets' : t.family === 'lead' ? 'Leads' : TONE_FAMILY_LABELS[t.family]);
+    if (!sections.has(label)) sections.set(label, []);
+    sections.get(label)!.push(t);
+  }
+  for (const family of families) {
+    sections.set(TONE_FAMILY_LABELS[family], TONES.filter(t => t.family === family && !PRISM_TONES.includes(t)));
+  }
+  return Array.from(sections, ([label, tones]) => ({ label, tones }));
+}

@@ -2,8 +2,10 @@
 //! (src/lib/forge/apparitionStage.ts builds the scene) and the camera rigs
 //! any scene may ask for.
 //!
-//! Placement: a producer's `place` (`position`, `rotationY` in degrees,
-//! `scale`) moves its meshes, and `heroLight` names its own lamp in the
+//! Placement: a producer's `place` moves its meshes: either `matrix` (a
+//! column-major local-to-world 4x4 with uniform scale, as Apparition Stage
+//! instances send it) or `position`, `rotationY` / `rotationX` / `rotationZ`
+//! in degrees (applied Y, X, Z) and `scale`, and `heroLight` names its own lamp in the
 //! merged light list (a single system's lamp is light 0, as before).
 //!
 //! Rigs (`camera.rig`): `angles` (up to four saved views; `angle` 0..3 cuts
@@ -12,7 +14,7 @@
 //! `handheld` (`handheld` 0..1 of slow cinema sway), and `rackFocus` (focus
 //! eases to the subject's distance).
 
-use super::camera::{Camera, Mat4, Vec3, mul, rotation_y, scale, transform_point, translation};
+use super::camera::{Camera, Mat4, Vec3, mul, rotation_x, rotation_y, rotation_z, scale, transform_point, translation};
 use serde_json::Value;
 
 fn num(v: &Value, k: &str, lo: f32, hi: f32, d: f32) -> f32 {
@@ -23,6 +25,26 @@ fn vec3(v: Option<&Value>) -> Option<Vec3> {
     let a = v?.as_array()?;
     let f = |i: usize| a.get(i).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite());
     Some([f(0)?, f(1)?, f(2)?])
+}
+
+/// A finite column-major 4x4 whose upper 3x3 has a usable scale, or None.
+fn matrix(v: Option<&Value>) -> Option<Mat4> {
+    let a = v?.as_array()?;
+    if a.len() != 16 {
+        return None;
+    }
+    let mut m = [[0.0f32; 4]; 4];
+    for (i, x) in a.iter().enumerate() {
+        let x = x.as_f64()? as f32;
+        if !x.is_finite() {
+            return None;
+        }
+        m[i / 4][i % 4] = x;
+    }
+    let column = |c: usize| (m[c][0] * m[c][0] + m[c][1] * m[c][1] + m[c][2] * m[c][2]).sqrt();
+    let s = column(0);
+    let affine = m[0][3] == 0.0 && m[1][3] == 0.0 && m[2][3] == 0.0 && (m[3][3] - 1.0).abs() < 1e-4;
+    (affine && (0.05..=20.0).contains(&s) && (column(1) - s).abs() < s * 1e-3 && (column(2) - s).abs() < s * 1e-3).then_some(m)
 }
 
 /// Each placed producer kind: its matrix and its lamp's light index.
@@ -39,10 +61,13 @@ impl Placements {
                 .filter_map(|p| {
                     let kind = p.get("kind")?.as_str()?.to_string();
                     let place = p.get("place").unwrap_or(&Value::Null);
-                    let position = vec3(place.get("position")).unwrap_or([0.0; 3]);
-                    let turn = num(place, "rotationY", -720.0, 720.0, 0.0).to_radians();
-                    let s = num(place, "scale", 0.05, 20.0, 1.0);
-                    let matrix = mul(&translation(position), &mul(&rotation_y(turn), &scale([s; 3])));
+                    let matrix = matrix(place.get("matrix")).unwrap_or_else(|| {
+                        let position = vec3(place.get("position")).unwrap_or([0.0; 3]);
+                        let angle = |k| num(place, k, -720.0, 720.0, 0.0).to_radians();
+                        let s = num(place, "scale", 0.05, 20.0, 1.0);
+                        let rotation = mul(&rotation_y(angle("rotationY")), &mul(&rotation_x(angle("rotationX")), &rotation_z(angle("rotationZ"))));
+                        mul(&translation(position), &mul(&rotation, &scale([s; 3])))
+                    });
                     let hero = p.get("heroLight").and_then(Value::as_u64).unwrap_or(0) as usize;
                     Some((kind, matrix, hero))
                 })
@@ -197,6 +222,21 @@ mod tests {
         assert_eq!(placed.hero("orrery"), 3);
         let p = placed.point("orrery", [1.0, 0.5, 0.0]);
         assert!((p[0] - 2.0).abs() < 1e-4 && (p[1] - 1.0).abs() < 1e-4 && (p[2] + 2.0).abs() < 1e-4, "{p:?}");
+    }
+
+    #[test]
+    fn a_stage_instance_matrix_places_it_in_all_three_axes() {
+        // Turned 90° about X, then moved: local +Y lands on world +Z.
+        let m = json!([1.5, 0, 0, 0,  0, 0, 1.5, 0,  0, -1.5, 0, 0,  1, 0.6, -0.5, 1]);
+        let placed = Placements::parse(Some(&json!([{ "kind": "apparition", "place": { "matrix": m } }])));
+        let p = transform_point(&placed.instance("apparition", 0), [0.0, 1.0, 0.0]);
+        assert!((p[0] - 1.0).abs() < 1e-5 && (p[1] - 0.6).abs() < 1e-5 && (p[2] - 1.0).abs() < 1e-5, "{p:?}");
+        // Sheared or non-finite matrices fall back to the plain fields.
+        let bad = Placements::parse(Some(&json!([{ "kind": "loom", "place": { "matrix": [1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], "position": [3, 0, 0] } }])));
+        assert_eq!(bad.point("loom", [0.0; 3]), [3.0, 0.0, 0.0]);
+        let tilted = Placements::parse(Some(&json!([{ "kind": "loom", "place": { "rotationX": 90 } }])));
+        let q = tilted.point("loom", [0.0, 1.0, 0.0]);
+        assert!(q[1].abs() < 1e-5 && (q[2] - 1.0).abs() < 1e-5, "{q:?}");
     }
 
     #[test]

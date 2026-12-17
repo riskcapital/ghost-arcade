@@ -53,7 +53,7 @@ describe('Specter voices', () => {
 
   it('draws as a hidden Specter layer that moves on the voice\'s smooth signals', () => {
     const layer = specterVoiceLayer('v1', specterVoiceFile('forge-loom'), {}, { vxSwell: 0.5, vxPulse: 0.2, vxNote0: 0.5, vxNoteE0: 0.8 });
-    expect(layer.type).toBe('gpu');
+    expect(layer.type).toBe('apparition');
     expect(layer.opacity).toBe(0);
     expect(isSpecterVoiceLayer(layer)).toBe(true);
     expect(layer.gpuLayerContent!.shaderId).toBe('forge-loom');

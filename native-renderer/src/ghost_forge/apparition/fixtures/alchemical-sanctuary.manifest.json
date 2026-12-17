@@ -18,11 +18,15 @@
       "maxStrips": 36,
       "steps": 96,
       "lanes": 9,
-      "count": "node_12lbfyb",
+      "count": 36,
       "castsShadow": true,
       "material": {
-        "albedo": "$node_88hj8c",
-        "metallic": "$node_f16w2w",
+        "albedo": [
+          0.8122,
+          0.6941,
+          0.4995
+        ],
+        "metallic": 0.95,
         "roughness": 0.08,
         "clearcoat": 0.8,
         "glow": 5,
@@ -36,10 +40,14 @@
       "maxStrips": 36,
       "steps": 1,
       "lanes": 1,
-      "count": "node_x7c1uz",
+      "count": 36,
       "castsShadow": true,
       "material": {
-        "albedo": "$node_x6keex",
+        "albedo": [
+          0.0546,
+          0.0511,
+          0.0619
+        ],
         "metallic": 0.2,
         "roughness": 0.28,
         "clearcoat": 0.7,
@@ -61,170 +69,7 @@
     "memory": 0.5,
     "regrowth": 0.5
   },
-  "controls": [
-    {
-      "key": "node_5n50el",
-      "group": "Liquid / Morph Matte",
-      "label": "Viscosity",
-      "kind": "slider",
-      "min": 0.1,
-      "max": 6,
-      "step": 0.01,
-      "default": 1
-    },
-    {
-      "key": "node_8uh23i",
-      "group": "Liquid / Morph Matte",
-      "label": "Pour rate",
-      "kind": "slider",
-      "min": 0,
-      "max": 3,
-      "step": 0.01,
-      "default": 1.25
-    },
-    {
-      "key": "node_12lbfyb",
-      "group": "Torus Knot Braid",
-      "label": "Strands",
-      "kind": "slider",
-      "min": 1,
-      "max": 36,
-      "step": 1,
-      "default": 36
-    },
-    {
-      "key": "node_zl6wed",
-      "group": "Torus Knot Braid",
-      "label": "Major radius (m)",
-      "kind": "slider",
-      "min": 0.15,
-      "max": 2.2,
-      "step": 0.01,
-      "default": 1.1
-    },
-    {
-      "key": "node_a4ae6",
-      "group": "Vortex & Swirl",
-      "label": "Swirl",
-      "kind": "slider",
-      "min": -6,
-      "max": 6,
-      "step": 0.01,
-      "default": 1.4
-    },
-    {
-      "key": "node_hazedi",
-      "group": "Vortex & Swirl",
-      "label": "Radial pull",
-      "kind": "slider",
-      "min": -1,
-      "max": 1,
-      "step": 0.01,
-      "default": 0.1
-    },
-    {
-      "key": "node_qdc9z5",
-      "group": "Inner Reveal Glow",
-      "label": "Speed",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 0.28
-    },
-    {
-      "key": "node_9d4gzt",
-      "group": "Inner Reveal Glow",
-      "label": "Sharpness",
-      "kind": "slider",
-      "min": 1,
-      "max": 80,
-      "step": 1,
-      "default": 22
-    },
-    {
-      "key": "node_88hj8c",
-      "group": "PBR Metal / Stone",
-      "label": "Base color",
-      "kind": "color",
-      "default": [
-        232,
-        216,
-        186
-      ]
-    },
-    {
-      "key": "node_f16w2w",
-      "group": "PBR Metal / Stone",
-      "label": "Metallic",
-      "kind": "slider",
-      "min": 0,
-      "max": 1,
-      "step": 0.01,
-      "default": 0.95
-    },
-    {
-      "key": "node_3ufgcz",
-      "group": "GPU Cloth Sheet",
-      "label": "Stretch",
-      "kind": "slider",
-      "min": 0,
-      "max": 1,
-      "step": 0.01,
-      "default": 0.06
-    },
-    {
-      "key": "node_x7c1uz",
-      "group": "Monolith Field",
-      "label": "Monoliths",
-      "kind": "slider",
-      "min": 8,
-      "max": 36,
-      "step": 1,
-      "default": 36
-    },
-    {
-      "key": "node_x6keex",
-      "group": "PBR Metal / Stone 2",
-      "label": "Base color",
-      "kind": "color",
-      "default": [
-        68,
-        66,
-        72
-      ]
-    },
-    {
-      "key": "node_umeuc",
-      "group": "Cosine Color Palette",
-      "label": "Phase shift",
-      "kind": "slider",
-      "min": -2,
-      "max": 2,
-      "step": 0.01,
-      "default": 0
-    },
-    {
-      "key": "node_iu3vvb",
-      "group": "Spotlight",
-      "label": "Power",
-      "kind": "slider",
-      "min": 0,
-      "max": 6000,
-      "step": 10,
-      "default": 2200
-    },
-    {
-      "key": "node_1tbq5dk",
-      "group": "Rim Light",
-      "label": "Power",
-      "kind": "slider",
-      "min": 0,
-      "max": 6000,
-      "step": 10,
-      "default": 2000
-    }
-  ],
+  "controls": [],
   "looks": [],
   "stage": {
     "camera": {
@@ -262,7 +107,7 @@
           0.7518950805830509,
           0.4647411349738896
         ],
-        "intensity": "$node_iu3vvb",
+        "intensity": 2200,
         "angle": 0.47,
         "gobo": 0.5,
         "goboScale": 2.8
@@ -278,7 +123,7 @@
           0.6253447208024265,
           1
         ],
-        "intensity": "$node_1tbq5dk",
+        "intensity": 2000,
         "angle": 0.47
       }
     ],
@@ -286,8 +131,8 @@
       "preset": "gold-over-glass",
       "material": "auto",
       "style": "ink",
-      "viscosity": "$node_5n50el",
-      "pour": "$node_8uh23i",
+      "viscosity": 1,
+      "pour": 1.25,
       "morphSpeed": 0.85,
       "ior": 1.52,
       "dispersion": 0.024,
@@ -330,7 +175,7 @@
           0,
           0.65
         ],
-        "stretch": "$node_3ufgcz",
+        "stretch": 0.06,
         "bend": 0.62,
         "material": {
           "albedo": [

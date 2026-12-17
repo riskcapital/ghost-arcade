@@ -5,7 +5,7 @@
 
 export type PortType =
   | 'strands' | 'blocks' | 'geo' | 'scalar' | 'color' | 'field'
-  | 'material' | 'glass' | 'matter' | 'cloth' | 'surface' | 'particles' | 'environment'
+  | 'material' | 'glass' | 'matter' | 'cloth' | 'surface' | 'particles' | 'goo' | 'environment'
   | 'light' | 'camera' | 'smoke' | 'fluid'
   | 'pelagic' | 'plankton' | 'thermocline' | 'school'
   | 'mercury' | 'creatures' | 'tendrils' | 'relics' | 'garden' | 'palette' | 'response' | 'flight' | 'coating';
@@ -26,6 +26,7 @@ export const PORT_COLORS: Record<PortType, string> = {
   cloth: '#f472b6',
   surface: '#cbd5e1',
   particles: '#fde047',
+  goo: '#f78fc6',
   environment: '#d9a85a',
   light: '#fbbf24',
   camera: '#38bdf8',
@@ -52,6 +53,8 @@ export interface GraphNode {
   x: number;
   y: number;
   values: Record<string, ParamValue>;
+  /** Per-setting layer control preferences: pin always publishes it, hide
+   *  keeps it out of the automatic picks, label renames the control. */
   layerControls?: Record<string, { mode?: 'pin' | 'hide'; label?: string }>;
 }
 
@@ -61,19 +64,22 @@ export interface WireEnd {
 }
 
 export interface GraphWire {
+  /** Stable identity for selection, rerouting and undo (studio/document.ts). */
+  id?: string;
   from: WireEnd;
   to: WireEnd;
 }
 
 export interface ApparitionGraph {
   version: 1;
-  autoControls?: boolean;
   /** Bundle id the graph saves as. */
   id: string;
   label: string;
   description?: string;
   nodes: GraphNode[];
   wires: GraphWire[];
+  /** How Random made this graph, so it can be replayed (studio/random.ts). */
+  random?: { generator: number; seed: number; mode: string; intensity: string; locks: string[]; set?: string };
 }
 
 export function emptyGraph(id = 'my-apparition', label = 'My Apparition'): ApparitionGraph {

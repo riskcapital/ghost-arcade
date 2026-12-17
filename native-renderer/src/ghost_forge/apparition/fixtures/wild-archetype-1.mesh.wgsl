@@ -28,8 +28,8 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     {
     let vrel = s.p - vec3f(0.0, 0.9, 0.0);
     let vr = length(vrel.xz);
-    let vang = ((u.audio.y * param(10u)) / (0.35 + vr) + u.phase * 0.4) * (0.2 + 0.8 * t);
-    let vrad = max(0.15, 1.0 - param(3u) * t * 0.4);
+    let vang = ((u.audio.y * 1.3) / (0.35 + vr) + u.phase * 0.4) * (0.2 + 0.8 * t);
+    let vrad = max(0.15, 1.0 - -0.25 * t * 0.4);
     let vspun = rotY(vrel, vang);
     s.p = vec3f(0.0, 0.9, 0.0) + vec3f(vspun.x * vrad, vspun.y + 0.24 * t * sin(vr * 2.5 - u.phase), vspun.z * vrad);
     }
@@ -42,7 +42,7 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     }
     // Inner Reveal Glow (glowA)
     {
-    s.glow += (max(vec3f(0.0), (vec3f(0.45, 0.56, 0.32) + vec3f(0.5, 0.44, 0.5) * cos(TAU * (vec3f(1.0, 1.0, 1.0) * (((t + u.phase)) * 1.9 + param(13u)) + vec3f(0.14, 0.02, 0.62))))) * 1.38) * exp(-abs(t - fract(u.phase * param(4u) + hashU(strip + 3u))) * 11.0) * param(0u);
+    s.glow += (max(vec3f(0.0), (vec3f(0.45, 0.56, 0.32) + vec3f(0.5, 0.44, 0.5) * cos(TAU * (vec3f(1.0, 1.0, 1.0) * (((t + u.phase)) * 1.9 + 0.0) + vec3f(0.14, 0.02, 0.62))))) * 1.38) * exp(-abs(t - fract(u.phase * 0.47 + hashU(strip + 3u))) * 11.0) * param(0u);
     }
     return s;
 }
@@ -67,13 +67,13 @@ fn mesh1(index: u32) -> BlockState {
     // Tectonic Shatter & Cleave (shatter)
     {
     let away = normalize(b.center - vec3f(0.0, 0.9, 0.0) + vec3f(1e-4));
-    let crack = u.released * param(8u);
+    let crack = u.released * 0.37;
     b.center += away * crack * (0.3 + hashU(index));
     b.rotation += vec3f(hashU(index + 1u), hashU(index + 2u), hashU(index + 3u)) * crack * 1.15 * 6.0;
     }
     // Emission Tint (tintB)
     {
-    b.glow += (max(vec3f(0.0), (vec3f(0.45, 0.56, 0.32) + vec3f(0.5, 0.44, 0.5) * cos(TAU * (vec3f(1.0, 1.0, 1.0) * (((t + u.phase)) * 1.9 + param(13u)) + vec3f(0.14, 0.02, 0.62))))) * 1.38) * (kick() * param(11u));
+    b.glow += (max(vec3f(0.0), (vec3f(0.45, 0.56, 0.32) + vec3f(0.5, 0.44, 0.5) * cos(TAU * (vec3f(1.0, 1.0, 1.0) * (((t + u.phase)) * 1.9 + 0.0) + vec3f(0.14, 0.02, 0.62))))) * 1.38) * (kick() * 1.34);
     }
     return b;
 }

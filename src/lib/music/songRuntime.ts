@@ -38,7 +38,7 @@ import { noteAutomatedRecall, project } from '../stores/layers';
 import type { RecallSection } from '../stores/projectDirty';
 import { globalStagePresets } from '../stores/globalPresets';
 import { audioStore } from '../stores/audio';
-import { launchClockFollowsLink, launchClockPosition, launchClockTempo, nextLaunchBoundary } from '../stores/launchClock';
+import { launchClockFollowsExternal, launchClockFollowsLink, launchClockPosition, launchClockTempo, nextLaunchBoundary } from '../stores/launchClock';
 import { recordDiscreteAction, runAsLiveControl } from '../stores/historyHooks';
 import { generateUUID } from '../utils/uuid';
 import type { StagePreset } from '../types';
@@ -417,8 +417,11 @@ function beginSection(songId: string, index: number, busy: boolean): boolean {
   if (!section) return false;
   if (playTimer) clearTimeout(playTimer);
   const { beat } = launchClockPosition();
-  launchRow(section.row);
-  playback.set({ songId, index, startBeat: busy ? nextBar(beat) : Math.floor(beat / 4) * 4 });
+  // Starting an idle local song mid-bar must not skip its first attacks.
+  // For a show or Link session stay on the externally owned bar grid.
+  const startBeat = busy || launchClockFollowsExternal() ? nextBar(beat) : beat;
+  launchRow(section.row, startBeat);
+  playback.set({ songId, index, startBeat });
   playTimer = setTimeout(watchSection, 50);
   return true;
 }
@@ -448,7 +451,7 @@ function watchSection(): void {
     return;
   }
   if (!last) {
-    launchRow(sections[p.index + 1].row);
+    launchRow(sections[p.index + 1].row, end);
     playback.set({ songId: p.songId, index: p.index + 1, startBeat: end });
     playTimer = setTimeout(watchSection, 50);
   } else if (onward) {

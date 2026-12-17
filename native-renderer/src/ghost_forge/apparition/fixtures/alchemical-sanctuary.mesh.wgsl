@@ -16,7 +16,7 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     let braidA = f * TAU + ang * 2.0;
     let spreadR = 0.09 * (0.25 + 0.75 * fract(k * 0.6180339));
     let minorR = 0.28 + cos(braidA) * spreadR;
-    let ringR = param(3u) + minorR * cos(qf * ang);
+    let ringR = 1.1 + minorR * cos(qf * ang);
     let knotP = vec3f(ringR * cos(pf * ang), minorR * sin(qf * ang) + sin(braidA) * spreadR, ringR * sin(pf * ang));
     s.root = vec3f(0.0, 0.9, 0.0);
     s.dir = normalize(knotP + vec3f(1e-4, 0.0, 0.0));
@@ -28,14 +28,14 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     {
     let vrel = s.p - vec3f(0.0, 0.9, 0.0);
     let vr = length(vrel.xz);
-    let vang = (param(4u) / (0.35 + vr) + u.phase * 0.35) * (0.2 + 0.8 * t);
-    let vrad = max(0.15, 1.0 - param(5u) * t * 0.4);
+    let vang = (1.4 / (0.35 + vr) + u.phase * 0.35) * (0.2 + 0.8 * t);
+    let vrad = max(0.15, 1.0 - 0.1 * t * 0.4);
     let vspun = rotY(vrel, vang);
     s.p = vec3f(0.0, 0.9, 0.0) + vec3f(vspun.x * vrad, vspun.y + 0.18 * t * sin(vr * 2.5 - u.phase), vspun.z * vrad);
     }
     // Inner Reveal Glow (glow)
     {
-    s.glow += (max(vec3f(0.0), (vec3f(0.48, 0.34, 0.12) + vec3f(0.46, 0.34, 0.16) * cos(TAU * (vec3f(1.0, 0.9, 0.7) * ((t) * 1.1 + param(13u)) + vec3f(0.04, 0.12, 0.24))))) * 1.15) * exp(-abs(t - fract(u.phase * param(6u) + hashU(strip + 3u))) * param(7u)) * 1.0;
+    s.glow += (max(vec3f(0.0), (vec3f(0.48, 0.34, 0.12) + vec3f(0.46, 0.34, 0.16) * cos(TAU * (vec3f(1.0, 0.9, 0.7) * ((t) * 1.1 + 0.0) + vec3f(0.04, 0.12, 0.24))))) * 1.15) * exp(-abs(t - fract(u.phase * 0.28 + hashU(strip + 3u))) * 22.0) * 1.0;
     }
     return s;
 }
