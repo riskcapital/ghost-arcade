@@ -227,10 +227,14 @@ struct Uniform {
 }
 
 pub(crate) struct Engine {
-    blobs: wgpu::Buffer,
+    /// Ping-pong: the step reads one and writes the other (`current`
+    /// holds this frame's blobs after the step).
+    blobs: [wgpu::Buffer; 2],
+    current: usize,
     uniform: wgpu::Buffer,
     step: wgpu::ComputePipeline,
-    step_group: wgpu::BindGroup,
+    /// `step_groups[k]` reads `blobs[k]` and writes `blobs[1 - k]`.
+    step_groups: [wgpu::BindGroup; 2],
     draw: wgpu::RenderPipeline,
     draw_layout: wgpu::BindGroupLayout,
     bin: wgpu::ComputePipeline,
@@ -279,10 +283,11 @@ impl Engine {
         let draw_module = module("Goo Draw", draw_src);
         let bin_module = module("Goo Bin", bin_src);
 
-        let blobs = device.create_buffer(&wgpu::BufferDescriptor {
+        let blob_buffer = || device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Goo Blobs"), size: BLOB_BYTES * MAX_BLOBS as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
         });
+        let blobs = [blob_buffer(), blob_buffer()];
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Goo"), size: std::mem::size_of::<Uniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
@@ -293,6 +298,7 @@ impl Engine {
             entries: &[
                 super::uniform_layout_entry(0, compute),
                 wgpu::BindGroupLayoutEntry { binding: 1, visibility: compute, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 7, visibility: compute, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
         let step = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -300,13 +306,15 @@ impl Engine {
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&step_layout)], immediate_size: 0 })),
             module: &step_module, entry_point: Some("step"), compilation_options: Default::default(), cache: None,
         });
-        let step_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let step_group = |k: usize| device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Goo Step"), layout: &step_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: blobs.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: blobs[1 - k].as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 7, resource: blobs[k].as_entire_binding() },
             ],
         });
+        let step_groups = [step_group(0), step_group(1)];
 
         let frag = wgpu::ShaderStages::FRAGMENT;
         let texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
@@ -385,7 +393,7 @@ impl Engine {
             usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default());
         Self {
-            blobs, uniform, step, step_group, draw, draw_layout, bin, bin_layout, tiles: None, composite, composite_layout, half: None,
+            blobs, current: 0, uniform, step, step_groups, draw, draw_layout, bin, bin_layout, tiles: None, composite, composite_layout, half: None,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
                 address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat, ..Default::default()
@@ -444,8 +452,9 @@ impl Engine {
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.frame));
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Goo Step"), timestamp_writes: None });
         pass.set_pipeline(&self.step);
-        pass.set_bind_group(0, &self.step_group, &[]);
+        pass.set_bind_group(0, &self.step_groups[self.current], &[]);
         pass.dispatch_workgroups(s.count.div_ceil(64), 1, 1);
+        self.current = 1 - self.current;
     }
 
     /// Draw the goo over the lit frame (after the opaque surfaces, before the fog).
@@ -470,7 +479,7 @@ impl Engine {
                 label: Some("Goo Bin"), layout: &self.bin_layout,
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: self.blobs.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: self.blobs[self.current].as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 2, resource: tiles.as_entire_binding() },
                 ],
             });
@@ -502,7 +511,7 @@ impl Engine {
             layout: &self.draw_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: self.blobs.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: self.blobs[self.current].as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(cv) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(dv) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
@@ -591,6 +600,15 @@ mod tests {
                 .validate(&module)
                 .unwrap_or_else(|e| panic!("goo {name} validates: {e:?}"));
         }
+    }
+
+    #[test]
+    fn the_step_reads_last_frame_and_writes_the_other_buffer() {
+        // One buffer read and written by every thread races across workgroups.
+        let (step, _, _) = sources();
+        let body = step.split_once("fn step(").unwrap().1;
+        assert_eq!(body.matches("blobs[").count(), body.matches("blobs[i] = b;").count(), "the step only writes `blobs`");
+        assert!(body.contains("blobs_in[i]") && body.contains("blobs_in[j].pos"));
     }
 
     #[test]

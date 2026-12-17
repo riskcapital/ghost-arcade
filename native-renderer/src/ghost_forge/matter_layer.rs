@@ -1061,6 +1061,16 @@ pub(crate) struct MatterLayer {
     matter: Matter,
     volume: Option<(MatterPreset, SdfVolume)>,
     contact_volume: Option<SdfVolume>,
+    /// What the contact field was last voxelized from (each stage mesh's
+    /// buffer, topology and placement, and the grid's bounds); a still
+    /// stage is not voxelized again.
+    contact_built: Option<(Vec<(wgpu::Buffer, u32, u64, super::camera::Mat4)>, [f32; 3], [f32; 3])>,
+    /// Some stage meshes are rewritten in place every frame (Apparition
+    /// kernels): set by the layer before `step`, the contact field is then
+    /// voxelized every step.
+    pub(crate) contact_animated: bool,
+    /// Stage contact voxelizations so far (tests).
+    pub(crate) contact_voxelized: u32,
     /// Keyed by preset, liquid, pool size and the model it pours over (a
     /// new collider starts a fresh pour: the old coat would hold its shape).
     solver: Option<(SolverKey, MpmSolver)>,
@@ -1290,7 +1300,8 @@ impl MatterLayer {
         for core in &self.cores {
             if let Some(v) = &core.volume { total += v.memory_bytes(); }
         }
-        total
+        if let Some((_, solver)) = &self.solver { total += solver.memory_bytes(); }
+        total + self.matter.memory_bytes()
     }
 
     /// The glass and liquid volumes it draws (what caustics refract through).
@@ -1315,6 +1326,9 @@ impl MatterLayer {
             matter: Matter::new(device, forge),
             volume: None,
             contact_volume: None,
+            contact_built: None,
+            contact_animated: false,
+            contact_voxelized: 0,
             solver: None,
             // R16Float storage where the device lets the adapter's formats
             // in; `SdfVolume` falls back to Rgba16Float otherwise.
@@ -1499,7 +1513,7 @@ impl MatterLayer {
                     // sealed (separate parts, open seams), and inside/outside
                     // by ray parity then fills whole columns under them.
                     let shell = volume.voxel_size(sdf.min, sdf.max) * 1.5;
-                    volume.encode_voxelize(device, encoder, c.vertices, c.indices, c.index_count, c.model, shell, c.parts);
+                    volume.encode_voxelize(device, queue, encoder, c.vertices, c.indices, c.index_count, c.model, shell, c.parts);
                     volume.set_picture(device, encoder, &self.matter.sdf, None);
                     volume.hollow = 0.0;
                     // Its fine glass grid (FILL_GRID) shades with a wider gradient.
@@ -1561,7 +1575,10 @@ impl MatterLayer {
             *age += 1;
         }
 
-        if solids.is_empty() { self.contact_volume = None; }
+        if solids.is_empty() {
+            self.contact_volume = None;
+            self.contact_built = None;
+        }
         let Some(liquid) = desc.poured() else {
             self.liquid = None;
             self.solver = None;
@@ -1748,10 +1765,21 @@ impl MatterLayer {
             contact.min = [-1., 0., -1.];
             contact.max = [1., 2.4, 1.];
             contact.sculpt.merge = 0.005;
-            volume.update(queue, &contact);
-            volume.stage_shells(device, encoder, solids);
-            volume.update(queue, &contact);
-            volume.encode_build(encoder);
+            let key: Vec<_> = solids.iter().map(|(mesh, model)| (mesh.vertices.clone(), mesh.index_count, mesh.generation, *model)).collect();
+            let still = !self.contact_animated && self.contact_built.as_ref().is_some_and(|(k, lo, hi)| *k == key && *lo == contact.min && *hi == contact.max);
+            if !still {
+                // One upload: the bounds the voxelizer reads and the shells present.
+                volume.mark_stage_contact();
+                volume.update(queue, &contact);
+                volume.stage_shells(device, queue, encoder, solids);
+                volume.encode_build(encoder);
+                self.contact_voxelized += 1;
+                self.contact_built = Some((key, contact.min, contact.max));
+            } else if volume.desc() != Some(&contact) {
+                // The forms moved over the same shells: build, no voxelizing.
+                volume.update(queue, &contact);
+                volume.encode_build(encoder);
+            }
         }
         let collider = self.contact_volume.as_ref().or_else(|| self.volume.as_ref().map(|(_, v)| v));
         solver.encode_frame(device, queue, encoder, collider);
@@ -1786,10 +1814,11 @@ impl MatterLayer {
                 _ => 0.0,
             };
             volume.caustic_time = time;
+            volume.mark_mesh();
             volume.update(queue, &sdf);
             let cells_to_world = [[d.dx, 0.0, 0.0, 0.0], [0.0, d.dx, 0.0, 0.0], [0.0, 0.0, d.dx, 0.0], [d.origin[0], d.origin[1], d.origin[2], 1.0]];
-            volume.encode_liquid_field(device, encoder, solver.particles(), solver.active, cells_to_world, LIQUID_PPC, LIQUID_ISO);
-            volume.update(queue, &sdf);
+            let (_, slot) = solver.particle_buffers();
+            volume.encode_liquid_field(device, queue, encoder, solver.particles(), slot, solver.active, cells_to_world, LIQUID_PPC, LIQUID_ISO);
             volume.encode_build(encoder);
         } else {
             self.liquid = None;
@@ -1937,6 +1966,71 @@ mod tests {
         assert_eq!(big.look.roughness, 0.3);
         assert!(big.look.absorption[1] > big.look.absorption[0], "tint absorbs its complement");
         assert!((big.forms[0].center[0] - (base.forms[0].center[0] * 2.5 + 0.5)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_running_pour_makes_no_gpu_objects_and_counts_its_memory() {
+        use super::super::layer::{ForgeLayer, ForgeSceneDesc};
+        use super::super::mpm_solver::MADE;
+        let Some(gpu) = super::super::test_gpu_core_limits() else {
+            eprintln!("no GPU adapter: skipped");
+            return;
+        };
+        let device = &gpu.device;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let (width, height) = (320u32, 180u32);
+        let format = wgpu::TextureFormat::Rgba16Float;
+        let mut layer = ForgeLayer::new(device, &gpu.queue, width, height, format);
+        let output = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Pour Alloc Test Slot"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        // A pour over a still stage (a floor and a ball), splashing.
+        let scene = |surface: bool| ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "producers": [
+            { "kind": "primitive", "shape": "plane", "position": [0, 0, 0], "scale": [40, 1, 40] },
+            { "kind": "primitive", "shape": "sphere", "position": [0, 1, 0], "scale": [0.3, 0.3, 0.3] },
+            { "kind": "matter", "preset": "gold-pour", "maxParticles": 40000, "wetness": 1, "foam": 1, "drips": 1, "spray": 1,
+              "stageCollision": true, "liquidSurface": surface }
+        ]}}));
+        let mut frame = 0;
+        let mut run = |layer: &mut ForgeLayer, desc: &ForgeSceneDesc, frames: u32| {
+            for _ in 0..frames {
+                let mut encoder = device.create_command_encoder(&Default::default());
+                layer.render(device, &gpu.queue, &mut encoder, desc, frame as f32 / 60.0, &view, None, None);
+                gpu.queue.submit([encoder.finish()]);
+                frame += 1;
+            }
+        };
+        let made = || MADE.with(std::cell::Cell::get);
+        for surface in [false, true] {
+            let desc = scene(surface);
+            run(&mut layer, &desc, 10);
+            let (before, voxelized) = (made(), layer.matter_layer().unwrap().contact_voxelized);
+            assert!(before > 0 && voxelized > 0, "the probes see the first frames' objects");
+            run(&mut layer, &desc, 12);
+            let m = layer.matter_layer().unwrap();
+            assert!(m.particles() > 0, "the pour runs");
+            assert_eq!(made(), before, "no buffers or bind groups made per frame (surface {surface})");
+            assert_eq!(m.contact_voxelized, voxelized, "a still stage is voxelized once");
+            let solver = m.solver.as_ref().unwrap().1.memory_bytes();
+            assert!(solver > 1 << 20 && m.memory_bytes() > solver, "the solver counts: {solver} of {}", m.memory_bytes());
+            if surface {
+                // Drawn as a volume: the screen-space surface's targets are gone.
+                assert!(!m.matter.mpm.has_liquid_surface());
+            } else {
+                assert!(m.matter.mpm.has_liquid_surface());
+                assert!(m.memory_bytes() >= solver + m.matter.mpm.memory_bytes() && m.matter.mpm.memory_bytes() > 0);
+            }
+        }
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        if let Some(err) = pollster::block_on(scope.pop()) { panic!("{err}"); }
     }
 
     #[test]

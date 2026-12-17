@@ -1229,6 +1229,11 @@ impl ForgeLayer {
         self.matter.as_ref().map_or(0, MatterLayer::particles)
     }
 
+    #[cfg(test)]
+    pub(crate) fn matter_layer(&self) -> Option<&MatterLayer> {
+        self.matter.as_ref()
+    }
+
     /// Forget temporal history (a cut).
     pub(crate) fn reset_history(&mut self) {
         self.forge.reset_history();
@@ -1370,6 +1375,8 @@ impl ForgeLayer {
                         let model = desc.places.instance("apparition", i);
                         solids.extend(runtime.draws().map(|(mesh, _, _)| (mesh, model)));
                     }
+                    // Kernels rewrite their meshes every frame: no still contact field.
+                    matter.contact_animated = !solids.is_empty();
                     for producer in &desc.producers {
                         if let Producer::Primitive { shape, transform, .. } = producer {
                             let mut t = *transform;
