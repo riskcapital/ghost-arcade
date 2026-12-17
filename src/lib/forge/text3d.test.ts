@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultTextContent, type Layer, type TextContent } from '$lib/types';
 import { applyLyricPreset } from '$lib/text/lyricLook';
 import { textFrameDraws, textGlyphPlacements, type TextGlyphMetric } from '$lib/renderer/textNative';
 import { creative3dOn, creative3dSettings } from './creative3d';
-import { faceOn, maskFontSize, text3dBlockTurn, text3dPieces, text3dTiles, turnAngles, turnMatrix, type Text3dMask, type Text3dPiece } from './text3d';
+import { applyTextLetterLook, textLetterLook, faceOn, maskFontSize, text3dBlockTurn, text3dPieces, text3dTiles, turnAngles, turnMatrix, type Text3dMask, type Text3dPiece } from './text3d';
 
 const W = 1920;
 const H = 1080;
@@ -184,5 +184,37 @@ describe('the Render switch stays put', () => {
       { enable3D: true }, { strokeWidth: 4 }, { backgroundColor: '#203040' },
     ];
     for (const patch of patches) expect(creative3dOn(layer({ ...tc, ...patch }))).toBe(true);
+  });
+});
+
+describe('letter looks: one picker, no render mode', () => {
+  const layer = (tc: TextContent): Layer => ({ id: 't', type: 'text', textContent: tc } as unknown as Layer);
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('an old project saved with Render: Apparition 3D opens as the slab look of its material, same settings', () => {
+    const saved = content({ apparition3d: { render: 'apparition3d', material: 'brass', bevelMaterial: 'chrome', sideMaterial: 'brass', depth: 0.12, haze: 0.6 } });
+    expect(textLetterLook(saved)).toBe('brass');
+    expect(creative3dOn(layer(saved))).toBe(true);
+    // Nothing is rewritten: the same settings draw the same picture.
+    expect(creative3dSettings(layer(saved))).toMatchObject({ material: 'brass', bevelMaterial: 'chrome', depth: 0.12, haze: 0.6 });
+    expect(textLetterLook(content())).toBe('flat');
+    expect(textLetterLook(content({ apparition3d: { render: '2d', material: 'neon' } }))).toBe('flat');
+  });
+
+  it('picking a slab look turns the engine on with its faces, keeping the text\'s own 3D options; Flat turns it off', () => {
+    const tc = content({ apparition3d: { render: '2d', depth: 0.2, haze: 0.7 } });
+    const neon = { ...tc, ...applyTextLetterLook('neon', tc.apparition3d)! };
+    expect(textLetterLook(neon)).toBe('neon');
+    expect(creative3dSettings(layer(neon))).toMatchObject({ render: 'apparition3d', material: 'neon', bevelMaterial: 'neon', depth: 0.2, haze: 0.7 });
+    const flat = { ...neon, ...applyTextLetterLook('flat', neon.apparition3d)! };
+    expect(creative3dOn(layer(flat))).toBe(false);
+    expect(flat.apparition3d).toMatchObject({ depth: 0.2, material: 'neon' });
+  });
+
+  it('without the engine, slab looks cannot be picked and a saved one draws flat', () => {
+    vi.stubEnv('VITE_APPARITION', '0');
+    expect(applyTextLetterLook('chrome', undefined)).toBeNull();
+    const saved = content({ apparition3d: { render: 'apparition3d', material: 'chrome' } });
+    expect(creative3dOn(layer(saved))).toBe(false);
   });
 });

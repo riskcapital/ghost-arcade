@@ -39,3 +39,16 @@ describe('presenterFeatureEnabled', () => {
     expect(presenterFeatureEnabled()).toBe(true);
   });
 });
+
+describe('apparitionAvailable', async () => {
+  const { apparitionAvailable } = await import('./features');
+  afterEach(() => vi.unstubAllEnvs());
+  it('is on by default and off with VITE_APPARITION=0, off or false', () => {
+    vi.stubEnv('VITE_APPARITION', '');
+    expect(apparitionAvailable()).toBe(true);
+    for (const value of ['0', 'off', 'False']) {
+      vi.stubEnv('VITE_APPARITION', value);
+      expect(apparitionAvailable()).toBe(false);
+    }
+  });
+});
