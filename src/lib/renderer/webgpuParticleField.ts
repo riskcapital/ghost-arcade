@@ -18,7 +18,7 @@
  *             lattice site, audio-reactive vibration amplitude
  *   field   — pure curl-noise drift around home positions
  *   media   — positions sampled from an image / video luminance map;
- *             classic Refik-style media-driven particle field
+ *             classic media-driven particle field
  *   gravity — particles fall through orbiting gravity wells with
  *             core repulsion, velocity clamp, and audio-expanded
  *             attractor radius. Inspired by WebGPU compute-body demos,
@@ -462,7 +462,7 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   // smoothing on color transitions — feels less popcorn-y).
   var modeColor = paletteColor(t, i);
   // In media mode, blend mode color with sampled source color for the
-  // Refik look — particle is at the right pixel AND the right color.
+  // Media-driven look — particle is at the right pixel AND the right color.
   if (u.mode == 5u) {
     let homeUV = vec2<f32>(
       (f32(i % 1024u) + 0.5) / 1024.0,
