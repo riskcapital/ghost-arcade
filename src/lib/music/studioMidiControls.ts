@@ -69,6 +69,7 @@ import { KEY_MODES } from './keyMode';
 import { BUILD_LENGTHS, BUILD_STYLES } from './buildDrop';
 import { RETURN_IDS } from './sendReturns';
 import { CHANNEL_LABELS, stripFor } from './mixer';
+import { DRUM_KITS, kitLiveOf } from './tone/kits';
 import { dbToGain, dbToPosition, gainToDb, positionToDb } from './faderScale';
 
 /** A knob position (0-1) as a fader gain, on the on-screen fader's dB scale (unity snaps, as by hand). */
@@ -516,6 +517,21 @@ const MIX_CONTROLS: StudioControl[] = [
   },
 ];
 
+/** A live kit's room, crush and dub echo knobs (the kit picker's), by kit: `kit.<name>.room` for `kit.<name>`. */
+export function kitControlId(kitId: string, knob: 'room' | 'crush' | 'echo'): string {
+  return `kit.${kitId.replace(/^kit\./, '')}.${knob}`;
+}
+const KIT_CONTROLS: StudioControl[] = DRUM_KITS.filter((kit) => kit.live).flatMap((kit) =>
+  (['room', 'crush', 'echo'] as const).map((knob): StudioControl => ({
+    id: kitControlId(kit.id, knob),
+    label: `${kit.name} ${knob === 'echo' ? 'dub echo' : knob}`,
+    group: 'Drum kits',
+    kind: 'value',
+    run: (v) => musicStudio.setKitLive(kit.id, { [knob]: v }),
+    read: () => kitLiveOf(kit, get(musicStudio).kitLive)[knob],
+  })),
+);
+
 const STUDIO: StudioControl[] = [
   {
     id: 'studio.kill', label: 'Kill all sound', group: 'Audio Lab', kind: 'trigger',
@@ -529,7 +545,7 @@ const STUDIO: StudioControl[] = [
 ];
 
 /** Every control this module registers, in the order the learn list shows them. */
-export const STUDIO_MIDI_CONTROLS: readonly StudioControl[] = [...BAND, ...PADS, ...BOWL_CONTROLS, ...VOICES, ...SCENES, ...TONE_CONTROLS, ...DUB_SHOT_CONTROLS, ...KEY_MODE_CONTROLS, ...SEQUENCE_CONTROLS, ...XY_CONTROLS, ...TEMPO_CONTROLS, ...BUILD_CONTROLS, ...MIX_CONTROLS, ...STUDIO];
+export const STUDIO_MIDI_CONTROLS: readonly StudioControl[] = [...BAND, ...PADS, ...BOWL_CONTROLS, ...VOICES, ...SCENES, ...TONE_CONTROLS, ...DUB_SHOT_CONTROLS, ...KEY_MODE_CONTROLS, ...SEQUENCE_CONTROLS, ...XY_CONTROLS, ...TEMPO_CONTROLS, ...BUILD_CONTROLS, ...MIX_CONTROLS, ...KIT_CONTROLS, ...STUDIO];
 
 registerStudioControls(STUDIO_MIDI_CONTROLS);
 
