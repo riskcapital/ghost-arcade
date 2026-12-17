@@ -35,6 +35,7 @@ const WORLD_PICKS: Record<string, [string, number][]> = {
   palette: [['hue', 0], ['electric', 3]],
   response: [['audioDrive', 3]],
   mercury: [['fusion', 4], ['mercuryTrail', 5], ['mercuryWidth', 6], ['lavaGlow', 7]],
+  creatures: [['medusae', 3]],
   tendrils: [['tendrilFlow', 5], ['filament', 5]],
   garden: [['plantHeight', 6], ['plantGlow', 7]],
 };
@@ -107,15 +108,17 @@ function choose(g: ApparitionGraph, budget: number): Pick[] {
     // Stage producers (swarm, matter, cloth, surfaces) take their settings from the manifest, not a wire.
     if (STAGE_ONLY.has(n.type)) continue;
     if (n.type === 'goo') {
-      add(n, 'colorA', 'Color A', 'Goo', 0);
-      add(n, 'colorB', 'Color B', 'Goo', 0);
-      add(n, 'flow', 'Current', 'Goo', 2);
-      add(n, 'stretch', 'Stretch', 'Goo', 3);
-      add(n, 'merge', 'Merge', 'Goo', 4);
-      add(n, 'swirl', 'Swirl', 'Goo', 4);
-      add(n, 'splash', 'Beat splash', 'Goo', 5);
-      add(n, 'gravity', 'Gravity', 'Goo', 6);
-      add(n, 'glow', 'Glow', 'Goo', 6);
+      // The rest reach the layer as scene controls (gooControls.ts), under the same headings.
+      add(n, 'colorA', 'Color A', 'Goo look', 0);
+      add(n, 'colorB', 'Color B', 'Goo look', 0);
+      add(n, 'flow', 'Current', 'Goo motion', 2);
+      add(n, 'stretch', 'Strand length', 'Goo shape', 3);
+      add(n, 'merge', 'Merge', 'Goo shape', 4);
+      add(n, 'swirl', 'Marbling', 'Goo look', 4);
+      add(n, 'splash', 'Beat splash', 'Goo motion', 5);
+      add(n, 'centreSize', 'Size (m)', 'Center object', 5);
+      add(n, 'gravity', 'Gravity', 'Goo motion', 6);
+      add(n, 'glow', 'Glow', 'Goo look', 6);
       continue;
     }
     if (def.family === 'form' && !['sdfShape', 'sdfCombine', 'customWgsl'].includes(n.type)) {

@@ -468,6 +468,15 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const matter = matterNode?.def.matter?.(ctx(matterNode.node));
   const particles = particlesNode?.def.particles?.(ctx(particlesNode.node));
   const goo = gooNode?.def.goo?.(ctx(gooNode.node));
+  if (goo && gooNode) {
+    // Graphs from before Background: a sweep when they drew one.
+    if (gooNode.node.values.background === undefined && Number(goo.backdrop) > 0) goo.background = 'sweep';
+    // The node's layer-control preferences reach the Goo's layer controls too.
+    const prefs = Object.entries(gooNode.node.layerControls ?? {});
+    const hide = prefs.filter(([, p]) => p.mode === 'hide').map(([k]) => k);
+    const labels = Object.fromEntries(prefs.filter(([, p]) => p.label?.trim()).map(([k, p]) => [k, p.label!.trim().slice(0, 40)]));
+    if (hide.length || Object.keys(labels).length) goo.layer = { ...(hide.length ? { hide } : {}), ...(Object.keys(labels).length ? { labels } : {}) };
+  }
   // A particle field: the hub's settings, then its render modes, finishes,
   // forces and emitter, merged into one description (particleNodes.ts).
   const fieldEntry = one('field');

@@ -119,17 +119,16 @@ const worldTemplates: GraphTemplate[] = mercurialLooks.slice(0, 6).map(look => (
   make: () => worldGraph(look.id, look.label, look.params),
 }));
 
-/** Goo: stylised zero-gravity liquid around a sphere, over a glossy floor. */
-function gooGraph(id: string, label: string, look: Record<string, ParamValue>, sphere: Record<string, ParamValue> = {}) {
+/** Goo: stylised zero-gravity liquid round a center object (a porcelain sphere unless set), over a glossy floor. */
+function gooGraph(id: string, label: string, look: Record<string, ParamValue>) {
   return buildGraph(id, label, [
-    ['goo', 'goo', look],
-    ['core', 'stageSurface', { shape: 'sphere', x: 0, y: 1.1, z: 0, scaleX: 0.7, scaleY: 0.7, scaleZ: 0.7, albedo: [235, 232, 226], metallic: 0.1, roughness: 0.18, clearcoat: 0.9, ...sphere }],
+    ['goo', 'goo', { centre: 'sphere', centreSize: 0.35, centreHeight: -0.1, centreSpin: 0, ...look }],
     ['floor', 'stageSurface', { shape: 'plane', y: 0, scaleX: 24, scaleY: 1, scaleZ: 24, albedo: [14, 15, 19], metallic: 0.2, roughness: 0.1, clearcoat: 0.95 }],
     ['key', 'spotlight', { x: -2.2, y: 4.2, z: 2.4, intensity: 1600 }],
     ['rim', 'rimLight', { color: [150, 190, 255], intensity: 1800 }],
     ['cam', 'camera', { distance: 4.2, height: 0.35, targetY: 1.1, lens: 40, bloom: 0.07, orbitSpeed: 0.08 }],
     ['out', 'output'],
-  ], [['goo', 'out.goo'], ['core', 'out.surfaces'], ['floor', 'out.surfaces'], ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera']]);
+  ], [['goo', 'out.goo'], ['floor', 'out.surfaces'], ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera']]);
 }
 
 /** Goo Specters: each a full scene. */
@@ -142,7 +141,7 @@ const GOO_SPECTERS: GraphTemplate[] = [
       ['satin', 'pbrMetal', { albedo: [214, 150, 160], metallic: 0.35, roughness: 0.3, clearcoat: 0.85 }],
       ['gold', 'goo', { finish: 'chrome', motion: 'tendrils', colorA: [255, 172, 64], colorB: [226, 122, 52], count: 200, sizeMin: 0.012, sizeMax: 0.03, tip: 0.12,
         stretch: 0.5, merge: 0.035, spread: 1.35, centerY: 0.95, flow: 1.5, wobble: 0.3, roughness: 0.05, floor: false,
-        backdrop: 1, backdropTop: [238, 232, 230], backdropLow: [196, 186, 188] }],
+        background: 'sweep', backdrop: 1, backdropTop: [238, 232, 230], backdropLow: [196, 186, 188] }],
       ['air', 'fluidSmoke', { density: 0.3, swirl: 0.9, smokeTint: [240, 190, 215] }],
       ['key', 'spotlight', { x: -2, y: 3.8, z: 2.6, color: [255, 236, 220], intensity: 1500 }],
       ['rim', 'rimLight', { color: [255, 190, 210], intensity: 1700 }],
@@ -152,19 +151,16 @@ const GOO_SPECTERS: GraphTemplate[] = [
   },
   {
     id: 'goo-paint-splash', label: 'Paint Splash',
-    description: 'Thick orange paint splashes in sheets and drops around dark chrome spheres, bursting on every kick, over a plum sweep.',
+    description: 'Thick orange paint splashes in sheets and drops, bursting on every kick, over a plum sweep.',
     make: () => buildGraph('paint-splash', 'Paint Splash', [
       ['paint', 'goo', { finish: 'gloss', motion: 'tendrils', colorA: [255, 92, 18], colorB: [255, 120, 28], swirl: 0.15, count: 150, sizeMin: 0.025, sizeMax: 0.07,
         flatten: 0.45, merge: 0.07, stretch: 0.6, tip: 0.35, flow: 2.2, speed: 1.3, spread: 1.6, centerY: 1.1, splash: 6, react: 1.2, roughness: 0.05, floor: false,
-        backdrop: 1, backdropTop: [120, 44, 80], backdropLow: [44, 14, 38] }],
-      ['ballA', 'stageSurface', { shape: 'sphere', x: 0.1, y: 1.1, z: -0.2, scaleX: 0.75, scaleY: 0.75, scaleZ: 0.75, albedo: [42, 30, 40], metallic: 0.9, roughness: 0.22, clearcoat: 0.9 }],
-      ['ballB', 'stageSurface', { shape: 'sphere', x: -0.55, y: 0.75, z: -0.35, scaleX: 0.55, scaleY: 0.55, scaleZ: 0.55, albedo: [42, 30, 40], metallic: 0.9, roughness: 0.22, clearcoat: 0.9 }],
-      ['ballC', 'stageSurface', { shape: 'sphere', x: 0.6, y: 1.5, z: -0.45, scaleX: 0.6, scaleY: 0.6, scaleZ: 0.6, albedo: [42, 30, 40], metallic: 0.9, roughness: 0.22, clearcoat: 0.9 }],
+        background: 'sweep', backdrop: 1, backdropTop: [120, 44, 80], backdropLow: [44, 14, 38] }],
       ['key', 'spotlight', { x: -2.4, y: 3.6, z: 2.6, intensity: 1700 }],
       ['rim', 'rimLight', { color: [255, 170, 200], intensity: 1500 }],
       ['cam', 'camera', { distance: 4.4, height: 1.2, targetY: 1.1, lens: 40, bloom: 0.04, orbitSpeed: 0.05 }],
       ['out', 'output'],
-    ], [['paint', 'out.goo'], ['ballA', 'out.surfaces'], ['ballB', 'out.surfaces'], ['ballC', 'out.surfaces'], ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera']]),
+    ], [['paint', 'out.goo'], ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera']]),
   },
   {
     id: 'goo-pastel-vortex', label: 'Pastel Vortex',
@@ -173,7 +169,7 @@ const GOO_SPECTERS: GraphTemplate[] = [
       ['cream', 'goo', { finish: 'milk', motion: 'vortex', colorA: [246, 230, 216], colorB: [236, 176, 152], swirl: 0.5, count: 130, sizeMin: 0.015, sizeMax: 0.045,
         flatten: 0.8, merge: 0.05, stretch: 0.9, tip: 0.3, flow: 0.7, spread: 1.1, centerY: 1.15, wobble: 0.3, floor: false,
         beads: 0.3, beadMetal: 0.45, beadColor: [118, 198, 214], roughness: 0.12,
-        backdrop: 1, backdropTop: [196, 214, 230], backdropLow: [118, 146, 172] }],
+        background: 'sweep', backdrop: 1, backdropTop: [196, 214, 230], backdropLow: [118, 146, 172] }],
       ['key', 'spotlight', { x: -2.2, y: 4, z: 2.4, color: [255, 244, 232], intensity: 1500 }],
       ['rim', 'rimLight', { color: [190, 220, 255], intensity: 1500 }],
       ['cam', 'camera', { distance: 5.6, height: 1.6, targetY: 1.15, lens: 40, bloom: 0.04, orbitSpeed: 0.07 }],
@@ -184,16 +180,16 @@ const GOO_SPECTERS: GraphTemplate[] = [
 
 /** The Goo pack: the same goo in five finishes. */
 const GOO_TEMPLATES: GraphTemplate[] = [
-  { id: 'goo-milk', label: 'Zero-G Milk', description: 'Pink and blue milk drifting in zero gravity, stringing out and splashing onto a porcelain sphere.',
+  { id: 'goo-milk', label: 'Zero-G Milk', description: 'Pink and blue milk drifting in zero gravity, stringing out and splashing round a porcelain sphere.',
     make: () => gooGraph('zero-g-milk', 'Zero-G Milk', { finish: 'milk' }) },
-  { id: 'goo-chrome', label: 'Chrome Goo', description: 'Liquid chrome that clumps, splits and re-merges around the sphere.',
-    make: () => gooGraph('chrome-goo', 'Chrome Goo', { finish: 'chrome', colorA: [230, 236, 255], colorB: [255, 190, 230], roughness: 0.04, stretch: 0.5 }, { albedo: [20, 20, 24], metallic: 0.2 }) },
+  { id: 'goo-chrome', label: 'Chrome Goo', description: 'Liquid chrome that clumps, splits and re-merges in mid-air.',
+    make: () => gooGraph('chrome-goo', 'Chrome Goo', { finish: 'chrome', colorA: [230, 236, 255], colorB: [255, 190, 230], roughness: 0.04, stretch: 0.5, centre: 'none' }) },
   { id: 'goo-iridescent', label: 'Iridescent Goo', description: 'Oil-slick goo whose colour turns with the angle as it flows.',
     make: () => gooGraph('iridescent-goo', 'Iridescent Goo', { finish: 'iridescent', count: 96, flow: 1.6, merge: 0.16 }) },
   { id: 'goo-glass', label: 'Glass Goo', description: 'Clear liquid glass that bends the stage behind it, tinted pink and blue.',
     make: () => gooGraph('glass-goo', 'Glass Goo', { finish: 'glass', sizeMax: 0.3, merge: 0.18, stretch: 0.25 }) },
   { id: 'goo-glow', label: 'Glow Goo', description: 'Neon goo lit from within, bursting on every kick.',
-    make: () => gooGraph('glow-goo', 'Glow Goo', { finish: 'glow', glow: 3, splash: 5, react: 1.2 }, { albedo: [8, 8, 10], metallic: 0.6, roughness: 0.2 }) },
+    make: () => gooGraph('glow-goo', 'Glow Goo', { finish: 'glow', glow: 3, splash: 5, react: 1.2, centreFinish: 'lacquer' }) },
 ];
 
 /**
@@ -443,3 +439,7 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
 
 /** The featured Specters (featured.ts): template ids, in the order they install into the library. */
 export const FEATURED_SPECTERS = ['goo-milk', 'goo-chrome', 'goo-reliquary', 'goo-paint-splash', 'goo-pastel-vortex', 'attractor-loom', 'geo-suture', 'geo-fault-choir', 'geo-vesper', 'particles-pigment', 'particles-innerLight', 'particles-atoms'] as const;
+/** Each featured Specter's design version: raise it to update the library's copy. */
+export const FEATURED_VERSIONS: Record<string, number> = {
+  'goo-milk': 2, 'goo-chrome': 2, 'goo-reliquary': 2, 'goo-paint-splash': 2, 'goo-pastel-vortex': 2,
+};

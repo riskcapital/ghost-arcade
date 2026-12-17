@@ -66,6 +66,9 @@
     "goo": {
       "finish": "milk",
       "motion": "vortex",
+      "background": "sweep",
+      "centre": "none",
+      "centreFinish": "auto",
       "colorA": [
         0.924,
         0.7969,
@@ -90,6 +93,11 @@
         0.1835,
         0.2932,
         0.4205
+      ],
+      "centreColor": [
+        1,
+        1,
+        1
       ],
       "center": [
         0,
@@ -124,7 +132,15 @@
       "beads": 0.3,
       "beadMetal": 0.45,
       "backdrop": 1,
-      "tip": 0.3
+      "tip": 0.3,
+      "beadSize": 1.3,
+      "beadVariety": 0,
+      "vortexWidth": 1,
+      "centreSize": 0.55,
+      "centreHeight": 0,
+      "centreSpin": 0.3,
+      "centreReact": 0.8,
+      "centreGlow": 0
     },
     "fog": {
       "density": 0.008
