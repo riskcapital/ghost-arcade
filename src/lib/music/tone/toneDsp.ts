@@ -311,7 +311,60 @@ function whiteNoise(): number {
   return noiseSeed / 2147483648 - 1;
 }
 
+// Six damped complex oscillators per voice. Rotation follows pitch at control
+// rate. The anti-alias taper sits outside the feedback path so bends recover.
+const MODES = 6;
+class Resonances {
+  private x = new Float64Array(MODES);
+  private y = new Float64Array(MODES);
+  private c = new Float64Array(MODES);
+  private s = new Float64Array(MODES);
+  private ratio = new Float64Array(MODES);
+  private loss = new Float64Array(MODES);
+  private weight = new Float64Array(MODES);
+  private count = 0;
+  private last = -1;
+
+  strike(modes: TonePatch['partials'], vel: number, sr: number): void {
+    this.count = 0;
+    if (!modes) return;
+    this.count = Math.min(MODES, modes.length);
+    this.last = -1;
+    for (let i = 0; i < this.count; i++) {
+      const mode = modes[i];
+      this.ratio[i] = mode[0];
+      const hardness = clamp((mode[0] - 1) / 4, 0, 1);
+      this.x[i] = mode[1] * (1 - hardness * 0.92 * (1 - vel * vel));
+      this.y[i] = 0;
+      this.loss[i] = Math.exp(-1 / Math.max(1, sr * mode[2]));
+    }
+  }
+
+  tune(step: number): void {
+    if (step === this.last) return;
+    this.last = step;
+    for (let i = 0; i < this.count; i++) {
+      const f = this.ratio[i] * step;
+      this.c[i] = Math.cos(2 * Math.PI * f) * this.loss[i];
+      this.s[i] = Math.sin(2 * Math.PI * f) * this.loss[i];
+      this.weight[i] = clamp((0.47 - f) / 0.09, 0, 1);
+    }
+  }
+
+  next(): number {
+    let out = 0;
+    for (let i = 0; i < this.count; i++) {
+      const x = this.x[i], y = this.y[i];
+      this.x[i] = x * this.c[i] - y * this.s[i];
+      this.y[i] = y * this.c[i] + x * this.s[i];
+      out += this.y[i] * this.weight[i];
+    }
+    return out;
+  }
+}
+
 class Voice {
+  readonly resonances = new Resonances();
   note = -1;
   vel = 0;
   age = 0;
@@ -651,6 +704,7 @@ export class ToneEngine {
 
   private trigger(v: Voice, p: TonePatch, vel: number, sliding: boolean): void {
     v.vel = vel;
+    v.resonances.strike(p.partials, vel, this.sr);
     v.startedAt = this.counter;
     v.time = 0;
     v.amp.set(p.aenv, this.sr);
@@ -830,6 +884,7 @@ export class ToneEngine {
       const pw2 = o2 ? clamp((o2.pw ?? 0.5) + pwMod * 0.4, 0.05, 0.95) : 0.5;
       const uDet = p.unison?.detune ?? 0;
       const spread = p.unison?.spread ?? 0;
+      if (p.partials) v.resonances.tune(v.freq * pitchMul * m1 / sr);
       const uLevel = 1 / Math.sqrt(unison);
       // Each unison copy's detune ratio, once per block, not per sample.
       for (let u = 0; u < unison; u++) {
@@ -860,6 +915,11 @@ export class ToneEngine {
         if (o2) {
           if (p.sync && v.copies[0].wrapped) v.osc2.reset(0);
           const y = v.osc2.next(o2.wave, (hz * m2) / sr, pw2, 0, whiteNoise) * o2.level;
+          xl += y;
+          if (stereo) xr += y;
+        }
+        if (p.partials) {
+          const y = v.resonances.next();
           xl += y;
           if (stereo) xr += y;
         }

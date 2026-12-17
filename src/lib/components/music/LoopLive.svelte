@@ -27,7 +27,7 @@
   import { beatNow, stateLine } from '../../music/loopUi';
   import { COUNT_INS, LOOP_LENGTHS, LOOP_TRACK_COUNT, type LoopLength, PEDAL_PRESETS, type CountIn, type PedalPreset } from '../../music/loopTrack';
   import { INSTRUMENT_LABELS, KEYS_PATCHES, SYNTH_PATCHES } from '../../music/instruments';
-  import { TONES, TONE_FAMILY_LABELS, type ToneFamily } from '../../music/tone/tones';
+  import { toneGroups, type ToneFamily } from '../../music/tone/tones';
   import { insertEditorChannel } from '../../music/studioUi';
   import { loopFxChannel, parseSoundValue, soundValue } from '../../music/loopTrack';
   import { QUANTIZE_GRIDS, type QuantizeId } from '../../music/loopRecorder';
@@ -166,9 +166,9 @@
     {#each OTHERS as id (id)}<option value="inst:{id}">{INSTRUMENT_LABELS[id]}</option>{/each}
     {#if current === 'inst:xy' || current === 'inst:shots'}<option value={current}>{INSTRUMENT_LABELS[current === 'inst:xy' ? 'xy' : 'shots']}</option>{/if}
   </optgroup>
-  {#each FAMILIES as fam (fam)}
-    <optgroup label={TONE_FAMILY_LABELS[fam]}>
-      {#each TONES.filter((x) => x.family === fam) as x (x.id)}<option value="tone:{x.id}" title={x.blurb}>{x.name}</option>{/each}
+  {#each toneGroups(FAMILIES) as group (group.label)}
+    <optgroup label={group.label}>
+      {#each group.tones as x (x.id)}<option value="tone:{x.id}" title={x.blurb}>{x.name}</option>{/each}
     </optgroup>
   {/each}
 {/snippet}

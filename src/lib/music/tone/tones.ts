@@ -1,3 +1,4 @@
+import { PRISM_TONES } from './prismTones';
 /**
  * The tone library: basses, pads, leads and keys for the tone engine, built
  * from our own oscillators, filters and effects. Each is plain patch data.
@@ -559,6 +560,7 @@ export const TONES: Tone[] = [
       poly: 8, vel: 0.85, fx: { chorus: { mix: 0.2, mode: 2 } }, gain: 0.42,
     },
   },
+  ...PRISM_TONES,
 ];
 
 const BY_ID = new Map(TONES.map((t) => [t.id, t]));
@@ -568,3 +570,18 @@ export function toneById(id: string | null | undefined): Tone | undefined {
 }
 
 export const TONE_FAMILY_LABELS: Record<ToneFamily, string> = { bass: 'Basses', pad: 'Pads', lead: 'Leads and keys', arp: 'Arps (hold a chord)' };
+
+/** Keep saved family IDs and original patch order independent of browser sections. */
+export function toneGroups(families: readonly ToneFamily[]) {
+  const sections = new Map<string, Tone[]>();
+  for (const t of PRISM_TONES) {
+    if (!families.includes(t.family)) continue;
+    const label = 'Prism · ' + (t.id.startsWith('keys.') ? 'Keys and mallets' : t.family === 'lead' ? 'Leads' : TONE_FAMILY_LABELS[t.family]);
+    if (!sections.has(label)) sections.set(label, []);
+    sections.get(label)!.push(t);
+  }
+  for (const family of families) {
+    sections.set(TONE_FAMILY_LABELS[family], TONES.filter(t => t.family === family && !PRISM_TONES.includes(t)));
+  }
+  return Array.from(sections, ([label, tones]) => ({ label, tones }));
+}
