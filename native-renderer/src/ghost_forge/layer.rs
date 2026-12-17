@@ -36,7 +36,7 @@ use serde_json::Value;
 use super::camera::{inverse, mul, rotation_x, rotation_y, rotation_z, scale, transform_point, translation, Camera, Mat4, Vec3};
 use super::depth::{DepthLens, DepthSilhouette};
 use super::gbuffer::{GpuMesh, Material, MeshDraw, ModelLook, Vertex, VERTEX_BYTES};
-use super::splat_4d::{Brush, GaussianCloud, Kick, SplatCloud, SplatDraw, SplatLoad, SplatLook};
+use super::splat_4d::{Brush, GaussianCloud, Kick, SplatCloud, SplatDraw, SplatLoad, SplatLook, SplatStyle};
 use super::swarm::{dust, Conduct, Swarm};
 use super::kinetic::AudioMotion;
 use super::ibl::Environment;
@@ -542,6 +542,7 @@ impl Producer {
                         spin: f(v, "shardSpin", 0.0, 12.0, d.spin),
                         core_alpha: f(v, "coreAlpha", 0.05, 0.99, d.core_alpha),
                         flow: f(v, "flow", 0.0, 10.0, d.flow),
+                        style: SplatStyle::parse(v),
                     },
                     impulse: f(v, "impulse", 0.0, 4.0, 0.0),
                     impulse_age: v.get("impulseAge").and_then(Value::as_f64).map(|a| a as f32).filter(|a| a.is_finite()),
@@ -1054,6 +1055,8 @@ pub(crate) struct ForgeLayer {
     matter: Option<MatterLayer>,
     runoff: Option<super::runoff::Runoff>,
     splat_clouds: HashMap<String, SplatCloud>,
+    /// The file each registered cloud came from (a new file loads behind it).
+    splat_cloud_paths: HashMap<String, String>,
     splat_loads: HashMap<String, Arc<SplatLoad>>,
     /// Per splat id: last impulse seen, the running kick, last model, last time.
     splat_state: HashMap<String, SplatState>,
@@ -1169,6 +1172,7 @@ impl ForgeLayer {
             runoff: None,
             environment: None,
             splat_clouds: HashMap::new(),
+            splat_cloud_paths: HashMap::new(),
             splat_loads: HashMap::new(),
             splat_state: HashMap::new(),
             splat_error: None,
@@ -1203,6 +1207,28 @@ impl ForgeLayer {
     pub(crate) fn set_splats(&mut self, device: &wgpu::Device, id: &str, cloud: &GaussianCloud) {
         self.splat_clouds.insert(id.to_string(), SplatCloud::new(device, cloud));
         self.splat_state.remove(id);
+    }
+
+    /// The file a registered cloud came from (tests).
+    #[cfg(test)]
+    pub(crate) fn splat_cloud_path(&self, id: &str) -> Option<String> {
+        self.splat_clouds.contains_key(id).then(|| self.splat_cloud_paths.get(id).cloned()).flatten()
+    }
+
+    /// The read of this layer's splat file, for the status (`forge_splat_loads`):
+    /// ready once its cloud is on the GPU.
+    pub(crate) fn splat_load_status(&self) -> Option<Value> {
+        let (key, load) = self.splat_loads.iter().next()?;
+        if self.splat_clouds.contains_key(key) && self.splat_cloud_paths.get(key) == Some(&load.path) {
+            let points = self.splat_clouds.get(key).map_or(0, |c| c.count);
+            return Some(serde_json::json!({ "path": load.path, "state": "ready", "points": points }));
+        }
+        let status = load.status();
+        // Read but not uploaded yet (the next frame does): still loading.
+        if status.get("state").and_then(Value::as_str) == Some("ready") {
+            return Some(serde_json::json!({ "path": load.path, "state": "loading", "stage": "upload", "progress": 1.0 }));
+        }
+        Some(status)
     }
 
     /// A registered cloud (to give it a velocity grid).
@@ -1862,13 +1888,16 @@ impl ForgeLayer {
                 let key = if id.is_empty() { path.clone() } else { id.clone() };
                 let load = self.splat_loads.entry(key.clone()).or_insert_with(|| SplatLoad::start(path.clone(), *max as usize));
                 if load.path != *path {
+                    // A new file: the old cloud keeps drawing until it is read.
                     *load = SplatLoad::start(path.clone(), *max as usize);
-                    self.splat_clouds.remove(&key);
                 }
-                if !self.splat_clouds.contains_key(&key) {
+                let current = self.splat_clouds.contains_key(&key) && self.splat_cloud_paths.get(&key) == Some(path);
+                if !current {
                     match load.ready() {
                         Ok(Some(cloud)) => {
                             self.splat_clouds.insert(key.clone(), SplatCloud::new(device, &cloud));
+                            self.splat_cloud_paths.insert(key.clone(), path.clone());
+                            self.splat_state.remove(&key);
                         }
                         Ok(None) => {}
                         Err(err) => {
@@ -1916,7 +1945,9 @@ impl ForgeLayer {
             let prev_model = if self.prev.is_some() { state.model } else { model };
             state.fx.step(fx, time, dt);
             let fx_now = [fx.kind as u32 as f32, state.fx.x, state.fx.prev, fx.shape];
-            splats.push(SplatDraw { cloud, fx: fx_now, classic: classic.as_deref(), point_scale: *point_scale, model, prev_model, look: *look, kick: state.kick, brush: state.brush, time, dt });
+            // Point sizes are the point graph's pixels of the layer's own output.
+            let px_scale = self.forge.targets.width as f32 / self.width.max(1) as f32;
+            splats.push(SplatDraw { cloud, fx: fx_now, classic: classic.as_deref(), point_scale: *point_scale, px_scale, model, prev_model, look: *look, kick: state.kick, brush: state.brush, time, dt });
             state.model = model;
             state.time = time;
         }
@@ -2267,6 +2298,39 @@ pub(crate) fn graph_buffer_safe_id(value: &str) -> String {
 }
 
 impl crate::App {
+    /// `forge_splat_preload { layer_id, path, max }`: read a Splat layer's
+    /// file for Apparition before the layer switches to it (the app keeps
+    /// the point graph drawing until this reports ready). `remove: true`
+    /// lets the read go (a finished cloud is still kept a while).
+    pub(crate) fn apply_forge_splat_preload(&mut self, command: &Value) {
+        let Some(layer_id) = command.get("layer_id").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return };
+        let path = command.get("path").and_then(Value::as_str).unwrap_or("");
+        if command.get("remove").and_then(Value::as_bool) == Some(true) || path.is_empty() {
+            self.forge_splat_preloads.remove(layer_id);
+            return;
+        }
+        let max = command.get("max").and_then(Value::as_u64).unwrap_or(2_000_000).clamp(1, super::splat_4d::SPLAT_MAX as u64) as usize;
+        let stale = self.forge_splat_preloads.get(layer_id).is_none_or(|load| load.path != path || load.ready().is_err());
+        if stale {
+            self.forge_splat_preloads.insert(layer_id.to_string(), SplatLoad::start(path.to_string(), max));
+        }
+    }
+
+    /// Each Splat layer's Apparition read, for the status: its Forge layer's
+    /// once it has one, else the preload.
+    pub(crate) fn forge_splat_loads(&self) -> std::collections::BTreeMap<String, Value> {
+        let mut out = std::collections::BTreeMap::new();
+        for (layer_id, load) in &self.forge_splat_preloads {
+            out.insert(layer_id.clone(), load.status());
+        }
+        for (layer_id, layer) in &self.forge_layers {
+            if let Some(status) = layer.splat_load_status() {
+                out.insert(layer_id.clone(), status);
+            }
+        }
+        out
+    }
+
     /// Render a `forge` graph layer's description into its source frame.
     pub(crate) fn render_forge_layer(&mut self, graph_layer: &crate::NativeGraphLayer) {
         let source_id = graph_layer.source_id.clone();
