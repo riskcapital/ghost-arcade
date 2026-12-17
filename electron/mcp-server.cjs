@@ -25,6 +25,9 @@
 const http = require('http');
 const { randomUUID } = require('crypto');
 const { bearerToken, tokensEqual } = require('../server/pairing.cjs');
+const { AUTHORING_TOOLS } = require('./mcp-authoring-tools.cjs');
+const { MUSIC_TOOLS } = require('./mcp-music-tools.cjs');
+const { TOOL_GROUPS, groupOf, normalizeGroups } = require('./mcp-tool-groups.cjs');
 
 const HOST = '127.0.0.1';
 
@@ -212,6 +215,10 @@ const TOOLS = [
       },
     },
   },
+  // Discovery, layers, Apparition and custom code (src/lib/mcp/tools/).
+  ...AUTHORING_TOOLS,
+  // Audio Lab and Ableton Live (src/lib/mcp/tools/audioLabMcp.ts, abletonMcp.ts).
+  ...MUSIC_TOOLS,
   // Stage Presenter: decks are slides that play on a layer. These design and
   // build decks; moving through a deck in front of an audience stays with the
   // person presenting.
@@ -368,19 +375,27 @@ function jsonRpcError(id, code, message) {
  */
 // The Stage Presenter tools (src/lib/presenter/deckMcp.ts), offered only
 // when the app has Stage Presenter turned on.
-const DECK_TOOL_NAMES = new Set([
-  'get_deck_format', 'list_decks', 'get_deck', 'create_deck', 'write_deck', 'update_deck_element', 'show_deck_slide',
-  'list_deck_templates', 'get_background_shader_rules', 'check_background_shader', 'set_deck_background', 'add_deck_chart',
-  'set_deck_stage',
-]);
+const DECK_TOOL_NAMES = new Set(TOOL_GROUPS.presenter);
 
-/** The tools a server offers: all of them, or all but the deck tools. */
-function toolsFor({ presenter = true } = {}) {
-  return presenter ? TOOLS : TOOLS.filter((t) => !DECK_TOOL_NAMES.has(t.name));
+/**
+ * The tools a server offers: those in the groups the person turned on
+ * (mcp-tool-groups.cjs), and the deck tools only with Stage Presenter on.
+ * Without groups, every group is on, as before groups existed.
+ */
+function toolsFor({ presenter = true, groups } = {}) {
+  const on = new Set(normalizeGroups(groups));
+  return TOOLS.filter((t) => {
+    const group = groupOf(t.name);
+    if (group === 'presenter' && !presenter) return false;
+    return group !== null && on.has(group);
+  });
 }
 
 function createMcpHttpServer({ token, port, callRenderer, onLog, tools = TOOLS }) {
   const log = onLog || (() => {});
+  // A function when the offer can change while running (groups toggled in
+  // Settings), so turning a group off takes effect without a new token.
+  const currentTools = typeof tools === 'function' ? tools : () => tools;
 
   async function handleRpc(message) {
     const { id, method, params } = message || {};
@@ -405,12 +420,14 @@ function createMcpHttpServer({ token, port, callRenderer, onLog, tools = TOOLS }
         return { jsonrpc: '2.0', id, result: {} };
 
       case 'tools/list':
-        return { jsonrpc: '2.0', id, result: { tools } };
+        return { jsonrpc: '2.0', id, result: { tools: currentTools() } };
 
       case 'tools/call': {
         const name = params?.name;
-        if (!tools.some((t) => t.name === name)) {
-          return jsonRpcError(id, -32602, `Unknown tool: ${name}`);
+        if (!currentTools().some((t) => t.name === name)) {
+          return jsonRpcError(id, -32602, groupOf(name)
+            ? `Tool ${name} is turned off in Ghost Arcade (Settings > AI control > ${groupOf(name)}).`
+            : `Unknown tool: ${name}`);
         }
         try {
           const result = await callRenderer(name, params?.arguments || {});
@@ -497,4 +514,4 @@ function createMcpHttpServer({ token, port, callRenderer, onLog, tools = TOOLS }
   });
 }
 
-module.exports = { createMcpHttpServer, TOOLS, DECK_TOOL_NAMES, toolsFor, randomUUID };
+module.exports = { createMcpHttpServer, TOOLS, DECK_TOOL_NAMES, TOOL_GROUPS, toolsFor, randomUUID };
