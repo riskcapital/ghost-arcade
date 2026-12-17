@@ -1,7 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { mediaPipeSource } from '../mediapipe/mediaPipeSource';
-  import { HAND_FX_BODY_MODES, HAND_FX_FACE_MODES } from '../renderer/nativeHandFxField';
+  import { HAND_FX_FACE_MODES } from '../renderer/nativeHandFxField';
+  import { HAND_FX_BODY_MODES as FIELD_BODY_MODES } from '../renderer/nativeHandFxField';
+  import { apparitionAvailable } from '../features';
+  // Body modes, the Apparition body look included.
+  const HAND_FX_BODY_MODES = [...FIELD_BODY_MODES, 'phantombody'];
   let handStatus = '';
   onMount(() => {
     const refresh = () => {
@@ -278,7 +282,7 @@
             <span class="label">{def.name}</span>
             {#if effectSource.effectType === 'handfx' || effectSource.effectType === 'ghostfx'}
               <select aria-label={def.name} value={getVal(def.param, def.default)} onchange={(e) => setParam(def.param, def.options?.find(opt => String(opt.value) === e.currentTarget.value)?.value ?? e.currentTarget.value)}>
-                {#each (def.options || []) as opt}<option value={opt.value}>{opt.label}</option>{/each}
+                {#each (def.options || []) as opt}{@const off = opt.engine === 'apparition' && !apparitionAvailable()}<option value={opt.value} disabled={opt.disabled || off} title={off ? 'Needs the Apparition engine' : undefined}>{opt.label}</option>{/each}
               </select>
             {:else}
             <div class="select-row">

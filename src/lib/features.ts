@@ -28,3 +28,13 @@ export function presenterFeatureEnabled(): boolean {
   if (env.VITE_FLAVOR === 'drostic') return true;
   return ['1', 'on', 'true'].includes(String(env.VITE_PRESENTER ?? '').toLowerCase());
 }
+
+/**
+ * Apparition, the native 3D engine: looks drawn by it sit in the same
+ * pickers as the rest, tagged with their engine. On by default;
+ * VITE_APPARITION=0 (or off/false) turns it off, and those looks fade out.
+ */
+export function apparitionAvailable(): boolean {
+  const env = import.meta.env ?? {};
+  return !['0', 'off', 'false'].includes(String(env.VITE_APPARITION ?? '').toLowerCase());
+}

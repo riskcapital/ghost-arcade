@@ -1,3 +1,4 @@
+import { isHandFxApparitionLook } from '$lib/forge/apparitionFx';
 import { describe, expect, it } from 'vitest';
 import {
   HAND_FX_BODY_BUFFER_BYTES,
@@ -258,10 +259,12 @@ describe('HandFX plugin definition', () => {
     expect(plugin.defaultSourceParams?.handfxMode).toBe('bridge');
   });
 
-  it('shows the particle controls only for the body and face modes', () => {
+  it('shows the particle controls only for the body and face modes and the particle looks drawn by Apparition', () => {
     for (const param of ['handfxQuality', 'handfxTrails', 'handfxSwirl']) {
       const def = plugin.paramDefs.find((entry) => entry.param === param)!;
-      expect([...def.showWhen!.values].sort(), param).toEqual([...HAND_FX_FIELD_MODES].sort());
+      const values = def.showWhen!.values as string[];
+      expect(values.filter((v) => !isHandFxApparitionLook(v)).sort(), param).toEqual([...HAND_FX_FIELD_MODES].sort());
+      expect(values.filter((v) => isHandFxApparitionLook(v)).length, param).toBeGreaterThan(0);
       expect(plugin.defaultSourceParams?.[param], param).toBe(def.default);
     }
     const quality = plugin.paramDefs.find((entry) => entry.param === 'handfxQuality')!;
