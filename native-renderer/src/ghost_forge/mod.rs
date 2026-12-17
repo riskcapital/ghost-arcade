@@ -316,7 +316,7 @@ fn spot_radiance(i: u32, world: vec3f, n: vec3f, taps: i32) -> vec3f {
     if (li.pos.w >= 0.0) {
         let layer = i32(li.pos.w);
         let texel = frame.misc.y * li.params.y;
-        let reference = ndc.z - li.params.w;
+        let reference = ndc.z - abs(li.params.w);
         if (taps <= 1) {
             visibility = textureSampleCompareLevel(shadow_map, shadow_sampler, uv, layer, reference);
         } else {
@@ -439,7 +439,7 @@ pub(crate) fn pack_lights(lights: &[SpotLight]) -> Vec<GpuLight> {
                     spot.color[2] * spot.intensity,
                     spot.inner_angle.cos(),
                 ],
-                params: [spot.gobo, spot.softness, spot.gobo_scale, 0.0006],
+                params: [spot.gobo, spot.softness.abs(), spot.gobo_scale, if spot.softness < 0.0 { -0.0006 } else { 0.0006 }],
                 gobo: [-1.0, 0.0, 0.0, 0.0],
             }
         })

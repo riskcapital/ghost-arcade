@@ -59,6 +59,11 @@ pub(crate) struct Finish {
     /// Pattern cells per metre and how strongly they bend the normal.
     pub(crate) micro_scale: f32,
     pub(crate) micro_strength: f32,
+    /// A real object in front of the projector: lit only by the effects'
+    /// own lights (firelight, glowing orbs), never by the rig lights
+    /// (`SpotLight::softness` < 0), so the projector paints nothing on it
+    /// but what the effects throw.
+    pub(crate) catcher: bool,
 }
 
 impl Finish {
@@ -78,6 +83,7 @@ impl Finish {
         micro: MicroPattern::None,
         micro_scale: 40.0,
         micro_strength: 0.0,
+        catcher: false,
     };
 
     pub(crate) fn is_none(&self) -> bool {

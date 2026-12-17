@@ -109,7 +109,7 @@ impl Surface {
                 albedo: [0.86, 0.82, 0.76], roughness: 0.42, clearcoat: 0.3,
                 finish: Finish { sss: 0.85, sss_color: [1.0, 0.76, 0.58], attenuation: 6.0, ..Finish::NONE }, ..base
             },
-            Self::RealObject => Material { albedo: [0.62; 3], roughness: 0.95, ..base },
+            Self::RealObject => Material { albedo: [0.62; 3], roughness: 0.95, finish: Finish { catcher: true, ..Finish::NONE }, ..base },
         }
     }
 }
@@ -557,8 +557,8 @@ impl Settings {
         };
         let catcher = self.look == Look::RealObjects;
         // Intensity per square metre of throw (blocks.rs lights a pale wall at 10.5).
-        let key_power = 6.5 * self.key * (0.88 + 0.24 * swell) * if catcher { 0.4 } else { 1.0 };
-        let rim_power = 8.0 * self.rim * if catcher { 0.45 } else { 1.0 };
+        let key_power = 6.5 * self.key * (0.88 + 0.24 * swell);
+        let rim_power = 8.0 * self.rim;
         // A chosen direction: the same reach, round the wall and up off it.
         let key_at = |reach_k: f32, fallback: Vec3| -> Vec3 {
             let Some((az, el)) = self.key_dir else { return fallback };
@@ -572,13 +572,22 @@ impl Settings {
         if self.practical > 0.0 {
             lights.push(spot(at(0.35, 2.2, 0.75), at(0.2, -0.35, 0.0), [1.0, 0.9, 0.74], 14.0 * self.practical * (1.0 + 0.6 * pulse), 0.2, self.gobo, 3.0));
         }
+        // Real objects: the rig lights the effects (orbs, goo, grains) and
+        // never the objects themselves (a negative softness marks a rig
+        // light; the catchers skip it), so the projector throws no key or
+        // rim onto the real wall. Firelight and beams below do reach them.
+        if catcher {
+            for light in lights.iter_mut() { light.softness = -light.softness.abs(); }
+        }
         lights.extend(self.beam_lights(&at, swell, pulse));
         // Embers bring their fire's light: low, warm, flickering up the blocks.
         if self.embers.count > 0 {
             let t = self.time;
             let flicker = 0.78 + 0.12 * (t * 9.1).sin() + 0.07 * (t * 23.7 + 1.3).sin() + 0.05 * (t * 41.0).sin() + 0.4 * pulse;
             let warm = self.embers.color.map(|c| (c / self.embers.color.iter().cloned().fold(1e-3, f32::max)).clamp(0.0, 1.0));
-            lights.push(spot(at(0.0, -1.35, 0.9), at(0.0, 0.4, 0.0), warm, 7.0 * flicker * (self.embers.count as f32 / 4000.0).sqrt().min(1.6), 0.75, 0.0, 1.0));
+            // On real objects a gentle, local glow: the embers light what is near them, not the room.
+            let (power, cone) = if catcher { (0.45, 0.4) } else { (7.0, 0.75) };
+            lights.push(spot(at(0.0, -1.35, 0.9), at(0.0, 0.4, 0.0), warm, power * flicker * (self.embers.count as f32 / 4000.0).sqrt().min(1.6), cone, 0.0, 1.0));
         }
         lights
     }
@@ -690,8 +699,10 @@ impl Settings {
                 "ssr": num(producer, "ssr", 0.0, 1.0, if low { 0.3 } else { 0.6 }),
                 "exposure": num(producer, "exposure", 0.1, 8.0, 1.0),
             },
+            // Real objects take no environment (the catcher skips it), so the
+            // effects keep the studio's: orbs and goo still read on black.
             "ambient": if catcher {
-                json!({ "sky": [0.0, 0.0, 0.0], "ground": [0.0, 0.0, 0.0], "strips": 0.0 })
+                json!({ "sky": [0.004, 0.0045, 0.006], "ground": [0.002, 0.0018, 0.0016], "strips": 0.12 })
             } else {
                 json!({ "sky": [0.004, 0.0045, 0.006], "ground": [0.002, 0.0018, 0.0016], "strips": 0.12 })
             },
@@ -1592,8 +1603,22 @@ mod tests {
         assert!(lit["fog"]["density"].as_f64().unwrap() > 0.0);
         assert!(lit["producers"].as_array().unwrap().iter().any(|p| p["kind"] == "particleSystem"));
         let dark = scene(&json!({ "look": "realObjects" }), None);
-        assert_eq!(dark["ambient"]["strips"], json!(0.0));
+        // The effects keep the studio's light; the real objects skip it (catcher), so nothing floods them.
+        assert_eq!(dark["ambient"]["strips"], json!(0.12));
         assert_eq!(dark["fog"]["ambient"], json!(0.0));
+        assert!(Surface::RealObject.material().finish.catcher);
+    }
+
+    #[test]
+    fn on_real_objects_the_rig_lights_only_the_effects_and_firelight_reaches_the_objects() {
+        let real = Settings::parse(&json!({ "look": "realObjects", "practical": 0.5, "embers": { "count": 2000 } }));
+        let rig = real.rig();
+        // Key, rim and practical: marked rig (negative softness), skipped by the catchers.
+        assert!(rig[..3].iter().all(|l| l.softness < 0.0));
+        // The embers' firelight is the effect's own: it lights the real objects.
+        assert!(rig.last().unwrap().softness > 0.0);
+        let sculpture = Settings::parse(&json!({ "look": "sculpture", "practical": 0.5 }));
+        assert!(sculpture.rig().iter().all(|l| l.softness > 0.0));
     }
 
     #[test]
