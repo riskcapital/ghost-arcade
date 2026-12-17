@@ -1,0 +1,79 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { get } from 'svelte/store';
+
+// The stores this test loads expect a browser; the same shim the layer tests use.
+function installDomShim(): void {
+  const storage = new Map<string, string>();
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => void storage.set(k, String(v)),
+    removeItem: (k: string) => void storage.delete(k),
+    clear: () => storage.clear(),
+    key: () => null,
+    length: 0,
+  };
+  const makeEl = (): any => ({
+    style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => '' },
+    dataset: {},
+    classList: { add() {}, remove() {}, contains: () => false, toggle() {} },
+    setAttribute() {}, removeAttribute() {}, getAttribute: () => null,
+    appendChild: (c: any) => c, removeChild: (c: any) => c,
+    addEventListener() {}, removeEventListener() {},
+    querySelector: () => null, querySelectorAll: () => [],
+    load() {}, play: () => Promise.resolve(), pause() {},
+  });
+  (globalThis as any).document = {
+    documentElement: makeEl(),
+    body: makeEl(),
+    head: makeEl(),
+    createElement: () => makeEl(),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getElementById: () => null,
+    addEventListener() {}, removeEventListener() {},
+    visibilityState: 'visible',
+  };
+  (globalThis as any).window = globalThis;
+  (globalThis as any).dispatchEvent = () => true;
+  (globalThis as any).CustomEvent ??= class extends Event {
+    detail: unknown;
+    constructor(name: string, options: any) { super(name); this.detail = options.detail; }
+  };
+  (globalThis as any).matchMedia = () => ({
+    matches: false,
+    addEventListener() {}, removeEventListener() {},
+    addListener() {}, removeListener() {},
+  });
+  (globalThis as any).requestAnimationFrame = (cb: (t: number) => void) =>
+    setTimeout(() => cb(Date.now()), 0) as unknown as number;
+  (globalThis as any).cancelAnimationFrame = (id: number) => clearTimeout(id as never);
+}
+
+let A: typeof import('./audioLabActions');
+let musicStudio: typeof import('./musicStudioStore').musicStudio;
+beforeAll(async () => {
+  installDomShim();
+  A = await import('./audioLabActions');
+  musicStudio = (await import('./musicStudioStore')).musicStudio;
+});
+
+describe('Audio Lab actions for agents', () => {
+  it('kits: the set kit, a live kit’s room, refusal for unknown kits and non-live kits', () => {
+    expect(A.setDrumKit('kit.veranda', { room: 0.5 })).toEqual({ ok: true, value: { room: 0.5, crush: 0.41, echo: 1 } });
+    expect(get(musicStudio).drumKit).toBe('kit.veranda');
+    expect(A.setDrumKit('kit.nope').ok).toBe(false);
+    expect(A.setDrumKit('kit.boom', { room: 1 })).toMatchObject({ ok: false });
+    expect(A.getAudioLabState().kitLive['kit.veranda'].room).toBe(0.5);
+  });
+
+  it('refuses what cannot work, with why', () => {
+    expect(A.setSongSections('no-song', [{ name: 'A', row: 0, bars: 4 }])).toMatchObject({ ok: false });
+    expect(A.setSessionClip('nope' as never, 0, null)).toMatchObject({ ok: false });
+    expect(A.setSessionClip('beats', 0, { kind: 'beat' })).toMatchObject({ ok: false });
+    expect(A.connectCable('bad id with spaces', 'x')).toMatchObject({ ok: false });
+    expect(A.controlLive({ do: 'play' })).toMatchObject({ ok: false, error: expect.stringMatching(/not connected/) });
+    expect(A.setLiveMode('sideways' as never)).toMatchObject({ ok: false });
+    expect(A.setLiveMode('hybrid')).toEqual({ ok: true, value: undefined });
+    expect(A.getAudioLabState().liveMode).toBe('hybrid');
+  });
+});
