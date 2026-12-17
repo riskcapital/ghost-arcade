@@ -8,6 +8,7 @@ import { GRAPH_TEMPLATES } from './templates';
 
 const PARTICLE_TEMPLATES = GRAPH_TEMPLATES.filter((t) => t.id.startsWith('particles-'));
 import { fitPalette, mergeField, PARTICLE_BUDGET } from './particleNodes';
+import { autoControlPicks, autoControls } from './autoControls';
 
 describe('particle field nodes', () => {
   it('Random draws compilable particle systems from the looks', async () => {
@@ -51,6 +52,29 @@ describe('particle field nodes', () => {
     const r = compileGraph(g);
     const modes = (r.bundle!.manifest.stage.field as { modes: { spheres: number } }).modes;
     expect(modes.spheres * 2_000_000).toBeLessThanOrEqual(PARTICLE_BUDGET.spheres + 1);
+  });
+
+  it('keeps counts and mode shares when the count follows an Expose control', () => {
+    for (const key of ['glass', 'murmuration', 'constellation']) {
+      const plain = compileGraph(PARTICLE_LOOKS[key]()).bundle!.manifest.stage.field as Record<string, unknown>;
+      const g = PARTICLE_LOOKS[key]();
+      const hub = g.nodes.find((n) => n.type === 'particleField')!;
+      g.nodes.push({ id: 'ctlCount', type: 'expose', x: 0, y: 0, values: { name: 'Particles', group: 'Particles', min: 1000, max: 2_000_000, default: Number(hub.values.count) } });
+      g.wires.push({ id: 'wCount', from: { node: 'ctlCount', port: 'out' }, to: { node: hub.id, port: 'count' } });
+      const field = compileGraph(g).bundle!.manifest.stage.field as Record<string, unknown>;
+      expect(field.count, key).toBe(plain.count);
+      expect(field.modes, key).toEqual(plain.modes);
+    }
+  });
+
+  it('never puts the particle count on a live layer fader', () => {
+    for (const key of Object.keys(PARTICLE_LOOKS)) {
+      const g = PARTICLE_LOOKS[key]();
+      const hub = g.nodes.find((n) => n.type === 'particleField')!;
+      expect([...autoControlPicks(g).keys()], key).not.toContain(`${hub.id}:count`);
+      const field = compileGraph(autoControls(g)).bundle!.manifest.stage.field as Record<string, unknown>;
+      expect(typeof field.count, key).toBe('number');
+    }
   });
 
   it('merges partial vectors entry by entry', () => {
