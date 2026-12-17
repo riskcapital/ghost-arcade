@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { setNativePreviewHole } from '$lib/ui/nativePreviewHole';
   import { hasShaderContent } from '$lib/types';
   import { gpuControl, gpuStoredValue } from '../keyframes/gpuParamValues';
   import { localServerFetch } from '../remote/remotePairing';
@@ -4578,6 +4579,7 @@
       nativeEmbeddedPresenterAttached = false;
       nativePreviewLastSignature = '';
       void detachNativeEditorPreview('canvas-destroy').catch(() => {});
+      setNativePreviewHole(null);
     }
     if (nativePreviewLastSignature && !get(settings)?.output?.outputWindowOpen) {
       nativePreviewLastSignature = '';
@@ -7783,6 +7785,7 @@
           const reason = nativePresenterSuspended ? 'native-preview-suspended' : 'native-preview-inactive';
           await detachNativeEditorPreview(reason).catch(() => {});
         }
+        setNativePreviewHole(null);
         return;
       }
       const rect = nativePreviewEmbeddedRect();
@@ -7812,6 +7815,7 @@
           ? await updateNativeEditorPreview(requestRect)
           : await attachNativeEditorPreview(requestRect);
         nativeEmbeddedPresenterAttached = !!status?.attached;
+        setNativePreviewHole(nativeEmbeddedPresenterAttached ? rect : null);
         if (nativeEmbeddedPresenterAttached && status?.geometryMatches === true) {
           nativePreviewLastSignature = signature;
           nativePreviewLastVerifiedAt = performance.now();
@@ -7830,6 +7834,7 @@
         }
       } catch (err) {
         nativeEmbeddedPresenterAttached = false;
+        setNativePreviewHole(null);
         nativePreviewLastSignature = '';
         nativePreviewLastVerifiedAt = 0;
         if ((window as any).__NATIVE_PREVIEW_DEBUG__) {

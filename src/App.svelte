@@ -7948,6 +7948,7 @@
 {#if isMobile}
   <MobileApp />
 {:else}
+  <div class="native-backdrop" aria-hidden="true"></div>
   <div data-help-page="interface" class="app" class:native-primary-presenter={nativePreviewGlassActive}>
     {#if isDesktopApp && isMac}
       <div class="mac-window-titlebar" aria-hidden="true"></div>
@@ -10376,6 +10377,25 @@
   }
   .app.native-primary-presenter {
     background: transparent;
+  }
+
+  /* Solid backdrop behind the whole UI so gaps between panels never show the
+     apps behind the transparent window; the hole is where the native preview
+     is attached (see lib/ui/nativePreviewHole.ts). */
+  .native-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--ga-void, var(--bg-primary, #0a0908));
+  }
+  :global(html.native-preview-hole) .native-backdrop {
+    -webkit-mask-image: linear-gradient(#000, #000), linear-gradient(#000, #000);
+    -webkit-mask-size: 100% 100%, var(--native-hole-w) var(--native-hole-h);
+    -webkit-mask-position: 0 0, var(--native-hole-x) var(--native-hole-y);
+    -webkit-mask-repeat: no-repeat;
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
   }
 
   .mac-window-titlebar {
