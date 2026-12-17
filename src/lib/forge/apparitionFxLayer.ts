@@ -63,6 +63,7 @@ export function apparitionFxLayerParams(layerId: string, effectSource: Record<st
     state = createApparitionFxState(look);
     states.set(layerId, state);
   }
+  forgetUnused(layerId, frame.time);
   const last = state.lastTime;
   // A seek or a restart: carry on from a normal frame step.
   const dt = Number.isFinite(last) && frame.time > last && frame.time - last < 0.25 ? frame.time - last : 1 / 60;
@@ -93,4 +94,21 @@ export function apparitionFxLayerParams(layerId: string, effectSource: Record<st
 /** Forget a layer's tracking (layer removed). */
 export function dropApparitionFxLayer(layerId: string): void {
   states.delete(layerId);
+  lastUse.delete(layerId);
+}
+
+/** A layer not drawn for this long (seconds) is gone or off: its tracking goes. */
+const FORGET_AFTER = 10;
+const lastUse = new Map<string, number>();
+function forgetUnused(layerId: string, now: number): void {
+  lastUse.set(layerId, now);
+  for (const [id, at] of lastUse) {
+    // Also a clock that went back (a new show): everything else starts again.
+    if (id !== layerId && (now - at > FORGET_AFTER || at > now + 1)) dropApparitionFxLayer(id);
+  }
+}
+
+/** How many layers' tracking is kept (tests). */
+export function apparitionFxLayerCount(): number {
+  return states.size;
 }

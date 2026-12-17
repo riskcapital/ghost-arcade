@@ -9,7 +9,7 @@ import {
   handJoints,
   trackHands,
 } from './apparitionFx';
-import { apparitionFxKind, apparitionFxLayerParams, setApparitionFxOutputSize } from './apparitionFxLayer';
+import { apparitionFxKind, apparitionFxLayerCount, apparitionFxLayerParams, setApparitionFxOutputSize } from './apparitionFxLayer';
 import { handFxDemoHands } from '$lib/renderer/nativePluginGraphs';
 import { getPluginByEffectType } from '$lib/plugins/registry';
 import { handFxTrackingNeeds } from '$lib/renderer/nativeHandFxField';
@@ -160,6 +160,14 @@ describe('HandFX in Apparition', () => {
     // For the core's own check (handfx_frames_keep_one_structure).
     const out = process.env.GA_FX_FRAMES_OUT;
     if (out) writeFileSync(out, JSON.stringify(frames));
+  });
+
+  it('forgets the tracking of layers no longer drawn', () => {
+    const effect = { effectType: 'handfx', handfxMode: 'phantom', handfxInput: 'demo' };
+    for (let i = 0; i < 5; i += 1) apparitionFxLayerParams(`gone-${i}`, effect, { time: 100 });
+    apparitionFxLayerParams('kept', effect, { time: 100 });
+    apparitionFxLayerParams('kept', effect, { time: 115 });
+    expect(apparitionFxLayerCount()).toBe(1);
   });
 
   it('keeps tracking per layer and rehearses without a camera', () => {
