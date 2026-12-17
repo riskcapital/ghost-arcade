@@ -1,8 +1,8 @@
-<!-- The GPU shader picker: a card with the current shader's picture and
-     name; clicking it opens a browser of every shader as a picture tile,
-     with category tabs, search and stars, so the library can keep growing
-     without the panel growing with it. Arrows move, Enter chooses, Esc
-     closes. Pictures are rendered ahead (scripts/build-gpu-shader-thumbs.mjs). -->
+<!-- The Specter picker: a card with the current Specter's picture and
+     name; clicking it opens the Specters browser, every Specter as a picture
+     tile, with search, stars and (when there is more than one) category
+     tabs, so the library can keep growing without the panel growing with
+     it. Arrows move, Enter chooses, Esc closes. Pictures are rendered ahead (scripts/build-gpu-shader-thumbs.mjs). -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { apparitionSystems } from '../../apparition/registry';
@@ -43,7 +43,8 @@
   let grid = $state<HTMLDivElement | null>(null);
   let searchEl = $state<HTMLInputElement | null>(null);
 
-  const shown = $derived(filterShaders(shaders, { category, query, starredOnly, starred: $gpuShaderFavourites }));
+  // One category (every Apparition 3D Specter) needs no tabs: show them all.
+  const shown = $derived(filterShaders(shaders, { category: categories.length > 1 ? category : 'all', query, starredOnly, starred: $gpuShaderFavourites }));
   $effect(() => {
     if (focus >= shown.length) focus = Math.max(0, shown.length - 1);
   });
@@ -119,12 +120,12 @@
 
 <svelte:window onkeydowncapture={key} />
 
-<button class="card" onclick={show} title="Browse shaders" aria-haspopup="dialog">
+<button class="card" onclick={show} title="Browse Specters" aria-haspopup="dialog">
   <span class="card-pic">
     {#if current && thumbOf(current.id)}<img src={thumbOf(current.id)} alt="" />{/if}
   </span>
   <span class="card-text">
-    <span class="card-name">{current?.label ?? 'Pick a shader'}</span>
+    <span class="card-name">{current?.label ?? 'Pick a Specter'}</span>
     <span class="card-cat">{current ? shaderMeta(current) : ''}</span>
   </span>
   <span class="card-browse">Browse…</span>
@@ -132,23 +133,25 @@
 
 {#if open}
   <div class="backdrop" use:portal role="presentation" onpointerdown={(e) => e.target === e.currentTarget && close()}>
-    <div class="browser" role="dialog" aria-label="GPU shaders">
+    <div class="browser" role="dialog" aria-label="Specters">
       <header>
-        <h2>GPU shaders</h2>
-        <div class="tabs" role="tablist" aria-label="Category">
-          <button role="tab" aria-selected={category === 'all'} class:active={category === 'all'} onclick={() => setCategory('all')}>All</button>
-          {#each categories as c (c)}
-            <button role="tab" aria-selected={category === c} class:active={category === c} onclick={() => setCategory(c)}>{c}</button>
-          {/each}
-        </div>
-        <input class="search" type="search" placeholder="Search" bind:value={query} bind:this={searchEl} aria-label="Search shaders" oninput={() => (focus = 0)} />
-        <button class="text-btn" class:on={starredOnly} aria-pressed={starredOnly} onclick={() => { starredOnly = !starredOnly; focus = 0; }} title="Only the shaders you starred">★ Starred</button>
+        <h2>Specters</h2>
+        <span class="count">{shown.length} Specters</span>
+        {#if categories.length > 1}
+          <div class="tabs" role="tablist" aria-label="Category">
+            <button role="tab" aria-selected={category === 'all'} class:active={category === 'all'} onclick={() => setCategory('all')}>All</button>
+            {#each categories as c (c)}
+              <button role="tab" aria-selected={category === c} class:active={category === c} onclick={() => setCategory(c)}>{c}</button>
+            {/each}
+          </div>
+        {/if}
         <span class="spacer"></span>
-        <span class="count">{shown.length} shaders</span>
+        <input class="search" type="search" placeholder="Search" bind:value={query} bind:this={searchEl} aria-label="Search Specters" oninput={() => (focus = 0)} />
+        <button class="text-btn" class:on={starredOnly} aria-pressed={starredOnly} onclick={() => { starredOnly = !starredOnly; focus = 0; }} title="Only the Specters you starred">★ Starred</button>
         <button class="close" onclick={close} aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
       </header>
 
-      <div class="grid" bind:this={grid} role="listbox" aria-label="GPU shaders">
+      <div class="grid" bind:this={grid} role="listbox" aria-label="Specters">
         {#each shown as s, i (s.id)}
           {@const thumb = thumbOf(s.id)}
           <div
@@ -175,7 +178,7 @@
             <span class="meta">{shaderMeta(s)}</span>
           </div>
         {:else}
-          <p class="empty">No shaders match. Clear the search or pick another tab.</p>
+          <p class="empty">No Specters match. Clear the search or the Starred filter.</p>
         {/each}
       </div>
       <p class="hint">Arrows move · Enter chooses · Esc closes</p>
@@ -221,7 +224,8 @@
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
     color: var(--ga-ink-0);
   }
-  header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  header .count { margin-left: 2px; margin-right: 6px; }
   h2 { margin: 0; font-size: var(--ga-text-title, 14px); font-weight: var(--ga-weight-title, 650); }
   .tabs { display: flex; border: 1px solid var(--ga-line-2); border-radius: var(--ga-r-hard, 4px); overflow: hidden; }
   .tabs button { padding: 0 10px; height: var(--ga-control-h-sm, 24px); border: 0; border-right: 1px solid var(--ga-line-2); background: transparent; color: var(--ga-ink-1); font: inherit; font-size: var(--ga-text-control); cursor: pointer; }
