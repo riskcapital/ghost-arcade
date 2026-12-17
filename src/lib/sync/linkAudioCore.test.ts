@@ -153,11 +153,11 @@ describe('the player keeps steady through a network and a main thread that stutt
     expect(c.target).toBe(6720);
   });
 
-  it('a wait over target + step for several reports asks for a trim back to the target', () => {
+  it('a wait over target + two steps for several reports asks for a trim back to a step over the target', () => {
     const c = new JitterController(1920, 7680, 960, 100, 3);
     expect(c.update({ waiting: 6000, underruns: 0 })).toEqual({});
     expect(c.update({ waiting: 6000, underruns: 0 })).toEqual({});
-    expect(c.update({ waiting: 6000, underruns: 0 })).toEqual({ trimTo: 1920 });
+    expect(c.update({ waiting: 6000, underruns: 0 })).toEqual({ trimTo: 2880 });
     // A single spike is ridden out.
     expect(c.update({ waiting: 6000, underruns: 0 })).toEqual({});
     expect(c.update({ waiting: 1900, underruns: 0 })).toEqual({});

@@ -156,9 +156,9 @@ export interface JitterReport {
 /**
  * How much the player keeps waiting, adapted to the network and the main
  * thread: an underrun raises the target a step (up to `max`), and a long
- * clean run lowers it again toward `base`. When more than a step over the
- * target has waited for several reports in a row, it asks for a trim back to
- * the target, so a UI stall never leaves the audio late for good. Pure: the
+ * clean run lowers it again toward `base`. When more than two steps over the
+ * target have waited for a couple of seconds, it asks for a trim back to a
+ * step over the target, so a UI stall never leaves the audio late for good. Pure: the
  * worklet and the main thread only carry its numbers.
  */
 export class JitterController {
@@ -174,8 +174,8 @@ export class JitterController {
     readonly step: number,
     /** Clean reports in a row before the target comes down a step. */
     readonly settleReports = 60,
-    /** Reports in a row over target + step before a trim. */
-    readonly trimReports = 6,
+    /** Reports in a row over target + 2 steps before a trim (about two seconds). */
+    readonly trimReports = 12,
   ) {
     this.target = base;
   }
@@ -206,10 +206,11 @@ export class JitterController {
       this.cleanReports = 0;
       out.target = this.target = Math.max(this.base, this.target - this.step);
     }
-    if (r.waiting > this.target + this.step) {
+    if (r.waiting > this.target + 2 * this.step) {
       if (++this.overReports >= this.trimReports) {
         this.overReports = 0;
-        out.trimTo = this.target;
+        // Back to a step over the target, not all the way: a little slack for the next stall.
+        out.trimTo = this.target + this.step;
       }
     } else this.overReports = 0;
     return out;
