@@ -471,7 +471,7 @@ export function applyLyricLook(draws: GlyphDraw[], frame: LyricLookFrame): Glyph
       glow: Math.max(num(d.glow), glow * place.s),
       glowTint: glow > 0 ? glowTint : d.glowTint,
       embolden: embolden * place.s,
-      stage: { p, a, e, word: wi, hero },
+      stage: { p, a, e, word: wi, hero, sung: ph.sung },
     };
     if (look.layout === 'wrap') {
       // Round the column: x by the angle's sine, narrower and darker as it turns away; gone round the back.

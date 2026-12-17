@@ -164,6 +164,27 @@ export const LYRIC_PRESETS: ReadonlyArray<LyricPreset> = [
     apparition: { render: 'apparition3d', material: 'chrome', bevelMaterial: 'chrome', sideMaterial: 'chrome', depth: 0.05, bevel: 0.3, glow: 1.4, haze: 0.35, focus: 0.3, wall: 0.02, backlight: false, music: 0.7 },
   },
   {
+    id: 'long-lens', name: 'Long Lens', blurb: 'The phrase stands on a diagonal into the dark; the camera drifts past and the focus pulls to each word as it is sung.',
+    varLabels: ['Haze', 'Depth of field'],
+    look: { unit: 'line', layout: 'centre', reveal: 'fade', revealLength: 0.6, active: 'lift', activeAmount: 0.15, exit: 'fade', exitLength: 0.6, accent: '#ffffff', edge: '#ffd9a8', varA: 0.5, varB: 0.75, punch: 0.2, glow: 0, sparks: 0, drift: 0 },
+    style: { fontFamily: 'Satoshi', fontWeight: 700, color: '#f2ede4' },
+    apparition: { render: 'apparition3d', material: 'brass', bevelMaterial: 'chrome', sideMaterial: 'brass', depth: 0.08, bevel: 0.35, glow: 0.6, haze: 0.5, focus: 0.75, wall: 0, backlight: false, music: 0.3 },
+  },
+  {
+    id: 'backlit', name: 'Backlit', blurb: 'A hard light behind the phrase streams through the haze at you; each word lights from within as it is sung.',
+    varLabels: ['Haze', 'Backlight'],
+    look: { unit: 'line', layout: 'centre', reveal: 'fade', revealLength: 0.5, active: 'none', activeAmount: 0.3, exit: 'fade', exitLength: 0.7, accent: '#ffe2b8', edge: '#ffc888', varA: 0.6, varB: 0.6, punch: 0.15, glow: 0, sparks: 0, drift: 0 },
+    style: { fontFamily: 'Cabinet Grotesk', fontWeight: 800, color: '#ffd9a8' },
+    apparition: { render: 'apparition3d', material: 'chrome', bevelMaterial: 'chrome', sideMaterial: 'chrome', depth: 0.06, bevel: 0.3, glow: 1.6, haze: 0.9, focus: 0.3, wall: 0, backlight: false, music: 0.3 },
+  },
+  {
+    id: 'monument', name: 'Monument', blurb: 'One word, huge and gilded, on the left third; the rest a quiet caption. A raking light crosses it as the line is sung.',
+    varLabels: ['Light speed', 'Hero size'],
+    look: { unit: 'line', layout: 'centre', reveal: 'fade', revealLength: 0.6, active: 'none', activeAmount: 0.2, exit: 'fade', exitLength: 0.6, accent: '#ffffff', edge: '#ffe0b0', varA: 0.5, varB: 0.5, punch: 0.1, glow: 0, sparks: 0, drift: 0 },
+    style: { fontFamily: 'Cabinet Grotesk', fontWeight: 800, color: '#f0e2c4' },
+    apparition: { render: 'apparition3d', material: 'brass', bevelMaterial: 'brass', sideMaterial: 'brass', depth: 0.16, bevel: 0.3, glow: 0.4, haze: 0.4, focus: 0.3, wall: 0.04, backlight: false, music: 0.2 },
+  },
+  {
     id: 'poster-punch', name: 'Poster Punch', blurb: 'Words rise up from a hard baseline, punch on the beat and fall away.',
     varLabels: ['Tilt', 'Hero size'],
     look: { unit: 'word', layout: 'stack', reveal: 'rise', revealLength: 0.26, active: 'weight', activeAmount: 0.7, exit: 'fall', exitLength: 0.5, accent: '#ff5a3c', edge: '#ff5a3c', varA: 0.4, varB: 0.6, punch: 0.6, glow: 0, sparks: 0, drift: 0 },
