@@ -28,6 +28,8 @@ export type LayerSnapshot = {
   visible: boolean;
   blend: string;
   opacity: number;
+  /** Background opacity the compositor keys (1: the picture as it is). */
+  bgOpacity: number;
   renderQuality: number | null;
   geometrySig: string;
   deckMonitorSig: string;
