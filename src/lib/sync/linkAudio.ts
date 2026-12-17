@@ -101,16 +101,22 @@ function frameToPerfMs(ctx: AudioContext, frame: number): number {
   return perfTime + (frame / ctx.sampleRate - contextTime) * 1000;
 }
 
-/** The player's starting wait, the most it grows to, and the step an underrun adds. */
-const JITTER_BASE_MS = 40;
-const JITTER_MAX_MS = 160;
+/**
+ * The player's starting wait, the most it grows to, and the step an underrun
+ * adds. The audio is fetched on the page's main thread, which a busy UI can
+ * hold up for 30-50 ms, so it starts with room for that.
+ */
+const JITTER_BASE_MS = 60;
+const JITTER_MAX_MS = 200;
 const JITTER_STEP_MS = 20;
+/** Reports (about 170 ms each) with no underrun before the wait comes down a step: about a minute. */
+const JITTER_SETTLE_REPORTS = 360;
 /** Reads that come back empty or refused before the channel is listened to afresh. */
 const RESUBSCRIBE_AFTER_MS = 1000;
 
 /**
  * Listen to a Link Audio channel in `ctx`. Link Audio must be on. The audio
- * plays about 40 ms behind the session (the jitter buffer, which grows a
+ * plays about 60 ms behind the session (the jitter buffer, which grows a
  * step after an underrun and comes back down after a clean run, and is
  * trimmed when latency builds up behind a stall); `lastBeat` says where it
  * is. If the subscription goes (Link Audio turned off and on, the peer
@@ -126,8 +132,9 @@ export async function openLinkAudioInput(ctx: AudioContext, channelId: string, o
   node.connect(destination);
   const resampler = new StereoResampler(48000, ctx.sampleRate);
   const msToFrames = (ms: number) => Math.round((ms / 1000) * ctx.sampleRate);
-  const jitter = new JitterController(msToFrames(JITTER_BASE_MS), msToFrames(JITTER_MAX_MS), msToFrames(JITTER_STEP_MS));
+  const jitter = new JitterController(msToFrames(JITTER_BASE_MS), msToFrames(JITTER_MAX_MS), msToFrames(JITTER_STEP_MS), JITTER_SETTLE_REPORTS);
   const stats: LinkAudioInputStats = { underruns: 0, dropped: 0, trimmed: 0, waitingMs: 0, targetMs: JITTER_BASE_MS, resubscribes: 0 };
+  node.port.postMessage({ target: jitter.target });
   node.port.onmessage = (e: MessageEvent<{ underruns?: number; waiting?: number; dropped?: number; trimmed?: number }>) => {
     const d = e.data;
     if (typeof d?.underruns !== 'number') return;
