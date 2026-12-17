@@ -135,6 +135,9 @@ pub(crate) struct HiZ {
     height: u32,
     /// The pyramid holds a real frame (not the first one's empty depth).
     pub(crate) valid: bool,
+    /// Every level (reflections); otherwise only the first, full-size one
+    /// (what contact shadows read).
+    pub(crate) full: bool,
 }
 
 impl HiZ {
@@ -183,25 +186,22 @@ impl HiZ {
             contents: bytemuck::cast_slice(&[0u32, 0, 0, 0]),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        Self { pipeline, layout, _texture: texture, view, levels, first_yes, first_no, width: width.max(1), height: height.max(1), valid: false }
+        Self { pipeline, layout, _texture: texture, view, levels, first_yes, first_no, width: width.max(1), height: height.max(1), valid: false, full: true }
     }
 
     /// Build the pyramid from `depth` (last frame's, before it is cleared).
     pub(crate) fn encode(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, depth: &wgpu::TextureView, dummy: &wgpu::TextureView) {
         let slot = crate::pass_timing::slot("forge-ssr-hiz");
-        let mut groups = Vec::with_capacity(HIZ_LEVELS as usize);
-        for level in 0..HIZ_LEVELS as usize {
+        let levels = if self.full { HIZ_LEVELS as usize } else { 1 };
+        let mut groups = Vec::with_capacity(levels);
+        for level in 0..levels {
             let first = if level == 0 { &self.first_yes } else { &self.first_no };
-            groups.push(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: None,
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(if level == 0 { dummy } else { &self.levels[level - 1] }) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.levels[level]) },
-                    wgpu::BindGroupEntry { binding: 3, resource: first.as_entire_binding() },
-                ],
-            }));
+            groups.push(crate::gpu_object_cache::bind_group(device, None, &self.layout, &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(if level == 0 { dummy } else { &self.levels[level - 1] }) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.levels[level]) },
+                wgpu::BindGroupEntry { binding: 3, resource: first.as_entire_binding() },
+            ]));
         }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge HiZ"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
         pass.set_pipeline(&self.pipeline);

@@ -264,6 +264,27 @@ pub(crate) const TAA_BY_DEFAULT: bool = false;
 /// Screen-space reflections (0..1) when a scene does not say (`optics.ssr`).
 pub(crate) const SSR_BY_DEFAULT: f32 = 0.0;
 
+/// Ambient occlusion (strength, work) and wide contact shadows by the app's
+/// quality tier (`qualityTier`): off on Low (it must not get slower),
+/// lighter work on Balanced (and when no tier is sent), full on High and
+/// above. A scene may still say: `optics.ambientOcclusion` (0..1 or a
+/// switch) and `optics.contactShadows`.
+fn cinema_lighting(tier: Option<&str>, o: &Value) -> (f32, super::gtao::GtaoQuality, bool) {
+    use super::gtao::GtaoQuality;
+    let (on, quality) = match tier.map(str::trim) {
+        Some("low" | "performance") => (false, GtaoQuality::Balanced),
+        Some("high" | "ultra" | "insane") => (true, GtaoQuality::High),
+        _ => (true, GtaoQuality::Balanced),
+    };
+    let ao = match o.get("ambientOcclusion") {
+        Some(Value::Bool(yes)) => if *yes { 1.0 } else { 0.0 },
+        Some(v) => v.as_f64().map_or(if on { 1.0 } else { 0.0 }, |x| (x as f32).clamp(0.0, 1.0)),
+        None => if on { 1.0 } else { 0.0 },
+    };
+    let contact = o.get("contactShadows").and_then(Value::as_bool).unwrap_or(on);
+    (ao, quality, contact)
+}
+
 impl Producer {
     fn parse(v: &Value) -> Option<Self> {
         let transform = Transform::parse(v);
@@ -574,6 +595,8 @@ pub(crate) struct ForgeSceneDesc {
     /// A generated sky (`dusk_hdri`: azimuth, elevation, sun, strips; a
     /// negative sun is a dark studio); `None` is the ambient studio.
     pub(crate) environment: Option<[f32; 4]>,
+    /// A preset room instead (`environment.preset`, ibl.rs), which wins.
+    pub(crate) room: Option<super::ibl::PresetRoom>,
     /// Camera motion: orbit (rad/s about the target), dolly (m, toward and
     /// away from the target), dolly period (s), drift (m of slow wander).
     pub(crate) motion: [f32; 4],
@@ -772,6 +795,8 @@ impl ForgeSceneDesc {
         };
         let o = p.get("optics").unwrap_or(&null);
         let d = OpticsSettings::default();
+        let tier = params.get("qualityTier").or_else(|| p.get("qualityTier")).and_then(Value::as_str);
+        let (ambient_occlusion, ao_quality, contact_shadows) = cinema_lighting(tier, o);
         let optics = OpticsSettings {
             bloom: f(o, "bloom", 0.0, 1.0, d.bloom),
             streak: f(o, "streak", 0.0, 1.0, d.streak),
@@ -815,6 +840,9 @@ impl ForgeSceneDesc {
                 Some(Value::Bool(on)) => if *on { 1.0 } else { 0.0 },
                 _ => f(o, "ssr", 0.0, 1.0, SSR_BY_DEFAULT),
             },
+            ambient_occlusion,
+            ao_quality,
+            contact_shadows,
         };
         let a = p.get("ambient").unwrap_or(&null);
         let ambient = Ambient {
@@ -826,6 +854,15 @@ impl ForgeSceneDesc {
             Some(list) => list.iter().filter_map(Producer::parse).collect(),
             None => default_stage(),
         };
+        let room = p.get("environment").and_then(|e| {
+            let preset = super::ibl::IblPreset::parse(e.get("preset")?.as_str()?)?;
+            Some(super::ibl::PresetRoom {
+                preset,
+                intensity: f(e, "intensity", 0.0, 16.0, 1.0),
+                rotation: f(e, "rotation", -4.0, 4.0, 0.0),
+                tint: v3(e, "tint", [1.0, 1.0, 1.0]).map(|c| c.clamp(0.0, 4.0)),
+            })
+        });
         let environment = p.get("environment").and_then(|e| {
             let sun = e.get("sun").and_then(Value::as_array)?;
             let at = |i: usize, fallback: f32| sun.get(i).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(fallback);
@@ -865,7 +902,7 @@ impl ForgeSceneDesc {
         let loop_period = f(p, "loopPeriod", 0.0, 600.0, 0.0);
         let loop_camera = LoopCamera::parse(p.get("loopCamera").and_then(Value::as_str));
         let beams = p.get("beams").and_then(Value::as_array).map_or_else(Vec::new, |list| list.iter().take(MAX_BEAMS).filter_map(beam).collect());
-        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, beams, places, rig, loop_period, loop_camera }
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, room, motion, finish, gobos, caustics, impulses, beams, places, rig, loop_period, loop_camera }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -1078,6 +1115,7 @@ pub(crate) struct ForgeLayer {
     pub(crate) splat_error: Option<String>,
     ambient: Ambient,
     environment: Option<[f32; 4]>,
+    env_room: Option<super::ibl::PresetRoom>,
     /// Stages a frame runs: 1 surfaces, 2 + fog, 3 + optics (timing).
     pub(crate) stages: u8,
     /// Cloth sheets (xpbd.rs), one per `cloth` producer in order.
@@ -1186,6 +1224,7 @@ impl ForgeLayer {
             matter: None,
             runoff: None,
             environment: None,
+            env_room: None,
             splat_clouds: HashMap::new(),
             splat_cloud_paths: HashMap::new(),
             splat_loads: HashMap::new(),
@@ -1407,15 +1446,17 @@ impl ForgeLayer {
         collider: Option<(&wgpu::Buffer, &wgpu::Buffer, u32)>,
     ) {
         self.forge.set_render_scale(device, desc.optics.render_scale);
-        if desc.ambient != self.ambient || desc.environment != self.environment {
+        if desc.ambient != self.ambient || desc.environment != self.environment || desc.room != self.env_room {
             self.ambient = desc.ambient;
             self.environment = desc.environment;
-            self.forge.environment = match desc.environment {
-                Some([azimuth, elevation, sun, strips]) => {
+            self.env_room = desc.room;
+            self.forge.environment = match (desc.room, desc.environment) {
+                (Some(room), _) => Environment::preset(device, queue, room),
+                (None, Some([azimuth, elevation, sun, strips])) => {
                     let (w, h, sky) = dusk_hdri(azimuth, elevation, sun, strips);
                     Environment::from_equirect(device, queue, w, h, &sky, 1.0, 0.0)
                 }
-                None => Environment::studio(device, queue, &desc.ambient),
+                (None, None) => Environment::studio(device, queue, &desc.ambient),
             };
         }
         let primary = desc.producers.iter().find_map(|p| if let Producer::Matter(m) = p { Some(m) } else { None });

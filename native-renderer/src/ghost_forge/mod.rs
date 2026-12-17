@@ -62,6 +62,7 @@ pub(crate) mod splat_fx;
 pub(crate) mod forge_models;
 pub(crate) mod model_deform;
 pub(crate) mod ssr;
+pub(crate) mod gtao;
 pub(crate) mod taa;
 pub(crate) mod finish;
 pub(crate) mod gobo;
@@ -125,6 +126,8 @@ mod creative3d_stills;
 #[cfg(test)]
 mod fx_stills;
 #[cfg(test)]
+mod cinema_stills;
+#[cfg(test)]
 mod matter_stills;
 #[cfg(test)]
 mod splat_tests;
@@ -165,6 +168,7 @@ pub(crate) struct FrameUniforms {
     mirrors: [f32; 4],
     key: [f32; 4],
     key_color: [f32; 4],
+    cinema: [f32; 4],
 }
 
 pub(crate) const FRAME_PRELUDE: &str = r#"
@@ -196,6 +200,7 @@ struct Frame {
     mirrors: vec4f,       // floor, ceiling, reflection mode, wave strength
     key: vec4f,           // keyed background on, glow gain, fill opacity, _
     key_color: vec4f,     // the fill colour, display space
+    cinema: vec4f,        // ambient occlusion strength (0 off), contact shadows (0: with reflections only), occlusion slices, steps
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -524,11 +529,18 @@ pub(crate) struct OpticsSettings {
     /// Rack focus: seconds for the focus distance to ease to a new mark
     /// (0 = it jumps, as before).
     pub(crate) rack_time: f32,
+    /// Ambient occlusion (`gtao.rs`), 0 (off)..1, and how much work a pixel
+    /// takes. Off by default; a Forge layer's quality tier turns it on.
+    pub(crate) ambient_occlusion: f32,
+    pub(crate) ao_quality: gtao::GtaoQuality,
+    /// Short screen-space contact shadows on every shadowed spot, whether
+    /// or not reflections are on (off: only with reflections, as before).
+    pub(crate) contact_shadows: bool,
 }
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, mirrors: [0.; 4], reactive_glass: false, render_scale: 1.0, cutout: false, clear_color: None, background: [0.0; 8], cinematic: false, grain: 0.0, tone: optics::ToneLook::Punchy, rack_time: 0.0 }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, mirrors: [0.; 4], reactive_glass: false, render_scale: 1.0, cutout: false, clear_color: None, background: [0.0; 8], cinematic: false, grain: 0.0, tone: optics::ToneLook::Punchy, rack_time: 0.0, ambient_occlusion: 0.0, ao_quality: gtao::GtaoQuality::Balanced, contact_shadows: false }
     }
 }
 
@@ -600,6 +612,7 @@ impl FrameUniforms {
             mirrors: o.mirrors,
             key: [o.background[0], o.background[1], o.background[2], 0.0],
             key_color: [o.background[4], o.background[5], o.background[6], 0.0],
+            cinema: [0.0; 4],
         }
     }
 }
@@ -628,7 +641,17 @@ pub(crate) struct PostKit {
     pub(crate) dummy_2d: wgpu::TextureView,
     pub(crate) dummy_3d: wgpu::TextureView,
     pub(crate) noise: wgpu::TextureView,
+    /// Each pass's parameters: one buffer per pass of a frame, reused frame
+    /// to frame (`begin_frame` starts the count again), written before the
+    /// frame's one submit.
+    queue: wgpu::Queue,
+    params: std::cell::RefCell<Vec<wgpu::Buffer>>,
+    next_params: std::cell::Cell<usize>,
 }
+
+/// Passes a frame may take buffers from the pool for; past it (a kit whose
+/// frames are never started again) each pass makes its own, as before.
+const POST_PARAM_SLOTS: usize = 256;
 
 pub(crate) const POST_PRELUDE: &str = r#"
 @group(0) @binding(1) var tex_a: texture_2d<f32>;
@@ -762,6 +785,9 @@ impl PostKit {
             dummy_2d: small(wgpu::TextureDimension::D2, 1),
             dummy_3d: small(wgpu::TextureDimension::D3, 1),
             noise,
+            queue: queue.clone(),
+            params: Default::default(),
+            next_params: Default::default(),
         }
     }
 
@@ -802,6 +828,11 @@ impl PostKit {
         })
     }
 
+    /// A new frame: its passes take the pooled parameter buffers from the first.
+    pub(crate) fn begin_frame(&self) {
+        self.next_params.set(0);
+    }
+
     /// One fullscreen pass into `target`.
     pub(crate) fn run(
         &self,
@@ -812,34 +843,47 @@ impl PostKit {
         bindings: PostBindings,
         target: &wgpu::TextureView,
     ) {
-        use wgpu::util::DeviceExt;
-        let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Forge Post Params"),
-            contents: bytemuck::cast_slice(&bindings.params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let slot = self.next_params.get();
+        self.next_params.set(slot + 1);
+        let params = if slot < POST_PARAM_SLOTS {
+            let mut pool = self.params.borrow_mut();
+            while pool.len() <= slot {
+                pool.push(device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Forge Post Params"),
+                    size: std::mem::size_of::<[[f32; 4]; 2]>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            }
+            let buffer = pool[slot].clone();
+            self.queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&bindings.params));
+            buffer
+        } else {
+            use wgpu::util::DeviceExt;
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Forge Post Params"),
+                contents: bytemuck::cast_slice(&bindings.params),
+                usage: wgpu::BufferUsages::UNIFORM,
+            })
+        };
         let view = |slot: Option<&'_ wgpu::TextureView>| slot.unwrap_or(&self.dummy_2d).clone();
         let (a, b, c, d) = (view(bindings.a), view(bindings.b), view(bindings.c), view(bindings.d));
         let (e, f) = (view(bindings.e), view(bindings.f));
         let volume = bindings.volume.unwrap_or(&self.dummy_3d);
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&a) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&b) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(bindings.depth) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.noise) },
-                wgpu::BindGroupEntry { binding: 6, resource: params.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(volume) },
-                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&c) },
-                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&d) },
-                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&e) },
-                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&f) },
-            ],
-        });
+        let group = crate::gpu_object_cache::bind_group(device, None, &self.layout, &[
+            wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&a) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&b) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(bindings.depth) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.noise) },
+            wgpu::BindGroupEntry { binding: 6, resource: params.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(volume) },
+            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&c) },
+            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&d) },
+            wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&e) },
+            wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&f) },
+        ]);
         let slot = bindings.timing.and_then(crate::pass_timing::slot);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Forge Post"),
@@ -978,8 +1022,10 @@ pub(crate) struct GhostForge {
     /// The last prepared scene time: a step back or a jump resets the
     /// temporal antialiasing history (a seek).
     last_time: Option<f32>,
-    /// Last frame's depth pyramid, while reflections are on.
+    /// Last frame's depth pyramid, while reflections or contact shadows are on.
     hiz: Option<ssr::HiZ>,
+    /// Last frame's ambient occlusion, while it is on.
+    gtao: Option<gtao::Gtao>,
     /// The display aspect when it differs from the targets' (a Forge layer
     /// in a square shared source frame, stretched back to the output).
     pub(crate) display_aspect: Option<f32>,
@@ -1048,6 +1094,7 @@ impl GhostForge {
                 })
                 .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             hiz: None,
+            gtao: None,
             display_aspect: None,
             loop_period: 0.0,
         }
@@ -1118,6 +1165,9 @@ impl GhostForge {
         if let Some(hiz) = self.hiz.as_mut() {
             hiz.valid = false;
         }
+        if let Some(gtao) = self.gtao.as_mut() {
+            gtao.valid = false;
+        }
     }
 
     /// Pre-assign shadow layers for this frame (so caustics and `prepare` agree
@@ -1140,6 +1190,7 @@ impl GhostForge {
         self.targets = gbuffer::FrameTargets::new(device, rw, rh);
         self.optics.set_render_size(device, rw, rh);
         self.hiz = None;
+        self.gtao = None;
         self.reset_history();
     }
 
@@ -1159,6 +1210,7 @@ impl GhostForge {
         // Froxel fog (160x90x64 x 8 B x 2 ping-pong ~14.7 MiB)
         let fog = 160 * 90 * 64 * 8 * 2;
         let hiz = if self.hiz.is_some() { rw * rh * 5 } else { 0 };
+        let hiz = hiz + self.gtao.as_ref().map_or(0, gtao::Gtao::memory_bytes);
         let caustics = if self.caustics.is_some() { (MAX_SHADOWED as u64) * 512 * 512 * 8 } else { 0 };
         gbuffer + optics + shadows + fog + hiz + caustics + self.geometry.pose_memory_bytes()
     }
@@ -1186,6 +1238,7 @@ impl GhostForge {
     /// groups. The stages below then encode it; `render` runs them all.
     pub(crate) fn prepare<'s>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &'s ForgeScene<'s>) -> PreparedFrame<'s> {
         self.targets.clear = scene.optics.clear_color.unwrap_or([0.0; 3]);
+        self.kit.begin_frame();
         let ow = self.optics.output_width();
         let oh = self.optics.output_height();
         let upscaling = self.targets.width != ow || self.targets.height != oh;
@@ -1222,16 +1275,23 @@ impl GhostForge {
         });
         // Reflections: last frame's picture and depth, once there is one
         // (not across a cut or a seek, whose last frame is elsewhere).
+        // Contact shadows march the same depth, reflections or not.
         let mut ssr_views = None;
-        if scene.optics.ssr > 0.0 {
+        if scene.optics.ssr > 0.0 || scene.optics.contact_shadows {
             let hiz = self.hiz.get_or_insert_with(|| ssr::HiZ::new(device, self.targets.width, self.targets.height));
             if seek {
                 hiz.valid = false;
             }
+            hiz.full = scene.optics.ssr > 0.0;
             if hiz.valid {
-                uniforms.taa[3] = scene.optics.ssr;
-                ssr_views = Some((self.optics.previous_scene().clone(), hiz.view.clone()));
-                self.geometry.set_ssr_inputs(ssr_views.clone());
+                if scene.optics.ssr > 0.0 {
+                    uniforms.taa[3] = scene.optics.ssr;
+                    ssr_views = Some((self.optics.previous_scene().clone(), hiz.view.clone()));
+                    self.geometry.set_ssr_inputs(ssr_views.clone());
+                } else {
+                    self.geometry.set_depth_only_input(hiz.view.clone());
+                }
+                uniforms.cinema[1] = if scene.optics.contact_shadows { 1.0 } else { 0.0 };
             } else {
                 self.geometry.set_ssr_inputs(None);
             }
@@ -1239,7 +1299,22 @@ impl GhostForge {
             self.hiz = None;
             self.geometry.set_ssr_inputs(None);
         }
-        self.optics.keep_scene = self.hiz.is_some();
+        self.optics.keep_scene = scene.optics.ssr > 0.0 && self.hiz.is_some();
+        // Ambient occlusion: last frame's, once there is one.
+        if scene.optics.ambient_occlusion > 0.0 {
+            let gtao = self.gtao.get_or_insert_with(|| gtao::Gtao::new(device, self.targets.width, self.targets.height));
+            if seek || self.frame_index == 0 {
+                gtao.valid = false;
+            }
+            if gtao.valid {
+                uniforms.cinema[0] = scene.optics.ambient_occlusion;
+            }
+            let (slices, steps) = scene.optics.ao_quality.work();
+            uniforms.cinema[2] = slices;
+            uniforms.cinema[3] = steps;
+        } else {
+            self.gtao = None;
+        }
         let bounce = lighting::emissive_bounce(&scene.meshes);
         uniforms.plume[4][1] = bounce[0];
         uniforms.plume[4][2] = bounce[1];
@@ -1273,23 +1348,20 @@ impl GhostForge {
             queue.write_buffer(&self.shadow_views[layer], 0, bytemuck::bytes_of(&light.view_proj));
             shadowed.push(layer);
         }
-        let lit_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Forge Lit Frame"),
-            layout: &self.lit_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.frame.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.shadow.array) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.shadow.sampler) },
-                wgpu::BindGroupEntry { binding: 3, resource: self.lights.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.environment.radiance) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.environment.irradiance) },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.environment.sampler) },
-                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.gobos.view) },
-                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(self.caustics.as_ref().map_or(&self.no_caustics, |c| &c.view)) },
-                wgpu::BindGroupEntry { binding: 9, resource: self.light_clusters.as_entire_binding() },
-            ],
-        });
-        let draws = scene.meshes.iter().map(|draw| (draw, self.geometry.draw_bind_group(device, draw))).collect();
+        let lit_group = crate::gpu_object_cache::bind_group(device, Some("Forge Lit Frame"), &self.lit_layout, &[
+            wgpu::BindGroupEntry { binding: 0, resource: self.frame.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.shadow.array) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.shadow.sampler) },
+            wgpu::BindGroupEntry { binding: 3, resource: self.lights.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.environment.radiance) },
+            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.environment.irradiance) },
+            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.environment.sampler) },
+            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.gobos.view) },
+            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(self.caustics.as_ref().map_or(&self.no_caustics, |c| &c.view)) },
+            wgpu::BindGroupEntry { binding: 9, resource: self.light_clusters.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(self.gtao.as_ref().map_or(&self.kit.dummy_2d, |g| &g.view)) },
+        ]);
+        let draws = scene.meshes.iter().enumerate().map(|(slot, draw)| (draw, self.geometry.draw_bind_group(device, queue, slot, draw))).collect();
         let shadow_groups = shadowed
             .into_iter()
             .map(|layer| (layer, self.geometry.shadow_frame_group(device, &self.shadow_views[layer])))
@@ -1369,10 +1441,14 @@ impl GhostForge {
         if let Some(caustics) = self.caustics.as_mut() {
             caustics.encode_receivers(device, encoder, &self.targets.depth.1, &self.targets.norm_rough.1);
         }
-        // Next frame's reflections march this frame's depth.
+        // Next frame's reflections and contact shadows march this frame's depth.
         if let Some(hiz) = self.hiz.as_mut() {
             hiz.encode(device, encoder, &self.targets.depth.1, &self.kit.dummy_2d);
             hiz.valid = true;
+        }
+        // And its surfaces find their occlusion in it.
+        if let Some(gtao) = self.gtao.as_mut() {
+            gtao.encode(device, encoder, &self.frame, &self.targets.depth.1);
         }
         self.frame_index += 1;
     }
