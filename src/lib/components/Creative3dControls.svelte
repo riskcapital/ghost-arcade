@@ -5,7 +5,7 @@
   // grid: labels in one column, controls in the next, values in the last.
   import { project } from '../stores/layers';
   import type { Layer } from '../types';
-  import { CREATIVE3D_MATERIALS, creative3dKindOf, creative3dSettings, type Creative3dSettings } from '$lib/forge/creative3d';
+  import { CREATIVE3D_MATERIALS, CREATIVE3D_PARTICLES, creative3dKindOf, creative3dSettings, type Creative3dSettings } from '$lib/forge/creative3d';
 
   /** `inset`: the host panel's own side padding, so the cards line up with its content. */
   let { layer, inset = 0 }: { layer: Layer; inset?: number } = $props();
@@ -17,11 +17,19 @@
   const lit = $derived(kind === 'lines' || kind === 'paint');
 
   const NAMES: Record<string, string> = {
+    'neon-glass': 'Neon glass',
+    'plasma': 'Plasma tube',
+    'fibre-optic': 'Fibre optic',
+    'led-tape': 'LED pixel tape',
+    'molten-core': 'Molten core',
+    'electric-arc': 'Electric arc',
+    hologram: 'Hologram bridge',
+    volumetric: 'Volumetric light',
     'fluted-chrome': 'Fluted chrome',
     brass: 'Burnished brass',
     'frosted-neon': 'Frosted glass neon',
-    laser: 'Laser shaft',
-    'liquid-chrome': 'Liquid chrome foil',
+    laser: 'Laser through haze',
+    'liquid-chrome': 'Liquid chrome',
     'glass-beads': 'Glass bead trail',
     'neon-filament': 'Neon filament',
     'gold-leaf': 'Gold leaf',
@@ -32,6 +40,20 @@
     emissive: 'Emissive',
   };
   const FACES = ['chrome', 'brass', 'frosted-glass', 'neon', 'glass', 'emissive'];
+  const PARTICLE_NAMES: Record<string, string> = {
+    auto: "Look's own",
+    none: 'None',
+    embers: 'Embers',
+    sparks: 'Sparks',
+    pollen: 'Pollen',
+    streamers: 'Streamers',
+    glitter: 'Glitter',
+    dissolve: 'Dissolve',
+    fireflies: 'Fireflies',
+    orbit: 'Orbit',
+    motes: 'Motes',
+    smoke: 'Smoke',
+  };
 
   function set(updates: Partial<Creative3dSettings>) {
     if (!s || !kind) return;
@@ -60,7 +82,7 @@
         {#if kind === 'lines'}
           Lit 3D fixtures on this layer's surface. Every animation, sequence, pattern, keyframe and modulation drives them as it drives the 2D lines.
         {:else if kind === 'paint'}
-          Lit 3D fixtures on this layer's surface. Every animation, sequence, pattern, keyframe and modulation drives them as it drives the 2D strokes.
+          Each stroke's brush becomes its light in 3D, on this layer's surface. Every animation, sequence, pattern, keyframe and modulation drives it as it drives the 2D strokes.
         {:else}
           Lit 3D geometry on this layer's surface, with real shadows, reflections, haze and depth of field. 2D costs less on big edge mappings.
         {/if}
@@ -68,12 +90,14 @@
 
       <section class="c3d-card" aria-label="Look">
         <h4 class="ga-eyebrow">Look</h4>
-        <label class="c3d-row" for="c3d-material-{layer.id}">
-          <span class="c3d-label">{slab ? 'Front' : 'Material'}</span>
-          <select id="c3d-material-{layer.id}" value={s.material} onchange={(e) => set({ material: (e.target as HTMLSelectElement).value })}>
-            {#each CREATIVE3D_MATERIALS[kind] as m (m)}<option value={m}>{NAMES[m]}</option>{/each}
-          </select>
-        </label>
+        {#if kind !== 'paint'}
+          <label class="c3d-row" for="c3d-material-{layer.id}">
+            <span class="c3d-label">{slab ? 'Front' : 'Look'}</span>
+            <select id="c3d-material-{layer.id}" value={s.material} onchange={(e) => set({ material: (e.target as HTMLSelectElement).value })}>
+              {#each CREATIVE3D_MATERIALS[kind] as m (m)}<option value={m}>{NAMES[m]}</option>{/each}
+            </select>
+          </label>
+        {/if}
         {#if slab}
           <label class="c3d-row" for="c3d-bevel-mat-{layer.id}">
             <span class="c3d-label">Bevel</span>
@@ -103,13 +127,28 @@
             <input id="c3d-thickness-{layer.id}" type="range" min="0.2" max="4" step="0.05" value={s.thickness} oninput={(e) => set({ thickness: num(e) })} />
             <span class="c3d-value">{s.thickness.toFixed(2)}x</span>
           </label>
-          <label class="c3d-row c3d-check" for="c3d-fixtures-{layer.id}">
-            <span class="c3d-label">Fixtures</span>
-            <span class="c3d-toggle">
-              <input id="c3d-fixtures-{layer.id}" type="checkbox" checked={s.fixtures} onchange={(e) => set({ fixtures: (e.target as HTMLInputElement).checked })} />
-              Show housings when dark
-            </span>
+          {#if kind === 'lines'}
+            <label class="c3d-row c3d-check" for="c3d-fixtures-{layer.id}">
+              <span class="c3d-label">Fixtures</span>
+              <span class="c3d-toggle">
+                <input id="c3d-fixtures-{layer.id}" type="checkbox" checked={s.fixtures} onchange={(e) => set({ fixtures: (e.target as HTMLInputElement).checked })} />
+                Show housings when dark
+              </span>
+            </label>
+          {/if}
+          <label class="c3d-row" for="c3d-particles-{layer.id}">
+            <span class="c3d-label">Particles</span>
+            <select id="c3d-particles-{layer.id}" value={s.particles} onchange={(e) => set({ particles: (e.target as HTMLSelectElement).value })}>
+              {#each CREATIVE3D_PARTICLES as m (m)}<option value={m}>{m === 'auto' && kind === 'paint' ? "Brush's own" : PARTICLE_NAMES[m]}</option>{/each}
+            </select>
           </label>
+          {#if s.particles !== 'none'}
+            <label class="c3d-row" for="c3d-particle-amount-{layer.id}">
+              <span class="c3d-label">Amount</span>
+              <input id="c3d-particle-amount-{layer.id}" type="range" min="0" max="2" step="0.05" value={s.particleAmount} oninput={(e) => set({ particleAmount: num(e) })} />
+              <span class="c3d-value">{pct(s.particleAmount / 2)}</span>
+            </label>
+          {/if}
         {/if}
       </section>
 
