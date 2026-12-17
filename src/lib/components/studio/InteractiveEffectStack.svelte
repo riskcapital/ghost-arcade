@@ -43,13 +43,12 @@
 
   $: full = effects.length >= MAX_INTERACTIVE_EFFECTS;
   $: stageKinds = (effects.some((e) => e.enabled && e.kind === 'balls3d') ? [] : ['balls3d']) as EffectKind[];
-  // One list: the stage's own elements, then the flat effects. A flat effect
-  // on a stage layer hands the whole layer to the older renderer for now
-  // (the panel says so), so the stage's elements come first.
+  // One list: the stage's own elements, then the flat effects, which the
+  // stage throws onto its world as projector light.
   $: groups = onStage
     ? [
         ...(stageKinds.length ? [{ label: '3D stage', kinds: stageKinds }] : []),
-        { label: 'Flat effects (older renderer)', kinds: OFFERED_EFFECT_KINDS as EffectKind[] },
+        { label: 'Flat effects, thrown as light', kinds: OFFERED_EFFECT_KINDS as EffectKind[] },
       ]
     : world
     ? [
