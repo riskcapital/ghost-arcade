@@ -832,15 +832,6 @@
     {#if isDesktopApp}
       <span class="tb-divider" aria-hidden="true"></span>
       <button class="tbtn" class:on={apparitionOn} aria-pressed={apparitionOn} onclick={() => (apparitionOn = !apparitionOn)} title="Draw the venue with the desktop renderer: reflections, haze, screen light and cinema lenses">Apparition</button>
-      {#if apparitionOn}
-        <select class="vsel" value={apparitionLens} onchange={(e) => { apparitionLens = (e.target as HTMLSelectElement).value as typeof apparitionLens; apparitionSceneSig = ''; }} title="Camera lens">
-          <option value="view">Editor view</option>
-          <option value="foh">FOH wide 24 mm</option>
-          <option value="crowd">Crowd 50 mm</option>
-          <option value="artist">Artist 85 mm f/1.8</option>
-          <option value="drone">Drone orbit</option>
-        </select>
-      {/if}
     {/if}
     <span class="tb-divider" aria-hidden="true"></span>
     {#if !isRecording}
@@ -904,6 +895,19 @@
         oninput={(e) => $stage3DRendererControls?.setFov(parseFloat((e.target as HTMLInputElement).value))} />
       <span class="fov-val">{Math.round($stage3DCameraFov)}°</span>
     </div>
+    {#if isDesktopApp && apparitionOn}
+      <!-- The Apparition render's lens sits with the other camera controls,
+           not in the packed toolbar. -->
+      <div class="hud-group lens-ctl">
+        <select class="lens-sel" value={apparitionLens} onchange={(e) => { apparitionLens = (e.target as HTMLSelectElement).value as typeof apparitionLens; apparitionSceneSig = ''; }} title="Camera lens">
+          <option value="view">Editor view</option>
+          <option value="foh">FOH wide 24 mm</option>
+          <option value="crowd">Crowd 50 mm</option>
+          <option value="artist">Artist 85 mm f/1.8</option>
+          <option value="drone">Drone orbit</option>
+        </select>
+      </div>
+    {/if}
   </div>
   {/if}
 
@@ -1297,6 +1301,20 @@
     gap: 6px;
     padding: 0 10px;
   }
+  .lens-ctl { overflow: hidden; }
+  .lens-ctl .lens-sel {
+    height: 100%;
+    width: 150px;
+    font: inherit;
+    font-size: var(--ga-text-control, 12px);
+    font-weight: var(--ga-weight-control, 600);
+    color: var(--ga-ink-0);
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 8px;
+    cursor: pointer;
+  }
   .fov-ctl .fov-label {
     font-size: var(--ga-text-eyebrow, 10px);
     font-weight: 700;
@@ -1379,8 +1397,14 @@
     border: 1px solid var(--ga-line-2);
     border-radius: var(--ga-r-hard, 5px);
     padding: 0 8px;
+    /* A squeezed label ends in an ellipsis instead of a hard cut at the arrow. */
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     cursor: pointer;
   }
+  #stage3d-venue-select, #stage3d-pa-select { min-width: 112px; }
+  .vsel.rec-res { flex: 0 0 auto; width: auto; }
   #stage3d-venue-select { width: clamp(150px, 11vw, 205px); }
   #stage3d-pa-select { width: clamp(140px, 10vw, 190px); }
   @media (max-width: 1900px) {
@@ -1400,6 +1424,8 @@
   }
   @media (max-width: 1500px) {
     .tbtn.load-btn { display: none; }
+    #stage3d-pa-select { width: 120px; }
+    #stage3d-venue-select { width: 130px; }
   }
 
   /* ── Library ────────────────────────────────────────────────── */

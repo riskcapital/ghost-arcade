@@ -314,7 +314,7 @@
     <span class="val">{atmosphere.laserHeads ?? 6}</span>
   </label>
 
-  <label class="row">
+  <label class="row toggle-row">
     <span>Stage lip</span>
     <input type="checkbox" checked={atmosphere.laserFloor !== false}
       onchange={(e) => patchFx('laserFloor', (e.target as HTMLInputElement).checked)} />
@@ -505,9 +505,11 @@
     background: var(--ga-line-2);
     margin: 10px 0 6px;
   }
+  /* One fixed label column for every row kind (sliders, menus, colours,
+     switches), so all the controls start on the same line. */
   .row {
     display: grid;
-    grid-template-columns: minmax(78px, 0.9fr) minmax(72px, 1fr) minmax(42px, auto);
+    grid-template-columns: 100px minmax(0, 1fr) 44px;
     align-items: center;
     gap: 8px;
     min-height: var(--ga-control-h, 26px);
@@ -542,11 +544,11 @@
     color: var(--ga-ink-1);
   }
   .truss-row {
-    grid-template-columns: minmax(78px, 0.9fr) minmax(72px, 1fr) 28px;
+    grid-template-columns: 100px minmax(0, 1fr) 28px;
   }
   .select-row,
   .color-row {
-    grid-template-columns: minmax(78px, 0.9fr) minmax(92px, 1fr);
+    grid-template-columns: 100px minmax(0, 1fr);
   }
   .select-row select {
     width: 100%;
@@ -558,7 +560,8 @@
     color: var(--ga-ink-0);
     font: inherit;
     font-size: var(--ga-text-control, 12px);
-    padding: 0 7px;
+    padding: 0 20px 0 7px;
+    text-overflow: ellipsis;
   }
   .select-row select:focus {
     outline: none;
@@ -575,7 +578,7 @@
     padding: 2px;
   }
   .toggle-row {
-    grid-template-columns: minmax(78px, 0.9fr) minmax(72px, 1fr) minmax(42px, auto);
+    grid-template-columns: 100px minmax(0, 1fr) auto;
   }
   .toggle-row input[type=checkbox] {
     width: 16px;
