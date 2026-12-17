@@ -427,6 +427,20 @@ fn mirror_position(uv: vec2f) -> vec3f {
     let p = frame.inv_view_proj * vec4f(uv*vec2f(2.,-2.)+vec2f(-1.,1.), z, 1.);
     return p.xyz / max(p.w, 1e-6);
 }
+
+/// A keyed background: what the scene drew (it wrote depth) is opaque,
+/// glow over empty space fades by its brightness, then the fill colour
+/// goes under it. The colour stays straight (unpremultiplied).
+fn keyed(display: vec3f, uv: vec2f) -> vec4f {
+    let ds = vec2i(textureDimensions(depth_tex));
+    let z = textureLoad(depth_tex, clamp(vec2i(uv * vec2f(ds)), vec2i(0), ds - 1), 0);
+    let glow = clamp(max(display.r, max(display.g, display.b)) * frame.key.y, 0.0, 1.0);
+    let a = select(glow, 1.0, z < 1.0);
+    let fill = frame.key.z * (1.0 - a);
+    let alpha = a + fill;
+    let rgb = (display + frame.key_color.rgb * fill) / max(alpha, 1e-4);
+    return vec4f(select(vec3f(0.0), rgb, alpha > 1e-4), alpha);
+}
 @fragment
 fn fs_composite(in: FullOut) -> @location(0) vec4f {
     var sample_uv = in.uv;
@@ -473,6 +487,7 @@ fn fs_composite(in: FullOut) -> @location(0) vec4f {
     // Triangular blue-noise dither of one 8-bit step.
     let n = blue_noise(in.pos.xy, 0u) - blue_noise(in.pos.xy, 3u);
     display += vec3f(n) * frame.optics2.z / 255.0;
+    if (frame.key.x > 0.5) { return keyed(display, in.uv); }
     return vec4f(display, 1.0);
 }
 
@@ -608,6 +623,7 @@ fn fs_final(in: FullOut) -> @location(0) vec4f {
     display += vec3f((moving_noise(in.pos.xy, 2u) - 0.5) * 0.16 * params[0].x * mids);
     // Triangular temporal blue-noise dither of one 8-bit step.
     display += vec3f(moving_noise(in.pos.xy, 0u) - moving_noise(in.pos.xy, 3u)) * frame.optics2.z / 255.0;
+    if (frame.key.x > 0.5) { return keyed(display, in.uv); }
     return vec4f(display, 1.0);
 }
 "#;

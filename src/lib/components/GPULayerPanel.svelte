@@ -41,7 +41,7 @@
   import NumericInput from './NumericInput.svelte';
   import GpuShaderPicker from './gpu/GpuShaderPicker.svelte';
   import MusicMotionControl from './MusicMotionControl.svelte';
-  import { isAudioMotionSpecter, SPECTER_MOTION_INPUTS } from '../audio/audioMotion';
+  import { isAudioMotionSpecter, layerMusicMotion, SPECTER_MOTION_INPUTS } from '../audio/audioMotion';
   import ApparitionPanel from '../apparition/ApparitionPanel.svelte';
   import { apparitionSystems } from '../apparition/registry';
 
@@ -511,7 +511,7 @@
     {#if isAudioMotionSpecter(content.shaderId)}
       <!-- Music motion: the show's smooth music runs the Specter's motion. -->
       <MusicMotionControl
-        settings={content.musicMotion}
+        settings={layerMusicMotion(content)}
         inputs={SPECTER_MOTION_INPUTS}
         onchange={(next) => { if (layerId) { project.updateGPULayerContent(layerId, { musicMotion: next }); scheduleHistorySnapshot(); } }}
       />

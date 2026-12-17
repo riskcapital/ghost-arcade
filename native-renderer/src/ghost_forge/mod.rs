@@ -154,6 +154,8 @@ pub(crate) struct FrameUniforms {
     plume: [[f32; 4]; 5],
     taa: [f32; 4],
     mirrors: [f32; 4],
+    key: [f32; 4],
+    key_color: [f32; 4],
 }
 
 pub(crate) const FRAME_PRELUDE: &str = r#"
@@ -183,6 +185,8 @@ struct Frame {
     plume_width: vec4f,   // source width in metres, reserved
     taa: vec4f,           // jitter xy, temporal AA, SSR
     mirrors: vec4f,       // floor, ceiling, reflection mode, wave strength
+    key: vec4f,           // keyed background on, glow gain, fill opacity, _
+    key_color: vec4f,     // the fill colour, display space
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -493,7 +497,12 @@ pub(crate) struct OpticsSettings {
     /// without its stage, model3dApparition.ts).
     pub(crate) cutout: bool,
     /// What the empty background clears to (linear HDR), instead of black.
-    pub(crate) background: Option<[f32; 3]>,
+    pub(crate) clear_color: Option<[f32; 3]>,
+    /// A keyed background (particle Specters): what the scene drew keeps
+    /// its colour, empty space is see-through, and glow fades out by its
+    /// brightness rather than cutting off; then an optional fill colour
+    /// under it. [on, glow gain, fill opacity, _, fill r, g, b, _].
+    pub(crate) background: [f32; 8],
     /// The cinematic finishing chain (`optics.rs`): everything after bloom in
     /// one fused pass (focus, motion blur, bloom, lens, AgX from a baked 3D
     /// LUT, display-space grain and temporal dither). Off: today's chain,
@@ -510,7 +519,7 @@ pub(crate) struct OpticsSettings {
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, mirrors: [0.; 4], reactive_glass: false, render_scale: 1.0, cutout: false, background: None, cinematic: false, grain: 0.0, tone: optics::ToneLook::Punchy, rack_time: 0.0 }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, mirrors: [0.; 4], reactive_glass: false, render_scale: 1.0, cutout: false, clear_color: None, background: [0.0; 8], cinematic: false, grain: 0.0, tone: optics::ToneLook::Punchy, rack_time: 0.0 }
     }
 }
 
@@ -580,6 +589,8 @@ impl FrameUniforms {
             optics2: [o.shutter, o.vignette, o.dither, o.max_coc],
             taa: [0.0; 4],
             mirrors: o.mirrors,
+            key: [o.background[0], o.background[1], o.background[2], 0.0],
+            key_color: [o.background[4], o.background[5], o.background[6], 0.0],
         }
     }
 }
@@ -1165,7 +1176,7 @@ impl GhostForge {
     /// Upload the frame (uniforms, lights, shadow views) and build its bind
     /// groups. The stages below then encode it; `render` runs them all.
     pub(crate) fn prepare<'s>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &'s ForgeScene<'s>) -> PreparedFrame<'s> {
-        self.targets.clear = scene.optics.background.unwrap_or([0.0; 3]);
+        self.targets.clear = scene.optics.clear_color.unwrap_or([0.0; 3]);
         let ow = self.optics.output_width();
         let oh = self.optics.output_height();
         let upscaling = self.targets.width != ow || self.targets.height != oh;

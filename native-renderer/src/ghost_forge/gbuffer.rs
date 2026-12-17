@@ -49,7 +49,7 @@ pub(crate) struct FrameTargets {
     pub(crate) norm_rough: (wgpu::Texture, wgpu::TextureView),
     pub(crate) velocity: (wgpu::Texture, wgpu::TextureView),
     /// The colour the HDR target clears to: the scene's empty background
-    /// (`OpticsSettings::background`), black unless a scene picks one.
+    /// (`OpticsSettings::clear_color`), black unless a scene picks one.
     pub(crate) clear: [f32; 3],
 }
 

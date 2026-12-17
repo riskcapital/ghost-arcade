@@ -40,7 +40,7 @@ function look(id: string, label: string, specs: Spec[], description: string): Ap
 
 export const PARTICLE_LOOKS: Record<string, () => ApparitionGraph> = {
   pigment: () => look('particle-pigment', 'Pigment', [
-    hub({ count: 2_000_000, centerY: 1.55, volume: 1.9 }),
+    hub({ count: 2_000_000, centerY: 1.55, volume: 1.9, music: 0.6 }),
     ['shape', 'pointSet', { shape: 'knot', size: 1.02, centerY: 1.55, jitter: 0.05 }],
     ['flow', 'pFlow', { amount: 0.55, scale: 0.85, evolve: 0.1, detail: 0.4, follow: 2 }],
     ['hold', 'pMorph', { shape: 'none', seek: 0.35, damping: 0.3 }],
@@ -48,7 +48,6 @@ export const PARTICLE_LOOKS: Record<string, () => ApparitionGraph> = {
     ['shadows', 'pShadows', { density: 0.068, extinction: 7, occlusion: 1.2 }],
     ['matter', 'pMatter', { albedo: 1, sky: 0.1, rim: 0.5, grain: 0.25 }],
     ['dye', 'pPalette', { mode: 'marble', a: [249, 138, 71], b: [55, 65, 108], c: [239, 234, 222], bands: 7 }],
-    ['floor', 'stageSurface', { albedo: [40, 40, 42], metallic: 0, roughness: 0.5, clearcoat: 0, scaleX: 9, scaleZ: 9 }],
     spot('key', -3.6, 5.0, 2.2, [255, 239, 219], 1000, 0.42), spot('rim', 2.8, 3.0, -4.4, [160, 194, 255], 700, 0.4),
     cam(5.72, 0.637, 0.55, 1.55, 35, 5.6),
   ], 'Two million grains of marbled dye folded by a slow flow, shadowing themselves like matter.'),
@@ -85,7 +84,7 @@ export const PARTICLE_LOOKS: Record<string, () => ApparitionGraph> = {
   ], 'Glass cubes rising in a vortex on black under one hard spot, their shadows letting light through.'),
 
   atoms: () => look('particle-atoms', 'Atoms', [
-    hub({ count: 260_000, centerY: 1.75, volume: 5.5 }),
+    hub({ count: 260_000, centerY: 1.75, volume: 5.5, music: 0.5 }),
     ['seed', 'pointSet', { shape: 'ball', size: 2, centerY: 1.7 }],
     ['atoms', 'pAtoms', { count: 3, layout: 'recede', shells: 3, shell: 1.6, nucleus: 0.17, cloud: 0.35, thickness: 0.05, orbit: 0.35, centerY: 1.75 }],
     ['flow', 'pFlow', { amount: 0.04, scale: 2, evolve: 0.2, detail: 0, follow: 0.5 }],
@@ -119,7 +118,7 @@ export const PARTICLE_LOOKS: Record<string, () => ApparitionGraph> = {
   ], 'A slowly turning knot-shaped lattice: nodes, nearest-neighbour lines and small solids in shallow focus.'),
 
   innerLight: () => look('particle-inner-light', 'Inner Light', [
-    hub({ count: 1_800_000, centerY: 1.9, volume: 1.7 }),
+    hub({ count: 1_800_000, centerY: 1.9, volume: 1.7, music: 0.7 }),
     ['shape', 'pointSet', { shape: 'cloud', size: 1.5, centerY: 1.9, jitter: 0 }],
     ['flow', 'pFlow', { amount: 0.45, scale: 1.6, evolve: 0.08, detail: 0.6, follow: 1.5 }],
     ['hold', 'pMorph', { shape: 'none', seek: 0.6, damping: 0.7, breath: 0.1 }],

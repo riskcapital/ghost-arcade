@@ -35,6 +35,17 @@ describe('particle field nodes', () => {
       expect(Number(p.count)).toBeLessThanOrEqual(PARTICLE_BUDGET.grains);
       expect(JSON.stringify(p)).not.toContain('"$');
       if (dir) writeFileSync(join(dir, `${t.id}.json`), JSON.stringify({ forge }, null, 1));
+      // The same system with no background, to composite over other layers.
+      if (dir) writeFileSync(join(dir, `${t.id}-clear.json`), JSON.stringify({ forge: apparitionParams(r.bundle!, { fieldPicture: 'LAYER', backgroundFill: 0 }).forge }, null, 1));
+    }
+  });
+
+  it('gives every particle system a background control that can fade to nothing', () => {
+    for (const t of PARTICLE_TEMPLATES) {
+      const r = compileGraph(t.make());
+      const forge = (v: Record<string, unknown>) => apparitionParams(r.bundle!, v).forge as { optics: { background?: { fill: number; color: number[] } } };
+      expect(forge({}).optics.background?.fill, t.id).toBe(1);
+      expect(forge({ backgroundFill: 0 }).optics.background?.fill, t.id).toBe(0);
     }
   });
 
