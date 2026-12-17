@@ -159,13 +159,15 @@ var<private> g_age: f32 = 0.0;
 fn curtain_target(s: u32) -> vec4f {
     let n = min(u32(field.atoms.x), 48u);
     if (n < 2u) { return vec4f(0.0, 0.0, 0.0, -1.0); }
-    let k = pcg(s ^ 0x6a09e667u) % (n - 1u);
+    var k = pcg(s ^ 0x6a09e667u) % (n - 1u);
+    // A break between two lines: take the segment two along instead.
+    if (field.nuclei[k].w < 0.0 || field.nuclei[k + 1u].w < 0.0) { k = (k + 2u) % (n - 1u); }
     let a = field.nuclei[k];
     let b = field.nuclei[k + 1u];
     if (a.w < 0.0 || b.w < 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
     // Rays: most particles gather on eight lines a segment, the rest between.
     var t = rnd(s ^ 0x3c6ef372u);
-    if (rnd(s ^ 0x9b05688cu) < 0.7) {
+    if (rnd(s ^ 0x9b05688cu) < 0.85) {
         t = (floor(t * 8.0) + 0.5 + (rnd(s ^ 0x1f83d9abu) - 0.5) * 0.3) / 8.0;
     }
     let base = mix(a.xyz, b.xyz, t);
@@ -189,7 +191,7 @@ fn disc_target(s: u32) -> vec4f {
     let f = clamp(g_age / life, 0.0, 1.0);
     let r0 = c.w * (0.8 + 0.2 * rnd(s ^ 0x2545f491u));
     let ri = max(ax.w, 0.01);
-    let r = mix(r0, ri, f * f);
+    let r = mix(r0, ri, pow(f, 0.8));
     // Angle swept so far: the integral of a Kepler rate along the fall.
     let spin = field.goal.z * 2.4;
     let angle = rnd(s ^ 0x7feb352du) * 6.2831853 + spin * life * (pow(r0 / r, 1.5) * f * 0.6 + f);
