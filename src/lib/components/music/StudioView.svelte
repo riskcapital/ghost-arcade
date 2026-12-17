@@ -79,6 +79,7 @@
   import SongStrip from './SongStrip.svelte';
   import SceneBar from './SceneBar.svelte';
   import MidiOutControl from './MidiOutControl.svelte';
+  import { openShowPad } from '../../showpad/showPadStore';
   import LiveHybridStrip from './LiveHybridStrip.svelte';
   import { LIVE_MODES, type LiveMode } from '../../music/liveControl';
   import LiveSessionGrid from './LiveSessionGrid.svelte';
@@ -417,6 +418,7 @@
         <button class="text-btn loops-running" onclick={() => (looperPage = true)} title="Loops are playing: back to the Looper tab"><span class="led" aria-hidden="true"></span>Loops {loopsRunning}</button>
       {/if}
       <div class="group">
+        <button class="text-btn" onclick={() => openShowPad(s.currentSongId ?? null)} title="Show Pad: one stage screen of the controls you need for this song or set">Show Pad</button>
         <button class="text-btn" class:on={$cableView !== 'show'} aria-pressed={$cableView !== 'show'} onclick={cycleCableView} title="{$cableView === 'show' ? 'Fade the cables' : $cableView === 'fade' ? 'Hide the cables' : 'Show the cables'} (connections keep working)">{CABLE_VIEW_LABELS[$cableView]}</button>
         <MidiOutControl />
         <button class="kill-btn" onclick={killAll} title="Silence everything now, echoes and reverb included" data-midi-path="studio:studio.kill" data-midi-label="Kill all sound" data-midi-mode="toggle">Kill</button>
