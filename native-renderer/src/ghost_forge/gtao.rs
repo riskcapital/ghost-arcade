@@ -30,7 +30,7 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub(crate) enum GtaoQuality {
     /// Balanced tier: 2 slices x 4 steps.
     Balanced,
-    /// High and above: 3 slices x 6 steps.
+    /// High and above: 3 slices x 4 steps.
     High,
 }
 
@@ -39,7 +39,7 @@ impl GtaoQuality {
     pub(crate) fn work(self) -> (f32, f32) {
         match self {
             Self::Balanced => (2.0, 4.0),
-            Self::High => (3.0, 6.0),
+            Self::High => (3.0, 4.0),
         }
     }
 }
@@ -78,10 +78,12 @@ fn load_depth(p: vec2i) -> f32 {
     return textureLoad(depth_tex, clamp(p, vec2i(0), size - 1), 0);
 }
 
+// View space straight from the projection (diagonal, plus the lens shift
+// and jitter in its third column): no matrix product per sample.
 fn view_pos(uv: vec2f, z: f32) -> vec3f {
-    let c = frame.inv_view_proj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, z, 1.0);
-    let world = c.xyz / c.w;
-    return (frame.view * vec4f(world, 1.0)).xyz;
+    let d = linear_depth(z);
+    let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    return vec3f((ndc.x + frame.proj[2][0]) * d / frame.proj[0][0], (ndc.y + frame.proj[2][1]) * d / frame.proj[1][1], -d);
 }
 
 fn view_at(uv: vec2f, full: vec2f) -> vec3f {

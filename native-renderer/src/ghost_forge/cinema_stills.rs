@@ -208,6 +208,10 @@ fn cinema_stills() {
         let mut before = None;
         let mut last: Option<crate::pass_timing::PassTimingReport> = None;
         let mut per_frame = Vec::new();
+        // The lighting passes on their own, per frame: their least time is
+        // what they cost when nothing else holds the GPU.
+        let lighting = ["forge-gtao", "forge-gtao-filter", "forge-ssr-hiz"];
+        let mut per_pass: Vec<Vec<f64>> = vec![Vec::new(); lighting.len()];
         for k in 0..warm + timed {
             if k == warm {
                 before = crate::pass_timing::report();
@@ -238,6 +242,15 @@ fn cinema_stills() {
                 {
                     per_frame.push((y.0 - x.0) / (y.1 - x.1) as f64);
                 }
+                if let (Some(a), Some(b)) = (&last, &now) {
+                    for (pass, out) in lighting.iter().zip(per_pass.iter_mut()) {
+                        if let (Some(x), Some(y)) = (a.passes.get(*pass), b.passes.get(*pass))
+                            && y.1 > x.1
+                        {
+                            out.push((y.0 - x.0) / (y.1 - x.1) as f64);
+                        }
+                    }
+                }
                 last = now;
             }
             if k + 1 == warm {
@@ -255,6 +268,15 @@ fn cinema_stills() {
             line += &format!(" layer-median={p50:.3} p25={p25:.3}");
             row["median"] = json!((p50 * 1000.0).round() / 1000.0);
             row["p25"] = json!((p25 * 1000.0).round() / 1000.0);
+        }
+        for (pass, mut v) in lighting.iter().zip(per_pass) {
+            v.sort_by(f64::total_cmp);
+            if !v.is_empty() {
+                let (least, median) = (v[0], v[v.len() / 2]);
+                line += &format!(" {pass}:least={least:.3},median={median:.3}");
+                row[format!("{pass}-least")] = json!((least * 1000.0).round() / 1000.0);
+                row[format!("{pass}-median")] = json!((median * 1000.0).round() / 1000.0);
+            }
         }
         if let (Some(a), Some(b)) = (&before, &after) {
             let mut keys: Vec<_> = b.passes.keys().cloned().collect();
