@@ -59,6 +59,11 @@ pub(crate) struct Deformed {
 }
 
 impl Deformed {
+    /// GPU bytes of the posed copy.
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        self.mesh.memory_bytes() + self.uniforms.size()
+    }
+
     /// The posed copy for `rest` (its vertex buffer must allow STORAGE),
     /// reused while the rest mesh is the same.
     pub(crate) fn ensure(slot: &mut Option<Self>, device: &wgpu::Device, pipe: &DeformPipeline, rest: &GpuMesh) {

@@ -296,6 +296,12 @@ pub(crate) struct Swarm {
 }
 
 impl Swarm {
+    /// GPU bytes of its particle, visible and argument buffers (and links).
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        self._particles.size() + self.visible.size() + self.args.size() + self.uniforms.size()
+            + self.links.as_ref().map_or(0, |link| link.mesh.memory_bytes() + 80)
+    }
+
     /// `particles`: initial positions/radii and albedo (`color.w > 0`) or
     /// radiance (`color.w <= 0`), kept inside `center ± extent`.
     pub(crate) fn new(

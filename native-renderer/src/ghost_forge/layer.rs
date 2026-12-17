@@ -2067,9 +2067,14 @@ impl ForgeLayer {
         for ps in &self.particle_systems { total += ps.memory_bytes(); }
         total += self.fields.memory_bytes();
         if let Some((_, m)) = &self.mercurial { total += m.memory_bytes(); }
-        if let Some(link) = self.swarm.as_ref().and_then(|(sw,_)| sw.links.as_ref()) {
-            total += link.mesh.memory_bytes() + 80;
-        }
+        // The swarm counts its links too.
+        if let Some((swarm, _)) = &self.swarm { total += swarm.memory_bytes(); }
+        if let Some((swarm, _, _)) = &self.sculpture { total += swarm.memory_bytes(); }
+        for cloud in self.splat_clouds.values() { total += cloud.memory_bytes(); }
+        for deformed in self.deformed.values().flatten() { total += deformed.memory_bytes(); }
+        if let Some(s) = &self.supersample { total += s.memory_bytes(); }
+        if let Some((_, field)) = &self.lyric_field { total += field.memory_bytes(); }
+        total += self.cube.memory_bytes() + self.ball.memory_bytes();
         total
     }
 }
