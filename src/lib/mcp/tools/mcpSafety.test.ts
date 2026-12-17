@@ -68,3 +68,15 @@ describe('media an agent can place', () => {
     expect((await call('set_layer_source', { layerId, kind: 'media', ref: '/Users/me/Pictures/still.png' })).isError).toBeFalsy();
   });
 });
+
+describe('shaders an agent can cast', () => {
+  it('refuses the ones that strobe on every path, with or without a folder or backslashes', async () => {
+    const { layerId } = json(await call('create_layer', { type: 'media', name: 'Strobe check' }));
+    for (const ref of ['stage-strobe.fs', 'DM-Strobe.fs', 'effects/strobeflash.fs', 'effects\\stage-strobe.fs', '..\\stage-strobe.fs']) {
+      const r = await call('set_layer_source', { layerId, kind: 'shader', ref });
+      expect(r.isError, ref).toBe(true);
+      expect(r.text, ref).toMatch(/strobes|ISF file name/);
+    }
+    expect(layer(layerId).source).toBeFalsy();
+  });
+});

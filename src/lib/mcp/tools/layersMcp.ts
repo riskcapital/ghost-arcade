@@ -24,7 +24,7 @@ import {
 } from '../../control/signalBus';
 import { projectTargetResolver } from '../../control/signalBusRuntime';
 import { targetScopeOf } from '../../control/signalBus';
-import { checkShaderValues, describeShaderInputs, type ShaderValue } from '../agentSurface';
+import { agentMayCast, checkShaderValues, describeShaderInputs, safeIsfRef, type ShaderValue } from '../agentSurface';
 import type { McpToolResult } from '../mcpTools';
 import {
   UNKNOWN_LAYER, fail, finite, inRange, isObj, layerById, layerIds, newLayerIdSince, ok, oneStep,
@@ -377,7 +377,11 @@ export async function isfSourceFor(ref: string, values: Record<string, unknown>)
     name = saved.name;
     id = saved.id;
   } else {
-    if (ref.includes('..') || ref.startsWith('/') || !/\.fs$/i.test(ref)) return { error: 'ref must be an ISF file name from list_media_library (e.g. "GA2-Eclipse.fs") or "library:<id>".' };
+    // The same checks cast_content makes: a plain file name, and never a shader that strobes.
+    const safe = safeIsfRef(ref);
+    if (!safe) return { error: 'ref must be an ISF file name from list_media_library (e.g. "GA2-Eclipse.fs") or "library:<id>".' };
+    if (!agentMayCast(safe)) return { error: `"${safe}" strobes and is not available to agents.` };
+    ref = safe;
     code = await builtInIsf(ref);
     if (!code) return { error: `Could not load ISF "${ref}".` };
     src = `./ISF/${ref.split('/').map(encodeURIComponent).join('/')}`;
