@@ -92,6 +92,8 @@ pub(crate) enum Producer {
     Particles { count: u32, center: Vec3, extent: Vec3, size: f32, color: Vec3, flow: f32, conduct: Conduct },
     /// Reusable GPU particle system (emitters, clusters, PBR spheres, volumetrics).
     ParticleSystem(Box<super::particles::ParticleSpec>),
+    /// A particle field (particle_field.rs), as Apparition Studio's particle nodes describe it.
+    Field(Box<super::particle_field_scene::FieldDesc>),
     /// Primary glass or liquid, plus placed Stage glass cores.
     Matter(MatterDesc),
     Orrery(super::orrery::Settings),
@@ -360,6 +362,7 @@ impl Producer {
             }),
             "apparition" => Producer::Apparition(Box::new(super::apparition::Spec::parse(v))),
             "particleSystem" => Producer::ParticleSystem(Box::new(super::particles::ParticleSpec::parse(v))),
+            "particleField" => Producer::Field(Box::new(super::particle_field_scene::FieldDesc::parse(v))),
             "creative" => Producer::Creative(Box::new(super::creative3d::Spec::parse(v))),
             "mill" => Producer::Mill(super::mill::Settings {
                 speed: f(v, "speed", 0., 2., 0.72),
@@ -955,6 +958,9 @@ pub(crate) struct ForgeLayer {
     swarm: Option<(Swarm, Producer)>,
     /// Reusable GPU particle systems (`particles.rs`), up to 4 per scene.
     particle_systems: Vec<super::particles::ParticleSystem>,
+    /// Particle fields, and the layer frame a field is born from.
+    pub(crate) fields: super::particle_field_scene::FieldLayer,
+    pub(crate) field_frame: Option<(wgpu::TextureView, [f32; 4])>,
     /// The data sculpture's swarm, its particle count and series count.
     sculpture: Option<(Swarm, u32, u32)>,
     /// Series for the sculpture (see `set_sculpture_series`).
@@ -1052,6 +1058,8 @@ impl ForgeLayer {
             depths: HashMap::new(),
             swarm: None,
             particle_systems: Vec::new(),
+            fields: Default::default(),
+            field_frame: None,
             sculpture: None,
             sculpture_series: Vec::new(),
             sculpture_live: Vec::new(),
@@ -1832,6 +1840,12 @@ impl ForgeLayer {
             let model = desc.places.instance("particleSystem", i);
             self.particle_systems[i].update(queue, spec, model, time, has_fluid, desc.loop_period);
         }
+        let field_descs: Vec<&super::particle_field_scene::FieldDesc> = desc.producers.iter().filter_map(|p| match p {
+            Producer::Field(d) => Some(d.as_ref()),
+            _ => None,
+        }).take(2).collect();
+        let picture = self.field_frame.as_ref().map(|(view, rect)| (view, *rect));
+        self.fields.update(device, queue, encoder, self.forge.field_pass(), &field_descs, time, desc.loop_period, picture);
         let scene = ForgeScene {
             camera,
             prev_camera,
@@ -1844,7 +1858,7 @@ impl ForgeLayer {
             swarm: self.sculpture.as_ref().map(|(swarm, _, _)| swarm).or(self.swarm.as_ref().map(|(swarm, _)| swarm)),
             particle_systems: self.particle_systems.iter().collect(),
             splats,
-            fields: Vec::new(),
+            fields: self.fields.fields().collect(),
             time,
         };
         {
@@ -1937,6 +1951,7 @@ impl ForgeLayer {
         for depth in self.depths.values() { total += depth.mesh.memory_bytes(); }
         for cloth in &self.cloths { total += cloth.mesh.memory_bytes(); }
         for ps in &self.particle_systems { total += ps.memory_bytes(); }
+        total += self.fields.memory_bytes();
         if let Some((_, m)) = &self.mercurial { total += m.memory_bytes(); }
         if let Some(link) = self.swarm.as_ref().and_then(|(sw,_)| sw.links.as_ref()) {
             total += link.mesh.memory_bytes() + 80;
@@ -2141,6 +2156,16 @@ impl crate::App {
             .and_then(|id| self.scene_layers.get(id))
             .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
             .map(|(slot, rect)| (slot.sample_view("Forge Map Blocks Room"), rect));
+        // A particle field born from a layer: that layer's current frame.
+        layer.field_frame = desc.producers.iter().find_map(|p| match p {
+            Producer::Field(d) => d.picture.as_deref(),
+            _ => None,
+        })
+            .and_then(|id| id.strip_prefix("layer-frame:"))
+            .filter(|id| *id != graph_layer.layer_id)
+            .and_then(|id| self.scene_layers.get(id))
+            .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
+            .map(|(slot, rect)| (slot.view("Forge Field Layer", 0, 1), rect));
         // Live gobos: each picked layer's current frame (never this layer's
         // own: it would light itself with its last picture).
         layer.gobo_frames = desc.gobos.iter()

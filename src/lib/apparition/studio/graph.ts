@@ -8,8 +8,10 @@ export type PortType =
   | 'material' | 'glass' | 'matter' | 'cloth' | 'surface' | 'particles' | 'goo' | 'environment'
   | 'light' | 'camera' | 'smoke' | 'fluid'
   | 'pelagic' | 'plankton' | 'thermocline' | 'school'
-  | 'mercury' | 'creatures' | 'tendrils' | 'relics' | 'garden' | 'palette' | 'response' | 'flight' | 'coating';
-export type Family = 'world' | 'form' | 'deform' | 'look' | 'signal' | 'output';
+  | 'mercury' | 'creatures' | 'tendrils' | 'relics' | 'garden' | 'palette' | 'response' | 'flight' | 'coating'
+  // The particle field: the system, and what feeds it.
+  | 'pfield' | 'pemit' | 'pforce' | 'prender' | 'pfinish' | 'pquality';
+export type Family = 'world' | 'particle' | 'form' | 'deform' | 'look' | 'signal' | 'output';
 export type ParamValue = number | boolean | string | [number, number, number];
 
 /** Visual wire & port colors by data type so signal, geometry, field and stage flows read at a glance. */
@@ -27,6 +29,12 @@ export const PORT_COLORS: Record<PortType, string> = {
   surface: '#cbd5e1',
   particles: '#fde047',
   goo: '#f78fc6',
+  pfield: '#fde047',
+  pemit: '#fcd34d',
+  pforce: '#fb923c',
+  prender: '#facc15',
+  pfinish: '#65e3cb',
+  pquality: '#cbd5e1',
   environment: '#d9a85a',
   light: '#fbbf24',
   camera: '#38bdf8',

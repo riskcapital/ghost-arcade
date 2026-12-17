@@ -52,8 +52,16 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
     controls.push({ ...menu, key, label: 'Finish ' + String.fromCharCode(65 + i), default: 'authored',
       options: [{ value: 'authored', label: 'As designed' }, { value: 'mirror', label: 'Mirror' }, ...menu.options] });
   });
+  // A particle field born from a picture: which layer's frame.
+  const start = (manifest.stage.field as { start?: { shape?: string } } | undefined)?.start;
+  if (start?.shape === 'picture') {
+    controls.push({ kind: 'layer', group: 'Particles', key: 'fieldPicture', label: 'Picture layer', layerTypes: PICTURE_LAYER_TYPES, none: 'None', default: '' } as ParamControl);
+  }
   return flight ? controls.filter(c => c.key !== 'orbit') : controls;
 }
+
+/** Layers whose frame a particle field can be born from. */
+const PICTURE_LAYER_TYPES = ['media', 'gpu', 'text', 'svg', 'color', 'lines', 'splat', 'model3d', 'screen', 'pixel-fx', 'apparition', 'arcade', 'map-blocks', 'interactive', 'lightpainting', 'adv-lightpaint'];
 
 export function allControls(manifest: ApparitionManifest): ParamControl[] {
   return [...manifest.controls, ...stageControls(manifest)];
@@ -267,6 +275,17 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       } : {}),
     });
   }
+  if (manifest.stage.field) {
+    // Every `$key` anywhere in the description becomes its control's value.
+    const deep = (v: unknown): unknown => {
+      if (typeof v === 'string' && v.startsWith('$')) return resolve<unknown>(v, 0);
+      if (Array.isArray(v)) return v.map(deep);
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)]));
+      return v;
+    };
+    const picture = typeof values?.fieldPicture === 'string' && values.fieldPicture ? `layer-frame:${values.fieldPicture}` : undefined;
+    producers.push({ ...(deep(manifest.stage.field) as Record<string, unknown>), kind: 'particleField', ...(picture ? { pictureSource: picture } : {}) });
+  }
   if (manifest.stage.particles) {
     const pt = manifest.stage.particles;
     producers.push({
@@ -409,17 +428,21 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
   if (worldScene) return { forge: { ...worldScene, ...(fluid ? { smoke: fluid } : {}), producers } };
   const env = manifest.stage.environment;
   const opt = manifest.stage.optics;
-  const hasAmbient = !!(env?.ambientSky || env?.ambientGround || env?.ambientStrips !== undefined);
+  // A particle field with no Sky & Optics node plays on a black stage:
+  // the particles are the only bright thing in frame.
+  const darkStage = !!manifest.stage.field && !env;
+  const hasAmbient = darkStage || !!(env?.ambientSky || env?.ambientGround || env?.ambientStrips !== undefined);
   return { forge: {
     camera,
     environment: env
       ? { kind: env.kind ?? 'studio', sun: [env.azimuth ?? 1.12, env.elevation ?? 0.35, env.sunIntensity ?? 40, env.strips ?? 6] }
-      : { kind: 'studio', sun: [1.12, 0.35, 40, 6] },
+      : { kind: 'studio', sun: [1.12, 0.35, 40, darkStage ? 1 : 6] },
     ...(hasAmbient ? {
       ambient: {
         ...(env?.ambientSky ? { sky: env.ambientSky } : {}),
         ...(env?.ambientGround ? { ground: env.ambientGround } : {}),
         ...(env?.ambientStrips !== undefined ? { strips: env.ambientStrips } : {}),
+        ...(darkStage ? { sky: [0.002, 0.0021, 0.0026], ground: [0.0005, 0.0005, 0.0005], strips: 0.5 } : {}),
       },
     } : {}),
     lights,

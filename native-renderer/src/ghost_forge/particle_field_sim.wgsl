@@ -108,7 +108,7 @@ fn target_of(i: u32, seed: f32, p: vec3f) -> vec4f {
         // Born from a picture: a relief of the layer's frame (brightness
         // lifts toward the camera), then a sweep across it into the form.
         let uv = home[i].xy;
-        let c = textureSampleLevel(layer_tex, vsmp, uv, 0.0).rgb;
+        let c = textureSampleLevel(layer_tex, vsmp, field.rect.xy + uv * field.rect.zw, 0.0).rgb;
         let lum = dot(c, vec3f(0.2126, 0.7152, 0.0722));
         let plane = field.layer.xyz + vec3f((uv.x - 0.5) * field.layer.w, (0.5 - uv.y) * field.layer2.x, lum * field.layer2.y);
         let sweep = (1.0 - uv.x) * 0.85 + rnd(s ^ 0x2545f491u) * 0.15;
@@ -295,7 +295,7 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     vel[i] = vec4f(v, age);
     if (field.goal.x > 2.5 && field.layer2.z > 0.5) {
         // Keep the picture's colour, live, on every particle it bore.
-        let c = textureSampleLevel(layer_tex, vsmp, home[i].xy, 0.0).rgb;
+        let c = textureSampleLevel(layer_tex, vsmp, field.rect.xy + home[i].xy * field.rect.zw, 0.0).rgb;
         home_b[i].w = bitcast<f32>(pack4x8unorm(vec4f(sqrt(max(c, vec3f(0.0))), 1.0)));
     }
 }

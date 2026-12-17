@@ -32,6 +32,7 @@ export const RECIPE_SETS = [
   ['ocean', 'Underwater'],
   ['space', 'Outer space'],
   ['sculpture', 'Sculpture'],
+  ['particles', 'Particles'],
 ] as const;
 export type RecipeSet = (typeof RECIPE_SETS)[number][0];
 
@@ -285,7 +286,7 @@ export function randomize(base: ApparitionGraph | null, opts: RandomOptions): Ra
       continue;
     }
     const stage = compiled.bundle.manifest.stage;
-    if (!compiled.bundle.manifest.meshes.length && !stage.pelagic && !stage.matter && !stage.cloth?.length && !stage.particles && !stage.goo) {
+    if (!compiled.bundle.manifest.meshes.length && !stage.pelagic && !stage.matter && !stage.cloth?.length && !stage.particles && !stage.goo && !stage.field) {
       reason = 'Empty: nothing reaches the Output';
       continue;
     }

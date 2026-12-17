@@ -401,6 +401,14 @@ impl App {
                     note(source);
                 }
             }
+            // A particle field born from another layer's picture.
+            if let Some(producers) = scene.get("producers").and_then(Value::as_array) {
+                for p in producers {
+                    if let Some(source) = p.get("pictureSource").and_then(Value::as_str) {
+                        note(source);
+                    }
+                }
+            }
             // Live gobos project another layer's frame through a spot light.
             if let Some(lights) = graph.params.get("forge").unwrap_or(&graph.params).get("lights").and_then(Value::as_array) {
                 for light in lights {

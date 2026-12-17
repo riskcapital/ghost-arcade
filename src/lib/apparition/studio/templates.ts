@@ -2,6 +2,7 @@
  * Starting graphs for Apparition Studio, and the auto-layout used for
  * graphs that arrive without positions (from the copilot).
  */
+import { PARTICLE_LOOKS } from './particleTemplates';
 import { type ApparitionGraph, type GraphNode, type GraphWire, type ParamValue } from './graph';
 import { mercurialDef, mercurialLooks, SPECIES_OPTIONS } from '../../forge/mercurial';
 import { NODE_BY_TYPE, defaultValues, inputPins } from './nodes';
@@ -195,6 +196,17 @@ const GOO_TEMPLATES: GraphTemplate[] = [
     make: () => gooGraph('glow-goo', 'Glow Goo', { finish: 'glow', glow: 3, splash: 5, react: 1.2 }, { albedo: [8, 8, 10], metallic: 0.6, roughness: 0.2 }) },
 ];
 
+/** Key, label and description of each look ("Start from", Random). */
+export const PARTICLE_LABELS: Array<[string, string, string]> = [
+  ['pigment', 'Pigment', 'Two million grains of marbled dye folded by a slow flow, shadowing themselves like matter.'],
+  ['murmuration', 'Mercury Murmuration', 'A vast flock of mirror beads folding over itself, reflecting each other in traced rays.'],
+  ['glass', 'Glass Vortex', 'Glass cubes rising in a vortex on black under one hard spot, their shadows letting light through.'],
+  ['atoms', 'Atoms', 'A hero atom at the lens and two receding: glossy nuclei, ring electrons, orbital clouds and a fine web.'],
+  ['constellation', 'Constellation', 'A slowly turning knot-shaped lattice: nodes, nearest-neighbour lines and small solids in shallow focus.'],
+  ['innerLight', 'Inner Light', 'A dense cloud lit only from inside by glowing cores: their light scatters out between the grains.'],
+  ['born', 'Born from a Layer', "Another layer's picture as a lit relief of grains, sweeping into a globe. Pick the layer on the layer."],
+];
+
 export const GRAPH_TEMPLATES: GraphTemplate[] = [
   {
     id: 'halo', label: 'Anchored Halo', description: 'Ribbons rooted on the glass core, curling outward with the bass.',
@@ -333,6 +345,10 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
   },
   ...GOO_SPECTERS,
   ...GOO_TEMPLATES,
+  // The particle looks: built only when chosen (particleTemplates.ts).
+  ...PARTICLE_LABELS.map(([key, label, description]) => ({
+    id: `particles-${key}`, label: `Particles · ${label}`, description, make: () => PARTICLE_LOOKS[key](),
+  })),
 ];
 
 /** The featured Specters (featured.ts): template ids, in the order they install into the library. */

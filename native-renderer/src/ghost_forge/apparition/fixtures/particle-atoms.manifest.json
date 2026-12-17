@@ -1,0 +1,244 @@
+{
+  "schemaVersion": 1,
+  "id": "particle-atoms",
+  "label": "Atoms",
+  "author": "",
+  "description": "A hero atom at the lens and two receding: glossy nuclei, ring electrons, orbital clouds and a fine web.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.266,
+      "distance": 4.56,
+      "height": 0.3,
+      "target": [
+        0,
+        1.75,
+        0
+      ],
+      "lens": 50,
+      "focus": 2.95,
+      "fStop": 1.8
+    },
+    "lights": [
+      {
+        "position": [
+          -2.5,
+          6,
+          4
+        ],
+        "color": [
+          1,
+          0.8433697303921693,
+          0.6800203421720954
+        ],
+        "intensity": 1100,
+        "angle": 0.5,
+        "softness": 1.6
+      },
+      {
+        "position": [
+          2.5,
+          3,
+          -6
+        ],
+        "color": [
+          0.40982573843632336,
+          0.5604991522043282,
+          1
+        ],
+        "intensity": 900,
+        "angle": 0.5,
+        "softness": 1.6
+      }
+    ],
+    "field": {
+      "count": 260000,
+      "seed": 1,
+      "speed": 1,
+      "volumeCenter": [
+        0,
+        1.75,
+        0
+      ],
+      "volumeHalf": 5.5,
+      "modes": {
+        "spheres": 0.003,
+        "sphereSize": [
+          0.024,
+          0.034
+        ],
+        "grains": true,
+        "grainSize": 0.0016,
+        "links": 0.154,
+        "linkSize": 0.0016
+      },
+      "sphere2": [
+        null,
+        null,
+        0,
+        6
+      ],
+      "traceDistance": 0,
+      "look2": [
+        0.35,
+        0.03,
+        1,
+        0.25
+      ],
+      "look3": [
+        0.25,
+        0.4,
+        1,
+        0.35
+      ],
+      "conn": [
+        0.14,
+        2,
+        1,
+        2.4
+      ],
+      "cell": 0.14,
+      "density": 0.06,
+      "extinction": 4,
+      "occlusion": 1,
+      "glassShadow": 0.6,
+      "sphere": [
+        1,
+        0.16,
+        1,
+        0
+      ],
+      "mesh": [
+        1,
+        0.16,
+        0,
+        null
+      ],
+      "look": [
+        0.01,
+        10,
+        0.9,
+        0.25
+      ],
+      "mesh2": [
+        null,
+        null,
+        0,
+        null
+      ],
+      "palette": {
+        "a": [
+          0.5249166005656856,
+          0.5183403434186749,
+          0.5145301366968091,
+          6
+        ],
+        "b": [
+          0.44585673956282407,
+          -0.2530120135870189,
+          0.2288405747455939,
+          1
+        ],
+        "c": [
+          0.5,
+          0.5,
+          0.5,
+          0
+        ],
+        "d": [
+          0.885,
+          0.475,
+          0.175,
+          0
+        ]
+      },
+      "target": [
+        2,
+        9,
+        null,
+        null
+      ],
+      "target2": [
+        4.5,
+        null,
+        null,
+        null
+      ],
+      "atoms": [
+        3,
+        0,
+        0.35,
+        1.6
+      ],
+      "atoms2": [
+        3,
+        0.05,
+        1.4,
+        0.35
+      ],
+      "nuclei": [
+        [
+          0.55,
+          1.75,
+          1.6,
+          0.17
+        ],
+        [
+          -0.6047162533404504,
+          1.9483329620904937,
+          -1.7999999999999998,
+          0.17
+        ],
+        [
+          -2.7986303089654356,
+          1.6988917795946337,
+          -5.199999999999999,
+          0.17
+        ]
+      ],
+      "curl": [
+        0.04,
+        2,
+        0.2,
+        0
+      ],
+      "drift": [
+        null,
+        null,
+        null,
+        0.5
+      ],
+      "start": {
+        "shape": "ball",
+        "size": 2,
+        "center": [
+          0,
+          1.7,
+          0
+        ],
+        "jitter": 0.04,
+        "text": "GHOST"
+      }
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.07,
+      "exposure": 1
+    }
+  }
+}
