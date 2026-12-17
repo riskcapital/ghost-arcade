@@ -86,8 +86,11 @@ export const PARTICLE_NODES: NodeDef[] = [
     params: [
       num('count', 'Particles', 1000, 2_000_000, 400_000, 1000), int('seed', 'Seed', 0, 9999, 1),
       num('speed', 'Speed', 0, 3, 1), num('centerY', 'Volume height (m)', -2, 6, 1.7), num('volume', 'Volume size (m)', 0.5, 8, 2.2),
+      color('background', 'Background', [4, 4, 6]), num('backgroundFill', 'Background fill', 0, 1, 1),
+      num('music', 'Music motion', 0, 1, 0),
     ],
-    fieldPart: (c) => ({ count: N(c, 'count'), seed: V(c, 'seed'), speed: N(c, 'speed'), volumeCenter: [0, V(c, 'centerY'), 0], volumeHalf: V(c, 'volume') }),
+    fieldPart: (c) => ({ count: N(c, 'count'), seed: V(c, 'seed'), speed: N(c, 'speed'), volumeCenter: [0, V(c, 'centerY'), 0], volumeHalf: V(c, 'volume'),
+      background: { color: c.v('background'), fill: V(c, 'backgroundFill') }, music: V(c, 'music') }),
   },
   // ── Emitters ──
   {
