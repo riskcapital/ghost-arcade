@@ -7,7 +7,7 @@
    */
   import { musicStudio } from '../../music/musicStudioStore';
   import { insertEditorChannel } from '../../music/studioUi';
-  import { TONES } from '../../music/tone/tones';
+  import { toneGroups } from '../../music/tone/tones';
   import { Y_AXES, type YAxis } from '../../music/instrumentDress';
   import { syncDressVisual } from '../../music/instrumentDressVisual';
   import type { ClipVisual } from '../../music/session';
@@ -24,7 +24,6 @@
   let open = $state<'sound' | 'visual' | null>(null);
 
   const families = ['pad', 'lead', 'arp', 'bass'] as const;
-  const FAMILY_LABEL: Record<string, string> = { pad: 'Pads', lead: 'Leads and keys', arp: 'Arps (hold a chord)', bass: 'Basses' };
 
   function setVisual(patch: Partial<ClipVisual>) {
     const base: ClipVisual = dress.visual ?? { file: patch.file ?? '', source: instrument, blend: 'screen', level: 0.9 };
@@ -44,9 +43,9 @@
       <label>Sound
         <select value={dress.tone ?? ''} onchange={(e) => musicStudio.setDress(instrument, { tone: (e.target as HTMLSelectElement).value || undefined })}>
           <option value="">{builtIn}</option>
-          {#each families as fam (fam)}
-            <optgroup label={FAMILY_LABEL[fam]}>
-              {#each TONES.filter((t) => t.family === fam) as t (t.id)}<option value={t.id} title={t.blurb}>{t.name}</option>{/each}
+          {#each toneGroups(families) as group (group.label)}
+            <optgroup label={group.label}>
+              {#each group.tones as t (t.id)}<option value={t.id} title={t.blurb}>{t.name}</option>{/each}
             </optgroup>
           {/each}
         </select>

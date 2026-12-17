@@ -2,12 +2,12 @@
 
 // SDF Shape (waveField)
 fn sdf_waveField(v: vec3f) -> f32 {
-    return length(vec2f(length((v - vec3f((0.0 + 1.33 * sin(fract(u.time * param(5u)) * TAU)), 0.95, 0.0)).xz) - param(4u), (v - vec3f((0.0 + 1.33 * sin(fract(u.time * param(5u)) * TAU)), 0.95, 0.0)).y)) - param(4u) * 0.25;
+    return length(vec2f(length((v - vec3f((0.0 + 1.33 * sin(fract(u.time * 0.17) * TAU)), 0.95, 0.0)).xz) - 0.85, (v - vec3f((0.0 + 1.33 * sin(fract(u.time * 0.17) * TAU)), 0.95, 0.0)).y)) - 0.85 * 0.25;
 }
 
 // SDF Domain Warp (warp)
 fn sdf_warp(v: vec3f) -> f32 {
-    return sdf_waveField(v) + sin(length(v - vec3f(0.0, 0.9, 0.0)) * 1.8 * 6.0 - u.phase * 0.69 * 3.0) * param(6u) * 0.14;
+    return sdf_waveField(v) + sin(length(v - vec3f(0.0, 0.9, 0.0)) * 1.8 * 6.0 - u.phase * 0.69 * 3.0) * 0.46 * 0.14;
 }
 
 fn apparitionField(v: vec3f, core: vec4f) -> f32 {

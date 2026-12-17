@@ -44,6 +44,8 @@ export interface Lfo {
 
 export interface TonePatch {
   osc1: Osc;
+  /** Struck resonances relative to oscillator one. Decay is time to 1/e amplitude. */
+  partials?: readonly (readonly [ratio: number, level: number, decaySeconds: number])[];
   osc2?: Osc;
   /** A square an octave under the note. */
   sub?: number;
@@ -92,6 +94,8 @@ export interface TonePatch {
 }
 
 export interface ToneFx {
+  /** Dispersive short-tank return level. */
+  spring?: number;
   drive?: number;
   /** Envelope filter: how far it opens and how fast it follows. */
   wah?: { amount: number; base: number; res: number };
@@ -139,6 +143,8 @@ export interface DrumSound {
 }
 
 export interface DrumKit {
+  /** Acoustic excitation, stereo room, parallel compression and optional tape sends. */
+  live?: { room: number; crush: number; echo?: boolean };
   id: string;
   name: string;
   blurb: string;

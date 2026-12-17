@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 1,
+  "id": "chrome-goo",
+  "label": "Chrome Goo",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.2,
+      "distance": 4.2,
+      "height": 0.35,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 40,
+      "focus": 3.2,
+      "fStop": 3.2,
+      "orbitSpeed": 0.08
+    },
+    "lights": [
+      {
+        "position": [
+          -2.2,
+          4.2,
+          2.4
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1600,
+        "angle": 0.47
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.3111804990579844,
+          0.5234431552143247,
+          1
+        ],
+        "intensity": 1800,
+        "angle": 0.47
+      }
+    ],
+    "surfaces": [
+      {
+        "shape": "sphere",
+        "position": [
+          0,
+          1.1,
+          0
+        ],
+        "scale": [
+          0.7,
+          0.7,
+          0.7
+        ],
+        "spin": 0,
+        "material": {
+          "albedo": [
+            0.0037,
+            0.0037,
+            0.0055
+          ],
+          "metallic": 0.2,
+          "roughness": 0.18,
+          "clearcoat": 0.9,
+          "glow": 0
+        }
+      },
+      {
+        "shape": "plane",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          24,
+          1,
+          24
+        ],
+        "spin": 0,
+        "material": {
+          "albedo": [
+            0.0017,
+            0.002,
+            0.0033
+          ],
+          "metallic": 0.2,
+          "roughness": 0.1,
+          "clearcoat": 0.95,
+          "glow": 0
+        }
+      }
+    ],
+    "goo": {
+      "finish": "chrome",
+      "colorA": [
+        0.7969,
+        0.8434,
+        1
+      ],
+      "colorB": [
+        1,
+        0.5234,
+        0.7969
+      ],
+      "center": [
+        0,
+        1.2,
+        0
+      ],
+      "floor": true,
+      "swirl": 0.6,
+      "swirlScale": 1.6,
+      "count": 72,
+      "sizeMin": 0.05,
+      "sizeMax": 0.22,
+      "spread": 1.1,
+      "flow": 1.2,
+      "flowScale": 1.3,
+      "speed": 1,
+      "cohesion": 0.9,
+      "merge": 0.12,
+      "stretch": 0.5,
+      "wobble": 0.6,
+      "gravity": 0,
+      "drag": 0.9,
+      "splash": 3,
+      "react": 0.6,
+      "roughness": 0.04,
+      "glow": 0,
+      "ior": 1.33,
+      "pictureMix": 0,
+      "pictureScale": 1,
+      "seed": 7
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.07,
+      "exposure": 1
+    }
+  }
+}

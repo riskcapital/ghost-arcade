@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hasShaderContent } from '$lib/types';
   import { gpuControl, gpuStoredValue } from '../keyframes/gpuParamValues';
   import { localServerFetch } from '../remote/remotePairing';
   import { onMount, onDestroy } from 'svelte';
@@ -1337,7 +1338,7 @@
     gpuLayerRenderers.clear();
     disposeGpuLayerPreviewTextures();
     for (const layer of get(project).layers ?? []) {
-      if (layer.type !== 'gpu') continue;
+      if (!hasShaderContent(layer.type)) continue;
       delete (layer as any)._gpuLayerPreviewCanvas;
       delete (layer as any)._gpuLayerTexture;
     }
@@ -1437,7 +1438,7 @@
     if (nativeEngineRequested()) return;
     const projectData = get(project);
     const layer = projectData?.layers?.find((l: Layer) => l.id === layerId);
-    if (!layer || layer.type !== 'gpu' || !layer.gpuLayerContent || layer.gpuLayerContent.shaderId === shaderId) return;
+    if (!layer || !hasShaderContent(layer.type) || !layer.gpuLayerContent || layer.gpuLayerContent.shaderId === shaderId) return;
     const def = getShaderDef(shaderId);
     if (!def) return;
 
@@ -6373,7 +6374,7 @@
     if (!engine) return;
     if (!browserEditorPreviewActive()) {
       for (const layer of layerList) {
-        if (layer.type === 'gpu') {
+        if (hasShaderContent(layer.type)) {
           delete (layer as any)._gpuLayerPreviewCanvas;
           delete (layer as any)._gpuLayerTexture;
         }
@@ -6393,8 +6394,8 @@
     const liveIds = new Set<string>();
 
     for (const layer of layerList) {
-      if (layer.type !== 'gpu' || !layer.gpuLayerContent || !layer.visible) {
-        if (layer.type === 'gpu') {
+      if (!hasShaderContent(layer.type) || !layer.gpuLayerContent || !layer.visible) {
+        if (hasShaderContent(layer.type)) {
           delete (layer as any)._gpuLayerPreviewCanvas;
         }
         continue;

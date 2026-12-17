@@ -1,9 +1,12 @@
 // Specters in Mapping: put one (on a Look) on a GPU layer, keeping its
 // warp, mask, blend and opacity, or add a new GPU layer for it; and read a
 // Specter dragged from the Media Tray onto the canvas or a layer row.
+import { hasShaderContent } from '$lib/types';
 import { get } from 'svelte/store';
+import { STAGE_SHADER_ID } from '$lib/forge/apparitionStage';
+import { addToStage, stageable } from '$lib/apparition/stageEdit';
 import { project, recordDiscreteAction } from '$lib/stores/layers';
-import { getShaderDef } from '$lib/renderer/gpuShaderCatalog';
+import { getShaderDef, layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
 import { lookEffects, specterContent, type SpecterPayload } from './specters';
 
 /** The Specter a drag carries, if it carries one. */
@@ -12,7 +15,7 @@ export function specterFromDrag(dataTransfer: DataTransfer | null): SpecterPaylo
   if (!raw) return null;
   try {
     const payload = JSON.parse(raw);
-    return payload?.type === 'gpu' && typeof payload.shaderId === 'string' && String(payload.id).startsWith('specter:')
+    return hasShaderContent(payload?.type) && typeof payload.shaderId === 'string' && String(payload.id).startsWith('specter:')
       ? payload as SpecterPayload
       : null;
   } catch {
@@ -25,11 +28,19 @@ export function dragMayCarrySpecter(dataTransfer: DataTransfer | null): boolean 
   return !!dataTransfer?.types?.includes('application/x-ghost-media-source');
 }
 
-/** Swap a GPU layer onto the Specter/Look. Only the content changes (and
+/** Swap a GPU Shader or Apparition 3D layer onto the Specter/Look. Only the content changes (and
  *  the effect stack, when the Look brings one). */
 export function putSpecterOnLayer(layerId: string, payload: Pick<SpecterPayload, 'shaderId' | 'lookId' | 'params' | 'name'>): boolean {
   const layer = get(project).layers.find((l) => l.id === layerId);
-  if (layer?.type !== 'gpu' || !layer.gpuLayerContent) return false;
+  if (!layer || !hasShaderContent(layer.type) || !layer.gpuLayerContent) return false;
+  // A 3D Specter only replaces an Apparition 3D layer's content, a 2D shader
+  // only a GPU Shader layer's; otherwise the caller makes a layer of the right kind.
+  if (layer.type !== layerTypeForShader(payload.shaderId)) return false;
+  // A Stage is never replaced: an Apparition system joins it as a new
+  // object; anything else (or a full Stage) goes on a layer of its own.
+  if (layer.gpuLayerContent.shaderId === STAGE_SHADER_ID) {
+    return stageable(payload.shaderId) && !!addToStage(layerId, payload.shaderId, { params: payload.params }).id;
+  }
   const { content, look } = specterContent(payload.shaderId, payload.lookId, payload.params);
   // A layer still named after the Specter (and Look) it showed takes the new name.
   const was = layer.gpuLayerContent;

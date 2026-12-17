@@ -14,7 +14,7 @@
   import type { RecordedNote } from '../../music/loopRecorder';
   import { ROLE_INSTRUMENTS } from '../../music/loops';
   import { INSTRUMENT_LABELS } from '../../music/instruments';
-  import { TONES, TONE_FAMILY_LABELS, toneById, type ToneFamily } from '../../music/tone/tones';
+  import { toneGroups, toneById, type ToneFamily } from '../../music/tone/tones';
   const TONE_FAMILIES: ToneFamily[] = ['bass', 'lead', 'arp', 'pad'];
   import { SCALES, keyLabel } from '../../music/studioSets';
   import { DRUM_LABELS, DRUM_VOICES, isBlackKey, noteName, type InstrumentId } from '../../music/noteEvents';
@@ -336,9 +336,9 @@
           <label class="labelled">Tone
             <select value={clip.tone ?? ''} onchange={(e) => setTone((e.target as HTMLSelectElement).value)} title={toneById(clip.tone)?.blurb ?? `Plays on the ${INSTRUMENT_LABELS[instrument].toLowerCase()}`} data-midi-path="studio:tone.track.{found.track}.next" data-midi-label="Next tone for the {found.track} track" data-midi-mode="toggle">
               <option value="">{INSTRUMENT_LABELS[instrument]}</option>
-              {#each TONE_FAMILIES as fam (fam)}
-                <optgroup label={TONE_FAMILY_LABELS[fam]}>
-                  {#each TONES.filter((t) => t.family === fam) as t (t.id)}<option value={t.id}>{t.name}</option>{/each}
+              {#each toneGroups(TONE_FAMILIES) as group (group.label)}
+                <optgroup label={group.label}>
+                  {#each group.tones as t (t.id)}<option value={t.id}>{t.name}</option>{/each}
                 </optgroup>
               {/each}
             </select>

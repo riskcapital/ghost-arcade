@@ -15,10 +15,14 @@
       "maxStrips": 111,
       "steps": 1,
       "lanes": 1,
-      "count": "node_x7c1uz",
+      "count": 111,
       "castsShadow": true,
       "material": {
-        "albedo": "$node_88hj8c",
+        "albedo": [
+          0.1801,
+          0.0915,
+          0.3838
+        ],
         "metallic": 0.49,
         "roughness": 0.21,
         "clearcoat": 0.29,
@@ -39,10 +43,14 @@
       "maxStrips": 47,
       "steps": 96,
       "lanes": 9,
-      "count": "node_1vddi27",
+      "count": 47,
       "castsShadow": true,
       "material": {
-        "albedo": "$node_x6keex",
+        "albedo": [
+          0.673,
+          0.9323,
+          0.7083
+        ],
         "metallic": 0.95,
         "roughness": 0.11,
         "clearcoat": 0.7,
@@ -58,7 +66,7 @@
     }
   ],
   "motion": {
-    "speed": "$node_nzweie",
+    "speed": 0.77,
     "pressure": 0.66,
     "fracture": "$fracture",
     "memory": 0.5,
@@ -84,148 +92,6 @@
       "max": 1.5,
       "step": 0.0075,
       "default": 0.61
-    },
-    {
-      "key": "node_x7c1uz",
-      "group": "Monolith Field",
-      "label": "Monoliths",
-      "kind": "slider",
-      "min": 8,
-      "max": 111,
-      "step": 1,
-      "default": 111
-    },
-    {
-      "key": "node_nzweie",
-      "group": "Asymmetric Memory",
-      "label": "Speed",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 0.77
-    },
-    {
-      "key": "node_1af05vn",
-      "group": "SDF Shape",
-      "label": "Size (m)",
-      "kind": "slider",
-      "min": 0.05,
-      "max": 3,
-      "step": 0.01,
-      "default": 0.8
-    },
-    {
-      "key": "node_1ayksfo",
-      "group": "LFO",
-      "label": "Rate (Hz)",
-      "kind": "slider",
-      "min": 0,
-      "max": 8,
-      "step": 0.01,
-      "default": 0.19
-    },
-    {
-      "key": "node_zwxxiw",
-      "group": "SDF Domain Warp",
-      "label": "Amount",
-      "kind": "slider",
-      "min": -3,
-      "max": 3,
-      "step": 0.01,
-      "default": 0.4
-    },
-    {
-      "key": "node_19pi15k",
-      "group": "Field Repel",
-      "label": "Push (m)",
-      "kind": "slider",
-      "min": 0,
-      "max": 2,
-      "step": 0.01,
-      "default": 0.53
-    },
-    {
-      "key": "node_1kbm1y5",
-      "group": "Tectonic Shatter & C",
-      "label": "Distance (m)",
-      "kind": "slider",
-      "min": 0,
-      "max": 2,
-      "step": 0.01,
-      "default": 0.19
-    },
-    {
-      "key": "node_1ck4toa",
-      "group": "Field Distance Probe",
-      "label": "Falloff",
-      "kind": "slider",
-      "min": 0.2,
-      "max": 20,
-      "step": 0.01,
-      "default": 5.63
-    },
-    {
-      "key": "node_umeuc",
-      "group": "Cosine Color Palette",
-      "label": "Phase shift",
-      "kind": "slider",
-      "min": -2,
-      "max": 2,
-      "step": 0.01,
-      "default": 0
-    },
-    {
-      "key": "node_88hj8c",
-      "group": "PBR Metal / Stone",
-      "label": "Base color",
-      "kind": "color",
-      "default": [
-        117,
-        86,
-        165
-      ]
-    },
-    {
-      "key": "node_1vddi27",
-      "group": "Hanging Cables",
-      "label": "Cables",
-      "kind": "slider",
-      "min": 1,
-      "max": 47,
-      "step": 1,
-      "default": 47
-    },
-    {
-      "key": "node_1dxltpp",
-      "group": "Standing-Wave Harmon",
-      "label": "Mode",
-      "kind": "slider",
-      "min": 1,
-      "max": 9,
-      "step": 1,
-      "default": 4
-    },
-    {
-      "key": "node_jkuktl",
-      "group": "Inner Reveal Glow",
-      "label": "Speed",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 0.27
-    },
-    {
-      "key": "node_x6keex",
-      "group": "PBR Metal / Stone 2",
-      "label": "Base color",
-      "kind": "color",
-      "default": [
-        213,
-        247,
-        218
-      ]
     }
   ],
   "looks": [],

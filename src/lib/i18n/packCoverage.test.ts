@@ -179,3 +179,21 @@ describe('language packs cover all interface text', () => {
     }
   });
 });
+
+describe('language packs cover Apparition Studio and the Apparition 3D layer', () => {
+  const STUDIO = [
+    'Add to current Stage', 'Create Stage', 'New Stage', 'Recover a draft', 'Surprise me', 'Mutate selection',
+    'More like this', 'Result', 'In Stage', 'Preview only · never on program, projector, capture or export',
+    'Draft · rev {0}', '● Compiled rev {0} · {1} {2} · {3} vertices · {4} controls · {5} ms',
+    'Lit {0}D Specters, Stages and your Studio systems', 'Add an Apparition {0}D layer', 'Turn°', 'Tilt°', 'Roll°',
+  ];
+  for (const code of CODES) {
+    it(`${code}`, () => {
+      const pack = packs[code];
+      const current = STUDIO.filter((text) => source.has(text));
+      expect(current.length).toBe(STUDIO.length);
+      expect(current.filter((text) => pack[text] === undefined)).toEqual([]);
+      expect(current.filter((text) => placeholders(pack[text]).join() !== placeholders(text).join())).toEqual([]);
+    });
+  }
+});

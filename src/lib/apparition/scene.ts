@@ -9,7 +9,7 @@ import { mercurialParams, SPECIES_OPTIONS } from '../forge/mercurial';
 import { plankton, thermocline } from '../forge/pelagic';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
-import { PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
+import { GOO_NUMBERS, PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
 const roomControls: ParamControl[] = [
   { kind: 'select', key: 'mirrorFloor', group: 'Reflections', label: 'Floor', default: 'water',
@@ -157,7 +157,9 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     if (!Array.isArray(rgb) || rgb.length < 3) return [255, 255, 255];
     return [0, 1, 2].map((i) => Math.round(Math.pow(Math.min(1, Math.max(0, Number(rgb[i]) || 0)), 1 / 2.2) * 255)) as [number, number, number];
   };
+  // The finish object passes through; a preset name (older bundles) is converted here.
   const finishOf = (mat?: MeshMaterial): Record<string, unknown> => {
+    if (mat?.finish && typeof mat.finish === 'object') return { ...mat.finish };
     if (!mat?.finish || mat.finish === 'polished') return {};
     const coating = mat.coatingColor ? linearToSrgb255(resolve<unknown>(mat.coatingColor, [1, 1, 1])) : [255, 255, 255];
     return apparitionFinish({
@@ -282,6 +284,38 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     });
   }
 
+  if (manifest.stage.goo) {
+    const g = manifest.stage.goo;
+    // It splashes onto the stage: its spheres are colliders, a plane is the floor.
+    const surfaces = manifest.stage.surfaces ?? [];
+    const colliders = surfaces.filter((sf) => sf.shape === 'sphere').slice(0, 4)
+      .map((sf) => [sf.position[0], sf.position[1], sf.position[2], 0.5 * (sf.scale?.[0] ?? 1)]);
+    const plane = surfaces.find((sf) => sf.shape === 'plane');
+    const gn = (key: string, fallback: number) => num(g[key] as Ref<number> | undefined, fallback);
+    producers.push({
+      kind: 'goo',
+      ...Object.fromEntries(GOO_NUMBERS.filter((k) => k !== 'gravity' && g[k] !== undefined).map((k) => [k, gn(k, 0)])),
+      gravity: [0, gn('gravity', 0), 0],
+      center: g.center ?? [0, 1.2, 0],
+      finish: g.finish ?? 'milk',
+      colorA: resolve<unknown>(g.colorA, [0.9, 0.1, 0.4]),
+      colorB: resolve<unknown>(g.colorB, [0.07, 0.3, 1]),
+      colliders,
+      ...(g.floor !== false ? { floor: plane ? plane.position[1] : 0 } : {}),
+    });
+  }
+
+  // Practical lamps: the bulb you see, glowing in the light's color.
+  for (const l of manifest.stage.lights ?? []) {
+    if (!l.lamp) continue;
+    const c = l.color ?? [1, 1, 1];
+    const r = l.lamp.radius;
+    producers.push({
+      kind: 'primitive', shape: 'sphere', position: l.position, scale: [r, r, r], shadow: false,
+      material: { albedo: [0.02, 0.02, 0.02], roughness: 0.4, metallic: 0, emissive: c.map((x) => x * l.lamp!.glow) },
+    });
+  }
+
   // Engine services the bundle declared (capabilities): the shared fluid's
   // smoke, stirred by Conduct fingers, and cloth sheets.
   let worldScene: Record<string, unknown> | undefined;
@@ -314,6 +348,9 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       kind: 'mercurial', stageCamera: true, loopPeriod: 0,
       travelSpeed: num(pelagic?.travelSpeed, 0), crystals: num(pelagic?.crystals, 0),
       fusion: num(pelagic?.fusion, 0.89), glassShare: num(pelagic?.glassShare, 0.23),
+      mercuryWidth: num(pelagic?.mercuryWidth, 1), mercuryLength: num(pelagic?.mercuryLength, 1),
+      mercuryDepth: num(pelagic?.mercuryDepth, 1), mercuryTrail: num(pelagic?.mercuryTrail, 0.7),
+      mercuryBreakup: num(pelagic?.mercuryBreakup, 0.35),
       water: num(pelagic?.water, 0), space: num(pelagic?.space, 0) > 0.5,
       hue: num(pelagic?.hue, 0) / 360, spectrum: num(pelagic?.spectrum, 0.78),
       electric: num(pelagic?.electric, 1.24), shadow: num(pelagic?.shadow, 0.82),

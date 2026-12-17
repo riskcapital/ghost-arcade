@@ -18,11 +18,15 @@
       "maxStrips": 12,
       "steps": 24,
       "lanes": 12,
-      "count": "node_g1ywp8",
+      "count": 12,
       "castsShadow": true,
       "material": {
-        "albedo": "$node_fe9sjr",
-        "metallic": "$node_g8yvnf",
+        "albedo": [
+          0.4878,
+          0.5114,
+          0.5605
+        ],
+        "metallic": 1,
         "roughness": 0.07,
         "clearcoat": 0.3,
         "glow": 4
@@ -36,174 +40,12 @@
     "memory": 0.5,
     "regrowth": 0.5
   },
-  "controls": [
-    {
-      "key": "node_g1ywp8",
-      "group": "Analytic Mirror Orbs",
-      "label": "Orbs",
-      "kind": "slider",
-      "min": 1,
-      "max": 12,
-      "step": 1,
-      "default": 12
-    },
-    {
-      "key": "node_11x4yrb",
-      "group": "Analytic Mirror Orbs",
-      "label": "Orbit (m)",
-      "kind": "slider",
-      "min": 0,
-      "max": 3,
-      "step": 0.01,
-      "default": 1.1
-    },
-    {
-      "key": "node_fe9sjr",
-      "group": "PBR Metal / Stone",
-      "label": "Base color",
-      "kind": "color",
-      "default": [
-        184,
-        188,
-        196
-      ]
-    },
-    {
-      "key": "node_g8yvnf",
-      "group": "PBR Metal / Stone",
-      "label": "Metallic",
-      "kind": "slider",
-      "min": 0,
-      "max": 1,
-      "step": 0.01,
-      "default": 1
-    },
-    {
-      "key": "node_1uau91g",
-      "group": "Mercurial Life",
-      "label": "Body scale",
-      "kind": "slider",
-      "min": 0.2,
-      "max": 2.5,
-      "step": 0.01,
-      "default": 1
-    },
-    {
-      "key": "node_1o22m13",
-      "group": "Mercurial Life",
-      "label": "Life speed",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 1
-    },
-    {
-      "key": "node_1r11lpc",
-      "group": "Ray School",
-      "label": "School size",
-      "kind": "slider",
-      "min": 0,
-      "max": 256,
-      "step": 1,
-      "default": 96
-    },
-    {
-      "key": "node_jgyfes",
-      "group": "Ray School",
-      "label": "Wake impulse",
-      "kind": "slider",
-      "min": 0,
-      "max": 3,
-      "step": 0.01,
-      "default": 1.1
-    },
-    {
-      "key": "node_1eb9hhx",
-      "group": "Plankton Swarm",
-      "label": "Current speed",
-      "kind": "slider",
-      "min": 0,
-      "max": 3,
-      "step": 0.01,
-      "default": 0.24
-    },
-    {
-      "key": "node_6tz93x",
-      "group": "Plankton Swarm",
-      "label": "Particle count",
-      "kind": "slider",
-      "min": 0,
-      "max": 1000000,
-      "step": 10000,
-      "default": 160000
-    },
-    {
-      "key": "node_1e5izwy",
-      "group": "Thermocline Splats",
-      "label": "Splat brightness",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 0.85
-    },
-    {
-      "key": "node_1lv19iv",
-      "group": "Thermocline Splats",
-      "label": "Splat curl",
-      "kind": "slider",
-      "min": 0,
-      "max": 0.5,
-      "step": 0.01,
-      "default": 0.24
-    },
-    {
-      "key": "node_1j9kptg",
-      "group": "Volumetric Smoke",
-      "label": "Density",
-      "kind": "slider",
-      "min": 0,
-      "max": 3,
-      "step": 0.01,
-      "default": 0.18
-    },
-    {
-      "key": "node_bvqqz3",
-      "group": "Volumetric Smoke",
-      "label": "Lift",
-      "kind": "slider",
-      "min": -1.5,
-      "max": 1.5,
-      "step": 0.01,
-      "default": 0.48
-    },
-    {
-      "key": "node_iu3vvb",
-      "group": "Spotlight",
-      "label": "Power",
-      "kind": "slider",
-      "min": 0,
-      "max": 6000,
-      "step": 10,
-      "default": 1100
-    },
-    {
-      "key": "node_1tbq5dk",
-      "group": "Rim Light",
-      "label": "Power",
-      "kind": "slider",
-      "min": 0,
-      "max": 6000,
-      "step": 10,
-      "default": 1500
-    }
-  ],
+  "controls": [],
   "looks": [],
   "stage": {
     "pelagic": {
-      "scale": "$node_1uau91g",
-      "lifeSpeed": "$node_1o22m13",
+      "scale": 1,
+      "lifeSpeed": 1,
       "mirrors": 64,
       "medusae": 24,
       "travelSpeed": 2.2,
@@ -235,20 +77,20 @@
       "seed": 407
     },
     "plankton": {
-      "flow": "$node_1eb9hhx",
-      "grains": "$node_6tz93x",
+      "flow": 0.24,
+      "grains": 160000,
       "size": 0.006,
       "nodes": 640,
       "reach": 1.7,
       "lineWidth": 1
     },
     "school": {
-      "rays": "$node_1r11lpc",
-      "wakeStrength": "$node_jgyfes"
+      "rays": 96,
+      "wakeStrength": 1.1
     },
     "thermocline": {
-      "gain": "$node_1e5izwy",
-      "curl": "$node_1lv19iv"
+      "gain": 0.85,
+      "curl": 0.24
     },
     "camera": {
       "orbit": 0.2,
@@ -275,7 +117,7 @@
           0.8751375823652049,
           0.6661169687758508
         ],
-        "intensity": "$node_iu3vvb",
+        "intensity": 1100,
         "angle": 0.47
       },
       {
@@ -289,13 +131,13 @@
           0.6320426176206414,
           1
         ],
-        "intensity": "$node_1tbq5dk",
+        "intensity": 1500,
         "angle": 0.47
       }
     ],
     "smoke": {
-      "density": "$node_1j9kptg",
-      "lift": "$node_bvqqz3",
+      "density": 0.18,
+      "lift": 0.48,
       "swirl": 0.8,
       "smokeSpeed": 1,
       "smokeWind": 0.08,

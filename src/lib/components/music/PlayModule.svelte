@@ -12,7 +12,7 @@
   import { KEY_MODES, type KeyMode } from '../../music/keyMode';
   import { controllerRange, sawController } from '../../music/controllerKeys';
   import { midiStore } from '../../midi/midiStore';
-  import { TONES, TONE_FAMILY_LABELS, type ToneFamily } from '../../music/tone/tones';
+  import { TONES, toneGroups, type ToneFamily } from '../../music/tone/tones';
   import { insertEditorChannel } from '../../music/studioUi';
   import StudioModule from './StudioModule.svelte';
   import StudioJack from './StudioJack.svelte';
@@ -120,9 +120,9 @@
       <optgroup label="Instruments">
         {#each OTHERS as id (id)}<option value="inst:{id}">{INSTRUMENT_LABELS[id]}</option>{/each}
       </optgroup>
-      {#each FAMILIES as fam (fam)}
-        <optgroup label={TONE_FAMILY_LABELS[fam]}>
-          {#each TONES.filter((t) => t.family === fam) as t (t.id)}<option value="tone:{t.id}" title={t.blurb}>{t.name}</option>{/each}
+      {#each toneGroups(FAMILIES) as group (group.label)}
+        <optgroup label={group.label}>
+          {#each group.tones as t (t.id)}<option value="tone:{t.id}" title={t.blurb}>{t.name}</option>{/each}
         </optgroup>
       {/each}
     </select>

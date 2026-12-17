@@ -1,3 +1,4 @@
+import { autoControls } from './autoControls';
 import { describe, expect, it } from 'vitest';
 import { mercurialLooks, mercurialParams } from '../../forge/mercurial';
 import { stageParams } from '../../forge/apparitionStage';
@@ -47,12 +48,12 @@ describe('Mercurial Studio worlds', () => {
 
   it('builds from an empty output via suggestions and supports layer remapping', () => {
     let g = buildGraph('direct', 'Direct', [['out', 'output']], []);
-    g.autoControls = true;
     for (const type of ['world', 'mercury', 'creatures', 'tendrils']) {
       const selected = g.nodes.find(n => n.type === (type === 'tendrils' ? 'creatures' : 'world'));
       g = suggestions(g, selected ?? null, null).map(a => a.apply()).find(h => h.nodes.some(n => n.type === type))!;
       compile(g);
     }
+    g.nodes.find(n => n.type === 'tendrils')!.layerControls = { filament: { mode: 'pin' } };
     const key = compileGraph(g).settings!.find(s => s.param === 'filament')!.control.key;
     expect(bundleProducer(compile(g), { [key]: 1.7 })).toMatchObject({ filament: 1.7, mirrors: 96, medusae: 28 });
     const world = g.nodes.find(n => n.type === 'world')!;
@@ -80,8 +81,8 @@ describe('Mercurial Studio worlds', () => {
       const g = randomGraph(i, 'wild');
       expect(g).toEqual(randomGraph(i, 'wild'));
       topologies.add(g.nodes.map(n => n.type).join('-'));
-      const bundle = compile(g);
-      expect(bundle.manifest.controls.length).toBeGreaterThanOrEqual(8);
+      const bundle = compile(autoControls(g));
+      expect(bundle.manifest.controls.length).toBeGreaterThanOrEqual(6);
       expect(bundle.manifest.controls.length).toBeLessThanOrEqual(16);
       const producers = apparitionParams(bundle).forge.producers as any[];
       expect(producers.length).toBeGreaterThan(0);

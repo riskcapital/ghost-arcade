@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compileGraph, lit } from './compiler';
 import { readGraphReply, catalogText } from './copilot';
-import { NODE_DEFS } from './studio/nodes';
+import { NODE_BY_TYPE, NODE_DEFS } from './studio/nodes';
 import { GRAPH_TEMPLATES, buildGraph } from './studio/templates';
 import { randomGraph } from './studio/creative';
 
@@ -49,6 +49,16 @@ function everything(strand: string, block: string, n: number) {
 
 const kitchenSinks = STRAND_EMITTERS.map((s, i) => everything(s, BLOCK_EMITTERS[i % 2], i + 1));
 
+/** The Specter vocabulary: each new form through pluck and counter-rotation, with finishes and a practical lamp. */
+const SPECTER_FORMS = ['peelFoils', 'whorl', 'gimbalRings', 'archStrings', 'needles'];
+const specterKits = SPECTER_FORMS.map((form, i) => buildGraph(`specter-kit-${i + 1}`, `Specter Kit ${i + 1}`, [
+  ['a', form], ['pa', 'pluck'], ['ca', 'counterRotate'], ['slabs', 'faultSlabs', { silhouette: ['drum', 'obelisk', 'hourglass', 'diamond', 'drum'][i] }], ['pb', 'pluck'], ['cb', 'counterRotate'],
+  ['skin', 'surface', { micro: ['none', 'brushed', 'hammered', 'frost', 'liquid'][i], iridescence: 0.4, anisotropy: 0.3 }], ['shell', 'surface', { metallic: 0.1, sss: 0.4 }],
+  ['lamp', 'practicalLamp'], ['key', 'spotlight'], ['cam', 'camera'], ['drums', 'kickSnare'], ['air', 'fluidSmoke'], ['out', 'output'],
+], [
+  ['a', 'pa.in'], ['pa', 'ca.in'], ['ca', 'out.meshA'], ['slabs', 'pb.in'], ['pb', 'cb.in'], ['cb', 'out.meshB'], ['drums.snare', 'pb.strike'],
+  ['skin', 'out.materialA'], ['shell', 'out.materialB'], ['lamp', 'out.lights'], ['key', 'out.lights'], ['cam', 'out.camera'], ['air', 'out.fluid'],
+]));
 // Extra Naga-verified multi-field & all-archetype fixtures (covers glass+warped-SDF multi-field,
 // all 4 strange attractors, monolithArray, torusKnot, sdfScatter, fieldProbe, colorPalette, vortex, noiseDisplace).
 const extraFixtures = [
@@ -73,7 +83,7 @@ describe('the Apparition Studio compiler', () => {
   });
 
   it('compiles every template and graphs that use every node, fast', () => {
-    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...extraFixtures];
+    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
     expect(NODE_DEFS.filter((d) => !used.has(d.type)).map((d) => d.type)).toEqual([]);
     mkdirSync(FIXTURES, { recursive: true });
@@ -160,6 +170,11 @@ it('publishes live ocean and fluid controls through the stage manifest', async (
   const graph = GRAPH_TEMPLATES.find(t => t.id === 'pelagic')!.make();
   Object.assign(graph.nodes.find(n => n.type === 'pelagic')!.values, { space: 1, hue: 90, impact: 1.8, headVariety: 0.54, scaleVariety: 0, tendrilFlow: 1.5, plants: 16, plantGlow: 2.2 });
   Object.assign(graph.nodes.find(n => n.type === 'plankton')!.values, { nodes: 352, reach: 2 });
+  // Pinned settings publish as layer controls under their own labels.
+  const wanted = ['Body scale', 'School size', 'Density', 'Current speed', 'Splat curl'];
+  for (const n of graph.nodes) for (const p of NODE_BY_TYPE.get(n.type)?.params ?? []) {
+    if (wanted.includes(p.label)) n.layerControls = { ...n.layerControls, [p.key]: { mode: 'pin' } };
+  }
   const { bundle } = compileGraph(JSON.parse(JSON.stringify(graph)));
   const controls = bundle!.manifest.controls;
   const values = Object.fromEntries([['Body scale', 1.7], ['School size', 23], ['Density', 0.39],

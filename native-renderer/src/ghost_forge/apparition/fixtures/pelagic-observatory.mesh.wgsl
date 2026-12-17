@@ -10,7 +10,7 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     let k = f32(strip);
     let a = k * 2.39996323 + u.phase * 0.4;
     let y = 0.9 + (hashU(strip + 17u) - 0.5) * 0.9;
-    s.root = vec3f(cos(a) * param(1u), y, sin(a) * param(1u));
+    s.root = vec3f(cos(a) * 1.1, y, sin(a) * 1.1);
     let h = t * 2.0 - 1.0;
     s.p = s.root + vec3f(0.0, h * 0.06, 0.0);
     s.radius = 0.06 * sqrt(max(0.0, 1.0 - h * h));

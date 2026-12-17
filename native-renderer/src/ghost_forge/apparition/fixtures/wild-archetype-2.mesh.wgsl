@@ -26,15 +26,15 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     }
     // Curl Noise Flow (deform)
     {
-    s.p += curl3(s.p * 1.52 + vec3f(0.0, u.phase * 0.45, 0.0)) * param(2u) * t;
+    s.p += curl3(s.p * 1.52 + vec3f(0.0, u.phase * 0.45, 0.0)) * 0.22 * t;
     }
     // Kick Burst (burst)
     {
-    s.p += s.dir * kick() * param(3u) * t;
+    s.p += s.dir * kick() * 0.4 * t;
     }
     // Inner Reveal Glow (glow)
     {
-    s.glow += (max(vec3f(0.0), (vec3f(0.38, 0.16, 0.55) + vec3f(0.42, 0.35, 0.45) * cos(TAU * (vec3f(1.0, 1.0, 1.0) * ((t) * 1.0 + param(4u)) + vec3f(0.68, 0.25, 0.08))))) * 1.04) * exp(-abs(t - fract(u.phase * param(5u) + hashU(strip + 3u))) * 22.0) * param(0u);
+    s.glow += (max(vec3f(0.0), (vec3f(0.38, 0.16, 0.55) + vec3f(0.42, 0.35, 0.45) * cos(TAU * (vec3f(1.0, 1.0, 1.0) * ((t) * 1.0 + 0.0) + vec3f(0.68, 0.25, 0.08))))) * 1.04) * exp(-abs(t - fract(u.phase * 0.26 + hashU(strip + 3u))) * 22.0) * param(0u);
     }
     return s;
 }

@@ -1,6 +1,7 @@
 // Layer state for the render core: snapshots, sources, unsupported reasons, signatures.
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
 
+import { hasShaderContent } from '$lib/types';
 import { safetyList } from '../../community/blocklist';
 import { get } from 'svelte/store';
 import type { Layer } from '$lib/types';
@@ -92,7 +93,7 @@ export function nativeShaderClockSeconds(time: number): number {
   return time < NATIVE_SHADER_CLOCK_WRAP_SECONDS ? time : time % NATIVE_SHADER_CLOCK_WRAP_SECONDS;
 }
 
-const NATIVE_READY_LAYER_TYPES = new Set(['interactive', 'media', 'gpu', 'color', 'lines', 'svg', 'lightpainting', 'text', 'splat', 'model3d', 'screen', 'group', 'mask', 'map-blocks']);
+const NATIVE_READY_LAYER_TYPES = new Set(['interactive', 'media', 'gpu', 'apparition', 'color', 'lines', 'svg', 'lightpainting', 'text', 'splat', 'model3d', 'screen', 'group', 'mask', 'map-blocks']);
 
 function nativeUnsupportedGeometryReason(layer: Layer): string | null {
   const warpMode = String(layer.warpMode || 'corners').trim().toLowerCase();
@@ -122,7 +123,7 @@ function nativeGpuSourceParamUnsupportedReason(
   layer: Layer,
   options: NativeUnsupportedSourceOptions = {},
 ): string | null {
-  if (layer.type !== 'gpu' || !layer.gpuLayerContent) return null;
+  if (!hasShaderContent(layer.type) || !layer.gpuLayerContent) return null;
   const shaderId = String(layer.gpuLayerContent.shaderId || 'gpu').trim().toLowerCase();
   const params = layer.gpuLayerContent.params ?? {};
   // Cloud instruments read the picked scan, or the core's default scan.
@@ -185,7 +186,7 @@ export function nativeUnsupportedSourceReason(
   const geometryReason = nativeUnsupportedGeometryReason(layer);
   if (geometryReason) return geometryReason;
 
-  if (layer.type === 'gpu' && layer.gpuLayerContent) {
+  if (hasShaderContent(layer.type) && layer.gpuLayerContent) {
     if (hasNativeGraphRoute) return null;
     const shaderId = String(layer.gpuLayerContent.shaderId || 'gpu').trim().toLowerCase();
     if (!isNativeReadyGpuShaderId(shaderId)) return `gpu-shader:${shaderId || 'unknown'}:not-native`;
@@ -516,7 +517,7 @@ export function nativeLayerSource(layer: Layer): NativeLayerSource {
     return nativeLayerSourceFromMediaSource(src);
   }
 
-  if (layer.type === 'gpu' && layer.gpuLayerContent) {
+  if (hasShaderContent(layer.type) && layer.gpuLayerContent) {
     const shaderId = layer.gpuLayerContent.shaderId || 'gpu';
     // Supported GPU layers are routed through nativeGraphOutputSource before
     // this point. Unsupported GPU shaders intentionally stay blank in native
@@ -563,12 +564,12 @@ export function nativeLayerNeedsContinuousSync(layer: Layer): boolean {
   // effect chain ticking so it consumes newly decoded source textures rather
   // than preserving a black first pass submitted before pre-roll completed.
   if (nativeEffectPassesForLayer(layer)?.length) return true;
-  if (layer.type === 'gpu' && layer.gpuLayerContent) {
+  if (hasShaderContent(layer.type) && layer.gpuLayerContent) {
     const shaderId = String(layer.gpuLayerContent.shaderId || '').trim().toLowerCase();
     if (isNativeReadyGpuShaderId(shaderId)) return true;
   }
   if (layer.source?.type === 'shader' && layer.source?.shaderCode) return true;
-  if (layer.type === 'gpu' && !!layer.gpuLayerContent) {
+  if (hasShaderContent(layer.type) && !!layer.gpuLayerContent) {
     return true;
   }
 

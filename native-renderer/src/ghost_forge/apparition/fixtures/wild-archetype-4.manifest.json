@@ -15,10 +15,14 @@
       "maxStrips": 46,
       "steps": 96,
       "lanes": 9,
-      "count": "node_74dsc6",
+      "count": 46,
       "castsShadow": true,
       "material": {
-        "albedo": "$node_88hj8c",
+        "albedo": [
+          0.6941,
+          0.8046,
+          0.4995
+        ],
         "metallic": 0.9,
         "roughness": 0.14,
         "clearcoat": 0.8,
@@ -55,147 +59,6 @@
       "max": 2.5,
       "step": 0.0125,
       "default": 1.4
-    },
-    {
-      "key": "node_5n50el",
-      "group": "Liquid / Morph Matte",
-      "label": "Viscosity",
-      "kind": "slider",
-      "min": 0.1,
-      "max": 6,
-      "step": 0.01,
-      "default": 0.69
-    },
-    {
-      "key": "node_1mzpzeh",
-      "group": "Liquid / Morph Matte",
-      "label": "Morph speed",
-      "kind": "slider",
-      "min": 0,
-      "max": 3,
-      "step": 0.01,
-      "default": 1.2
-    },
-    {
-      "key": "node_74dsc6",
-      "group": "Torus Knot Braid",
-      "label": "Strands",
-      "kind": "slider",
-      "min": 1,
-      "max": 46,
-      "step": 1,
-      "default": 46
-    },
-    {
-      "key": "node_1lmsob4",
-      "group": "Torus Knot Braid",
-      "label": "Major radius (m)",
-      "kind": "slider",
-      "min": 0.15,
-      "max": 2.2,
-      "step": 0.01,
-      "default": 1.09
-    },
-    {
-      "key": "node_m7h9zy",
-      "group": "Curl Noise Flow",
-      "label": "Amount (m)",
-      "kind": "slider",
-      "min": 0,
-      "max": 1,
-      "step": 0.01,
-      "default": 0.17
-    },
-    {
-      "key": "node_1cxl9bu",
-      "group": "Curl Noise Flow",
-      "label": "Scale",
-      "kind": "slider",
-      "min": 0.1,
-      "max": 10,
-      "step": 0.01,
-      "default": 1.5
-    },
-    {
-      "key": "node_1s2ijav",
-      "group": "Kick Burst",
-      "label": "Distance (m)",
-      "kind": "slider",
-      "min": 0,
-      "max": 1,
-      "step": 0.01,
-      "default": 0.16
-    },
-    {
-      "key": "node_umeuc",
-      "group": "Cosine Color Palette",
-      "label": "Phase shift",
-      "kind": "slider",
-      "min": -2,
-      "max": 2,
-      "step": 0.01,
-      "default": 0
-    },
-    {
-      "key": "node_35hk1t",
-      "group": "Cosine Color Palette",
-      "label": "Cycles",
-      "kind": "slider",
-      "min": 0.1,
-      "max": 4,
-      "step": 0.01,
-      "default": 1
-    },
-    {
-      "key": "node_cdfq4k",
-      "group": "Inner Reveal Glow",
-      "label": "Speed",
-      "kind": "slider",
-      "min": 0,
-      "max": 4,
-      "step": 0.01,
-      "default": 0.18
-    },
-    {
-      "key": "node_88hj8c",
-      "group": "PBR Metal / Stone",
-      "label": "Base color",
-      "kind": "color",
-      "default": [
-        216,
-        231,
-        186
-      ]
-    },
-    {
-      "key": "node_iu3vvb",
-      "group": "Spotlight",
-      "label": "Power",
-      "kind": "slider",
-      "min": 0,
-      "max": 6000,
-      "step": 10,
-      "default": 2377
-    },
-    {
-      "key": "node_1dye4ow",
-      "group": "Spotlight 2",
-      "label": "Power",
-      "kind": "slider",
-      "min": 0,
-      "max": 6000,
-      "step": 10,
-      "default": 2104
-    },
-    {
-      "key": "node_11xvd36",
-      "group": "Spotlight 3",
-      "label": "Power",
-      "kind": "slider",
-      "min": 0,
-      "max": 6000,
-      "step": 10,
-      "default": 1455
     }
   ],
   "looks": [],
@@ -236,7 +99,7 @@
           0.5479935021969718,
           0.23489525921588023
         ],
-        "intensity": "$node_iu3vvb",
+        "intensity": 2377,
         "angle": 0.62
       },
       {
@@ -250,7 +113,7 @@
           0.2195197180748679,
           1
         ],
-        "intensity": "$node_1dye4ow",
+        "intensity": 2104,
         "angle": 0.61
       },
       {
@@ -264,7 +127,7 @@
           0.9157501292792527,
           0.6523701054108211
         ],
-        "intensity": "$node_11xvd36",
+        "intensity": 1455,
         "angle": 0.52
       }
     ],
@@ -272,9 +135,9 @@
       "preset": "gold-pour",
       "material": "gold",
       "style": "lava",
-      "viscosity": "$node_5n50el",
+      "viscosity": 0.69,
       "pour": "$pourMorph",
-      "morphSpeed": "$node_1mzpzeh",
+      "morphSpeed": 1.2,
       "ior": 1.86,
       "dispersion": 0.04,
       "frost": 0.04,

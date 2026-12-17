@@ -1,3 +1,4 @@
+import { hasShaderContent } from '$lib/types';
 import { engineDate } from '../recording/renderClock';
 import { liveEmittersFor, liveSplatPointer } from '../control/liveEmitters';
 import { followLinkedLines } from '../lines/linkedLines';
@@ -1235,7 +1236,7 @@ export class NativeRendererSync {
   /** True when any of this layer's graph route keys has hit the 3-failure
    *  disable. Used to surface a distinct `route-failed` block reason. */
   private layerRouteDisabledByFailures(layer: Layer): boolean {
-    if (layer.type !== 'gpu' || !layer.gpuLayerContent) return false;
+    if (!hasShaderContent(layer.type) || !layer.gpuLayerContent) return false;
     for (const [key, state] of this.nativeGraphRoutes) {
       if ((state.warnings ?? 0) >= 3 && key.includes(layer.id)) return true;
     }
@@ -1877,7 +1878,7 @@ export class NativeRendererSync {
   }
 
   private nativeEffectPassRouteForLayer(layer: Layer, includeWarningDisabled = false): NativeGraphLayerRoute | null {
-    if (layer.type === 'gpu') return null;
+    if (hasShaderContent(layer.type)) return null;
     const effectPasses = nativeEffectPassesForLayer(layer);
     if (!effectPasses?.length) return null;
     if (!this.supportsNativeEffectPassRoute(effectPasses)) return null;
@@ -2137,7 +2138,7 @@ export class NativeRendererSync {
   /** A layer (model, logo) a visible Glass & Liquid ink layer pours over. */
   private pouredOver(layer: Layer): boolean {
     return this.latestLayers.some((l) =>
-      l.visible && l.type === 'gpu' && l.gpuLayerContent?.shaderId === 'forge-matter'
+      l.visible && hasShaderContent(l.type) && l.gpuLayerContent?.shaderId === 'forge-matter'
       && l.gpuLayerContent.params?.pourOver === layer.id);
   }
 
@@ -2217,7 +2218,7 @@ export class NativeRendererSync {
     if (layer.type === 'model3d' && layer.model3dContent?.modelData && this.supportsNativeGraphRoute('model3d')) {
       return this.nativeInstrumentGraphRoute(layer, 'model3d', includeWarningDisabled);
     }
-    if (layer.type !== 'gpu' || !layer.gpuLayerContent) return null;
+    if (!hasShaderContent(layer.type) || !layer.gpuLayerContent) return null;
     const shaderId = String(layer.gpuLayerContent.shaderId || '').trim();
     const normalizedShaderId = shaderId.toLowerCase();
     // Audio Lab's instruments render only as studio voices (engineVoices.ts).
@@ -5653,7 +5654,7 @@ export class NativeRendererSync {
        * the next pass starts over -- a permission prompt loop that never
        * settles. The picked device id is known from the params either way.
        */
-      const cameraParam = layer.type === 'gpu'
+      const cameraParam = hasShaderContent(layer.type)
         ? (layer.gpuLayerContent?.params?.source as any)
         : null;
       if (nativeGraphRoute?.kind === 'handfx' && nativeGraphScaledParams?.handfxInput !== 'demo') activeCameraDeviceIds.add('');
@@ -7241,7 +7242,7 @@ export class NativeRendererSync {
     // picture inside the quad — the recurring "preview cropped/misplaced".
     const proceduralSource =
       !!nativeSource.source?.shaderCode ||
-      layer.type === 'gpu' ||
+      hasShaderContent(layer.type) ||
       nativeSource.sourceType === 'none' ||
       nativeSource.source?.type === 'shader' ||
       nativeSource.source?.type === 'effect';

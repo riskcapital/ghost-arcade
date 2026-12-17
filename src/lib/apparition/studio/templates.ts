@@ -15,10 +15,10 @@ export function buildGraph(id: string, label: string, specs: Spec[], links: Link
     const def = NODE_BY_TYPE.get(type);
     return { id: nid, type, x: 0, y: 0, values: { ...(def ? defaultValues(def) : {}), ...(values ?? {}) } };
   });
-  const wires: GraphWire[] = links.map(([a, b]) => {
+  const wires: GraphWire[] = links.map(([a, b], i) => {
     const [fn, fp] = a.split('.');
     const [tn, tp] = b.split('.');
-    return { from: { node: fn, port: fp ?? 'out' }, to: { node: tn, port: tp } };
+    return { id: `w${(i + 1).toString(36)}`, from: { node: fn, port: fp ?? 'out' }, to: { node: tn, port: tp } };
   });
   return layoutGraph({ version: 1, id, label, description, nodes, wires });
 }
@@ -58,6 +58,11 @@ export function layoutGraph(graph: ApparitionGraph): ApparitionGraph {
   return graph;
 }
 
+/**
+ * A starting point. `make()` returns the template's own fixed id; the
+ * Studio gives every new creation a unique id (document.ts creationId)
+ * before anything can be saved, so two creations never share files.
+ */
 export interface GraphTemplate {
   id: string;
   label: string;
@@ -102,7 +107,7 @@ export function worldGraph(id: string, label: string, values: Record<string, unk
     density: Number(p.smokeDensity), lift: Number(p.smokeLift), swirl: Number(p.smokeSwirl), smokeTint: p.smokeTint as [number, number, number],
   });
   specs.push(['out', 'output']);
-  return { ...buildGraph(id, label, specs, links), autoControls: true };
+  return buildGraph(id, label, specs, links);
 }
 
 const worldTemplates: GraphTemplate[] = mercurialLooks.slice(0, 6).map(look => ({
@@ -112,6 +117,33 @@ const worldTemplates: GraphTemplate[] = mercurialLooks.slice(0, 6).map(look => (
       look.params.crystals && 'relics', look.params.rays && 'school'].filter(Boolean).join(' · '),
   make: () => worldGraph(look.id, look.label, look.params),
 }));
+
+/** Goo: stylised zero-gravity liquid around a sphere, over a glossy floor. */
+function gooGraph(id: string, label: string, look: Record<string, ParamValue>, sphere: Record<string, ParamValue> = {}) {
+  return buildGraph(id, label, [
+    ['goo', 'goo', look],
+    ['core', 'stageSurface', { shape: 'sphere', x: 0, y: 1.1, z: 0, scaleX: 0.7, scaleY: 0.7, scaleZ: 0.7, albedo: [235, 232, 226], metallic: 0.1, roughness: 0.18, clearcoat: 0.9, ...sphere }],
+    ['floor', 'stageSurface', { shape: 'plane', y: 0, scaleX: 24, scaleY: 1, scaleZ: 24, albedo: [14, 15, 19], metallic: 0.2, roughness: 0.1, clearcoat: 0.95 }],
+    ['key', 'spotlight', { x: -2.2, y: 4.2, z: 2.4, intensity: 1600 }],
+    ['rim', 'rimLight', { color: [150, 190, 255], intensity: 1800 }],
+    ['cam', 'camera', { distance: 4.2, height: 0.35, targetY: 1.1, lens: 40, bloom: 0.07, orbitSpeed: 0.08 }],
+    ['out', 'output'],
+  ], [['goo', 'out.goo'], ['core', 'out.surfaces'], ['floor', 'out.surfaces'], ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera']]);
+}
+
+/** The Goo pack: the same goo in five finishes. */
+const GOO_TEMPLATES: GraphTemplate[] = [
+  { id: 'goo-milk', label: 'Zero-G Milk', description: 'Pink and blue milk drifting in zero gravity, stringing out and splashing onto a porcelain sphere.',
+    make: () => gooGraph('zero-g-milk', 'Zero-G Milk', { finish: 'milk' }) },
+  { id: 'goo-chrome', label: 'Chrome Goo', description: 'Liquid chrome that clumps, splits and re-merges around the sphere.',
+    make: () => gooGraph('chrome-goo', 'Chrome Goo', { finish: 'chrome', colorA: [230, 236, 255], colorB: [255, 190, 230], roughness: 0.04, stretch: 0.5 }, { albedo: [20, 20, 24], metallic: 0.2 }) },
+  { id: 'goo-iridescent', label: 'Iridescent Goo', description: 'Oil-slick goo whose colour turns with the angle as it flows.',
+    make: () => gooGraph('iridescent-goo', 'Iridescent Goo', { finish: 'iridescent', count: 96, flow: 1.6, merge: 0.16 }) },
+  { id: 'goo-glass', label: 'Glass Goo', description: 'Clear liquid glass that bends the stage behind it, tinted pink and blue.',
+    make: () => gooGraph('glass-goo', 'Glass Goo', { finish: 'glass', sizeMax: 0.3, merge: 0.18, stretch: 0.25 }) },
+  { id: 'goo-glow', label: 'Glow Goo', description: 'Neon goo lit from within, bursting on every kick.',
+    make: () => gooGraph('glow-goo', 'Glow Goo', { finish: 'glow', glow: 3, splash: 5, react: 1.2 }, { albedo: [8, 8, 10], metallic: 0.6, roughness: 0.2 }) },
+];
 
 export const GRAPH_TEMPLATES: GraphTemplate[] = [
   {
@@ -183,27 +215,18 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
   ...worldTemplates,
   {
     id: 'pelagic', label: 'Pelagic Observatory', description: 'Frame a living ocean through a constellation of mirror beads.',
-    make: () => ({ ...buildGraph('pelagic-observatory','Pelagic Observatory',[
+    make: () => buildGraph('pelagic-observatory','Pelagic Observatory',[
       ['beads','mirrorOrbs',{count:12}],['chrome','pbrMetal',{roughness:0.07,metallic:1}],
       ['life','pelagic'],['school','school'],['snow','plankton'],['spores','thermocline'],
       ['air','fluidSmoke',{density:0.18,swirl:0.8}],['cam','camera',{height:0.4,targetY:1.7,distance:8,lens:31,focus:7.5,bloom:0.08}],
       ['key','spotlight'],['rim','rimLight'],['out','output'],
     ],[['beads','out.meshA'],['chrome','out.materialA'],['life','out.pelagic'],['school','out.school'],
       ['snow','out.plankton'],['spores','out.thermocline'],['air','out.fluid'],['cam','out.camera'],
-      ['key','out.lights'],['rim','out.lights']]), autoControls: true }),
-  },
-  {
-    id: 'tide', label: 'Porcelain Tide', description: 'Warm light travels up a stack of fluted porcelain rims.',
-    make: () => buildGraph('porcelain-tide','Porcelain Tide',[
-      ['vessel','tide',{detail:'144'}],['glaze','pbrMetal',{albedo:[237,226,205],metallic:0,roughness:0.31,clearcoat:0.52,glow:1.2}],
-      ['flare','expose',{name:'Opening',group:'Form',min:0,max:0.45,default:0.17}],
-      ['key','spotlight',{intensity:570}],['rim','rimLight',{intensity:660}],
-      ['air','fluidSmoke',{density:0.13,swirl:0.43}],['cam','camera'],['out','output'],
-    ],[['flare','vessel.flare'],['vessel','out.meshA'],['glaze','out.materialA'],['key','out.lights'],['rim','out.lights'],['air','out.fluid'],['cam','out.camera']]),
+      ['key','out.lights'],['rim','out.lights']]),
   },
   {
     id: 'attractor-loom', label: 'Strange Attractor', description: 'Live GPU Aizawa chaotic trajectories with cosine iridescence, orbiting SDF probe, and particle nebula.',
-    make: () => ({ ...buildGraph('strange-attractor', 'Strange Attractor', [
+    make: () => buildGraph('strange-attractor', 'Strange Attractor', [
       ['attr', 'attractor', { system: 'aizawa', count: 84, scale: 1.05, radius: 5.5, flat: 0.35 }],
       ['noise', 'noiseDisplace', { amount: 0.06, scale: 1.8, speed: 0.4 }],
       ['glowA', 'glowPulse', { speed: 0.32, sharpness: 16, gain: 1.25 }],
@@ -231,11 +254,11 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
       ['shards', 'tintB.in'], ['pal', 'tintB.color'], ['probe.proximity', 'tintB.amount'], ['tintB', 'out.meshB'], ['matB', 'out.materialB'],
       ['swarm', 'out.particles'], ['floor', 'out.surfaces'], ['env', 'out.environment'],
       ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera'],
-    ], 'Live GPU Aizawa strange attractor with polar-warped SDF crystal scatter and mirror floor.'), autoControls: true }),
+    ], 'Live GPU Aizawa strange attractor with polar-warped SDF crystal scatter and mirror floor.'),
   },
   {
     id: 'alchemical-sanctuary', label: 'Alchemical Sanctuary', description: 'Molten liquid pour inside a braided torus-knot sanctuary with dusk sky, caustics, and XPBD velvet veil.',
-    make: () => ({ ...buildGraph('alchemical-sanctuary', 'Alchemical Sanctuary', [
+    make: () => buildGraph('alchemical-sanctuary', 'Alchemical Sanctuary', [
       ['matter', 'matterSystem', { preset: 'gold-over-glass', pour: 1.25, deform: 0.25, goo: 1.15, backdrop: 'black' }],
       ['knot', 'torusKnot', { count: 36, p: 3, q: 5, major: 1.1, minor: 0.28, radius: 7.5, flat: 0.45 }],
       ['vortex', 'vortex', { swirl: 1.4, pull: 0.1, lift: 0.18, speed: 0.35 }],
@@ -256,6 +279,7 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
       ['glow', 'out.meshA'], ['matA', 'out.materialA'], ['monos', 'out.meshB'], ['matB', 'out.materialB'],
       ['matter', 'out.matter'], ['cloth', 'out.cloth'], ['env', 'out.environment'],
       ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera'],
-    ], 'Molten liquid gold over glass framed by a torus-knot vortex, brutalist monolith ring, and velvet GPU cloth.'), autoControls: true }),
+    ], 'Molten liquid gold over glass framed by a torus-knot vortex, brutalist monolith ring, and velvet GPU cloth.'),
   },
+  ...GOO_TEMPLATES,
 ];

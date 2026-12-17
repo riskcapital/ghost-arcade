@@ -1,3 +1,4 @@
+import { hasShaderContent } from '$lib/types';
 import { paramValue, VIDEOSYNTH_PARAMS } from '../videosynth/patch';
 import { addonUsable } from '../addons/addonAccess';
 import {effectParams,effectLabels} from '../mobile/studio/interactiveEffects';
@@ -270,7 +271,7 @@ export function discoverKeyframeableParams(layer: Layer): KeyframeableParam[] {
   // override loop already understands. Schema is pulled from the
   // shader's catalog entry so any new shader's params become
   // keyframable automatically — no per-shader plumbing required.
-  if (layer.type === 'gpu' && layer.gpuLayerContent) {
+  if (hasShaderContent(layer.type) && layer.gpuLayerContent) {
     const def = getShaderDef(layer.gpuLayerContent.shaderId);
     if (def) {
       const shaderName = def.label;

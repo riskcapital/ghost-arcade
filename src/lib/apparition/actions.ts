@@ -12,8 +12,17 @@ import { SAMPLE_FILES } from './starterKit';
 import type { ApparitionGraph } from './studio/graph';
 import type { GeneratorSettings } from './generator';
 
-/** The open Apparition Studio, or null. `graph` starts it on a graph; otherwise a template picker. */
-export const studioTarget = writable<{ graph?: ApparitionGraph; edit?: {layerId:string;slot:number;shader:string} } | null>(null);
+/**
+ * The open Apparition Studio, or null. `graph` starts it on a graph;
+ * otherwise a template picker. `edit` names the Stage object it edits in
+ * context (layer, instance id, and the system it showed when opened).
+ */
+export interface StudioEdit {
+  layerId: string;
+  instance: string;
+  shader: string;
+}
+export const studioTarget = writable<{ graph?: ApparitionGraph; edit?: StudioEdit; stage?: string } | null>(null);
 /** The open generator dialog, or null. */
 export const generatorOpen = writable<boolean>(false);
 
@@ -37,13 +46,13 @@ export function takenIds(): string[] {
  * Check a bundle (manifest, then the core's compiler and a test render)
  * and save it into the systems folder. Nothing is written if a check fails.
  */
-export async function installBundle(files: BundleFiles, options: { test?: boolean } = {}): Promise<{ id?: string; issues: BundleIssue[] }> {
+export async function installBundle(files: BundleFiles, options: { test?: boolean; exclusive?: boolean } = {}): Promise<{ id?: string; issues: BundleIssue[] }> {
   const { bundle, issues } = parseBundle(files);
   if (!bundle) return { issues };
   const core = await validateInCore(bundleProducer(bundle), options.test !== false).catch(() => null);
   if (!core) return { issues: [{ file: 'engine', line: 0, column: 0, message: 'The native render core is not running, so the system could not be checked. Turn on the native output and try again.' }] };
   if (!core.ok) return { issues: core.diagnostics };
-  await saveBundle(bundle.manifest.id, files);
+  await saveBundle(bundle.manifest.id, files, { exclusive: options.exclusive });
   await reloadApparitionSystem(bundle.manifest.id);
   return { id: bundle.manifest.id, issues: [] };
 }
@@ -60,14 +69,14 @@ export async function installSamples(): Promise<BundleIssue[]> {
   return problems;
 }
 
-/** Show a system on the selected GPU layer, or on a new one. Returns the layer id. */
+/** Show a system on the selected Apparition 3D layer, or on a new one. Returns the layer id. */
 export function playSystem(id: string, label: string, options: { newLayer?: boolean } = {}): string | undefined {
   const shaderId = apparitionShaderId(id);
   const def = get(apparitionSystems).find((s) => s.id === id)?.def;
   const p = get(project);
   const selected = p.layers.find((l) => l.id === p.selectedLayerId);
-  let layerId = !options.newLayer && selected?.gpuLayerContent?.shaderId !== "apparition-stage" && selected?.type === 'gpu' ? selected.id : undefined;
-  if (!layerId) layerId = project.addLayer(label, 'gpu');
+  let layerId = !options.newLayer && selected?.gpuLayerContent?.shaderId !== "apparition-stage" && selected?.type === 'apparition' ? selected.id : undefined;
+  if (!layerId) layerId = project.addLayer(label, 'apparition');
   if (!layerId) return undefined;
   project.updateGPULayerContent(layerId, { shaderId, params: { ...(def?.defaultParams ?? {}) } });
   return layerId;

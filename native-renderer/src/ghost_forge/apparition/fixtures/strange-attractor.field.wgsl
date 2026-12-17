@@ -2,7 +2,7 @@
 
 // SDF Shape (sdf)
 fn sdf_sdf(v: vec3f) -> f32 {
-    return length(vec2f(length((v - vec3f(0.0, 0.95, 0.0)).xz) - param(5u), (v - vec3f(0.0, 0.95, 0.0)).y)) - param(5u) * 0.25;
+    return length(vec2f(length((v - vec3f(0.0, 0.95, 0.0)).xz) - 0.95, (v - vec3f(0.0, 0.95, 0.0)).y)) - 0.95 * 0.25;
 }
 
 // SDF Domain Warp (warp)
@@ -10,7 +10,7 @@ fn sdf_warp(v: vec3f) -> f32 {
     let rel = v - vec3f(0.0, 0.9, 0.0);
     let folds = 6.0;
     let sector = TAU / folds;
-    let ang = atan2(rel.z, rel.x) + u.phase * param(6u) * 0.3;
+    let ang = atan2(rel.z, rel.x) + u.phase * 0.35 * 0.3;
     let wrapped = ang - sector * floor(ang / sector);
     let folded = abs(wrapped - sector * 0.5);
     let rad = length(rel.xz);

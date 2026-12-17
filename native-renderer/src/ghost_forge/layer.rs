@@ -107,6 +107,8 @@ pub(crate) enum Producer {
     Blocks(super::blocks::Settings),
     /// Pelagic mirror bodies, medusae, silk and schooling rays.
     Mercurial(super::mercurial::Settings),
+    /// Stylised zero-gravity liquid, traced exactly per pixel (`goo.rs`).
+    Goo(Box<super::goo::Settings>),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
     /// shatters the cloud from `origin` (cloud units) and it springs back
     /// within `look.bar` seconds. `impulse_age` pins the time since the
@@ -345,6 +347,7 @@ impl Producer {
             "blocks" => Producer::Blocks(super::blocks::Settings::parse(v)),
             "interactive" => Producer::Interactive(Box::new(super::interactive_stage::Settings::parse(v))),
             "mercurial" => Producer::Mercurial(super::mercurial::Settings::parse(v)),
+            "goo" => Producer::Goo(Box::new(super::goo::Settings::parse(v))),
             "loom" => Producer::Loom(super::loom::Settings {
                 speed: f(v,"speed",0.,3.,0.9), tension: f(v,"tension",0.,1.,0.2),
                 memory: f(v,"memory",0.,1.,0.45), audio: f(v,"audio",0.,4.,1.5),
@@ -678,6 +681,9 @@ impl ForgeSceneDesc {
             if let Producer::Apparition(a) = producer {
                 a.audio = [audio0, [audio2[1], audio2[2], audio1[2], audio1[3]]];
             }
+            if let Producer::Goo(g) = producer {
+                g.beat = audio2[1].max(audio0[3]);
+            }
         }
         self
     }
@@ -965,6 +971,9 @@ pub(crate) struct ForgeLayer {
     apparition: Vec<super::apparition::Runtime>,
     blocks: Option<super::blocks::Engine>,
     interactive: Option<super::interactive_stage::Engine>,
+    goo: Option<super::goo::Engine>,
+    /// The picture riding a goo: a layer's current frame (`gooSource`).
+    pub(crate) goo_frame: Option<wgpu::TextureView>,
     mercurial: Option<(u64, super::mercurial::MercurialRuntime)>,
     /// Map Blocks' room: a layer's frame (every mip level) and source rect.
     pub(crate) reveal: Option<(wgpu::TextureView, [f32; 4])>,
@@ -1057,6 +1066,8 @@ impl ForgeLayer {
             apparition: Vec::new(),
             blocks: None,
             interactive: None,
+            goo: None,
+            goo_frame: None,
             mercurial: None,
             reveal: None,
             gobo_frames: Vec::new(),
@@ -1628,6 +1639,12 @@ impl ForgeLayer {
         } else {
             self.interactive = None;
         }
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Goo(p) = p { Some(p) } else { None }) {
+            let has_picture = self.goo_frame.is_some();
+            self.goo.get_or_insert_with(|| super::goo::Engine::new(device, &self.forge.lit_layout)).update(queue, encoder, p, time, has_picture);
+        } else {
+            self.goo = None;
+        }
         // The data room's bars: dark bodies, glowing caps.
         if let (Some(room), Some((body, glow))) = (
             self.room.as_ref(),
@@ -1875,6 +1892,9 @@ impl ForgeLayer {
             if let Some(stage) = self.interactive.as_ref() {
                 stage.encode_glass(device, queue, encoder, &self.forge, &prepared);
             }
+            if let Some(goo) = self.goo.as_mut() {
+                goo.encode(device, encoder, &self.forge.targets, &prepared.lit_group, self.goo_frame.as_ref());
+            }
             if scene.optics.taa || scene.optics.render_scale < 0.999 || scene.optics.shutter > 0.0 {
                 self.forge.geometry.snapshot(device, encoder, &scene.meshes);
             }
@@ -2088,6 +2108,12 @@ impl crate::App {
         .map(|slot| renderer.slots.slot(slot).view("Forge Model Texture", 0, 1));
         // A logo pour: the flat layer's current frame (`logoSource`).
         let logo_params = scene_params(&graph_layer.params);
+        // Goo wears a layer's current frame (`gooSource`): a picture, a video, any layer.
+        layer.goo_frame = logo_params.get("gooSource").and_then(serde_json::Value::as_str)
+            .and_then(|id| id.strip_prefix("layer-frame:"))
+            .and_then(|id| self.scene_layers.get(id))
+            .and_then(|scene| scene.frame_slot.map(|slot| renderer.slots.slot(slot)))
+            .map(|slot| slot.view("Forge Goo Picture", 0, 1));
         layer.logo_frame = logo_params.get("logoSource").and_then(serde_json::Value::as_str)
             .and_then(|id| id.strip_prefix("layer-frame:"))
             .and_then(|id| self.scene_layers.get(id))

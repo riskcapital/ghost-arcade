@@ -1,6 +1,7 @@
 // Effects as the render core runs them: descriptors, effect passes and their memo, audio-reactive params.
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
 
+import { hasShaderContent } from '$lib/types';
 import { IsfAnchorResend } from '../isfAnchorResend';
 import { showTrackFrame } from '../../stores/showTrackFrame';
 import { interactiveParamsAreValues, type InteractiveLiveParams } from '../../renderer/nativeInteractiveGraph';
@@ -3053,7 +3054,7 @@ function normalizeScaleParam(params: Record<string, any>, shaderId = ''): number
 }
 
 export function nativeGpuParams(layer: Layer): [number, number, number, number, number, number, number, number] | null {
-  if (layer.type !== 'gpu' || !layer.gpuLayerContent) return null;
+  if (!hasShaderContent(layer.type) || !layer.gpuLayerContent) return null;
   const content = layer.gpuLayerContent;
   const params = content.params ?? {};
   const shaderId = content.shaderId || 'gpu';

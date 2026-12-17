@@ -51,8 +51,12 @@ const PLACED_KINDS = new Set(['mill', 'loom', 'orrery', 'flora', 'tectonic', 'ap
 
 export interface StagePlace {
   position: Vec3;
+  /** Degrees about Y (yaw). */
   turn: number;
   scale: number;
+  /** Degrees about X, then Z (applied after `turn`, as the core does). */
+  pitch?: number;
+  roll?: number;
 }
 export interface StageSystem {
   /** Stable slot identity so hiding/reordering duplicate systems preserves glass caches & clocks. */
@@ -60,6 +64,26 @@ export interface StageSystem {
   system: string;
   params?: Record<string, unknown>;
   place: StagePlace;
+}
+
+/**
+ * One object on a Stage: the ordered `systems` records a Stage layer stores
+ * once it has been edited (or created) through the Stage outliner or Studio.
+ * Old layers keep their flat `stageN*` keys; they read the same way and are
+ * migrated into records on the first structural edit (migrateStage).
+ */
+export interface StageInstance extends StageSystem {
+  id: string;
+  label?: string;
+  hidden?: boolean;
+  /**
+   * The legacy slot this object came from. Its position, turn and scale stay
+   * on the slot's keys (`stageNX` …) so saved automation keeps driving it, and
+   * the outliner edits those keys: one store, never two.
+   */
+  slot?: number;
+  /** Set when the record could not be read; kept so nothing is silently lost. */
+  broken?: string;
 }
 
 const slider = (
@@ -151,45 +175,213 @@ const num = (v: unknown, fallback: number, lo = -1e6, hi = 1e6) => {
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
 };
 
-/** The systems a stage layer's params name, in slot order. A `systems`
- *  array (authored in Studio) wins over the slot controls. */
 function supported(id: string, draft?: string) {
   return (!!draft && draft === id) || Object.hasOwn(BUILT_INS, id) || !!getApparitionSystem(id)?.bundle;
 }
-export function stageSystems(p: Record<string, unknown>, draft?: string): StageSystem[] {
+
+const SLOT_AXES = ['X', 'Y', 'Z', 'Turn', 'Scale'] as const;
+
+function slotPlace(p: Record<string, unknown>, i: number): StagePlace {
+  const [, x, z] = DEFAULT_SLOTS[i];
+  return {
+    position: [num(p[`stage${i}X`], x), num(p[`stage${i}Y`], 0), num(p[`stage${i}Z`], z)],
+    turn: num(p[`stage${i}Turn`], 0),
+    scale: num(p[`stage${i}Scale`], 1, 0.25, 2),
+  };
+}
+
+function readPlace(v: unknown): StagePlace | null {
+  const place = v as Partial<StagePlace> | null;
+  const position = place?.position;
+  if (!Array.isArray(position) || position.length !== 3 || !position.every((c) => Number.isFinite(Number(c))))
+    return null;
+  const angle = (a: unknown) => num(a, 0, -720, 720);
+  return {
+    position: position.map((c) => num(c, 0, -50, 50)) as Vec3,
+    turn: angle(place?.turn),
+    scale: num(place?.scale, 1, 0.05, 20),
+    ...(place?.pitch ? { pitch: angle(place.pitch) } : {}),
+    ...(place?.roll ? { roll: angle(place.roll) } : {}),
+  };
+}
+
+/**
+ * Every object a stage layer holds, in order, hidden and unreadable ones
+ * included (for the outliner). From `systems` records when present,
+ * otherwise from the legacy slot keys.
+ */
+export function stageInstances(p: Record<string, unknown> = {}): StageInstance[] {
   if (Array.isArray(p.systems)) {
-    return (p.systems as StageSystem[])
-      .map((s, idx) => (s && typeof s === 'object' ? { ...s, id: s.id ?? `sys-${idx}` } : s))
-      .filter((s) => s && typeof s.system === 'string' && supported(s.system) && s.place?.position?.length === 3)
-      .slice(0, STAGE_SLOTS);
+    const seen = new Set<string>();
+    return (p.systems as unknown[]).map((raw, idx) => {
+      const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<StageInstance>;
+      let id = typeof r.id === 'string' && r.id ? r.id : `sys-${idx}`;
+      while (seen.has(id)) id += '-copy';
+      seen.add(id);
+      const slot = Number.isInteger(r.slot) && r.slot! >= 0 && r.slot! < STAGE_SLOTS ? r.slot : undefined;
+      const place = slot !== undefined ? { ...slotPlace(p, slot), pitch: r.place?.pitch, roll: r.place?.roll } : readPlace(r.place);
+      const system = typeof r.system === 'string' ? r.system : '';
+      const inst: StageInstance = {
+        id,
+        system,
+        params: r.params && typeof r.params === 'object' ? r.params : {},
+        place: place ?? { position: [0, 0, 0], turn: 0, scale: 1 },
+        ...(r.label ? { label: String(r.label).slice(0, 60) } : {}),
+        ...(r.hidden ? { hidden: true } : {}),
+        ...(slot !== undefined ? { slot } : {}),
+      };
+      if (!system) inst.broken = 'No system named';
+      else if (!place) inst.broken = 'Unreadable placement';
+      return inst;
+    });
   }
-  const out: StageSystem[] = [];
+  const out: StageInstance[] = [];
   for (let i = 0; i < STAGE_SLOTS; i++) {
-    const [system, x, z] = DEFAULT_SLOTS[i];
-    const id = String(p[`stage${i}System`] ?? system);
-    if (!supported(id, draft) || p[`stage${i}Hidden`]) continue;
+    const system = String(p[`stage${i}System`] ?? DEFAULT_SLOTS[i][0]);
+    if (!system) continue;
     out.push({
       id: `slot-${i}`,
-      system: id,
+      system,
       params: (p[`stage${i}Params`] as Record<string, unknown>) ?? {},
-      place: {
-        position: [num(p[`stage${i}X`], x), num(p[`stage${i}Y`], 0), num(p[`stage${i}Z`], z)],
-        turn: num(p[`stage${i}Turn`], 0),
-        scale: num(p[`stage${i}Scale`], 1, 0.25, 2),
-      },
+      place: slotPlace(p, i),
+      slot: i,
+      ...(p[`stage${i}Hidden`] ? { hidden: true } : {}),
     });
   }
   return out;
 }
 
+/**
+ * The params update that turns a legacy stage into instance records. The
+ * slot keys stay as they are (automation and recovery); records point at
+ * them through `slot`. Already-migrated stages return null.
+ */
+export function migrateStage(p: Record<string, unknown> = {}): { systems: StageInstance[] } | null {
+  if (Array.isArray(p.systems)) return null;
+  return { systems: stageInstances(p) };
+}
+
+/** Params update writing `place` for an instance: to its slot keys when slot-bound. */
+export function placeUpdate(p: Record<string, unknown>, id: string, place: Partial<StagePlace>): Record<string, unknown> {
+  const list = stageInstances(p);
+  const inst = list.find((s) => s.id === id);
+  if (!inst) return {};
+  const next = { ...inst.place, ...place };
+  const update: Record<string, unknown> = {};
+  if (inst.slot !== undefined) {
+    const i = inst.slot;
+    const values = [next.position[0], next.position[1], next.position[2], next.turn, next.scale];
+    SLOT_AXES.forEach((axis, k) => (update[`stage${i}${axis}`] = values[k]));
+  }
+  update.systems = list.map((s) =>
+    s.id === id
+      ? { ...strip(s), place: s.slot !== undefined ? { pitch: next.pitch ?? 0, roll: next.roll ?? 0 } : next }
+      : strip(s),
+  );
+  return update;
+}
+
+/** A record as stored: slot-bound places keep only what the slot keys cannot hold. */
+function strip(s: StageInstance): Record<string, unknown> {
+  const { broken: _broken, ...rest } = s;
+  if (s.slot === undefined) return rest;
+  return { ...rest, place: { pitch: s.place.pitch ?? 0, roll: s.place.roll ?? 0 } };
+}
+
+/** Params update replacing the records (outliner add, reorder, delete, rename …). */
+export function writeInstances(list: StageInstance[]): { systems: Record<string, unknown>[] } {
+  return { systems: list.map(strip) };
+}
+
+export function uniqueInstanceId(list: { id: string }[], base = 'obj'): string {
+  const taken = new Set(list.map((s) => s.id));
+  for (let n = list.length + 1; ; n++) {
+    const id = `${base}-${n.toString(36)}`;
+    if (!taken.has(id)) return id;
+  }
+}
+
+/** Duplicate an object next to the original, with its own copy of every setting. */
+export function duplicateInstance(list: StageInstance[], id: string): StageInstance[] | null {
+  const i = list.findIndex((s) => s.id === id);
+  if (i < 0 || list.length >= STAGE_SLOTS) return null;
+  const src = list[i];
+  const x = src.place.position[0];
+  const copy: StageInstance = {
+    ...(JSON.parse(JSON.stringify(src)) as StageInstance),
+    id: uniqueInstanceId(list),
+    label: (src.label ?? '') ? `${src.label} copy` : undefined,
+    place: { ...src.place, position: [x + (x > 3.5 ? -1.5 : 1.5), src.place.position[1], src.place.position[2]] },
+  };
+  delete copy.slot;
+  delete copy.broken;
+  if (!copy.label) delete copy.label;
+  return [...list.slice(0, i + 1), copy, ...list.slice(i + 1)];
+}
+
+/** Why an object cannot join this stage, or null. */
+export function cannotAdd(list: StageInstance[], system: string): string | null {
+  if (list.length >= STAGE_SLOTS) return `This Stage already holds ${STAGE_SLOTS} objects`;
+  if (system === STAGE_SHADER_ID) return 'A Stage cannot hold another Stage';
+  if (Object.hasOwn(BUILT_INS, system) && list.some((s) => s.system === system))
+    return `${BUILT_INS[system].label} runs once per Stage; duplicate a Studio system instead`;
+  return null;
+}
+
+/** The systems a stage layer renders, in order (visible, readable, supported). */
+export function stageSystems(p: Record<string, unknown>, draft?: string): StageSystem[] {
+  const list = stageInstances(p);
+  // Solo (outliner): show one object without touching anyone's visibility.
+  const solo = typeof p.stageSolo === 'string' && list.some((s) => s.id === p.stageSolo) ? p.stageSolo : null;
+  return list
+    .filter((s) => (solo ? s.id === solo : !s.hidden) && !s.broken && supported(s.system, draft))
+    .slice(0, STAGE_SLOTS);
+}
+
+// ── Transforms: uniform-scale similarity, rotation applied Y, X, Z ──────
+type Mat3 = [number, number, number, number, number, number, number, number, number]; // column-major
+const rad = (d: number) => (d * Math.PI) / 180;
+function rotation(place: StagePlace): Mat3 {
+  const [sy, cy] = [Math.sin(rad(place.turn)), Math.cos(rad(place.turn))];
+  const [sx, cx] = [Math.sin(rad(place.pitch ?? 0)), Math.cos(rad(place.pitch ?? 0))];
+  const [sz, cz] = [Math.sin(rad(place.roll ?? 0)), Math.cos(rad(place.roll ?? 0))];
+  const ry: Mat3 = [cy, 0, -sy, 0, 1, 0, sy, 0, cy];
+  const rx: Mat3 = [1, 0, 0, 0, cx, sx, 0, -sx, cx];
+  const rz: Mat3 = [cz, sz, 0, -sz, cz, 0, 0, 0, 1];
+  return mul3(ry, mul3(rx, rz));
+}
+function mul3(a: Mat3, b: Mat3): Mat3 {
+  const out = new Array(9).fill(0) as Mat3;
+  for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) out[c * 3 + r] += a[k * 3 + r] * b[c * 3 + k];
+  return out;
+}
+const apply3 = (m: Mat3, v: Vec3): Vec3 => [0, 1, 2].map((r) => m[r] * v[0] + m[3 + r] * v[1] + m[6 + r] * v[2]) as Vec3;
+const transpose3 = (m: Mat3): Mat3 => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
+
+/** A similarity transform: world = position + scale · R · local. */
+interface Similarity {
+  r: Mat3;
+  s: number;
+  t: Vec3;
+}
+const fromPlace = (place: StagePlace): Similarity => ({ r: rotation(place), s: place.scale, t: place.position });
+const IDENT: Similarity = { r: [1, 0, 0, 0, 1, 0, 0, 0, 1], s: 1, t: [0, 0, 0] };
+const point = (m: Similarity, v: Vec3): Vec3 => apply3(m.r, v).map((c, i) => m.t[i] + m.s * c) as Vec3;
+const invert = (m: Similarity): Similarity => {
+  const r = transpose3(m.r);
+  return { r, s: 1 / m.s, t: apply3(r, m.t).map((c) => -c / m.s) as Vec3 };
+};
+const compose = (a: Similarity, b: Similarity): Similarity => ({ r: mul3(a.r, b.r), s: a.s * b.s, t: point(a, b.t) });
+/** Column-major 4x4, as the core's `place.matrix` reads it. */
+const matrix4 = (m: Similarity): number[] => [
+  ...m.r.slice(0, 3).map((c) => c * m.s), 0,
+  ...m.r.slice(3, 6).map((c) => c * m.s), 0,
+  ...m.r.slice(6, 9).map((c) => c * m.s), 0,
+  ...m.t, 1,
+].map((x) => Math.round(x * 1e6) / 1e6);
+
 function placePoint(place: StagePlace, v: Vec3): Vec3 {
-  const a = (place.turn * Math.PI) / 180;
-  const [x, y, z] = v.map((c) => c * place.scale) as Vec3;
-  return [
-    place.position[0] + x * Math.cos(a) + z * Math.sin(a),
-    place.position[1] + y,
-    place.position[2] - x * Math.sin(a) + z * Math.cos(a),
-  ];
+  return point(fromPlace(place), v);
 }
 
 /** The forge scene for a stage layer. */
@@ -216,29 +408,25 @@ export function stageParams(
     return { s, scene, own: scene.producers as Record<string, any>[] };
   });
   // Render in the volume's local frame. Inverting its similarity transform
-  // on the camera and every sibling keeps the voxel cache and mesh roots aligned.
-  const owner = entries.find((e) => e.own.some((q) => q.kind === 'matter'))?.s.place;
-  const local = (v: Vec3): Vec3 =>
-    owner
-      ? placePoint(
-          {
-            position: [0, 0, 0],
-            turn: -owner.turn,
-            scale: 1 / owner.scale,
-          },
-          v.map((x, i) => x - owner.position[i]) as Vec3,
-        )
-      : v;
+  // on the camera and every sibling keeps the voxel cache and mesh roots
+  // aligned, so moving the owner never rebuilds the field.
+  const ownerPlace = entries.find((e) => e.own.some((q) => q.kind === 'matter'))?.s.place;
+  const toLocal = ownerPlace ? invert(fromPlace(ownerPlace)) : IDENT;
+  const local = (v: Vec3): Vec3 => point(toLocal, v);
+  const ownerScale = ownerPlace?.scale ?? 1;
   for (const { s, scene, own } of entries) {
     first ??= scene;
-    const place: StagePlace = {
-      position: local(s.place.position),
-      turn: s.place.turn - (owner?.turn ?? 0),
-      scale: s.place.scale / (owner?.scale ?? 1),
+    const m = compose(toLocal, fromPlace(s.place));
+    // The plain fields stay for older cores; `matrix` carries pitch and roll.
+    const placed = {
+      position: m.t,
+      rotationY: s.place.turn - (ownerPlace?.turn ?? 0),
+      scale: m.s,
+      matrix: matrix4(m),
     };
     const hero = lights.length;
     for (const l of (scene.lights as Record<string, any>[]) ?? []) {
-      lights.push({ ...l, position: placePoint(place, l.position), target: placePoint(place, l.target ?? [0, 1, 0]) });
+      lights.push({ ...l, position: point(m, l.position), target: point(m, l.target ?? [0, 1, 0]) });
     }
     for (const q of own) {
       if (q.kind === 'matter') {
@@ -246,27 +434,19 @@ export function stageParams(
         const occurrence = cores.get(s.system) ?? 0;
         cores.set(s.system, occurrence + 1);
         const coreId = s.id ? `${s.id}` : String(occurrence);
-        producers.push({
-          ...q,
-          stageCore: `${s.system}#${coreId}`,
-          place: { position: place.position, rotationY: place.turn, scale: place.scale },
-        });
+        producers.push({ ...q, stageCore: `${s.system}#${coreId}`, place: placed });
       } else if (q.kind === 'mercurial') {
         // A world must not take over the shared stage camera.
         producers.push({ ...q, stageCamera: true });
       } else if (PLACED_KINDS.has(q.kind)) {
         if (q.kind !== 'apparition' && kinds.has(q.kind)) continue;
         kinds.add(q.kind);
-        producers.push({
-          ...q,
-          place: { position: place.position, rotationY: place.turn, scale: place.scale },
-          heroLight: hero,
-        });
+        producers.push({ ...q, place: placed, heroLight: hero });
       } else if (q.kind === 'primitive' && Array.isArray(q.position)) {
         producers.push({
           ...q,
-          position: placePoint(place, q.position as Vec3),
-          scale: (q.scale ?? [1, 1, 1]).map((c: number) => c * place.scale),
+          position: point(m, q.position as Vec3),
+          scale: (q.scale ?? [1, 1, 1]).map((c: number) => c * m.s),
         });
       } else {
         producers.push(q);
@@ -315,7 +495,7 @@ export function stageParams(
         roll: num(p.cameraRoll, 0),
         focalLength: num(p.lens, 35, 18, 135),
         fStop: num(p.aperture, 4, 0.7, 16),
-        focusDistance: distance / (owner?.scale ?? 1),
+        focusDistance: distance / ownerScale,
         rig: {
           kind: rig,
           angles: angles.map((a) => ({ position: local(a.position), target: local(a.target) })),

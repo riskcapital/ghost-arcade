@@ -1,3 +1,4 @@
+import { hasShaderContent } from '$lib/types';
 import * as THREE from 'three';
 import { withGroupsApart } from './groupsApart';
 import type { Layer, WarpCorners, BlendMode, MeshWarpGrid, Effect, ColorContent, MaskConfig, LayerShapeType, Point2D, ContentFitMode, EdgeEffect, GroupConfig, TransitionStyle } from '../types';
@@ -1684,7 +1685,7 @@ export class RenderEngine {
     if (l.type === 'text' && (l as any)._textTexture) return true;
     if (l.type === 'splat' && (l as any)._splatTexture) return true;
     if (l.type === 'model3d' && (l as any)._model3dTexture) return true;
-    if (l.type === 'gpu' && (l as any)._gpuLayerTexture) return true;
+    if (hasShaderContent(l.type) && (l as any)._gpuLayerTexture) return true;
     return false;
   }
 
@@ -2133,7 +2134,7 @@ export class RenderEngine {
     if (layer.type === 'text') return (layer as any)._textTexture;
     if (layer.type === 'splat') return (layer as any)._splatTexture;
     if (layer.type === 'model3d') return (layer as any)._model3dTexture;
-    if (layer.type === 'gpu') return (layer as any)._gpuLayerTexture;
+    if (hasShaderContent(layer.type)) return (layer as any)._gpuLayerTexture;
     if (layer.type === 'color' && layer.colorContent) return this.getOrCreateColorTexture(layer.id, layer.colorContent);
     return layer.source?.texture || obj.material.uniforms.uTexture.value;
   }
@@ -2148,7 +2149,7 @@ export class RenderEngine {
     // GPU shader layers can fade their dark background by setting
     // gpuLayerContent.bgOpacity < 1. All other layer types default
     // to 1.0, which is a no-op in the keying math.
-    obj.material.uniforms.uBgOpacity.value = layer.type === 'gpu'
+    obj.material.uniforms.uBgOpacity.value = hasShaderContent(layer.type)
       ? (layer.gpuLayerContent?.bgOpacity ?? 1.0)
       : 1.0;
 
