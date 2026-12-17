@@ -90,6 +90,10 @@ export const MODEL3D_AUTOMATABLE_PARAMS: readonly Model3DParamDescriptor[] = [
   p('beatScale', 'Beat Scale', '3D Beat', 0, 2, 0.01),
   p('beatRotate', 'Beat Rotate', '3D Beat', 0, 2, 0.01),
   p('beatExplode', 'Beat Explode', '3D Beat', 0, 2, 0.01),
+  // Apparition (model3dApparition.ts)
+  p('apparitionHaze', 'Haze', '3D Apparition', 0, 1, 0.01),
+  p('apparitionFocus', 'Depth of field', '3D Apparition', 0, 1, 0.01),
+  p('apparitionReflections', 'Reflections', '3D Apparition', 0, 1, 0.01),
 ] as const;
 
 export const MODEL3D_AUTOMATABLE_PARAM_MAP = new Map(
@@ -104,3 +108,18 @@ export const MODEL3D_AUTOMATABLE_GROUPS = Array.from(
     return groups;
   }, new Map<string, Model3DParamDescriptor[]>()),
 );
+
+/** The value at a param's dotted path, or undefined when it is not a number. */
+export function model3dParamValue(content: unknown, key: string): number | undefined {
+  let v: unknown = content;
+  for (const part of key.split('.')) v = v && typeof v === 'object' ? (v as Record<string, unknown>)[part] : undefined;
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
+
+/** A content update setting `key` (dotted) to `value`, siblings kept. */
+export function model3dParamPatch(content: Record<string, unknown>, key: string, value: number): Record<string, unknown> {
+  const [head, ...rest] = key.split('.');
+  if (!rest.length) return { [head]: value };
+  const inner = (content[head] && typeof content[head] === 'object' ? content[head] : {}) as Record<string, unknown>;
+  return { [head]: { ...inner, ...model3dParamPatch(inner, rest.join('.'), value) } };
+}

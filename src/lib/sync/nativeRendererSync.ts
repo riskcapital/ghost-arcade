@@ -155,7 +155,7 @@ import {
   MODEL3D_VERTEX_VEC4S,
   type Model3DNativeMesh,
 } from '$lib/renderer/model3dNative';
-import { model3dApparitionSourceId, model3dUsesApparition } from '$lib/renderer/model3dApparition';
+import { model3dApparitionSourceId, model3dUsesApparition, setModel3dMeshDiagonal } from '$lib/renderer/model3dApparition';
 import { splatUsesForge } from '$lib/splat/splatForge';
 import {
   buildSmoke3DNativeComputeGraph,
@@ -968,6 +968,7 @@ export class NativeRendererSync {
       });
       if (state.fileSig !== fileSig) return; // superseded
       state.mesh = mesh;
+      setModel3dMeshDiagonal(layerId, mesh.diagonal);
       state.meshUploadedSig = '';
       state.textureUploadedSig = '';
       state.animTime = 0;
