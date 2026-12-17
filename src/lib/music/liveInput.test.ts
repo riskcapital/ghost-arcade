@@ -7,7 +7,16 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LiveInputs, type BandInputSpec } from './liveInput';
+import { LiveInputs, linkAudioDeviceId, type BandInputSpec } from './liveInput';
+
+const linkTaps = vi.hoisted(() => [] as Array<{ node: object; release: () => void }>);
+vi.mock('../sync/linkAudio', () => ({
+  acquireLinkAudioInput: vi.fn(async () => {
+    const tap = { node: { connect: vi.fn(), disconnect: vi.fn() }, release: vi.fn() };
+    linkTaps.push(tap);
+    return tap;
+  }),
+}));
 
 type Listener = () => void;
 
@@ -200,6 +209,19 @@ describe('LiveInputs', () => {
     inputs.stop();
     expect(a.track.stop).toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('counts a Link Audio channel as an open device (it has no stream)', async () => {
+    deferredInputs();
+    const inputs = new LiveInputs({ onEvents: () => {} });
+    const { ctx } = fakeContext();
+    await inputs.start(ctx, [spec({ deviceId: linkAudioDeviceId('ch-1') })], strips().into);
+    await flush();
+    expect(linkTaps).toHaveLength(1);
+    expect(inputs.open).toBe(true);
+    inputs.stop();
+    expect(inputs.open).toBe(false);
+    expect(linkTaps[0].release).toHaveBeenCalled();
   });
 
   it('marks the inputs of an unplugged device', async () => {
