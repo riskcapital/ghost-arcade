@@ -3,7 +3,6 @@ import { project } from '../../stores/layers';
 import { mediaLibrary } from '../../stores/media';
 import { shaderLibrary } from '../../stores/shaderLibrary';
 import { mapBlocksPresets } from '../../stores/mapBlocksPresets';
-import { pathToFileUrl } from '../../storage/assetRegistry';
 import { parseISF } from '../../isf/parser';
 import type {
   BlendMode, ContentFitMode, CropRegion, Effect, EffectType, ISFInputDef, Layer, MaskConfig, MediaSource,
@@ -429,24 +428,13 @@ async function setLayerSource(input: Record<string, unknown>): Promise<McpToolRe
   switch (kind) {
     case 'media': {
       if (!SHADER_LAYER_TYPES.has(layer.type)) return fail(`A ${layer.type} layer draws its own content; put media on a media layer.`);
-      if (!ref) return fail('ref must be a media library id or an absolute file path.');
-      const item = get(mediaLibrary).find((m) => m.id === ref || m.name === ref);
-      let source: MediaSource;
-      if (item) {
-        source = { id: `mcp-media-${Date.now().toString(36)}`, type: item.type, name: item.name, src: item.src, ...(item._assetRef ? { _assetRef: item._assetRef } : {}) } as MediaSource;
-      } else if (/^(\/|[A-Za-z]:[\\/])/.test(ref)) {
-        const ext = ref.split('.').pop()?.toLowerCase() ?? '';
-        const type = ['mp4', 'mov', 'webm', 'm4v', 'mkv', 'avi', 'hap'].includes(ext) ? 'video'
-          : ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'exr', 'hdr'].includes(ext) ? 'image' : null;
-        if (!type) return fail(`"${ext}" is not a video or image file this tool can place.`);
-        const name = ref.split(/[\\/]/).pop() ?? ref;
-        source = {
-          id: `mcp-media-${Date.now().toString(36)}`, type, name, src: pathToFileUrl(ref),
-          _assetRef: { kind: 'local-file', originalPath: ref, name, mime: type === 'video' ? `video/${ext === 'mov' ? 'quicktime' : ext}` : `image/${ext === 'jpg' ? 'jpeg' : ext}` },
-        } as unknown as MediaSource;
-      } else {
-        return fail(`No media "${ref}" in the library. Use list_media_library, or give an absolute file path.`);
-      }
+      if (!ref) return fail('ref must be a media library id (list_media_library).');
+      // Only what the person imported: a path the library does not hold is
+      // refused, or any file on this computer could be put on a layer and read
+      // back with get_preview_frame.
+      const item = get(mediaLibrary).find((m) => m.id === ref || m.name === ref || (m._assetRef as { originalPath?: string } | undefined)?.originalPath === ref);
+      if (!item) return fail(`No media "${ref}" in the library. Use list_media_library; the person imports files themselves.`);
+      const source = { id: `mcp-media-${Date.now().toString(36)}`, type: item.type, name: item.name, src: item.src, ...(item._assetRef ? { _assetRef: item._assetRef } : {}) } as MediaSource;
       oneStep(() => project.setLayerSource(layer.id, source));
       return ok({ layerId: layer.id, source: { type: source.type, name: source.name } });
     }

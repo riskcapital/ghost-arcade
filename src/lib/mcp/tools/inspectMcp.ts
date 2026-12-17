@@ -204,7 +204,7 @@ async function listMedia(input: Record<string, unknown>): Promise<McpToolResult>
     total: hits.length,
     items: hits.slice(0, limit).map((i) => ({ ...i, description: i.description?.slice(0, 160) })),
     ...(hits.length > limit ? { more: hits.length - limit } : {}),
-    note: 'Pass ref to set_layer_source with the matching kind. 3D models, point clouds and audio are placed by file path.',
+    note: 'Pass ref to set_layer_source with the matching kind. Media is placed by its library id; the person imports files.',
   });
 }
 
