@@ -66,11 +66,12 @@ describe('lyric looks in Apparition 3D', () => {
 });
 
 describe('3D lyric presets', () => {
-  it('a 3D look turns Apparition 3D on; a flat look turns it back to 2D, keeping its settings', () => {
+  it('a 3D look turns Apparition 3D on; a flat look leaves the Render switch alone', () => {
     const on = applyLyricPreset('neon-fog', undefined, { material: 'brass', render: '2d' });
     expect(on.apparition3d).toMatchObject({ render: 'apparition3d', material: 'neon' });
-    const off = applyLyricPreset('slit-light', undefined, on.apparition3d);
-    expect(off.apparition3d).toMatchObject({ render: '2d', material: 'neon' });
+    // Picking a flat tile (Classic included) must not knock a 3D text back to 2D.
+    expect(applyLyricPreset('slit-light', undefined, on.apparition3d).apparition3d).toBeUndefined();
+    expect(applyLyricPreset('classic', undefined, on.apparition3d).apparition3d).toBeUndefined();
     expect(applyLyricPreset('slit-light', undefined, undefined).apparition3d).toBeUndefined();
   });
 });

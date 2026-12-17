@@ -10,6 +10,7 @@
 import type { Layer, LightPaintingContent, SVGContent, TextContent } from '../types';
 import type { LinesContent } from '../lines/types';
 import { lineShapeRenderPoints } from '../lines/geometry';
+import { apparitionAvailable } from '../features';
 
 export type Creative3dRender = '2d' | 'apparition3d';
 export type Creative3dKind = 'lines' | 'paint' | 'text' | 'svg';
@@ -142,6 +143,8 @@ export function creative3dSettings(layer: CreativeLayer): Creative3dSettings | n
 export function creative3dOn(layer: CreativeLayer): boolean {
   const content = contentOf(layer);
   if (content?.apparition3d?.render !== 'apparition3d') return false;
+  // No engine in this build: the layer draws its flat look.
+  if (!apparitionAvailable()) return false;
   if (layer.type === 'svg') return !!layer.svgContent?.svgSource;
   return true;
 }

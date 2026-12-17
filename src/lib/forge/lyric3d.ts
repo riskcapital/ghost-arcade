@@ -61,13 +61,14 @@ export interface GlyphMask { key: string; w: number; h: number; b64: string; siz
 
 const glyphMasks = new Map<string, GlyphMask | null>();
 
-export function glyphMask(content: Pick<TextContent, 'fontFamily' | 'fontWeight' | 'fontStyle' | 'fontSize'>, ch: string): GlyphMask | null {
+/** `em`: the most pixels the letter's em is drawn at (more detail for big type). */
+export function glyphMask(content: Pick<TextContent, 'fontFamily' | 'fontWeight' | 'fontStyle' | 'fontSize'>, ch: string, em0 = GLYPH_EM): GlyphMask | null {
   const fs = Math.min(1000, Math.max(4, num(content.fontSize, 120)));
   // A bundled font still loading would draw the fallback: wait for it (the letter shows a frame or two later).
   if (!ensureFontLoaded(content.fontFamily, content.fontWeight, content.fontStyle)) return null;
-  const id = `${content.fontFamily}|${content.fontWeight}|${content.fontStyle}|${fs}|${ch}|${fontLoadEpoch()}`;
+  const id = `${content.fontFamily}|${content.fontWeight}|${content.fontStyle}|${fs}|${ch}|${fontLoadEpoch()}${em0 === GLYPH_EM ? '' : `|${em0}`}`;
   if (glyphMasks.has(id)) return glyphMasks.get(id) ?? null;
-  const k = Math.min(1, GLYPH_EM / fs);
+  const k = Math.min(1, em0 / fs);
   const em = fs * k;
   const pad = Math.ceil(em * 0.25);
   const probe = canvas2d(4, 4);

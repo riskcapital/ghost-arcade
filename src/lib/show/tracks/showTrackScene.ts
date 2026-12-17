@@ -157,12 +157,11 @@ function drive(layer: Layer, state: ShowTrackState, source: MediaSource | null):
     const text = scroll ? `${prev}\n${line}\n${(clip.nextLine ?? '').replace(/\n/g, ' ')}` : line;
     const from = [...prev].length;
     // A block's Apparition 3D look renders that block in 3D (a flat verse, a chorus in chrome).
+    // A flat look keeps the layer's own Render: a layer set to Apparition 3D stays in 3D.
     const blockPreset = media.lyricLook ? lyricPreset(media.lyricLook.preset) : undefined;
     const apparition3d = blockPreset?.apparition
       ? { ...(layer.textContent.apparition3d ?? {}), ...blockPreset.apparition }
-      : media.lyricLook && layer.textContent.apparition3d?.render === 'apparition3d'
-        ? { ...layer.textContent.apparition3d, render: '2d' as const }
-        : undefined;
+      : undefined;
     next.textContent = {
       ...layer.textContent, text,
       ...(media.lyricLook ? { lyricLook: media.lyricLook } : {}),
