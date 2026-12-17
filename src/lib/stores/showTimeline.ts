@@ -1845,14 +1845,19 @@ export function normalizeClipMedia(raw: unknown): ShowClipMedia | null {
         const r = (w ?? {}) as Record<string, unknown>;
         const start = Number(r.start), end = Number(r.end);
         return typeof r.text === 'string' && Number.isFinite(start) && Number.isFinite(end) && end >= start
-          ? [{ text: r.text, start: Math.max(0, start), end: Math.max(0, end) }] : [];
+          ? [{ text: r.text, start: Math.max(0, start), end: Math.max(0, end), ...(r.stress === 'hero' || r.stress === 'soft' ? { stress: r.stress as 'hero' | 'soft' } : {}) }] : [];
       })
       : [];
     if (words.length) media.words = words;
     else delete media.words;
+    // A block's own lyric look: kept when it names a look (the renderer fills in the rest).
+    const look = m.lyricLook as Record<string, unknown> | undefined;
+    if (look && typeof look === 'object' && typeof look.preset === 'string') media.lyricLook = { ...(look as unknown as NonNullable<ShowClipMedia['lyricLook']>) };
+    else delete media.lyricLook;
   } else {
     delete media.text;
     delete media.words;
+    delete media.lyricLook;
   }
   const pattern = media.kind === 'layer' ? normalizePatternBlock(m.pattern) : null;
   if (pattern) media.pattern = pattern;

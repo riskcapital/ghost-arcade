@@ -2965,6 +2965,7 @@ export class NativeRendererSync {
               audioDrive: state.audioDrive,
               words: layer._textClip?.words,
               clipDuration: layer._textClip?.duration,
+              lineRange: layer._textClip?.lineRange,
               // A lyric look reads the show's smooth music (eased pulse, swell and clock), never raw bands.
               motion: layer._textClip?.words?.length && shown.lyricLook && shown.lyricLook.preset !== 'classic'
                 ? (() => { const m = showAudioMotion(sound, 1); return { pulse: m.pulse, swell: m.swell, flow: m.flow }; })()

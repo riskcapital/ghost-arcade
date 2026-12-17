@@ -1944,11 +1944,11 @@ export interface TextHighlight {
 export const DEFAULT_TEXT_HIGHLIGHT: TextHighlight = { mode: 'karaoke', color: '#ffd23f', dim: 0.4 };
 
 /** How a word (or letter, or the whole line) arrives on its own beat. */
-export type LyricRevealKind = 'none' | 'fade' | 'slit' | 'iris' | 'spot' | 'ink' | 'sweep' | 'rise' | 'drawOn' | 'decode' | 'push';
+export type LyricRevealKind = 'none' | 'fade' | 'slit' | 'iris' | 'spot' | 'ink' | 'sweep' | 'rise' | 'drawOn' | 'decode' | 'push' | 'assemble';
 /** What the word being sung does. */
 export type LyricActiveKind = 'none' | 'lift' | 'ignite' | 'inkSweep' | 'weight' | 'pop';
 /** How words leave at the end of the block. */
-export type LyricExitKind = 'none' | 'fade' | 'blur' | 'fall' | 'burn' | 'slitClose' | 'decode';
+export type LyricExitKind = 'none' | 'fade' | 'blur' | 'fall' | 'burn' | 'slitClose' | 'decode' | 'dissolve';
 
 /**
  * A lyric look: In, Active and Out stages driven by word timing, plus smooth
@@ -1960,6 +1960,9 @@ export interface LyricLook {
   preset: string;
   /** What arrives on its own beat. */
   unit: 'letter' | 'word' | 'line';
+  /** Where the words sit: the text's own layout, a poster stack (stressed words big), one word at a
+   *  time filling the frame, or a scroll of lines (the lines before and after, dimmed). Unset: centre. */
+  layout?: 'centre' | 'stack' | 'one' | 'scroll' | 'space' | 'wrap';
   reveal: LyricRevealKind;
   /** Seconds the reveal takes; it starts a little before the word is sung. */
   revealLength: number;
@@ -3479,7 +3482,7 @@ export interface Layer {
   /** A Timeline text clip on this Text layer: seconds into the clip when the
    *  scene was built (the frame clock carries it on from there at `rate`,
    *  held while `paused`) and the words' timings. Never saved. */
-  _textClip?: { clipId: string; localTime: number; rate: number; paused: boolean; words?: LyricWord[]; duration?: number };
+  _textClip?: { clipId: string; localTime: number; rate: number; paused: boolean; words?: LyricWord[]; duration?: number; lineRange?: [number, number] };
   /** Values on this scene layer that follow the A/B crossfader; the frame
    *  sync puts the fader's position into them on every frame
    *  (renderer/vjCrossfadeFrame.ts). Never saved. */
@@ -5742,6 +5745,8 @@ export interface ShowClipMedia {
   text?: string;
   /** 'text': when each word is sung, for the karaoke / word highlight. */
   words?: LyricWord[];
+  /** 'text': this block's own lyric look (unset: the layer's). */
+  lyricLook?: LyricLook;
   /** 'layer' on a Lines layer's row: the block plays one of its line patterns
    *  (patterns/patternBlock.ts). */
   pattern?: import('./patterns/patternBlock').PatternBlock;

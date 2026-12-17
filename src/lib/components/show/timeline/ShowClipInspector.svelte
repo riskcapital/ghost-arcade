@@ -1,5 +1,6 @@
 <script lang="ts">
   import { spreadWords } from '../../../show/lyrics/lyricsImport';
+  import { BLOCK_LOOK_LAYER, blockLookFor, cycleWordStress, LYRIC_PRESETS } from '../../../text/lyricLook';
   /**
    * The selected block in the side column's Inspector: a title row (its
    * picture, name, where it is, ⋯ for the block menu), Replace and Show in
@@ -103,6 +104,18 @@
       media.words = clip.media.words.map((w, i) => ({ ...w, text: text.split(' ')[i] ?? w.text }));
     }
     showTimeline.replaceLayerClipMedia(clip.id, media);
+  }
+  /** This block's own look (or the layer's): set from a preset, keeping the layer's type. */
+  function setBlockLook(choice: string) {
+    if (!clip) return;
+    const { lyricLook: _old, ...rest } = clip.media;
+    const look = blockLookFor(choice);
+    showTimeline.replaceLayerClipMedia(clip.id, look ? { ...rest, lyricLook: look } : rest);
+  }
+  /** A word's stress moves on one step: none, hero (the look's emphasis), soft (stays quiet). */
+  function cycleStress(index: number) {
+    if (!clip?.media.words) return;
+    showTimeline.replaceLayerClipMedia(clip.id, { ...clip.media, words: cycleWordStress(clip.media.words, index) });
   }
   function respread() {
     if (!clip) return;
@@ -275,6 +288,23 @@
           <span class="ci-note">{clip.media.words?.length ? `${clip.media.words.length} timed words` : 'No word timing'}</span>
           <button class="ci-btn" disabled={locked || !(clip.media.text ?? '').trim()} onclick={respread} title="Time the words evenly across the block">Spread words</button>
         </div>
+        <div class="ci-row">
+          <span class="ci-l">Look</span>
+          <select value={clip.media.lyricLook?.preset ?? BLOCK_LOOK_LAYER} disabled={locked}
+            onchange={(e) => setBlockLook((e.currentTarget as HTMLSelectElement).value)} data-clip-lyric-look
+            title="This block's own lyric look, so a verse and a chorus can differ">
+            <option value={BLOCK_LOOK_LAYER}>The layer's look</option>
+            {#each LYRIC_PRESETS as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+          </select>
+        </div>
+        {#if clip.media.words?.length}
+          <div class="ci-words" role="group" aria-label="Word stress">
+            {#each clip.media.words as w, i (i)}
+              <button class="ci-word" class:hero={w.stress === 'hero'} class:soft={w.stress === 'soft'} disabled={locked}
+                onclick={() => cycleStress(i)} title="Click: none → hero → soft. Hero words take the look's emphasis; soft ones stay quiet." data-clip-word={i}>{w.text}</button>
+            {/each}
+          </div>
+        {/if}
       </section>
     {:else if clip.media.pattern && track}
       <PatternBlockSection {clip} layerId={track.layerId} {locked} hasPrev={!!prev} onxfade={(on) => setXfade(on)} />
@@ -508,6 +538,14 @@
   }
   .ci-lyric:focus { outline: none; border-color: var(--ga-selection-line, #5278ff); }
   .ci-note { align-self: center; font-size: 11px; color: var(--ga-ink-2, #8a867f); }
+  .ci-words { display: flex; flex-wrap: wrap; gap: 4px; }
+  .ci-word {
+    height: 22px; padding: 0 7px; border-radius: 4px; cursor: pointer; font: inherit; font-size: var(--ga-text-meta, 11px); font-weight: 600;
+    color: var(--ga-ink-1, #ada9a2); background: var(--ga-card, #16140f); border: 1px solid var(--ga-line-2, rgba(245, 236, 222, 0.13));
+  }
+  .ci-word:hover:not(:disabled) { color: var(--ga-ink-0, #f2ede4); border-color: var(--ga-line-3, rgba(245, 236, 222, 0.22)); }
+  .ci-word.hero { color: var(--ga-selection-ink, #fff); background: var(--ga-selection-bg, rgba(82, 120, 255, 0.18)); border-color: var(--ga-selection-line, #5278ff); }
+  .ci-word.soft { font-style: italic; opacity: 0.55; }
   .ci-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 8px; }
   .ci-row > .ci-l { font-size: var(--ga-text-control, 12px); color: var(--ga-ink-1, #ada9a2); }
   .ci-field {

@@ -112,7 +112,9 @@ export function applyParamOverrides(target: Layer, overrides: ParamOverrideSet):
       }
     } else if (key.startsWith('text:') && next.textContent) {
       const path = key.slice('text:'.length);
-      // A highlight that was never set starts from its defaults.
+      // A highlight that was never set starts from its defaults; a lyric look that was never
+      // picked is left alone (it draws as Classic, whatever its values).
+      if (path.startsWith('lyricLook.') && !next.textContent.lyricLook) continue;
       const base = path.startsWith('highlight.') && !next.textContent.highlight
         ? { ...next.textContent, highlight: { ...DEFAULT_TEXT_HIGHLIGHT } }
         : next.textContent;
