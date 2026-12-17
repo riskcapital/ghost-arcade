@@ -34,7 +34,24 @@ function register(ctx) {
 
   // --- Ableton bridge ---
   const appRoot = path.join(__dirname, '..');
-  ipcMain.handle('ableton_bridge_start', () => abletonBridge.start(ctx.mainWindow));
+  ipcMain.handle('ableton_bridge_start', () => {
+    // LAN mode as saved: the listener binds the network only when it is on.
+    abletonBridge.configureLan(abletonBridge.lanSettings(app));
+    return abletonBridge.start(ctx.mainWindow);
+  });
+  // LAN mode: Live on another computer, every datagram signed with a shared key.
+  ipcMain.handle('ableton_bridge_lan', () => ({ ...abletonBridge.status().lan, addresses: abletonBridge.lanAddresses() }));
+  ipcMain.handle('ableton_bridge_lan_set', (_, args = {}) => abletonBridge.setLan(app, { enabled: !!args.enabled, newKey: !!args.newKey }));
+  ipcMain.handle('ableton_bridge_lan_export', async (_, args = {}) => {
+    const picked = await dialog.showOpenDialog(ctx.mainWindow, {
+      title: 'Choose where to save the Live script for the other computer',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (picked.canceled || !picked.filePaths[0]) return { ok: false, canceled: true };
+    const result = abletonBridge.exportLanScript(app, appRoot, picked.filePaths[0], String(args.appHost || ''));
+    if (result.ok) shell.showItemInFolder(path.join(result.path, 'config.json'));
+    return result;
+  });
   ipcMain.handle('ableton_bridge_stop', () => {
     abletonBridge.stop();
     return { ok: true };

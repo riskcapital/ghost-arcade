@@ -9,6 +9,12 @@
 # Ghost Arcade listens on 127.0.0.1:11050; this script listens on
 # 127.0.0.1:11051 for requests (resync, launch, transport, what to watch).
 #
+# LAN mode (Live and Ghost Arcade on two computers): a config.json beside
+# this file, written by Ghost Arcade's Export LAN Remote Script, gives the
+# Ghost Arcade computer's address and a shared key. Every datagram is then
+# signed (lan.py), and anything from another computer without a good
+# signature is dropped. Without config.json nothing changes: loopback only.
+#
 # Works with Live 10 (Python 2.7) through Live 12 (Python 3.11).
 #
 # Protocol 6 adds, for the Timeline: set_locators (create or move
@@ -25,10 +31,19 @@
 
 import errno
 import json
+import os
 import socket
 import time
 
 import Live
+
+try:
+    from . import lan
+except ImportError:
+    # Loaded as a lone file (a test harness): lan.py sits beside it.
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import lan
 
 try:
     from _Framework.ControlSurface import ControlSurface
@@ -55,6 +70,10 @@ NOTE_LIMIT = 512
 # Every datagram stays under this size: macOS drops UDP sends over 9216
 # bytes by default.
 CHUNK_BYTES = 8000
+# Signed datagrams are longer (the message is quoted inside): smaller chunks.
+LAN_CHUNK_BYTES = 6000
+# A port that was busy is tried again this often (update_display ticks).
+REBIND_TICKS = 30
 # Windows reports an earlier send to a closed port as a reset on recvfrom.
 RESET_ERRORS = (errno.ECONNRESET, 10054)
 # Live's Looper: its class name, and its State parameter's values.
@@ -137,6 +156,13 @@ class GhostArcade(ControlSurface):
         self._socket = None
         self._send_failed = False
         self._ticks = 0
+        # LAN mode, from config.json beside this file (None: loopback only).
+        self._lan = lan.load_config(os.path.dirname(os.path.abspath(__file__)))
+        self._replay = lan.ReplayGuard()
+        self._rejected = 0
+        if self._lan is not None:
+            global CHUNK_BYTES
+            CHUNK_BYTES = LAN_CHUNK_BYTES
         self._scene_signature = None
         self._track_signatures = {}
         self._scan = 0
@@ -200,6 +226,10 @@ class GhostArcade(ControlSurface):
 
     def update_display(self):
         ControlSurface.update_display(self)
+        if self._socket is None and self._ticks % REBIND_TICKS == 0:
+            # The port was busy (another copy of the script, or Live still
+            # closing the last set): try again.
+            self._open_socket(quiet=True)
         self._receive()
         if self._rebuild:
             self._rebuild = False
@@ -229,26 +259,43 @@ class GhostArcade(ControlSurface):
 
     # Transport
 
-    def _open_socket(self):
+    def _app_address(self):
+        if self._lan is not None:
+            return (self._lan["app_host"], self._lan["app_port"])
+        return APP_ADDRESS
+
+    def _bind_address(self):
+        if self._lan is not None:
+            return (self._lan["bind_host"], self._lan["script_port"])
+        return SCRIPT_ADDRESS
+
+    def _open_socket(self, quiet=False):
+        address = self._bind_address()
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 16)
             except Exception:
                 pass
-            sock.bind(SCRIPT_ADDRESS)
+            sock.bind(address)
             sock.setblocking(False)
             self._socket = sock
+            if quiet:
+                self._notify("Ghost Arcade connected")
+            if self._lan is not None:
+                self._log("Ghost Arcade: LAN mode, sending to %s:%d" % self._app_address())
         except Exception as error:
             self._socket = None
-            self._log("Ghost Arcade: could not open port %d (%s)" % (SCRIPT_ADDRESS[1], error))
-            self._notify("Ghost Arcade: port %d is busy" % SCRIPT_ADDRESS[1])
+            if not quiet:
+                self._log("Ghost Arcade: could not open %s:%d (%s)" % (address[0], address[1], error))
+                self._notify("Ghost Arcade: port %d is busy, trying again" % address[1])
 
     def _send(self, message):
         if self._socket is None:
             return
         try:
-            self._socket.sendto(_dumps(message).encode("utf-8"), APP_ADDRESS)
+            text = lan.seal(self._lan["key"], message) if self._lan is not None else _dumps(message)
+            self._socket.sendto(text.encode("utf-8"), self._app_address())
         except Exception as error:
             # Usually Ghost Arcade isn't listening yet and the next heartbeat
             # retries; log the first failure in case it's something else.
@@ -261,15 +308,32 @@ class GhostArcade(ControlSurface):
             return
         for _ in range(64):
             try:
-                data, _address = self._socket.recvfrom(65536)
+                data, address = self._socket.recvfrom(65536)
             except socket.error as error:
                 if getattr(error, "errno", None) in RESET_ERRORS:
                     continue
                 return
             try:
-                self._handle(json.loads(data.decode("utf-8")))
+                message = self._open(data.decode("utf-8"), address)
+                if message is not None:
+                    self._handle(message)
             except Exception as error:
                 self._log("Ghost Arcade: bad request (%s)" % error)
+
+    def _open(self, text, address):
+        """A request, or None when it is dropped: from another computer it must be signed with the key."""
+        if self._lan is not None:
+            message, why = lan.open_packet(self._lan["key"], text, self._replay)
+            if message is not None:
+                return message
+            if why != "unsigned" or not lan.is_loopback(address[0]):
+                self._rejected += 1
+                if self._rejected in (1, 10, 100):
+                    self._log("Ghost Arcade: dropped a request from %s (%s)" % (address[0], why))
+                return None
+        elif not lan.is_loopback(address[0]):
+            return None
+        return json.loads(text)
 
     def _track(self, index):
         """A track by index; -1 is the master track."""
@@ -610,6 +674,7 @@ class GhostArcade(ControlSurface):
             "beat": song.current_song_time,
             "xf": _normalized(self._crossfader()),
             "rev": self._revision,
+            "lan": self._lan is not None,
         })
 
     def _crossfader(self):
