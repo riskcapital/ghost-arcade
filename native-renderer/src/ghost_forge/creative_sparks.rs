@@ -248,16 +248,19 @@ fn births(spec: &Spec) -> Vec<Birth> {
     if amount <= 0.0 { return out; }
     match &spec.body {
         Body::Lines(_) => {
-            let style = match spec.particles { Some(s) => s, None => spec.line_look.shed() };
-            let Some(style) = style else { return out };
-            for path in line_fixtures_paths(spec) { shed_along(&path, style, amount, 1.0, &mut out); }
+            for (look, path) in line_fixtures_paths(spec) {
+                let style = match spec.particles { Some(s) => s, None => look.shed() };
+                if let Some(style) = style { shed_along(&path, style, amount, 1.0, &mut out); }
+            }
         }
         Body::Paint(strokes) => {
             for s in strokes {
-                let style = match spec.particles { Some(s) => s, None => s.brush.shed() };
+                // 2D strokes shed nothing; a 3D brush its own (or the layer's choice).
+                let Some(brush) = s.brush else { continue };
+                let style = match spec.particles { Some(p) => p, None => brush.shed() };
                 let Some(style) = style else { continue };
                 let path = stroke_samples(s, spec);
-                shed_along(&path, style, amount, 1.0, &mut out);
+                shed_along(&path, style, amount * s.particles, 1.0, &mut out);
             }
         }
         _ => {}

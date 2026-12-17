@@ -641,7 +641,9 @@ fn creative_light_contact_sheets() {
         let (_t, emission) = emission_frame(&gpu, &drawn);
         let lines = drawn_json(&drawn, true);
         let mut tiles = Vec::new();
-        for look in ["neon-glass", "laser", "liquid-chrome", "plasma", "fibre-optic", "led-tape", "molten-core", "electric-arc", "hologram", "volumetric"] {
+        let looks = ["neon-glass", "laser", "liquid-chrome", "plasma", "fibre-optic", "led-tape", "molten-core", "electric-arc", "hologram", "volumetric"];
+        let n = std::env::var("GA_CREATIVE_LOOKS").ok().and_then(|v| v.parse().ok()).unwrap_or(looks.len());
+        for look in looks.into_iter().take(n) {
             let mut p = defaults("lines");
             p["material"] = json!(look);
             p["lines"] = json!(lines);

@@ -59,6 +59,8 @@ pub(crate) enum Style {
     Aurora = 12,
     /// A soft-edged ribbon (ink, calligraphy, paint).
     Ribbon = 13,
+    /// A 2D line or stroke shown flat: the frame itself, pixel for pixel.
+    Flat = 14,
 }
 
 /// The Lines layer's ten 3D looks.
@@ -73,7 +75,7 @@ pub(crate) enum LineLook {
     LiquidChrome,
     /// A plasma tube: a thread of plasma, charges running along it.
     Plasma,
-    /// A fibre optic bundle: seven strands, pulses running down each.
+    /// A fibre optic bundle: five strands, pulses running down each.
     Fibre,
     /// LED pixel tape on a dark strip: pixels chasing.
     LedTape,
@@ -164,7 +166,7 @@ impl Shed {
     pub(crate) fn density(self) -> f32 {
         match self {
             Self::Embers => 700.0,
-            Self::Sparks => 900.0,
+            Self::Sparks => 600.0,
             Self::Pollen => 800.0,
             Self::Streamers => 900.0,
             Self::Glitter => 700.0,
@@ -172,7 +174,7 @@ impl Shed {
             Self::Fireflies => 160.0,
             Self::Orbit => 700.0,
             Self::Motes => 450.0,
-            Self::Smoke => 260.0,
+            Self::Smoke => 170.0,
         }
     }
 }
@@ -426,26 +428,33 @@ pub(crate) fn stroke_samples(stroke: &Stroke, spec: &Spec) -> Vec<Sample> {
 
 // ---------------------------------------------------------------- builders
 
-/// A round tube round a path: `radius` times each sample's radius, its axis
+/// A tube round a path: `radius` times each sample's radius, its axis
 /// `lift` out of the wall, `offset` (across, out) from the centre; rounded
-/// ends; `around` runs 0..1 from the side, through the front, round.
+/// ends. Only its front half is built (the camera faces the wall and never
+/// sees behind a fixture), with as many facets as its size on screen
+/// needs: thin facets would only cost shading. `around` runs 0..0.5 from
+/// one side, through the front (0.25), to the other.
 #[allow(clippy::too_many_arguments)]
 fn tube(path: &[Sample], radius: f32, lift: f32, sides: usize, tag: u8, caps: bool, out: &mut Built, offset: impl Fn(&Sample) -> [f32; 2]) {
     if path.len() < 2 { return; }
+    let widest = path.iter().map(|x| x.r).fold(0.0f32, f32::max) * radius;
+    // About 4 px a facet at 1080p (the surface is 2 m tall).
+    let facets = ((widest * 540.0 * std::f32::consts::PI / 4.0).ceil() as usize).clamp(3, (sides / 2).max(3));
+    let lanes = facets + 1;
     let base = out.verts.len() as u32;
     let ring = |o: &mut Built, x: &Sample, axial: f32, r: f32, shift: f32| {
         let side = [x.t[1], -x.t[0]];
         let [across, outz] = offset(x);
         let c = [x.c[0] + side[0] * across + x.t[0] * shift, x.c[1] + side[1] * across + x.t[1] * shift, lift + outz];
         let cs = (1.0 - axial * axial).max(0.0).sqrt();
-        for j in 0..sides {
-            let a = j as f32 / sides as f32 * std::f32::consts::TAU;
+        for j in 0..lanes {
+            let a = j as f32 / facets as f32 * std::f32::consts::PI;
             let n = normalize3([side[0] * a.cos() * cs + x.t[0] * axial, side[1] * a.cos() * cs + x.t[1] * axial, a.sin() * cs]);
             let p = [c[0] + side[0] * a.cos() * r, c[1] + side[1] * a.cos() * r, c[2] + a.sin() * r];
-            o.verts.push(vtx(p, n, x.uv, x.s, j as f32 / sides as f32, tag));
+            o.verts.push(vtx(p, n, x.uv, x.s, j as f32 / facets as f32 * 0.5, tag));
         }
     };
-    let caps_n = if caps { 4 } else { 0 };
+    let caps_n = if caps { 3 } else { 0 };
     let first = path[0];
     for k in 0..caps_n {
         let th = (1.0 - k as f32 / caps_n as f32) * std::f32::consts::FRAC_PI_2;
@@ -459,7 +468,7 @@ fn tube(path: &[Sample], radius: f32, lift: f32, sides: usize, tag: u8, caps: bo
         let r = last.r * radius;
         ring(out, &last, th.sin(), (r * th.cos()).max(1e-5), r * th.sin());
     }
-    strip_indices(path.len() + 2 * caps_n, sides, true, &mut out.idx, base);
+    strip_indices(path.len() + 2 * caps_n, lanes, false, &mut out.idx, base);
 }
 
 /// A flat ribbon facing the camera, `half` times each radius across, bowed
@@ -522,6 +531,16 @@ fn every(path: &[Sample], pitch: f32) -> Vec<Sample> {
     out
 }
 
+/// A path keeping a sample about every `step` metres (and its last).
+fn thin(path: &[Sample], step: f32) -> Vec<Sample> {
+    let mut out: Vec<Sample> = Vec::with_capacity(path.len());
+    for x in path {
+        if out.last().is_none_or(|l| x.s - l.s >= step) { out.push(*x); }
+    }
+    if let (Some(l), Some(e)) = (out.last(), path.last()) && l.s < e.s { out.push(*e); }
+    out
+}
+
 /// Glass beads strung along a stroke (bubbles).
 fn beads(path: &[Sample], out: &mut Built) {
     let mut since = f32::MAX;
@@ -557,21 +576,62 @@ fn line_radius(line: &super::creative3d::Line, spec: &Spec) -> f32 {
 }
 
 /// Each visible line's centre, resampled (what its particles shed from).
-pub(crate) fn line_fixtures_paths(spec: &Spec) -> Vec<Vec<Sample>> {
+pub(crate) fn line_fixtures_paths(spec: &Spec) -> Vec<(LineLook, Vec<Sample>)> {
     let super::creative3d::Body::Lines(lines) = &spec.body else { return Vec::new() };
     lines.iter().filter_map(|line| {
+        let look = line.look?;
         let mut pts: Vec<[f32; 2]> = line.points.iter().map(|q| spec.at(q[0], q[1])).collect();
         if line.closed && pts.len() > 2 { pts.push(pts[0]); }
         let r = line_radius(line, spec);
         let path = resample(spec, &pts, 0.01, r);
-        (!path.is_empty()).then_some(path)
+        (!path.is_empty()).then_some((look, path))
     }).collect()
 }
 
 /// A Lines layer's fixtures: per look, the parts each line is made of.
 pub(crate) fn line_fixtures(spec: &Spec, lines: &[super::creative3d::Line]) -> Vec<Built> {
-    let look = spec.line_look;
-    let mut parts: Vec<Built> = match look {
+    // Every look in use gets its parts; 2D lines share one flat part.
+    let mut sets: Vec<(LineLook, Vec<Built>)> = Vec::new();
+    let mut flat = Built::light(Style::Flat, 1.0, 0.0);
+    for (li, line) in lines.iter().enumerate() {
+        let Some(look) = line.look else {
+            flat_line(spec, line, &mut flat);
+            continue;
+        };
+        let at = match sets.iter().position(|(l, _)| *l == look) {
+            Some(i) => i,
+            None => { sets.push((look, look_parts(look))); sets.len() - 1 }
+        };
+        build_line(spec, line, li, look, &mut sets[at].1);
+    }
+    let mut out: Vec<Built> = sets.into_iter().flat_map(|(_, p)| p).collect();
+    out.push(flat);
+    out
+}
+
+/// A 2D line in a layer that also has 3D ones: a flat strip over its
+/// footprint showing the 2D frame exactly as the 2D path draws it.
+fn flat_line(spec: &Spec, line: &super::creative3d::Line, out: &mut Built) {
+    let mut pts: Vec<[f32; 2]> = line.points.iter().map(|q| spec.at(q[0], q[1])).collect();
+    if line.closed && pts.len() > 2 { pts.push(pts[0]); }
+    let half = (line.reach * SURFACE_H).max(0.5 * line.width * SURFACE_H + 0.01);
+    let path = resample(spec, &pts, (half * 0.8).clamp(0.004, 0.03), half);
+    let start = out.verts.len();
+    ribbon(&path, 1.0, 0.0005, |_| 0.0, 0, out);
+    lay_flat(out, start);
+}
+
+/// Press a part's vertices from `start` flat onto the wall, facing out.
+fn lay_flat(out: &mut Built, start: usize) {
+    for v in &mut out.verts[start..] {
+        v.position[2] = 0.0005;
+        v.normal = [0.0, 0.0, 1.0];
+    }
+}
+
+/// The parts one line look is made of.
+fn look_parts(look: LineLook) -> Vec<Built> {
+    match look {
         // Parts are opaque in the G-buffer: nothing glowing sits inside
         // another part (the outer one would hide it). A glass tube shades
         // its own gas core.
@@ -588,14 +648,18 @@ pub(crate) fn line_fixtures(spec: &Spec, lines: &[super::creative3d::Line]) -> V
         LineLook::Arc => vec![Built::light(Style::Core, 6.0, 0.0), Built::light(Style::Arc, 5.0, 0.0), Built::light(Style::Arc, 4.0, 0.0)],
         LineLook::Hologram => vec![Built::light(Style::Holo, 2.6, 0.0)],
         LineLook::Volumetric => vec![Built::light(Style::Soft, 3.2, 1.4)],
-    };
-    for (li, line) in lines.iter().enumerate() {
+    }
+}
+
+/// One line built as its look, into that look's parts.
+fn build_line(spec: &Spec, line: &super::creative3d::Line, li: usize, look: LineLook, parts: &mut [Built]) {
+    {
         let mut pts: Vec<[f32; 2]> = line.points.iter().map(|q| spec.at(q[0], q[1])).collect();
         if line.closed && pts.len() > 2 { pts.push(pts[0]); }
-        if pts.len() < 2 { continue; }
+        if pts.len() < 2 { return; }
         let r = line_radius(line, spec);
         let path = resample(spec, &pts, step_for(r), r);
-        if path.is_empty() { continue; }
+        if path.is_empty() { return; }
         let caps = !line.closed;
         let none = |_: &Sample| [0.0, 0.0];
         let tag = (li % 256) as u8;
@@ -615,11 +679,11 @@ pub(crate) fn line_fixtures(spec: &Spec, lines: &[super::creative3d::Line]) -> V
                 tube(&path, 1.0, r * 1.6, 20, tag, caps, &mut parts[0], none);
             }
             LineLook::Fibre => {
-                // Seven strands: one down the middle, six twisting round it.
-                tube(&path, 0.3, r * 1.2, 8, 0, caps, &mut parts[0], none);
-                for k in 0..6 {
-                    let phase = k as f32 / 6.0 * std::f32::consts::TAU;
-                    tube(&path, 0.3, r * 1.2, 8, (k + 1) as u8, caps, &mut parts[0], move |x: &Sample| {
+                // Five strands: one down the middle, four twisting round it.
+                tube(&path, 0.36, r * 1.2, 8, 0, caps, &mut parts[0], none);
+                for k in 0..4 {
+                    let phase = k as f32 / 4.0 * std::f32::consts::TAU;
+                    tube(&path, 0.36, r * 1.2, 8, (k + 1) as u8, caps, &mut parts[0], move |x: &Sample| {
                         let a = phase + x.s / (r * 22.0) * std::f32::consts::TAU;
                         [a.cos() * r * 0.66, a.sin() * r * 0.66]
                     });
@@ -641,7 +705,6 @@ pub(crate) fn line_fixtures(spec: &Spec, lines: &[super::creative3d::Line]) -> V
             }
         }
     }
-    parts
 }
 
 // ---------------------------------------------------------------- strokes
@@ -655,7 +718,6 @@ enum PaintPart {
     Haze,
     Glass,
     Arc,
-    ArcOuter,
     Plasma,
     Flame,
     Ribbon,
@@ -663,6 +725,7 @@ enum PaintPart {
     Holo,
     Fibre,
     Beads,
+    Flat,
 }
 
 impl PaintPart {
@@ -674,7 +737,6 @@ impl PaintPart {
             Self::Haze => Built::light(Style::Soft, 0.9, 1.0),
             Self::Glass => Built::light(Style::Glass, 1.8, 0.0),
             Self::Arc => Built::light(Style::Arc, 5.0, 0.0),
-            Self::ArcOuter => Built::light(Style::Arc, 3.5, 0.0),
             Self::Plasma => Built::light(Style::Plasma, 3.0, 0.0),
             Self::Flame => Built::light(Style::Flame, 4.0, 0.0),
             Self::Ribbon => Built::light(Style::Ribbon, 2.4, 0.0),
@@ -682,6 +744,7 @@ impl PaintPart {
             Self::Holo => Built::light(Style::Holo, 2.2, 0.0),
             Self::Fibre => Built::light(Style::Fibre, 3.0, 0.0),
             Self::Beads => Built::light(Style::Glass, 1.4, 0.0),
+            Self::Flat => Built::light(Style::Flat, 1.0, 0.0),
         }
     }
 }
@@ -697,9 +760,12 @@ pub(crate) fn paint_fixtures(spec: &Spec, strokes: &[Stroke]) -> Vec<Built> {
         parts.len() - 1
     };
     for (si, stroke) in strokes.iter().enumerate() {
-        let path = stroke_samples(stroke, spec);
-        if path.len() < 2 { continue; }
+        let dense = stroke_samples(stroke, spec);
+        if dense.len() < 2 { continue; }
         let tag = (si % 256) as u8;
+        // Rings about every two thirds of a width: smooth, and no sliver triangles.
+        let r_max = dense.iter().map(|x| x.r).fold(0.0f32, f32::max).max(0.001);
+        let path = thin(&dense, (r_max * 0.6).max(0.004));
         let none = |_: &Sample| [0.0, 0.0];
         let r = path.iter().map(|x| x.r).fold(0.0f32, f32::max).max(0.001);
         // Every brush lifts its light a little off the wall, by its width.
@@ -709,7 +775,13 @@ pub(crate) fn paint_fixtures(spec: &Spec, strokes: &[Stroke]) -> Vec<Built> {
             f(&mut parts[i]);
         };
         use Brush::*;
-        match stroke.brush {
+        let Some(brush) = stroke.brush else {
+            let half = (stroke.reach * SURFACE_H).max(r_max * 2.0);
+            let wide: Vec<Sample> = path.iter().map(|x| Sample { r: half, ..*x }).collect();
+            add(PaintPart::Flat, &mut |b| { let start = b.verts.len(); ribbon(&wide, 1.0, 0.0005, |_| 0.0, tag, b); lay_flat(b, start); });
+            continue;
+        };
+        match brush {
             Glow => {
                 add(PaintPart::SoftCore, &mut |b| tube(&path, 1.6, lift, 16, tag, true, b, none));
             }
@@ -721,8 +793,8 @@ pub(crate) fn paint_fixtures(spec: &Spec, strokes: &[Stroke]) -> Vec<Built> {
             }
             Electric | Lightning => {
                 add(PaintPart::HotCore, &mut |b| tube(&path, 0.14, lift, 6, tag, true, b, none));
-                add(PaintPart::Arc, &mut |b| tube(&path, 0.9, lift, 16, tag, true, b, none));
-                add(PaintPart::ArcOuter, &mut |b| tube(&path, 1.7, lift, 20, tag.wrapping_add(97), true, b, none));
+                // One shell carries two arcs (gbuffer.rs style 8).
+                add(PaintPart::Arc, &mut |b| tube(&path, 1.3, lift, 16, tag, true, b, none));
             }
             Laser => {
                 add(PaintPart::Beam, &mut |b| tube(&path, 0.28, lift, 12, tag, true, b, none));
@@ -738,7 +810,7 @@ pub(crate) fn paint_fixtures(spec: &Spec, strokes: &[Stroke]) -> Vec<Built> {
             }
             Calligraphy | Paintbrush | Marker | Watercolor | Ink => {
                 // A soft ribbon whose width follows the nib's angle and pressure.
-                let nib = matches!(stroke.brush, Calligraphy | Marker);
+                let nib = matches!(brush, Calligraphy | Marker);
                 add(PaintPart::Ribbon, &mut |b| ribbon(&path, 1.3, lift, |x| if nib { 0.7 * x.t[0].abs() } else { 0.0 }, tag, b));
             }
             Particle | Spray | Firefly | Sparkle | Kaleido | Crystal | Water => {
@@ -777,13 +849,14 @@ pub(crate) fn shape_key(spec: &Spec) -> u64 {
     match &spec.body {
         super::creative3d::Body::Lines(lines) => {
             for l in lines {
-                hash_f32s(&mut key, &[l.width, if l.closed { 1.0 } else { 0.0 }, l.points.len() as f32]);
+                hash_f32s(&mut key, &[l.width, if l.closed { 1.0 } else { 0.0 }, l.points.len() as f32, l.reach]);
+                hash_bytes(&mut key, format!("{:?}", l.look).as_bytes());
                 for p in &l.points { hash_f32s(&mut key, p); }
             }
         }
         super::creative3d::Body::Paint(strokes) => {
             for s in strokes {
-                hash_f32s(&mut key, &[s.width, s.points.len() as f32]);
+                hash_f32s(&mut key, &[s.width, s.points.len() as f32, s.reach, s.particles]);
                 hash_bytes(&mut key, format!("{:?}", s.brush).as_bytes());
                 for p in &s.points { hash_f32s(&mut key, p); }
             }
@@ -832,6 +905,8 @@ pub(crate) fn fixture_draw(f: &Fixture, spec: &Spec, boost: f32, framed: bool, f
         _ => dark,
     };
     let gain = match f.role {
+        // A 2D line shown flat: the frame's own brightness, untouched.
+        Role::Light { gain } if f.style == Style::Flat => gain,
         Role::Light { gain } => gain * spec.glow * boost,
         // Metal round the light catches its colour toward its silhouette.
         Role::Body => 0.45 * spec.glow * boost,
@@ -844,7 +919,7 @@ pub(crate) fn fixture_draw(f: &Fixture, spec: &Spec, boost: f32, framed: bool, f
     }
     // p: gain, the lit level below which it is not drawn (fixtures stay
     // when the layer asks for them), mip, body (< 0) or light.
-    let threshold = if spec.fixtures && f.role == Role::Body { -1.0 } else { 0.05 };
+    let threshold = if spec.fixtures && f.role == Role::Body { -1.0 } else if f.style == Style::Flat { 0.003 } else { 0.05 };
     let body = if f.role == Role::Body { -1.0 } else { 1.0 };
     // look3: style, animation rate, style setting, how much of the wide glow's hue it takes.
     let rate = match &spec.body {
@@ -852,7 +927,9 @@ pub(crate) fn fixture_draw(f: &Fixture, spec: &Spec, boost: f32, framed: bool, f
         _ => 1.0,
     };
     let hue = if matches!(spec.body, super::creative3d::Body::Paint(_)) { 0.92 } else { 0.35 };
-    (material, Some(ModelLook { mode: MODE_LIGHT, p: [gain, threshold, 1.0, body], rim: [0.0; 4], aux: [f.style as u32 as f32, rate, f.shape, hue] }))
+    // rim: the surface (width, height, centre height), where a flat part samples per pixel.
+    let mip = if f.style == Style::Flat { 0.0 } else { 1.0 };
+    (material, Some(ModelLook { mode: MODE_LIGHT, p: [gain, threshold, mip, body], rim: [spec.aspect * SURFACE_H, SURFACE_H, SURFACE_Y, 0.0], aux: [f.style as u32 as f32, rate, f.shape, hue] }))
 }
 
 /// The halo and wall's look: the frame's blurred light in the air round
@@ -906,6 +983,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn one_layer_mixes_3d_looks_and_2d_lines() {
+        let s = spec(serde_json::json!({ "mode": "lines", "aspect": 1.0, "lines": [
+            { "p": [0.1, 0.3, 0.9, 0.3], "w": 0.01, "look": "plasma" },
+            { "p": [0.1, 0.5, 0.9, 0.5], "w": 0.01, "look": "flat", "hw": 0.02 },
+            { "p": [0.1, 0.7, 0.9, 0.7], "w": 0.01, "look": "led-tape" },
+        ] }));
+        let Body::Lines(lines) = &s.body else { unreachable!() };
+        let parts = line_fixtures(&s, lines);
+        let rows = |style: Style| -> Vec<f32> { parts.iter().filter(|p| p.style == style).flat_map(|p| p.verts.iter().map(|v| uv_of(v)[1])).collect() };
+        assert!(rows(Style::Plasma).iter().all(|y| (y - 0.3).abs() < 0.01) && !rows(Style::Plasma).is_empty());
+        assert!(rows(Style::Led).iter().all(|y| (y - 0.7).abs() < 0.01) && !rows(Style::Led).is_empty());
+        // The 2D line: a flat strip on the wall over its footprint, nothing else.
+        let flat: Vec<&Vertex> = parts.iter().filter(|p| p.style == Style::Flat).flat_map(|p| p.verts.iter()).collect();
+        assert!(!flat.is_empty());
+        assert!(flat.iter().all(|v| (uv_of(v)[1] - 0.5).abs() < 0.01 && v.position[2] < 0.002));
+        // Particles shed only from 3D lines.
+        assert_eq!(line_fixtures_paths(&s).len(), 2);
     }
 
     #[test]

@@ -596,6 +596,21 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
             // animation rate, style setting, how much of the wide glow's hue
             // it takes. Vertex colour: distance along the line (r, g), place
             // around or across it (b), a tag (a).
+            // The far side of a tube is never seen: skip its shading.
+            if (dot(n, v) < -0.02) { discard; }
+            if (i32(draw.look3.x + 0.5) == 14) {
+                // A 2D line shown flat: the frame itself at this pixel,
+                // fading out at the edge of its footprint.
+                let fuv = vec2f(in.world.x / draw.look2.x + 0.5, 0.5 - (in.world.y - draw.look2.z) / draw.look2.y);
+                let f = textureSampleLevel(base_tex, base_smp, clamp(fuv, vec2f(0.0), vec2f(1.0)), 0.0);
+                if (max(f.r, max(f.g, f.b)) < p.y) { discard; }
+                let edge = smoothstep(0.0, 0.2, min(in.color.b, 1.0 - in.color.b));
+                glow = srgb_to_linear(f.rgb) * p.x * edge;
+                albedo = vec3f(0.0);
+                rough = 1.0;
+                metal = 0.0;
+                cc = 0.0;
+            } else {
             let suv = clamp(in.uv, vec2f(0.0), vec2f(1.0));
             let s = textureSampleLevel(base_tex, base_smp, suv, p.z);
             let lit = max(s.a * 0.25, max(s.r, max(s.g, s.b)));
@@ -636,9 +651,9 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
                 k = 0.6 + 0.4 * nv;
             } else if (style == 4) {
                 // Plasma: a thread twisting through the tube, charges running along it.
-                let wob = 0.25 + 0.16 * sin(along * 11.0 - tt * 4.0) + 0.12 * (value_noise(vec3f(along * 6.0, tt * 2.2, tag)) - 0.5);
+                let wob = 0.25 + 0.1 * sin(along * 11.0 - tt * 4.0) + 0.08 * (value_noise(vec3f(along * 6.0, tt * 2.2, tag)) - 0.5);
                 let d = around - wob;
-                let thread = exp(-d * d * 700.0);
+                let thread = exp(-d * d * 1400.0);
                 let charge = pow(0.5 + 0.5 * cos(6.2831853 * (along / 0.45 - tt * 0.6)), 10.0);
                 col = mix(col, white, thread * 0.6);
                 k = 0.1 + 0.22 * pow(nv, 2.0) + thread * (1.6 + 5.0 * charge) + charge * 1.2 * nv;
@@ -658,7 +673,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
                 k = (0.3 + 0.7 * pow(nv, 1.5)) * (0.5 + 0.6 * chase);
             } else if (style == 7) {
                 // Molten light in a cracked basalt shell, the cracks flowing along it.
-                let q = vec3f(along * 16.0 - tt * 0.5, around * 9.0, tag * 3.1);
+                let q = vec3f(along * 16.0 - tt * 0.5, around * 18.0, tag * 3.1);
                 let f = fbm(q);
                 let crack = 1.0 - smoothstep(0.0, 0.05, abs(f - 0.5));
                 let glowing = smoothstep(0.55, 0.75, fbm(q * 0.5 + vec3f(0.0, tt * 0.2, 0.0)));
@@ -675,10 +690,10 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
                 var band = 0.0;
                 for (var j = 0; j < 2; j++) {
                     let fj = f32(j);
-                    let aim = 0.25 + 0.42 * (value_noise(vec3f(along * 18.0 + fj * 13.0, step_t * 1.7 + fj * 5.0, tag)) - 0.5) * 2.0;
+                    let aim = 0.25 + 0.2 * (value_noise(vec3f(along * 18.0 + fj * 13.0, step_t * 1.7 + fj * 5.0, tag)) - 0.5) * 2.0;
                     let d = around - aim;
                     let alive = step(0.35, hash3(vec3f(floor(along * 6.0), step_t, tag + fj * 3.0)));
-                    band += exp(-d * d * 2600.0) * alive;
+                    band += exp(-d * d * 4000.0) * alive;
                 }
                 if (band < 0.04) { discard; }
                 col = mix(col, white, 0.55);
@@ -717,6 +732,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
                 k = mix(1.0, nv, 0.55);
             }
             glow = col * p.x * k;
+            }
         } else if (mode == 63) {
             // Creative halo and spill: the 2D frame's blurred light in the
             // air round every line (and across the wall behind), falling off
