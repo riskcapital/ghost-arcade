@@ -1752,6 +1752,63 @@ mod tests {
         assert!(plain.screen.lock().unwrap().is_none(), "a field without splats allocated screen buffers");
     }
 
+    /// A live connector reach far past the grid cell (reach 1 m over a
+    /// 2 cm cell, 50 cells each way unclamped) finishes promptly and cleanly.
+    #[test]
+    fn particle_field_connectors_bound_their_search() {
+        use super::super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, camera::Camera, test_gpu_core_limits};
+        let Some(gpu) = test_gpu_core_limits() else { return };
+        let (w, h) = (160u32, 90u32);
+        let mut forge = GhostForge::new(&gpu.device, &gpu.queue, w, h);
+        let n = 20_000u32;
+        let mut rng = Rng(7);
+        let mut init = FieldInit::default();
+        for _ in 0..n {
+            let b = rng.ball();
+            init.pos.push([b[0] * 0.5, 1.5 + b[1] * 0.5, b[2] * 0.5, 0.004]);
+        }
+        let spec = FieldSpec { count: n, neighbours: n, cell: 0.02, links: 0..n, splat: 0..0, volume_res: 32, conn: [1.0, 3.0, 1.0, 1.0], ..FieldSpec::default() };
+        let mut field = ParticleField::new(&gpu.device, &gpu.queue, forge.field_pass(), spec, init);
+        let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: super::super::optics::OUTPUT_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        let cam = Camera { position: [0.0, 1.6, 3.0], target: [0.0, 1.5, 0.0], ..Camera::default() };
+        let started = std::time::Instant::now();
+        for _ in 0..3 {
+            field.update(&gpu.queue, 1.0 / 60.0);
+            let scene = ForgeScene {
+                camera: cam,
+                prev_camera: cam,
+                lights: Vec::new(),
+                fog: FogSettings { density: 0.0, height_falloff: 0.2, anisotropy: 0.3, noise: 0.0, albedo: [1.0; 3], ambient: 0.0, ground: 0.0, far: 30.0 },
+                optics: OpticsSettings::default(),
+                ambient: Ambient { sky: [0.02; 3], ground: [0.01; 3], strips: 0.2 },
+                meshes: Vec::new(),
+                particles: None,
+                swarm: None,
+                particle_systems: Vec::new(),
+                splats: Vec::new(),
+                fields: vec![&field],
+                time: 1.0,
+            };
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            forge.render(&gpu.device, &gpu.queue, &mut encoder, &scene, &view);
+            gpu.queue.submit([encoder.finish()]);
+        }
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let errors = gpu.errors.lock().unwrap();
+        assert!(errors.is_empty(), "GPU errors: {:?}", errors.first());
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "connector search took {:?}", started.elapsed());
+    }
+
     fn read_positions(gpu: &super::super::TestGpu, field: &ParticleField) -> Vec<[f32; 4]> {
         let size = field.pos.size();
         let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {

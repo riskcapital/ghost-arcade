@@ -55,15 +55,20 @@ fn cull(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) group
     }
 }
 
+const MAX_CONNECT_CELLS: i32 = 2;
+
 @compute @workgroup_size(256)
 fn connect(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
     let i = field.r_soft.z + id.x + id.y * groups.x * 256u;
     if (i >= field.r_soft.w || i >= field.n.y) { return; }
     let p = pos[i].xyz;
     if (!in_view(p, field.conn.x)) { return; }
-    let radius = field.conn.x;
-    let h = field.time.w;
-    let reach = i32(ceil(radius / h));
+    // At most two cells each way (5³ cells x 16 entries a thread): a live
+    // reach far past the grid cell would otherwise walk thousands of cells
+    // per particle and stall the GPU. The reach is held to what is searched.
+    let h = max(field.time.w, 1e-4);
+    let reach = clamp(i32(ceil(field.conn.x / h)), 1, MAX_CONNECT_CELLS);
+    let radius = min(field.conn.x, f32(reach) * h);
     let base = vec3i(floor(p / h));
     let max_links = u32(field.conn.y);
     let cap = arrayLength(&segments);

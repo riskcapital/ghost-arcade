@@ -351,6 +351,12 @@ impl FieldDesc {
         spec.wires = take(modes.wires);
         spec.soft = take(modes.puffs);
         spec.links = 0..modes.links.min(count);
+        if !spec.links.is_empty() {
+            // The connector search walks at most two grid cells each way
+            // (`connect`), so a cell under half the reach would miss links;
+            // grow it to cover the reach this description starts with.
+            spec.cell = spec.cell.max(spec.conn[0] * 0.5).min(2.0);
+        }
         spec.splat = if modes.grains { spec.soft.end..count } else { 0..0 };
         let agents = num(v, "agents", 0.0, count as f32, 0.0) as u32;
         let traced = spec.sphere2[3] > 0.0 && !spec.spheres.is_empty();
@@ -520,6 +526,16 @@ mod tests {
         let init = d.init();
         assert_eq!(init.pos.len(), 1000);
         assert!(init.pos[0][3] >= 0.01 && init.pos[999][3] < 0.01);
+    }
+
+    #[test]
+    fn connector_reach_grows_the_grid_cell() {
+        let wide = serde_json::json!({ "kind": "particleField", "count": 1000, "cell": 0.02, "conn": [1.0, 2, 1, 1], "modes": { "links": 0.5 } });
+        assert_eq!(FieldDesc::parse(&wide).spec.cell, 0.5);
+        let no_links = serde_json::json!({ "kind": "particleField", "count": 1000, "cell": 0.02, "conn": [1.0, 2, 1, 1] });
+        assert_eq!(FieldDesc::parse(&no_links).spec.cell, 0.02);
+        let close = serde_json::json!({ "kind": "particleField", "count": 1000, "cell": 0.12, "conn": [0.12, 2, 1, 1], "modes": { "links": 0.5 } });
+        assert_eq!(FieldDesc::parse(&close).spec.cell, 0.12);
     }
 
     #[test]
