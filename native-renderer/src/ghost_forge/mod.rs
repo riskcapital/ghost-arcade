@@ -18,6 +18,7 @@
 
 pub(crate) mod apparition;
 pub(crate) mod backdrop;
+pub(crate) mod underlay;
 pub(crate) mod camera;
 pub(crate) mod depth;
 pub(crate) mod gbuffer;
@@ -120,6 +121,8 @@ mod blocks_stills;
 mod interactive_stills;
 #[cfg(test)]
 mod creative3d_stills;
+#[cfg(test)]
+mod fx_stills;
 #[cfg(test)]
 mod matter_stills;
 #[cfg(test)]

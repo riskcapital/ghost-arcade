@@ -13,6 +13,7 @@ import { getVisualAudioSnapshot } from '$lib/audio/visualAudio';
 import { apparitionLayerParams } from '$lib/apparition/registry';
 import { creative3dLayerParams } from '$lib/forge/creative3dLive';
 import { creative3dOn } from '$lib/forge/creative3d';
+import { apparitionFxKind, apparitionFxLayerParams, liveApparitionFxHands } from '$lib/forge/apparitionFxLayer';
 // Native compute graphs: route requirements, buffers, plugin graphs and graph params.
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
 
@@ -906,6 +907,24 @@ export function nativeGraphParamsForLayer(
   /** The stack the layer sits in: Glass refracts the layer below it. */
   layers?: readonly Layer[],
 ): Record<string, any> {
+  // A GhostFX or HandFX look drawn by Apparition (apparitionFx.ts): tracked
+  // hands or body, or the music, as a lit 3D scene. GhostFX scenes move with
+  // the show's smooth music like the Specters.
+  const fxKind = kind === 'forge' ? apparitionFxKind(layer.source?.effectSource) : null;
+  if (fxKind) {
+    const effect = layer.source!.effectSource as unknown as Record<string, unknown>;
+    const visual = getVisualAudioSnapshot();
+    const live = fxKind === 'handfx' ? liveApparitionFxHands() : null;
+    const sensitivity = Math.min(4, Math.max(0.25, Number(effect.ghostfxSensitivity ?? 1.4) || 1.4));
+    const params = apparitionFxLayerParams(layer.id, effect, {
+      time: engineNowMs() / 1000,
+      audio: visual.isActive ? { bass: visual.bass * sensitivity, mid: visual.mid * sensitivity, treble: visual.treble * sensitivity, energy: visual.energy * sensitivity, beatPulse: visual.beat } : null,
+      handFrame: live?.frame ?? null,
+      mirror: live?.mirror ?? true,
+    });
+    const motion = fxKind === 'ghostfx' && visual.isActive ? showAudioMotion(visual, Math.min(1, sensitivity / 1.4 * 0.8)) : null;
+    return withQualityTier(withAudioMotion(params, motion), quality);
+  }
   // A GPU layer drawn by Apparition (a Specter, Glass & Liquid, the orrery
   // family): its Forge scene, its background at the layer's Background opacity.
   if (kind === 'forge' && hasShaderContent(layer.type)) {
