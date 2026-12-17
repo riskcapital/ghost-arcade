@@ -2609,7 +2609,11 @@ export class NativeRendererSync {
             this.nativePointCloudUploadSignatures.set(layer.id, pointData.signature);
           }
         }
-        if (possibleRoute.kind === 'performer-world') {
+        // An Interactive layer steps its input (touches, tracked hands and
+        // bodies, zones) whichever engine draws it: the Classic graph or the
+        // Apparition stage (a forge route), which reads the same live input.
+        if ((possibleRoute.kind === 'performer-world' || (possibleRoute.kind === 'forge' && layer.source?.effectSource?.interactiveScene))
+          && !interactiveLayersSeen.has(layer.id)) {
           interactiveLayersSeen.add(layer.id);
           this.stepInteractiveLayer(layer);
         }
