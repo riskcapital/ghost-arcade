@@ -755,6 +755,10 @@ impl ForgeSceneDesc {
             reactive_glass: o.get("reactiveGlass").and_then(Value::as_bool).unwrap_or(false),
             render_scale: f(o, "renderScale", 0.5, 1.0, 1.0),
             cutout: o.get("cutout").and_then(Value::as_bool).unwrap_or(false),
+            background: o.get("background").and_then(Value::as_array).filter(|a| a.len() >= 3).map(|_| {
+                let c = v3(o, "background", [0.0; 3]);
+                c.map(|x| x.clamp(0.0, 64.0))
+            }),
             mirrors: {
                 let floor = o.get("mirrorFloor").and_then(Value::as_str).unwrap_or("off");
                 let ceiling = o.get("mirrorCeiling").and_then(Value::as_bool).unwrap_or(false);
@@ -762,8 +766,9 @@ impl ForgeSceneDesc {
                     (false, false) => 0., (true, false) => 1., (false, true) => 2.,
                     (true, true) => 2. + f(o, "mirrorOrders", 1., 4., 2.).round(),
                 };
-                [f(o, "mirrorLow", -5., 0., -1.2), f(o, "mirrorHigh", 3.5, 12., 5.8), mode,
-                 if floor == "water" { f(o, "mirrorWaves", 0., 2., 0.75) } else { 0. }]
+                // Defaults match the layer's Reflections controls (apparition/scene.ts).
+                [f(o, "mirrorLow", -5., 0., -0.65), f(o, "mirrorHigh", 3.5, 12., 4.35), mode,
+                 if floor == "water" { f(o, "mirrorWaves", 0., 2., 0.85) } else { 0. }]
             },
             cinematic: o.get("cinematic").and_then(Value::as_bool).unwrap_or(false),
             grain: f(o, "grain", 0.0, 1.0, 0.0),

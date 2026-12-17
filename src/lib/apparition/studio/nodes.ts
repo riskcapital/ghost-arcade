@@ -125,6 +125,8 @@ const GEO_IN: PortDef[] = [{ key: 'in', label: 'Mesh', type: 'geo' }];
 const GEO_OUT: PortDef[] = [{ key: 'out', label: 'Mesh', type: 'geo' }];
 const FIELD_IN: PortDef = { key: 'field', label: 'Field', type: 'field' };
 const HUB = 'vec3f(0.0, 0.9, 0.0)';
+/** Blocks per ring of each Block Passage pattern. */
+const PASSAGE_COLUMNS: Record<string, number> = { suture: 48, faultChoir: 64, vesper: 36 };
 const DETAIL = select('detail', 'Detail', [['48', 'Light · 48 rows'], ['96', 'Fine · 96 rows'], ['144', 'Ultra · 144 rows']], '96');
 const LANES = select('lanes', 'Sides', [['6', '6'], ['9', '9'], ['12', '12']], '9');
 const stripShape = (c: EmitContext): MeshShape => ({ kind: 'strip', maxStrips: Number(c.v('count')), steps: Number(c.v('detail') ?? 96), lanes: Number(c.v('lanes') ?? 9) });
@@ -251,6 +253,76 @@ const forms: NodeDef[] = [
     b.size = vec3f(1.0, 1.0, 0.07) * ${c.n('size')} * (0.6 + 0.8 * hashU(index + 2u));
     b.rotation = vec3f(u.phase * 0.6 + k, a + 1.2, k * 0.37);
     b.root = b.center;`,
+  },
+  {
+    type: 'blockPassage', label: 'Block Passage', family: 'form',
+    description: 'An endless corridor of blocks flowing toward the camera: a ring of stones, terraced columns or two banks of fins, with a seam of light running through.',
+    inputs: [], outputs: [{ key: 'out', label: 'Blocks', type: 'blocks' }],
+    params: [
+      select('pattern', 'Pattern', [['suture', 'Ring of stones'], ['faultChoir', 'Terraced fault'], ['vesper', 'Two banks of fins']]),
+      int('rings', 'Rings', 24, 96, 64),
+      num('blocks', 'Blocks shown', 0.05, 1, 1), num('size', 'Block size', 0.25, 2, 1),
+      num('variety', 'Size variety', 0, 1, 0.3), num('spacing', 'Spacing', 0.6, 2.5, 1),
+      num('travel', 'Travel speed', 0, 4, 1.32), num('speed', 'Motion speed', 0, 3, 1),
+      num('fold', 'Fold', 0, 1.65, 0.92), num('pulse', 'Beat response', 0, 2, 1),
+      color('glowColor', 'Seam glow color', [255, 48, 12]), num('glow', 'Seam glow', 0, 3, 1),
+    ],
+    shape: (c) => ({ kind: 'blocks', maxStrips: PASSAGE_COLUMNS[String(c.v('pattern'))] * Math.round(Number(c.v('rings'))), steps: 1, lanes: 1 }),
+    block: (c) => {
+      const pattern = String(c.v('pattern'));
+      const cols = PASSAGE_COLUMNS[pattern];
+      const rings = Math.max(24, Math.round(Number(c.v('rings'))));
+      const head = `let cols = ${cols}u;
+    let ring = 0.42 * ${c.n('spacing')};
+    let period = ${rings}.0 * ring;
+    let clock = u.phase * 0.6 * ${c.n('speed')};
+    let beat = (u.strain + u.audio.y * 0.38 + kick() * 0.24) * ${c.n('pulse')};
+    let fold = ${c.n('fold')};
+    let stride = u.phase * ${c.n('travel')};
+    let scroll = stride - floor(stride / period) * period;
+    let p = f32(index / cols);
+    let depth = p * ring - scroll;
+    let dist = depth - floor(depth / period) * period;
+    let fade = 1.0 - smoothstep(period - 4.0, period, dist);
+    // Blocks shrink away as they reach the lens, so none fills the frame
+    // (the fins, which can swing across the middle, a little sooner).
+    let near = smoothstep(2.35, ${pattern === 'vesper' ? '4.6' : '3.1'}, dist);
+    let grow = ${c.n('size')} * (1.0 + ${c.n('variety')} * (hashU(index + 5u) * 2.0 - 1.0))
+      * clamp((${c.n('blocks')} * 1.06 - hashU(index + 23u)) / 0.06, 0.0, 1.0);
+    var ink = 0.0;`;
+      const body: Record<string, string> = {
+        suture: `let j = f32(index % cols);
+    let t = j * TAU / f32(cols);
+    let r = 2.3 + 0.42 * sin(p * 0.29 + clock) + fold * 0.48 * cos(3.0 * t + p * 0.21 + beat);
+    let phi = t + 0.45 * sin(p * 0.16 + clock * 0.5);
+    b.center = vec3f(r * cos(phi) + 0.63 * sin(p * 0.15), 1.0 + r * sin(phi) + 0.38 * cos(p * 0.18), 5.0 - dist);
+    b.rotation = vec3f(0.0, 0.0, phi);
+    b.size = vec3f(0.535, 0.235, 0.38) * grow * fade * near;
+    ink = select(0.0, 1.0, fract(j / 12.0 + p / 48.0) < 0.09);`,
+        faultChoir: `let x = (f32(index % cols) - (f32(cols) - 1.0) * 0.5) * 0.35;
+    let d = abs(x - 1.4 * sin(p * 0.18 + clock * 0.25));
+    let h = (0.18 + smoothstep(0.2, 5.0, d) * (1.6 + 1.34 * sin(p * 0.19 + x * 0.6 + clock)
+      + fold * (0.45 + 0.45 * sin(x * 1.3 + p * 0.43 + beat)) + hashU(index) * 0.49)) * grow;
+    b.center = vec3f(x, -1.8 + h * 0.5, 5.0 - dist);
+    b.size = vec3f(0.327 * grow, h, 0.39 * grow) * fade * near;
+    b.rotation = vec3f(0.0, 0.15 * sin(clock + p * 0.26), 0.0);
+    ink = 1.0 - smoothstep(0.06, 0.3, abs(d - 1.3 - 0.38 * sin(p * 0.37 + clock)));`,
+        vesper: `let half = cols / 2u;
+    let ju = index % half;
+    let side = select(-1.0, 1.0, index % cols >= half);
+    let turn = 0.35 + 0.48 * sin(p * 0.17 + clock) + 0.24 * beat;
+    let t = f32(ju) / f32(half - 1u);
+    let x = side * (2.1 + 1.2 * sin(p * 0.17 + clock * 0.38) + 1.15 * cos(t * PI + turn));
+    b.center = vec3f(x + 0.48 * sin(p * 0.2), -1.85 + t * 6.2, 5.0 - dist);
+    b.rotation = vec3f(0.0, side * fold * (0.68 * sin(p * 0.25 + t * 5.0 + clock) + 0.28 * beat), side * 0.23 * cos(t * PI));
+    b.size = vec3f(0.96, 0.302, 0.09) * grow * fade * near;
+    ink = select(0.0, 1.0, ju == u32(8.0 + 6.0 * sin(p * 0.21 + clock)) || ju == half - 1u);`,
+      };
+      return `${head}
+    ${body[pattern] ?? body.suture}
+    b.glow = ${c.col('glowColor')} * ink * fade * (0.36 + 0.55 * beat + 0.25 * sin(dist * 1.2 - clock * 3.0)) * ${c.n('glow')};
+    b.root = b.center;`;
+    },
   },
   {
     type: 'sdfShape', label: 'SDF Shape', family: 'form',
@@ -853,6 +925,12 @@ const looks: NodeDef[] = [
       num('azimuth', 'Sun azimuth', -3.14, 3.14, 0.95), num('elevation', 'Sun elevation', -0.1, 1.4, 0.28),
       num('sunIntensity', 'Sun power', 0, 600, 95, 1), num('strips', 'Softbox strips', 0, 30, 8, 0.5),
       toggle('mirrorRoom', 'Mirror floor and ceiling controls', false),
+      select('mirrorFloor', 'Mirror floor', [['water', 'Water'], ['mirror', 'Flat mirror'], ['off', 'Off']]),
+      num('mirrorLow', 'Mirror floor height', -5, 0, -0.65), num('mirrorWaves', 'Ripple strength', 0, 2, 0.85),
+      toggle('mirrorCeiling', 'Ceiling mirror', true), num('mirrorHigh', 'Ceiling height', 3.5, 12, 4.35),
+      int('mirrorOrders', 'Reflections per side', 1, 4, 2),
+      select('background', 'Background', [['scene', 'Scene'], ['color', 'Colour'], ['none', 'None (see-through)']]),
+      color('backgroundColor', 'Background colour', [12, 14, 20]),
       num('ssr', 'Mirror reflections', 0, 1, 0.85), toggle('taa', 'Temporal AA', true),
       select('caustics', 'Caustics', [['off', 'Off'], ['auto', 'Auto'], ['floor', 'Floor only'], ['full', 'Every surface']], 'auto'),
       num('causticStrength', 'Caustic strength', 0, 3, 1.25),
@@ -869,7 +947,14 @@ const looks: NodeDef[] = [
         strips: Number(c.v('strips')),
       },
       optics: {
-        ...(c.v('mirrorRoom') ? { mirrorRoom: true } : {}),
+        ...(c.v('mirrorRoom') ? {
+          mirrorRoom: true,
+          mirrorFloor: String(c.v('mirrorFloor')) as 'off' | 'mirror' | 'water', mirrorCeiling: !!c.v('mirrorCeiling'),
+          mirrorLow: Number(c.v('mirrorLow')), mirrorHigh: Number(c.v('mirrorHigh')),
+          mirrorWaves: Number(c.v('mirrorWaves')), mirrorOrders: Number(c.v('mirrorOrders')),
+        } : {}),
+        ...(c.v('background') && c.v('background') !== 'scene' ? { background: String(c.v('background')) as 'color' | 'none' } : {}),
+        ...(c.v('background') === 'color' ? { backgroundColor: c.v('backgroundColor') as [number, number, number] } : {}),
         ssr: Number(c.v('ssr')),
         taa: !!c.v('taa'),
         caustics: String(c.v('caustics')) as 'off' | 'auto' | 'floor' | 'full',
