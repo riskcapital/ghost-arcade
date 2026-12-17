@@ -116,7 +116,8 @@ pub(crate) struct FieldSpec {
     /// Gravity, floor y, bounce, damping.
     pub(crate) phys: [f32; 4],
     /// Target: mode (0 free, 1 morph A->B, 2 atoms, 3 picture, 4 skeleton),
-    /// seek, morph (skeleton: thickness), spread (skeleton: 0 a body, 1 two hands).
+    /// seek, morph (skeleton: thickness), spread (skeleton: 0 a body, 1 two
+    /// hands, 2 a curtain on a polyline of `atoms.x` nuclei, 3 a disc).
     pub(crate) target: [f32; 4],
     /// Seek damping, turn (skeleton: the first group's presence), breath,
     /// unused (skeleton: the second group's presence).
@@ -152,7 +153,10 @@ pub(crate) struct FieldSpec {
     pub(crate) puff: [f32; 4],
     /// Soft emission, glow response, unused, unused.
     pub(crate) puff2: [f32; 4],
-    /// Picture plane: centre xyz, width; height, relief, (on), hold.
+    /// Picture plane: centre xyz, width; height, relief, (on), hold. Two
+    /// hands (target mode 4) read layer.xyz as the right palm's velocity
+    /// (atoms2.xyz the left's), layer2.z as how much of it a newborn
+    /// particle takes and layer2.w as how hard the palms push.
     pub(crate) layer: [f32; 4],
     pub(crate) layer2: [f32; 4],
     /// Spheres beyond this distance (m) reflect only the room; 0 = trace all.

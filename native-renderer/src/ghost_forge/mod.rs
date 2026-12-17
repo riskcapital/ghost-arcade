@@ -18,6 +18,7 @@
 
 pub(crate) mod apparition;
 pub(crate) mod backdrop;
+pub(crate) mod underlay;
 pub(crate) mod camera;
 pub(crate) mod depth;
 pub(crate) mod gbuffer;
