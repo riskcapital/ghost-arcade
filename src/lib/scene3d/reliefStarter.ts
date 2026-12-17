@@ -10,20 +10,14 @@ import type { MeshNode, Scene3D, SceneNode, LightNode } from './sceneModel';
 import { floorFrame, type StageShape } from './worlds';
 import { defaultReliefWorld, defaultSurfaceFinish, type SurfaceFinish, type SurfaceFinishPreset } from './worldModel';
 
-/** Three plinths when nothing is mapped yet. */
-const PLINTHS: StageShape[] = [0.25, 0.5, 0.75].map((x, i) => ({
-  name: `Plinth ${i + 1}`,
-  points: [
-    { x: x - 0.07, y: 0.3 + i * 0.06 },
-    { x: x + 0.07, y: 0.3 + i * 0.06 },
-    { x: x + 0.07, y: 0.82 },
-    { x: x - 0.07, y: 0.82 },
-  ],
-}));
-const STARTER_FINISHES: SurfaceFinish[] = [
+/**
+ * The new 3D layer's blocks, for the Apparition stage: refracting crystal,
+ * dark mirror obsidian (stone follows the stage's surface) and chrome, in turn.
+ */
+const STAGE_FINISHES: SurfaceFinish[] = [
+  { preset: 'glass', color: '#dfe8f2' },
   { preset: 'stone', color: '#7a746c' },
   { preset: 'chrome', color: '#d8dce4' },
-  { preset: 'neon', color: '#1d3a8c' },
 ];
 
 /** validateScene's limit on an outline. */
@@ -49,11 +43,45 @@ function withEffects(scene: InteractiveScene): InteractiveScene {
   return { ...scene, effects: [makeEffect('balls3d'), ...paint, ...fire, ...editableEffects(scene).map((e) => ({ ...e, mods: soundDefaults(e.kind) }))] };
 }
 
-/** A new Interactive 3D layer: the mapped shapes (or three plinths) standing out of a lit wall. */
+const at = (pts: [number, number][]) => pts.map(([x, y]) => ({ x, y }));
+const OBSIDIAN: SurfaceFinish = { preset: 'stone', color: '#7a746c' };
+const CRYSTAL: SurfaceFinish = { preset: 'glass', color: '#dfe8f2' };
+/**
+ * Nothing mapped yet, on the stage: staggered dark ledges the orbs tumble
+ * down, left and right in turn, and crystal pieces they roll past and are
+ * seen through.
+ */
+const CASCADE: [StageShape, SurfaceFinish, number][] = [
+  [{ name: 'Upper ledge', points: at([[0.1, 0.3], [0.44, 0.33], [0.44, 0.38], [0.1, 0.35]]) }, OBSIDIAN, 0.34],
+  [{ name: 'Middle ledge', points: at([[0.5, 0.5], [0.86, 0.47], [0.86, 0.52], [0.5, 0.55]]) }, OBSIDIAN, 0.34],
+  [{ name: 'Lower ledge', points: at([[0.14, 0.7], [0.5, 0.73], [0.5, 0.78], [0.14, 0.75]]) }, OBSIDIAN, 0.34],
+  [{ name: 'Crystal', points: at([[0.66, 0.17], [0.72, 0.27], [0.66, 0.37], [0.6, 0.27]]) }, CRYSTAL, 0.3],
+  [{ name: 'Crystal column', points: at([[0.62, 0.62], [0.7, 0.62], [0.7, 0.96], [0.62, 0.96]]) }, CRYSTAL, 0.38],
+];
+
+/**
+ * A new Interactive 3D layer: the mapped shapes (or a cascade of ledges) standing
+ * out of a lit wall, with mercury orbs raining onto them, made for the
+ * Apparition stage. It draws only what the stage draws (one Bouncing Balls,
+ * no flat style, no tracking), so it never falls back to Classic; the balls
+ * follow the music, and a touch zone over the top drops a handful. Touches
+ * anywhere sweep the orbs.
+ */
 export function reliefStarterScene(shapes: StageShape[]): InteractiveScene {
   const used = shapes.filter((s) => s.points.length >= 3).slice(0, 24);
-  const surfaces = (used.length ? used : PLINTHS).map((s, i) => blockFrom(s, i, STARTER_FINISHES[i % STARTER_FINISHES.length], 0.25 + (i % 3) * 0.08));
-  return withEffects({ ...defaultInteractive(), name: 'Relief', surfaces, world: defaultReliefWorld() });
+  const surfaces = used.length
+    ? used.map((s, i) => blockFrom(s, i, STAGE_FINISHES[i % STAGE_FINISHES.length], 0.3 + (i % 3) * 0.08))
+    : CASCADE.map(([s, finish, height], i) => blockFrom(s, i, finish, height));
+  const balls = makeEffect('balls3d');
+  Object.assign(balls.params, { x: 0.5, y: 0.03, radius: 0.46, flow: 0.9, speed: 0.06, amount: 200, size: 0.3, variety: 0.55, bounce: 0.62, friction: 0.22, lifetime: 16, shine: 1, glow: 0.15 });
+  const drop: InteractiveSurface = {
+    id: generateUUID(), name: 'Drop zone', behavior: 'trigger',
+    points: [{ x: 0.3, y: 0.02 }, { x: 0.7, y: 0.02 }, { x: 0.7, y: 0.14 }, { x: 0.3, y: 0.14 }],
+    look: { fill: 'none', brightness: 0, scale: 0.5, speed: 0.5, outline: 0.35 },
+    trigger: { actions: [{ kind: 'world', what: 'balls' }], rearm: 0.8 },
+  };
+  const world = { ...defaultReliefWorld(), apparition: { engine: 'apparition' as const, surface: 'obsidian' as const, orbs: 'mercury' as const } };
+  return { ...defaultInteractive(), name: 'Relief', surfaces: [...surfaces, drop], effects: [balls], world };
 }
 
 const FINISH_OF: Record<string, SurfaceFinishPreset> = { chrome: 'chrome', glass: 'glass', neon: 'neon', ink: 'ink', matte: 'matte' };

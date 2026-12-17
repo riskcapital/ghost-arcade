@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { interactiveStageBlockers, interactiveStageDescription, interactiveStageForgeParams, usesInteractiveStage } from './interactiveStage';
 import { makeEffect } from '$lib/mobile/studio/interactiveEffects';
 import { mappedFacade } from './interactiveStageFixture';
+import { reliefStarterScene } from '$lib/scene3d/reliefStarter';
+import { interactiveStageInput } from './interactiveStage';
 import { defaultInteractive } from '$lib/mobile/studio/interactive';
 import { defaultReliefWorld, validateReliefWorld } from '$lib/scene3d/worldModel';
 
@@ -67,11 +69,33 @@ describe('Apparition Interactive Stage', () => {
     expect(d.faces[1].surface).toBeUndefined();
   });
 
+  it('opens a new 3D layer on the stage, never in the Classic fallback', () => {
+    const scene = reliefStarterScene([]);
+    expect(interactiveStageBlockers(scene)).toEqual([]);
+    expect(usesInteractiveStage(scene)).toBe(true);
+    const d = interactiveStageDescription(scene) as any;
+    expect(d.orbs.count).toBeGreaterThan(100);
+    expect(d.faces.map((f: any) => f.surface)).toEqual([undefined, undefined, undefined, 'crystal-glass', 'crystal-glass']);
+  });
+
+  it('sends live touches and throws with the scene, and nothing when no one is touching', () => {
+    expect(interactiveStageInput({ pointers: [], throws: [] })).toBeUndefined();
+    const live = interactiveStageInput({
+      pointers: [{ point: { x: 0.25, y: 0.5 }, velocity: { x: 1.23456, y: 0 }, tool: 'attract', strength: 1 }],
+      throws: [{ point: { x: 0.5, y: 0.1 }, velocity: { x: 0, y: -0.5 }, number: 7, at: 3 }],
+    }) as any;
+    expect(live.pointers[0]).toEqual({ x: 0.25, y: 0.5, vx: 1.235, vy: 0, tool: 'attract', strength: 1 });
+    expect(live.throws[0]).toMatchObject({ n: 7, x: 0.5, y: 0.1 });
+    const params = interactiveStageForgeParams(reliefStarterScene([]), null, { pointers: [], throws: [{ point: { x: 0.5, y: 0.1 }, velocity: { x: 0, y: 0 }, number: 1, at: 0 }] }) as any;
+    expect(params.apparition.interactiveStage.input.throws).toHaveLength(1);
+  });
+
   // Review stills: GA_INTERACTIVE_STAGE_OUT=<dir> writes the two looks for the core's stills test.
   it.runIf(!!process.env.GA_INTERACTIVE_STAGE_OUT)('writes the review scenes', () => {
     const dir = process.env.GA_INTERACTIVE_STAGE_OUT!;
     writeFileSync(`${dir}/mercury-cascade.json`, JSON.stringify(interactiveStageDescription(mappedFacade({ surface: 'obsidian', orbs: 'mercury' }))));
     writeFileSync(`${dir}/crystal.json`, JSON.stringify(interactiveStageDescription(mappedFacade({ surface: 'crystal-glass', orbs: 'crystal' }))));
+    writeFileSync(`${dir}/default-3d.json`, JSON.stringify(interactiveStageDescription(reliefStarterScene([]))));
     writeFileSync(`${dir}/real-objects.json`, JSON.stringify(interactiveStageDescription(mappedFacade({ surface: 'real-object', orbs: 'mercury' }, 'effects'))));
   });
 });
