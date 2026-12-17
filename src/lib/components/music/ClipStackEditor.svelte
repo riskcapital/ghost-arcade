@@ -13,7 +13,10 @@
    */
   import { get } from 'svelte/store';
   import EngineScanPicker from './EngineScanPicker.svelte';
-  import { engineInstrumentOf } from '../../music/engineVoices';
+  import { engineInstrumentOf, engineThumbName } from '../../music/engineVoices';
+  import { bakedVoiceThumb } from '../../music/voiceThumbnails';
+  import { specterOf, specterThumbUrl } from '../../music/specterVoices';
+  import SpecterBindingsPicker from './SpecterBindingsPicker.svelte';
   import { musicStudio } from '../../music/musicStudioStore';
   import { stackEditor, visualPicker } from '../../music/studioUi';
   import { findClip } from '../../music/session';
@@ -186,8 +189,14 @@
     return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
   };
   const numberOf = (item: StackItem, input: ShaderInput) => Number(item.params[input.NAME] ?? input.DEFAULT ?? input.MIN ?? 0);
-  const kindLabel = (item: StackItem) => (item.voice ? 'Audio shader' : ({ video: 'Video', image: 'Image', shader: 'Shader', sketch: 'Sketch' } as Record<string, string>)[item.media?.kind ?? ''] ?? 'Layer');
-  const thumbOf = (item: StackItem) => (item.voice ? `./ISF/voice-thumbs/${item.voice.file.replace(/\.fs$/, '.jpg')}` : item.media ? thumbnailFor($clipThumbnails, item.media) : null);
+  const kindLabel = (item: StackItem) => (specterOf(item.voice?.file) ? 'Specter' : item.voice ? 'Audio shader' : ({ video: 'Video', image: 'Image', shader: 'Shader', sketch: 'Sketch' } as Record<string, string>)[item.media?.kind ?? ''] ?? 'Layer');
+  function thumbOf(item: StackItem) {
+    if (!item.voice) return item.media ? thumbnailFor($clipThumbnails, item.media) : null;
+    const { file } = item.voice;
+    const spec = specterOf(file);
+    const engine = engineInstrumentOf(file);
+    return spec ? specterThumbUrl(spec.id) : bakedVoiceThumb(file, engine ? engineThumbName(engine.id) : null);
+  }
   const percent = (v: number) => `${Math.round(v * 100)}%`;
   const shown = (v: number, input: ShaderInput) => ((input.MAX ?? 1) - (input.MIN ?? 0) > 4 ? String(Math.round(v)) : v.toFixed(2));
 
@@ -331,7 +340,7 @@
                     if (v === 'cut-out' && selected.voice) patchItem(selected.id, { blend: 'normal', voice: { ...selected.voice, clear: true } });
                     else patchItem(selected.id, { blend: v as BlendMode, ...(selected.voice ? { voice: { ...selected.voice, clear: false } } : {}) });
                   }}>
-                    {#if selected.voice}<option value="cut-out">Cut out</option>{/if}
+                    {#if selected.voice && !specterOf(selected.voice.file) && !engineInstrumentOf(selected.voice.file)}<option value="cut-out">Cut out</option>{/if}
                     {#each BLEND_MODE_ORDER as mode (mode)}<option value={mode}>{blendModeLabel(mode)}</option>{/each}
                   </select>
                 </label>
@@ -356,6 +365,14 @@
                       {/if}
                     </select>
                   </label>
+                  <label class="check">
+                    <input type="checkbox" checked={!!voice.auto} onchange={(e) => patchItem(selected.id, { voice: { ...voice, auto: e.currentTarget.checked } })} />
+                    Fade when silent
+                  </label>
+                  {#if specterOf(voice.file)}
+                    <SpecterBindingsPicker index={stack.items.indexOf(selected)} {voice} set={s.set}
+                      onchange={(bind) => patchItem(selected.id, { voice: { ...voice, bind } })} />
+                  {/if}
                   {#if engineInstrumentOf(voice.file)?.cloud}
                     <EngineScanPicker scan={voice.scan} layerSuffix=":{selected.id}" onpick={(scan) => patchItem(selected.id, { voice: { ...voice, scan } })} />
                   {/if}
@@ -366,7 +383,17 @@
                   <span class="ga-eyebrow">Settings</span>
                   {#each inputs as input (input.NAME)}
                     {@const v = numberOf(selected, input)}
-                    {@render slider(input.LABEL ?? input.NAME, v, input.MIN ?? 0, input.MAX ?? 1, shown(v, input), (nv) => patchItem(selected.id, { params: { ...selected.params, [input.NAME]: input.TYPE === 'long' ? Math.round(nv) : nv } }))}
+                    {#if input.TYPE === 'long' && input.VALUES?.length}
+                      <label class="field">{input.LABEL ?? input.NAME}
+                        <select value={v} onchange={(e) => patchItem(selected.id, { params: { ...selected.params, [input.NAME]: Number(e.currentTarget.value) } })}>
+                          {#each input.VALUES as option, i}
+                            <option value={option}>{input.LABELS?.[i] ?? option}</option>
+                          {/each}
+                        </select>
+                      </label>
+                    {:else}
+                      {@render slider(input.LABEL ?? input.NAME, v, input.MIN ?? 0, input.MAX ?? 1, shown(v, input), (nv) => patchItem(selected.id, { params: { ...selected.params, [input.NAME]: input.TYPE === 'long' ? Math.round(nv) : nv } }))}
+                    {/if}
                   {/each}
                 </div>
               {/if}
