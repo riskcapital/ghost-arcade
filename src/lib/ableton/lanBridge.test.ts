@@ -183,8 +183,27 @@ describe('Export LAN Remote Script', () => {
     if (hasPython) {
       const { execFileSync } = await import('node:child_process');
       const read = execFileSync('python3', ['-c', 'import sys, json; sys.path.insert(0, sys.argv[1]); import lan; print(json.dumps(lan.load_config(sys.argv[1])))', r.path]).toString();
-      expect(JSON.parse(read)).toMatchObject({ app_host: '192.168.1.42', app_port: APP_PORT, key: config.key });
+      expect(JSON.parse(read)).toMatchObject({ app_host: '192.168.1.42', app_port: APP_PORT, key: config.key, pairing_code: on.pairingCode });
+      // A datagram whose time is not a number is dropped, not thrown on; the replay guard stays bounded and O(1).
+      const check = execFileSync('python3', ['-c', [
+        'import sys, json, time; sys.path.insert(0, sys.argv[1]); import lan',
+        'k = "ab" * 32; p = json.loads(lan.seal(k, {"t": "x"})); p["t"] = "soon"',
+        'print(lan.open_packet(k, json.dumps(p), lan.ReplayGuard())[1])',
+        'g = lan.ReplayGuard(); now = time.time() * 1000',
+        'start = time.time()',
+        '[g.first("s%d" % i, now, now) for i in range(40000)]',
+        'print(len(g._seen), time.time() - start < 2)',
+      ].join('\n'), join(ROOT, 'ableton/GhostArcade')]).toString().trim().split('\n');
+      expect(check).toEqual(['bad time', '8192 True']);
     }
+    // The key file is its owner's only, and says the pairing code the script logs.
+    const { statSync } = await import('node:fs');
+    if (process.platform !== 'win32') expect(statSync(join(r.path, 'config.json')).mode & 0o777).toBe(0o600);
+    expect(config.pairing_code).toBe(on.pairingCode);
+    // An IPv6 address is refused (the script's socket is IPv4); the GhostArcade folder itself is not nested into.
+    expect(bridge.exportLanScript(app, ROOT, dest, 'fe80::1').ok).toBe(false);
+    const again = bridge.exportLanScript(app, ROOT, r.path, '192.168.1.42');
+    expect(again.path).toBe(r.path);
     // Turning it on or making a key keeps the addresses Settings lists.
     expect(on.addresses).toEqual(bridge.lanAddresses());
     // A new key: the exported script no longer pairs.
