@@ -11,7 +11,7 @@
 import type { Layer, LyricLook, TextContent } from '../types';
 import { activeLyricLook } from '../text/lyricLook';
 import { layoutTextGlyphs, lyricWordSpans, textLyricDraws, type GlyphDraw, type TextGlyphMetric } from '../renderer/textNative';
-import { textClipTime } from '../sync/native/textClipTime';
+import { textClipFrameClock, textClipFrameOffline, textClipTime } from '../sync/native/textClipTime';
 import { audioMotionPayload, showAudioMotion } from '../audio/audioMotion';
 import { getVisualAudioSnapshot } from '../audio/visualAudio';
 import { ensureFontLoaded, fontLoadEpoch } from '../text/bundledFonts';
@@ -411,14 +411,16 @@ export function lyric3dForgeParams(layer: Layer, settings: Creative3dSettings): 
   const look = activeLyricLook(content)!;
   const state = stateFor(layer.id);
   const now = performance.now();
-  const resend = now % RESEND_EVERY_MS < RESEND_FOR_MS;
+  // An offline render sends every mask every frame: a frame can take longer than a send window.
+  const resend = textClipFrameOffline() || now % RESEND_EVERY_MS < RESEND_FOR_MS;
   const fontReady = ensureFontLoaded(content.fontFamily, content.fontWeight, content.fontStyle);
   const layoutKey = [content.text, content.fontFamily, content.fontSize, content.fontWeight, content.fontStyle, content.letterSpacing, content.lineHeight, content.alignment, fontReady, fontLoadEpoch()].join('|');
   if (state.layoutKey !== layoutKey || !state.letters) {
     state.letters = layoutTextGlyphs(content, REF_W, REF_H);
     state.layoutKey = layoutKey;
   }
-  const time = textClipTime(state, clip, performance.now() / 1000);
+  // The core's frame clock (an offline render's own frames), not the wall clock.
+  const time = textClipTime(state, clip, textClipFrameClock());
   const motion = showAudioMotion(getVisualAudioSnapshot(), 1);
   const draws = textLyricDraws(content, state.letters, time, REF_W, REF_H, {
     words: clip.words, clipDuration: clip.duration, lineRange: clip.lineRange,

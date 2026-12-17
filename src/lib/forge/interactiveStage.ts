@@ -16,15 +16,42 @@
  * scene saved without `world.apparition` plays with the defaults.
  */
 import type { InteractiveScene } from '$lib/mobile/studio/interactive';
+import { EFFECT_NAMES } from '$lib/mobile/studio/interactiveEffects';
 import { floorDepth, reliefFrame, WALL_HEIGHT } from '$lib/scene3d/relief';
 import { unprojectAt, worldGeometry, type WorldGeo } from '$lib/scene3d/worldGeometry';
 import { defaultApparitionStage, type ReliefWorld } from '$lib/scene3d/worldModel';
 import { audioMotionPayload, type AudioMotion } from '$lib/audio/audioMotion';
 
-/** Does the native Forge draw this scene (a 3D world, not set to Classic)? */
+/**
+ * What in this scene the Apparition stage cannot draw. The stage draws the
+ * world and one Bouncing Balls effect; anything else (the flat styles, the
+ * other world effects, a second Bouncing Balls, hand or body tracking) only
+ * plays in Classic, so a scene with any of it falls back to Classic rather
+ * than losing it. Empty: the stage draws the whole scene.
+ */
+export function interactiveStageBlockers(scene: InteractiveScene | undefined | null): string[] {
+  if (!scene) return [];
+  const out: string[] = [];
+  // A scene from before effects plays its style (and any surface materials) flat.
+  if (!scene.effects) out.push(EFFECT_NAMES[scene.preset] ?? 'its style');
+  let balls = 0;
+  for (const e of scene.effects ?? []) {
+    if (!e.enabled) continue;
+    if (e.kind === 'balls3d' && balls++ === 0) continue;
+    const name = e.kind === 'balls3d' ? `a second ${EFFECT_NAMES.balls3d}` : EFFECT_NAMES[e.kind] ?? e.kind;
+    if (!out.includes(name)) out.push(name);
+  }
+  if (scene.input && scene.input.tracking !== 'off') out.push('hand and body tracking');
+  return out;
+}
+
+/** Does the native Forge draw this scene (a 3D world, not set to Classic,
+ *  with nothing in it only Classic draws)? */
 export function usesInteractiveStage(scene: InteractiveScene | undefined | null): boolean {
   const world = scene?.world;
-  return !!world?.enabled && (world.apparition?.engine ?? defaultApparitionStage().engine) === 'apparition';
+  return !!world?.enabled
+    && (world.apparition?.engine ?? defaultApparitionStage().engine) === 'apparition'
+    && interactiveStageBlockers(scene).length === 0;
 }
 
 /** The Studio's legacy finishes, as stage presets (stone, the default, follows the stage's choice). */

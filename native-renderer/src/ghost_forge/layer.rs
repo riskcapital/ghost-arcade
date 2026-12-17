@@ -1922,7 +1922,8 @@ impl ForgeLayer {
         }).take(2).collect();
         let picture = self.field_frame.as_ref().map(|(view, rect)| (view, *rect));
         self.fields.update(device, queue, encoder, self.forge.field_pass(), &field_descs, time, desc.loop_period, picture);
-        // A lyric line as particles (the Swarm look): built once per line, moved each frame.
+        // A lyric line as particles (the Swarm look): built once per line and
+        // grain count, moved and coloured each frame.
         let swarm_spec = desc.producers.iter().find_map(|p| if let Producer::Creative(c) = p { c.swarm.clone().map(|s| (s, (**c).clone())) } else { None });
         match swarm_spec {
             Some((sw, spec)) => {
@@ -1930,7 +1931,8 @@ impl ForgeLayer {
                 let spec = super::creative3d::Spec { aspect, ..spec };
                 let alpha = super::creative3d::cached_mask(&sw.key, sw.mask.as_ref());
                 let words = super::creative3d::cached_mask(&format!("{}:w", sw.key), sw.words.as_ref());
-                if self.lyric_field.as_ref().is_none_or(|(key, _)| *key != sw.key) {
+                let build = format!("{}#{}", sw.key, sw.count);
+                if self.lyric_field.as_ref().is_none_or(|(key, _)| *key != build) {
                     if let (Some(alpha), Some(words)) = (alpha, words) {
                         let init = super::creative3d::swarm_points(&alpha, &words, &spec, sw.count as usize, sw.key.len() as u64 * 0x9e37_79b9 + 7);
                         let n = init.pos.len() as u32;
@@ -1955,13 +1957,16 @@ impl ForgeLayer {
                                 look3: [0.4, 0.4, sw.glow, 0.0],
                                 ..Default::default()
                             };
-                            self.lyric_field = Some((sw.key.clone(), super::particle_field::ParticleField::new(device, queue, self.forge.field_pass(), fspec, init)));
+                            self.lyric_field = Some((build, super::particle_field::ParticleField::new(device, queue, self.forge.field_pass(), fspec, init)));
                         }
                     }
                 }
                 if let Some((_, field)) = self.lyric_field.as_mut() {
                     field.spec.target = [1.0, sw.seek, sw.morph, sw.spread];
                     field.spec.look3[2] = sw.glow;
+                    // The grains' colour from the palette (flat: a), not the one baked in at build.
+                    field.spec.palette[0] = [sw.color[0], sw.color[1], sw.color[2], 0.0];
+                    field.spec.palette[2][3] = 0.0;
                     field.spec.motion = spec.motion;
                     let [sx, sy] = [(sw.shock[0] - 0.5) * aspect * super::creative3d::SURFACE_H, super::creative3d::SURFACE_Y + (0.5 - sw.shock[1]) * super::creative3d::SURFACE_H];
                     field.spec.shock_origin = [sx, sy, 0.0];

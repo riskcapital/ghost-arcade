@@ -18,6 +18,9 @@
   export let ondepth: (source: WorldSource) => void = () => {};
   /** Run depth setup again. */
   export let ondepthsetup: () => void = () => {};
+  /** What in the scene only Classic draws (forge/interactiveStage.ts): while
+   *  any is there, Classic draws the scene even with Apparition chosen. */
+  export let stageBlockers: string[] = [];
 
   const SOURCES: { value: WorldSource; label: string }[] = [
     { value: 'wall', label: 'Flat wall' },
@@ -71,6 +74,8 @@
     { value: 'soap', label: 'Soap film' },
   ];
   $: stage = world?.apparition ?? defaultApparitionStage();
+  /** The Apparition stage draws the scene: Classic's own sun, colours and flat-effect controls do nothing then. */
+  $: onStage = stage.engine === 'apparition' && stageBlockers.length === 0;
   const setStage = (patch: Partial<ApparitionStage>) => world && set({ apparition: { ...(world.apparition ?? defaultApparitionStage()), ...patch } }, true);
   /** Where the sun shines from, clockwise from straight above (0°). */
   const SUN_DIRECTION_LABELS = ['Above', 'Above right', 'Right', 'Below right', 'Below', 'Below left', 'Left', 'Above left'];
@@ -112,8 +117,8 @@
       <button class:active={stage.engine === e.value} aria-pressed={stage.engine === e.value} onclick={() => setStage({ engine: e.value })}>{e.label}</button>
     {/each}
   </div>
-  <p class="hint">{stage.engine === 'apparition' ? 'Beveled surfaces, real light, haze and lens, drawn by the native engine.' : 'The original renderer.'}</p>
-  {#if stage.engine === 'apparition'}
+  <p class="hint">{onStage ? 'Beveled surfaces, real light, haze and lens, drawn by the native engine.' : stage.engine === 'apparition' ? `Classic draws this scene: Apparition does not draw ${stageBlockers.join(', ')} yet.` : 'The original renderer.'}</p>
+  {#if onStage}
     <label>
       Surface
       <select value={stage.surface} onchange={(e) => setStage({ surface: e.currentTarget.value as StageSurface })}>
@@ -127,6 +132,7 @@
       </select>
     </label>
   {/if}
+  {#if !onStage}
   <div class="group-label">Effects on the world</div>
   <div class="ga-segmented world-flat" role="group" aria-label="Effects on the world">
     {#each FLAT as f}
@@ -134,6 +140,7 @@
     {/each}
   </div>
   <p class="hint">{real && world.flat === 'projected' ? 'The effects fall on the objects as projector light.' : FLAT_HINT[world.flat]}</p>
+  {/if}
 
   {#if !real}
   <div class="group-label">Blocks</div>
@@ -149,6 +156,7 @@
   {/if}
 
   <div class="group-label">Sun</div>
+  {#if !onStage}
   <label>
     Direction <output>{compass(world.sun.azimuth)}</output>
     <input type="range" min="-180" max="180" step="1" value={world.sun.azimuth} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => sun({ azimuth: +e.currentTarget.value })} />
@@ -169,18 +177,22 @@
     Color
     <input type="color" value={world.sun.color} onfocus={onstart} oninput={(e) => sun({ color: e.currentTarget.value })} />
   </label>
+  {/if}
 
   <div class="group-label">Fill light</div>
   <label>
     Brightness <output>{world.fill.power.toFixed(1)}</output>
     <input type="range" min="0" max="4" step=".1" value={world.fill.power} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => fill({ power: +e.currentTarget.value })} />
   </label>
+  {#if !onStage}
   <label class="color-row">
     Color
     <input type="color" value={world.fill.color} onfocus={onstart} oninput={(e) => fill({ color: e.currentTarget.value })} />
   </label>
+  {/if}
 
   <div class="group-label">{real ? 'Ground' : 'Wall'}</div>
+  {#if !onStage}
   <label class="color-row">
     Color
     <input type="color" value={world.wall.color} onfocus={onstart} oninput={(e) => wall({ color: e.currentTarget.value })} />
@@ -189,6 +201,7 @@
     Roughness <output>{Math.round(world.wall.rough * 100)}%</output>
     <input type="range" min="0" max="1" step=".01" value={world.wall.rough} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => wall({ rough: +e.currentTarget.value })} />
   </label>
+  {/if}
   <label class="check">
     <input type="checkbox" checked={world.wall.catcher} onchange={(e) => wall({ catcher: e.currentTarget.checked }, true)} />
     {real ? 'Real ground: draw only light and shadow on it' : 'Real wall: draw only light and shadow on it'}

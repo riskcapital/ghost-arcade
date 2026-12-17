@@ -81,6 +81,7 @@
   import InteractiveObjectsPanel from './InteractiveObjectsPanel.svelte';
   import InteractiveSetupPanel from './InteractiveSetupPanel.svelte';
   import InteractiveWorldPanel from './InteractiveWorldPanel.svelte';
+  import { interactiveStageBlockers } from '$lib/forge/interactiveStage';
   import InteractiveDepthSetup from './InteractiveDepthSetup.svelte';
   import { fireShowAction } from '../../show/showActions';
   import { studioEditorPassesKey } from '../../utils/studioModalKeys';
@@ -1405,6 +1406,7 @@
             ondepth={chooseSource}
             ondepthsetup={() => openDepth('start')}
             blocks={scene.surfaces.filter((s) => s.behavior === 'solid').length}
+            stageBlockers={interactiveStageBlockers(scene)}
             onstart={beginEdit}
             onchange={(world, step) => {
               if (step) apply(edit.setSceneWorld(scene, world));
