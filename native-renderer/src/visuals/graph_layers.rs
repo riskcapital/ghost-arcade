@@ -1520,6 +1520,9 @@ impl App {
                 }
             } else { self.scheduled_transition_tokens.remove(&layer_id); }
         }
+        // A layer leaving Apparition (3D back to 2D/Classic) arrives as a
+        // new kind with no remove command: free its Forge GPU state now.
+        drop_forge_state_unless_forge(&mut self.forge_layers, &layer_id, &kind);
         if !kind.is_supported() {
             self.native_graph_layers.remove(&layer_id);
             self.last_shader_error = Some(format!(
@@ -1846,12 +1849,77 @@ impl App {
         self.native_plugin_liquid_states.clear();
         self.native_plugin_audio_smooth.clear();
         self.scene_clock = scene_frame::SceneClock::default();
+        // Apparition layers no installed Forge graph owns any more are freed;
+        // the rest keep their loaded assets (splats stream in on a thread)
+        // and only forget temporal history, since the clock jumps.
+        let graphs = &self.native_graph_layers;
+        retain_forge_owned(&mut self.forge_layers, |id| graphs.get(id).map(|layer| &layer.kind));
+        for layer in self.forge_layers.values_mut() {
+            layer.reset_history();
+        }
+    }
+}
+
+/// Keep only the Apparition GPU state whose layer is still an installed
+/// Forge graph layer.
+pub(crate) fn retain_forge_owned<'a, T>(
+    forge_layers: &mut HashMap<String, T>,
+    kind_of: impl Fn(&str) -> Option<&'a NativeGraphLayerKind>,
+) {
+    forge_layers.retain(|id, _| kind_of(id) == Some(&NativeGraphLayerKind::Forge));
+}
+
+/// A layer (re)installed as anything but a Forge graph no longer draws
+/// through Apparition: drop its GPU state.
+pub(crate) fn drop_forge_state_unless_forge<T>(forge_layers: &mut HashMap<String, T>, layer_id: &str, kind: &NativeGraphLayerKind) {
+    if *kind != NativeGraphLayerKind::Forge {
+        forge_layers.remove(layer_id);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apparition_state_is_freed_when_a_layer_leaves_3d_or_is_deleted() {
+        // Stand-ins: the installed graph kinds, and the Forge state keyed by layer.
+        let mut graphs: HashMap<String, NativeGraphLayerKind> = HashMap::new();
+        let mut forge: HashMap<String, u32> = HashMap::new();
+        let lines = NativeGraphLayerKind::from_label("lines");
+        assert_ne!(lines, NativeGraphLayerKind::Forge);
+        // What `apply_native_graph_layer` and `render_forge_layer` do.
+        let install = |graphs: &mut HashMap<String, NativeGraphLayerKind>, forge: &mut HashMap<String, u32>, id: &str, kind: NativeGraphLayerKind| {
+            drop_forge_state_unless_forge(forge, id, &kind);
+            if kind == NativeGraphLayerKind::Forge {
+                forge.entry(id.to_string()).or_insert(0);
+            }
+            graphs.insert(id.to_string(), kind);
+        };
+        for _ in 0..3 {
+            install(&mut graphs, &mut forge, "a", NativeGraphLayerKind::Forge);
+            install(&mut graphs, &mut forge, "b", NativeGraphLayerKind::Forge);
+            assert_eq!(forge.len(), 2);
+            // 3D -> 2D: same layer id, a new kind, no remove command.
+            install(&mut graphs, &mut forge, "a", lines.clone());
+            assert_eq!(forge.len(), 1);
+            assert!(!forge.contains_key("a"));
+            // 2D -> 3D again.
+            install(&mut graphs, &mut forge, "a", NativeGraphLayerKind::Forge);
+            assert_eq!(forge.len(), 2);
+        }
+        // Delete: `release_native_graph_layer_state` removes both entries.
+        graphs.remove("a");
+        forge.remove("a");
+        assert_eq!(forge.len(), 1);
+        // An orphan (state left by any other path) is freed on reset.
+        forge.insert("ghost".into(), 0);
+        retain_forge_owned(&mut forge, |id| graphs.get(id));
+        assert_eq!(forge.keys().collect::<Vec<_>>(), vec!["b"]);
+        graphs.remove("b");
+        retain_forge_owned(&mut forge, |id| graphs.get(id));
+        assert!(forge.is_empty());
+    }
 
     #[test]
     fn apparition_layers_open_under_their_saved_forge_kind() {
