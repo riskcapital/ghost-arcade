@@ -120,6 +120,8 @@ mod interactive_stills;
 #[cfg(test)]
 mod creative3d_stills;
 #[cfg(test)]
+mod fx_stills;
+#[cfg(test)]
 mod matter_stills;
 #[cfg(test)]
 mod splat_tests;

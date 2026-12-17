@@ -33,6 +33,8 @@ use std::ops::Range;
 use wgpu::util::DeviceExt;
 
 pub(crate) const MAX_PARTICLES: u32 = 4_194_304;
+/// Nuclei a field takes: two tracked hands' 21 landmarks and palms fit.
+pub(crate) const MAX_NUCLEI: usize = 48;
 const ARGS_U32: usize = 24;
 const ACCUM_STRIDE: u64 = 8;
 /// Largest volume edge: its bins must fit one default storage binding.
@@ -113,9 +115,11 @@ pub(crate) struct FieldSpec {
     pub(crate) sph: [f32; 4],
     /// Gravity, floor y, bounce, damping.
     pub(crate) phys: [f32; 4],
-    /// Target: mode (0 free, 1 morph A->B, 2 atoms, 3 picture), seek, morph, spread.
+    /// Target: mode (0 free, 1 morph A->B, 2 atoms, 3 picture, 4 skeleton),
+    /// seek, morph (skeleton: thickness), spread (skeleton: 0 a body, 1 two hands).
     pub(crate) target: [f32; 4],
-    /// Seek damping, unused, breath, unused.
+    /// Seek damping, turn (skeleton: the first group's presence), breath,
+    /// unused (skeleton: the second group's presence).
     pub(crate) target2: [f32; 4],
     /// Emitter: mode (0 immortal, 1 at target, 2 ball, 3 ring), life min, life max, radius.
     pub(crate) emit: [f32; 4],
@@ -163,7 +167,8 @@ pub(crate) struct FieldSpec {
     pub(crate) core_size: f32,
     /// Exact loops: share of the period spent easing back to the start state.
     pub(crate) loop_blend: f32,
-    /// Up to 16 nuclei (xyz, radius), moved by the caller each frame.
+    /// Up to `MAX_NUCLEI` nuclei (xyz, radius), moved by the caller each
+    /// frame: atoms' centres, or a tracked skeleton's joints (target mode 4).
     pub(crate) nuclei: Vec<[f32; 4]>,
     /// Time scale.
     pub(crate) speed: f32,
@@ -243,7 +248,7 @@ struct FieldUniforms {
     r_mesh: [u32; 4],
     r_soft: [u32; 4],
     v: [[f32; 4]; 39],
-    nuclei: [[f32; 4]; 16],
+    nuclei: [[f32; 4]; MAX_NUCLEI],
 }
 
 /// Starting state, from the CPU: positions (xyz, size), velocities, and the
@@ -1397,7 +1402,7 @@ impl ParticleField {
         curl[0] *= 1.0 + 0.6 * swell;
         let mut look = s.look;
         look[1] *= 1.0 + 0.8 * swell;
-        let mut nuclei = [[0.0f32; 4]; 16];
+        let mut nuclei = [[0.0f32; 4]; MAX_NUCLEI];
         for (slot, n) in nuclei.iter_mut().zip(&s.nuclei) {
             *slot = *n;
         }

@@ -44,6 +44,111 @@ fn lobe(kind: u32, d: vec3f) -> f32 {
     }
 }
 
+// Skeletons (target mode 4): the nuclei are tracked joints (xyz, radius; a
+// radius of 0 is a joint not seen) and every particle keeps one place on one
+// bone of a fixed topology for life, so the cloud moves with the performer
+// and trails behind a fast move. Bones: joints a and b, the running total of
+// their shares of the particles. Two hands: joint 0 and 1 are the palms'
+// centres (99 in the table), then each hand's 21 landmarks. A body: chest,
+// wrists, head, neck, pelvis, shoulders, elbows, hips, knees, ankles, hands.
+var<private> HAND_BONES: array<vec4u, 26> = array<vec4u, 26>(
+    vec4u(99u, 0u, 3u, 0u),
+    vec4u(99u, 5u, 6u, 0u),
+    vec4u(99u, 9u, 9u, 0u),
+    vec4u(99u, 13u, 12u, 0u),
+    vec4u(99u, 17u, 15u, 0u),
+    vec4u(5u, 9u, 17u, 0u),
+    vec4u(9u, 13u, 19u, 0u),
+    vec4u(13u, 17u, 21u, 0u),
+    vec4u(0u, 5u, 23u, 0u),
+    vec4u(0u, 17u, 25u, 0u),
+    vec4u(0u, 1u, 27u, 0u),
+    vec4u(1u, 2u, 29u, 0u),
+    vec4u(2u, 3u, 31u, 0u),
+    vec4u(3u, 4u, 33u, 0u),
+    vec4u(5u, 6u, 35u, 0u),
+    vec4u(6u, 7u, 37u, 0u),
+    vec4u(7u, 8u, 39u, 0u),
+    vec4u(9u, 10u, 41u, 0u),
+    vec4u(10u, 11u, 43u, 0u),
+    vec4u(11u, 12u, 45u, 0u),
+    vec4u(13u, 14u, 47u, 0u),
+    vec4u(14u, 15u, 49u, 0u),
+    vec4u(15u, 16u, 51u, 0u),
+    vec4u(17u, 18u, 53u, 0u),
+    vec4u(18u, 19u, 54u, 0u),
+    vec4u(19u, 20u, 55u, 0u),
+);
+var<private> BODY_BONES: array<vec4u, 18> = array<vec4u, 18>(
+    vec4u(3u, 3u, 5u, 0u),
+    vec4u(3u, 4u, 6u, 0u),
+    vec4u(4u, 0u, 9u, 0u),
+    vec4u(0u, 5u, 15u, 0u),
+    vec4u(6u, 7u, 17u, 0u),
+    vec4u(6u, 10u, 22u, 0u),
+    vec4u(7u, 11u, 27u, 0u),
+    vec4u(10u, 11u, 29u, 0u),
+    vec4u(6u, 8u, 32u, 0u),
+    vec4u(8u, 1u, 35u, 0u),
+    vec4u(7u, 9u, 38u, 0u),
+    vec4u(9u, 2u, 41u, 0u),
+    vec4u(1u, 16u, 42u, 0u),
+    vec4u(2u, 17u, 43u, 0u),
+    vec4u(10u, 12u, 47u, 0u),
+    vec4u(12u, 14u, 51u, 0u),
+    vec4u(11u, 13u, 55u, 0u),
+    vec4u(13u, 15u, 59u, 0u),
+);
+const HAND_BONE_TOTAL: u32 = 55u;
+const BODY_BONE_TOTAL: u32 = 59u;
+
+/// Where on the skeleton particle `s` lives (xyz) and how hard it is drawn
+/// there (w); w < 0 when its bone is not seen.
+fn skeleton_target(s: u32) -> vec4f {
+    var a = 0u;
+    var b = 0u;
+    var group = 0u;
+    if (field.goal.w > 0.5) {
+        group = pcg(s ^ 0x2f6b1c3du) & 1u;
+        let pick = pcg(s ^ 0x6a09e667u) % HAND_BONE_TOTAL;
+        var bone = HAND_BONES[0];
+        for (var k = 0u; k < 26u; k++) {
+            bone = HAND_BONES[k];
+            if (pick < bone.z) { break; }
+        }
+        let base = 2u + group * 21u;
+        a = select(base + bone.x, group, bone.x == 99u);
+        b = select(base + bone.y, group, bone.y == 99u);
+    } else {
+        let pick = pcg(s ^ 0x6a09e667u) % BODY_BONE_TOTAL;
+        var bone = BODY_BONES[0];
+        for (var k = 0u; k < 18u; k++) {
+            bone = BODY_BONES[k];
+            if (pick < bone.z) { break; }
+        }
+        a = bone.x;
+        b = bone.y;
+    }
+    let ja = field.nuclei[a];
+    let jb = field.nuclei[b];
+    let presence = select(field.goal2.y, field.goal2.w, group == 1u);
+    if (ja.w <= 0.0 || jb.w <= 0.0 || presence <= 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+    let t = rnd(s ^ 0x3c6ef372u);
+    let axis = jb.xyz - ja.xyz;
+    let len = length(axis);
+    var d = rand_dir(s ^ 0xa54ff53au);
+    if (len > 1e-4) {
+        // Round the bone, not along it: a limb, not a string of beads.
+        let u = axis / len;
+        let q = d - u * dot(d, u);
+        let ql = length(q);
+        if (ql > 1e-3) { d = q / ql; }
+    }
+    // Most near the skin, so the outline reads, the rest filling the limb.
+    let r = mix(ja.w, jb.w, t) * field.goal.z * (0.35 + 0.65 * sqrt(rnd(s ^ 0x510e527fu)));
+    return vec4f(ja.xyz + axis * t + d * r, field.goal.y * presence);
+}
+
 /// Where particle `i` is drawn to (xyz) and how hard (w, 0 = free).
 fn target_of(i: u32, seed: f32, p: vec3f) -> vec4f {
     let mode = u32(field.goal.x + 0.5);
@@ -103,6 +208,11 @@ fn target_of(i: u32, seed: f32, p: vec3f) -> vec4f {
         let a = seed * 6.2831853 * 7.0 + lf(field.atoms.z * 2.4 / (1.0 + f32(shell)), period) * t;
         let wob = (vec3f(rnd(s ^ 3u), rnd(s ^ 5u), rnd(s ^ 7u)) - 0.5) * field.atoms2.y * radius * 0.4;
         return vec4f(nuc.xyz + rotate((u * cos(a) + v * sin(a)) * radius + wob, axis, turn), field.goal.y);
+    }
+    if (mode == 4u) {
+        let g = skeleton_target(s);
+        if (g.w < 0.0) { return vec4f(p, 0.0); }
+        return g;
     }
     if (mode == 3u) {
         // Born from a picture: a relief of the layer's frame (brightness
@@ -293,7 +403,7 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     }
     pos[i] = vec4f(p, pos[i].w);
     vel[i] = vec4f(v, age);
-    if (field.goal.x > 2.5 && field.layer2.z > 0.5) {
+    if (u32(field.goal.x + 0.5) == 3u && field.layer2.z > 0.5) {
         // Keep the picture's colour, live, on every particle it bore.
         let c = textureSampleLevel(layer_tex, vsmp, field.rect.xy + home[i].xy * field.rect.zw, 0.0).rgb;
         home_b[i].w = bitcast<f32>(pack4x8unorm(vec4f(sqrt(max(c, vec3f(0.0))), 1.0)));
