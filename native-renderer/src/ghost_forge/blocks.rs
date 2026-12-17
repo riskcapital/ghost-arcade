@@ -1729,8 +1729,17 @@ fn vs_cutout(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 
 @fragment
 fn fs_cutout(@builtin(position) at: vec4f) -> @location(0) vec4f {
-    let d = textureLoad(depth, vec2i(at.xy), 0);
-    return vec4f(select(1.0, 0.0, d >= 1.0));
+    let p = vec2i(at.xy);
+    if (textureLoad(depth, p, 0) < 1.0) { return vec4f(1.0); }
+    // A pinhole (a pixel between splats that wrote no depth, its neighbours
+    // nearly all did) is part of the surface, not a hole to the layer below.
+    let size = vec2i(textureDimensions(depth)) - 1;
+    var covered = 0;
+    for (var k = 0; k < 9; k++) {
+        if (k == 4) { continue; }
+        covered += i32(textureLoad(depth, clamp(p + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), size), 0) < 1.0);
+    }
+    return vec4f(select(0.0, 1.0, covered >= 6));
 }
 "#;
 

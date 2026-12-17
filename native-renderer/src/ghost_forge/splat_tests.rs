@@ -388,7 +388,7 @@ fn splat_4d_stage_profile() {
         &super::camera::scale([1.55; 3]),
     );
     for (label, impulse) in [("still", 0.0f32), ("mid-shatter", 1.0)] {
-        let draw = SplatDraw { cloud: &gpu_cloud, fx: [0.0; 4], classic: None, point_scale: 1.0, model, prev_model: model, look: SplatLook { ..look }, kick: Kick { age: 0.25, amount: impulse, origin: [0.0; 3] }, brush: Default::default(), time: 2.0, dt: 1.0 / 60.0 };
+        let draw = SplatDraw { cloud: &gpu_cloud, fx: [0.0; 4], classic: None, point_scale: 1.0, px_scale: 1.0, model, prev_model: model, look: SplatLook { ..look }, kick: Kick { age: 0.25, amount: impulse, origin: [0.0; 3] }, brush: Default::default(), time: 2.0, dt: 1.0 / 60.0 };
         let scene = super::ForgeScene {
             camera: d.camera,
             prev_camera: d.camera,
@@ -599,4 +599,88 @@ fn splat_4d_motion_preview() {
     std::fs::write(dir.join("frame-diffs.csv"), format!("frame,step,second_diff,pop_px\n{csv}")).unwrap();
     let scoped = pollster::block_on(scope.pop());
     assert!(scoped.is_none(), "validation error: {scoped:?}");
+}
+
+/// Loading order: the app's preload and the Forge layer that then asks for
+/// the same file share one read; a layer reports it loading, then ready
+/// once on the GPU; a new file loads behind the old cloud, which keeps
+/// drawing; going back to the first file is instant (the read is kept).
+#[test]
+fn splat_files_load_once_and_hand_over() {
+    use super::splat_4d::SplatLoad;
+    use std::sync::Arc;
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("ga-splat-load-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bundled = format!("{}/assets/default-scan.ply", env!("CARGO_MANIFEST_DIR"));
+    let a = dir.join("a.ply");
+    let b = dir.join("b.ply");
+    std::fs::copy(&bundled, &a).unwrap();
+    std::fs::copy(&bundled, &b).unwrap();
+    let (a, b) = (a.to_string_lossy().to_string(), b.to_string_lossy().to_string());
+
+    // The preload (a big max: the file's count was not known yet) serves the
+    // layer's later ask for the file's own count: one read.
+    let preload = SplatLoad::start(a.clone(), 2_000_000);
+    let asked = SplatLoad::start(a.clone(), 170_000);
+    assert!(Arc::ptr_eq(&preload, &asked), "the layer read the file a second time");
+    let wait = |load: &SplatLoad| {
+        let start = std::time::Instant::now();
+        loop {
+            let status = load.status();
+            match status["state"].as_str() {
+                Some("ready") => return status,
+                Some("failed") => panic!("read failed: {status}"),
+                _ => {
+                    let progress = status["progress"].as_f64().unwrap();
+                    assert!((0.0..=1.0).contains(&progress), "{status}");
+                }
+            }
+            assert!(start.elapsed().as_secs() < 60, "read never finished");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let status = wait(&preload);
+    assert_eq!(status["points"].as_u64(), Some(170_000));
+    assert_eq!(status["path"].as_str(), Some(a.as_str()));
+
+    let (width, height) = (320u32, 180u32);
+    let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
+    let out = output(&gpu, width, height);
+    let view = out.create_view(&Default::default());
+    let scene = |path: &str| {
+        let mut scan = scan_params(1.55, 1.68);
+        scan["path"] = json!(path);
+        scan["maxSplats"] = json!(170_000);
+        desc(&Shot::lit(KEY_LEFT), &scan)
+    };
+    // Already read: ready on the first frame.
+    render(&gpu, &mut layer, &scene(&a), &view, 1);
+    let status = layer.splat_load_status().unwrap();
+    assert_eq!(status["state"].as_str(), Some("ready"), "{status}");
+    assert_eq!(layer.splat_cloud_path(ID).as_deref(), Some(a.as_str()));
+
+    // A new file: the old cloud draws until the new one is read.
+    render(&gpu, &mut layer, &scene(&b), &view, 1);
+    let status = layer.splat_load_status().unwrap();
+    assert_eq!(status["path"].as_str(), Some(b.as_str()));
+    if status["state"].as_str() != Some("ready") {
+        assert_eq!(layer.splat_cloud_path(ID).as_deref(), Some(a.as_str()), "the old cloud went before the new one was read");
+    }
+    let start = std::time::Instant::now();
+    while layer.splat_load_status().unwrap()["state"].as_str() != Some("ready") {
+        assert!(start.elapsed().as_secs() < 60, "the new file never loaded");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        render(&gpu, &mut layer, &scene(&b), &view, 1);
+    }
+    assert_eq!(layer.splat_cloud_path(ID).as_deref(), Some(b.as_str()));
+
+    // Back to the first file (Relight off and on, or an undo): kept, ready at once.
+    render(&gpu, &mut layer, &scene(&a), &view, 1);
+    assert_eq!(layer.splat_load_status().unwrap()["state"].as_str(), Some("ready"));
+    assert_eq!(layer.splat_cloud_path(ID).as_deref(), Some(a.as_str()));
+    let _ = std::fs::remove_dir_all(&dir);
 }
