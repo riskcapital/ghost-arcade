@@ -116,16 +116,31 @@ function register(ctx) {
   ipcMain.handle('remote_pairing_reset', (event) => event.sender === ctx.mainWindow?.webContents ? resetRemotePairing() : null);
 
   // --- MCP ---
-  ipcMain.handle('mcp_start', async (_, { port, presenter, groups } = {}) => startMcpServer(ctx.mainWindow, port, presenter === true, groups));
-  ipcMain.handle('mcp_set_offer', (_, { presenter, groups } = {}) => setMcpOffer({ presenter, groups }));
-  ipcMain.handle('mcp_stop', () => { stopMcpServer(); return { ok: true }; });
-  ipcMain.handle('mcp_status', () => ({
-    running: ctx.mcpServer !== null,
-    port: ctx.mcpPort,
-    token: ctx.mcpToken,
-  }));
+  // Only the main editor runs the server, reads its token and answers its
+  // tool calls: an Output, Screen or page window must not.
+  const fromEditor = (event) => {
+    const win = ctx.mainWindow;
+    return !!win && !win.isDestroyed() && event?.sender === win.webContents;
+  };
+  const editorOnly = (event) => {
+    if (!fromEditor(event)) throw new Error('MCP can only be controlled from the main editor');
+  };
+  ipcMain.handle('mcp_start', async (event, { port, presenter, groups } = {}) => {
+    editorOnly(event);
+    return startMcpServer(ctx.mainWindow, port, presenter === true, groups);
+  });
+  ipcMain.handle('mcp_set_offer', (event, { presenter, groups } = {}) => {
+    editorOnly(event);
+    return setMcpOffer({ presenter, groups });
+  });
+  ipcMain.handle('mcp_stop', (event) => { editorOnly(event); stopMcpServer(); return { ok: true }; });
+  ipcMain.handle('mcp_status', (event) => {
+    editorOnly(event);
+    return { running: ctx.mcpServer !== null, port: ctx.mcpPort, token: ctx.mcpToken };
+  });
   // The renderer answers a tool call here; resolve whoever is waiting on it.
-  ipcMain.on('mcp-tool-result', (_e, { callId, result, error }) => {
+  ipcMain.on('mcp-tool-result', (event, { callId, result, error } = {}) => {
+    if (!fromEditor(event)) return;
     const pending = mcpPending.get(callId);
     if (!pending) return;
     mcpPending.delete(callId);
