@@ -264,27 +264,6 @@ pub(crate) const TAA_BY_DEFAULT: bool = false;
 /// Screen-space reflections (0..1) when a scene does not say (`optics.ssr`).
 pub(crate) const SSR_BY_DEFAULT: f32 = 0.0;
 
-/// Ambient occlusion (strength, work) and wide contact shadows by the app's
-/// quality tier (`qualityTier`): off on Low (it must not get slower),
-/// lighter work on Balanced (and when no tier is sent), full on High and
-/// above. A scene may still say: `optics.ambientOcclusion` (0..1 or a
-/// switch) and `optics.contactShadows`.
-fn cinema_lighting(tier: Option<&str>, o: &Value) -> (f32, super::gtao::GtaoQuality, bool) {
-    use super::gtao::GtaoQuality;
-    let (on, quality) = match tier.map(str::trim) {
-        Some("low" | "performance") => (false, GtaoQuality::Balanced),
-        Some("high" | "ultra" | "insane") => (true, GtaoQuality::High),
-        _ => (true, GtaoQuality::Balanced),
-    };
-    let ao = match o.get("ambientOcclusion") {
-        Some(Value::Bool(yes)) => if *yes { 1.0 } else { 0.0 },
-        Some(v) => v.as_f64().map_or(if on { 1.0 } else { 0.0 }, |x| (x as f32).clamp(0.0, 1.0)),
-        None => if on { 1.0 } else { 0.0 },
-    };
-    let contact = o.get("contactShadows").and_then(Value::as_bool).unwrap_or(on);
-    (ao, quality, contact)
-}
-
 impl Producer {
     fn parse(v: &Value) -> Option<Self> {
         let transform = Transform::parse(v);
@@ -780,7 +759,7 @@ impl ForgeSceneDesc {
         let o = p.get("optics").unwrap_or(&null);
         let d = OpticsSettings::default();
         let tier = params.get("qualityTier").or_else(|| p.get("qualityTier")).and_then(Value::as_str);
-        let (ambient_occlusion, ao_quality, contact_shadows) = cinema_lighting(tier, o);
+        let cinema = super::cinema::CinemaLighting::parse(tier, o);
         let optics = OpticsSettings {
             bloom: f(o, "bloom", 0.0, 1.0, d.bloom),
             streak: f(o, "streak", 0.0, 1.0, d.streak),
@@ -824,9 +803,7 @@ impl ForgeSceneDesc {
                 Some(Value::Bool(on)) => if *on { 1.0 } else { 0.0 },
                 _ => f(o, "ssr", 0.0, 1.0, SSR_BY_DEFAULT),
             },
-            ambient_occlusion,
-            ao_quality,
-            contact_shadows,
+            cinema,
         };
         let a = p.get("ambient").unwrap_or(&null);
         let ambient = Ambient {
