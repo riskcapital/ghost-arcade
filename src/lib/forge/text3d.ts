@@ -22,7 +22,8 @@ import {
 import { textClipFrameClock, textClipFrameOffline, textClipTime } from '../sync/native/textClipTime';
 import { getVisualAudioSnapshot } from '../audio/visualAudio';
 import { ensureFontLoaded, fontLoadEpoch } from '../text/bundledFonts';
-import { bytesToBase64, CREATIVE3D_SURFACE, creative3dScene, type Creative3dSettings } from './creative3d';
+import { bytesToBase64, CREATIVE3D_SURFACE, creative3dScene, defaultCreative3d, type Creative3dSettings } from './creative3d';
+import { apparitionAvailable } from '../features';
 import { glyphMask, type GlyphMask, type Lyric3dPiece } from './lyric3d';
 
 const H = CREATIVE3D_SURFACE.height;
@@ -55,6 +56,43 @@ export function cssLinearOrNull(css: string | undefined | null): [number, number
 }
 
 export interface Text3dPiece extends Lyric3dPiece { sx?: number; sy?: number }
+
+// ---------------------------------------------------------------- looks
+
+/** A Text layer's letter looks, side by side in one picker: flat letters
+ *  (the 2D renderer) or lit slabs (Apparition) in a material. The engine is
+ *  the look's own; there is no separate render mode. */
+export interface TextLetterLook { id: string; name: string; engine: '2d' | 'apparition'; material?: string; bevelMaterial?: string; sideMaterial?: string }
+export const TEXT_LETTER_LOOKS: readonly TextLetterLook[] = [
+  { id: 'flat', name: 'Flat', engine: '2d' },
+  { id: 'chrome', name: 'Chrome', engine: 'apparition', material: 'chrome', bevelMaterial: 'chrome', sideMaterial: 'brass' },
+  { id: 'brass', name: 'Brass', engine: 'apparition', material: 'brass', bevelMaterial: 'brass', sideMaterial: 'brass' },
+  { id: 'frosted-glass', name: 'Frosted glass', engine: 'apparition', material: 'frosted-glass', bevelMaterial: 'chrome', sideMaterial: 'chrome' },
+  { id: 'neon', name: 'Neon', engine: 'apparition', material: 'neon', bevelMaterial: 'neon', sideMaterial: 'chrome' },
+];
+
+/** The look a text uses. A project saved with the old Render switch on
+ *  Apparition 3D opens as the slab look of its material (same picture). */
+export function textLetterLook(content: Pick<TextContent, 'apparition3d'>): string {
+  const a = content.apparition3d;
+  if (a?.render !== 'apparition3d') return 'flat';
+  return TEXT_LETTER_LOOKS.some((l) => l.id === a.material) ? a.material! : 'chrome';
+}
+
+/** What picking a letter look writes. Slab looks keep the text's own 3D
+ *  options (depth, haze, wall…); the faces follow the look. Flat keeps them for later. */
+export function applyTextLetterLook(id: string, current?: Partial<Creative3dSettings>): Partial<TextContent> | null {
+  const look = TEXT_LETTER_LOOKS.find((l) => l.id === id);
+  if (!look) return null;
+  if (look.engine === '2d') return current ? { apparition3d: { ...current, render: '2d' } } : {};
+  if (!apparitionAvailable()) return null;
+  return {
+    apparition3d: {
+      ...defaultCreative3d('text'), ...(current ?? {}), render: 'apparition3d',
+      material: look.material, bevelMaterial: look.bevelMaterial, sideMaterial: look.sideMaterial,
+    },
+  };
+}
 
 // ---------------------------------------------------------------- masks
 

@@ -8,7 +8,8 @@
   import { CREATIVE3D_MATERIALS, creative3dKindOf, creative3dSettings, type Creative3dSettings } from '$lib/forge/creative3d';
 
   /** `inset`: the host panel's own side padding, so the cards line up with its content. */
-  let { layer, inset = 0 }: { layer: Layer; inset?: number } = $props();
+  /** `toggle`: show the Render switch (a layer whose look picker chooses the engine passes false). */
+  let { layer, inset = 0, toggle = true }: { layer: Layer; inset?: number; toggle?: boolean } = $props();
 
   const kind = $derived(creative3dKindOf(layer));
   const s = $derived(creative3dSettings(layer));
@@ -47,6 +48,7 @@
 
 {#if s && kind}
   <div class="c3d" style:--c3d-inset="{inset}px">
+    {#if toggle}
     <div class="c3d-head">
       <span class="ga-eyebrow">Render</span>
       <div class="ga-segmented c3d-switch" role="radiogroup" aria-label="Render">
@@ -54,8 +56,10 @@
         <button type="button" role="radio" aria-checked={s.render === 'apparition3d'} class:active={s.render === 'apparition3d'} onclick={() => set({ render: 'apparition3d' })}>Apparition 3D</button>
       </div>
     </div>
+    {/if}
 
     {#if s.render === 'apparition3d'}
+{#if toggle}
       <p class="c3d-hint">
         {#if kind === 'lines'}
           Lit 3D fixtures on this layer's surface. Every animation, sequence, pattern, keyframe and modulation drives them as it drives the 2D lines.
@@ -65,9 +69,10 @@
           Lit 3D geometry on this layer's surface, with real shadows, reflections, haze and depth of field. 2D costs less on big edge mappings.
         {/if}
       </p>
+      {/if}
 
       <section class="c3d-card" aria-label="Look">
-        <h4 class="ga-eyebrow">Look</h4>
+        <h4 class="ga-eyebrow">{toggle ? 'Look' : 'Faces'}</h4>
         <label class="c3d-row" for="c3d-material-{layer.id}">
           <span class="c3d-label">{slab ? 'Front' : 'Material'}</span>
           <select id="c3d-material-{layer.id}" value={s.material} onchange={(e) => set({ material: (e.target as HTMLSelectElement).value })}>
