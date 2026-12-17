@@ -20,6 +20,8 @@
   import type { InteractiveScene } from '../mobile/studio/interactive';
   import type { Layer } from '../types';
   import InteractiveStageLook from './studio/InteractiveStageLook.svelte';
+  import { PLAY_TOOLS, playOnCanvas, playTool, type PlayTool } from '../interactive/playOnCanvas';
+  const TOOL_LABELS: Record<PlayTool, string> = { throw: 'Throw', push: 'Push', attract: 'Attract', repel: 'Repel', vortex: 'Vortex' };
 
   interface Props {
     layer: Layer;
@@ -82,6 +84,19 @@
       <span>Stage</span>
       <button class="btn-small primary" onclick={openStudio}>Edit stage and shapes…</button>
     </div>
+    <label class="row">
+      <span>Play on canvas</span>
+      <input type="checkbox" checked={$playOnCanvas === layer.id} onchange={(e) => playOnCanvas.set(e.currentTarget.checked ? layer.id : null)} />
+    </label>
+    {#if $playOnCanvas === layer.id}
+      <label class="row">
+        <span>Touch does</span>
+        <select value={$playTool} onchange={(e) => playTool.set(e.currentTarget.value as PlayTool)}>
+          {#each PLAY_TOOLS.filter((t) => onStage || t !== 'throw') as t}<option value={t}>{TOOL_LABELS[t]}</option>{/each}
+        </select>
+      </label>
+      <p class="note">Drag on the picture to play the layer. The mapping stays put; Esc stops.</p>
+    {/if}
     {#if world?.enabled}
       {#if !available}
         <p class="note">This build draws the stage without Apparition: its 3D looks are not available here.</p>
@@ -116,6 +131,10 @@
       </div>
       <div class="row"><span></span><button class="btn-small" onclick={sync}>Sync from mapped layers</button></div>
       {#if note}<p class="note">{note}</p>{/if}
+      <label class="row">
+        <span>Follow mapping</span>
+        <input type="checkbox" checked={!!stage.follow} title="Keep the blocks on the mapped layers' outlines as you move them" onchange={(e) => { if (!scene || !world) return; const on = e.currentTarget.checked; edit({ ...scene, world: { ...world, apparition: { ...stage, follow: on } } }, true); if (on) sync(); }} />
+      </label>
       <label class="row">
         <span>Real objects</span>
         <input type="checkbox" checked={stage.surface === 'real-object'} onchange={(e) => realObjectMode(e.currentTarget.checked)} />
@@ -176,6 +195,10 @@
     width: 100%;
     min-width: 0;
     margin: 0;
+  }
+  .row select {
+    grid-column: 2 / 4;
+    min-width: 0;
   }
   .row input[type='checkbox'] {
     justify-self: start;

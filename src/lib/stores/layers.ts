@@ -904,7 +904,7 @@ void main() {
      * block takes an old block's finish in turn, zones stay. One undo step.
      * Returns how many shapes came in (0: nothing mapped, nothing changed).
      */
-    syncInteractiveStageShapes(layerId: string): number {
+    syncInteractiveStageShapes(layerId: string, gesture?: string): number {
       const current = get({ subscribe });
       const scene = current.layers.find((l) => l.id === layerId)?.source?.effectSource?.interactiveScene as InteractiveScene | undefined;
       if (!scene?.world) return 0;
@@ -913,7 +913,7 @@ void main() {
       const old = scene.surfaces.filter((s) => s.behavior === 'solid');
       const blocks = fresh.map((b, i) => ({ ...b, finish: old.length ? old[i % old.length].finish : b.finish, height: old.length ? old[i % old.length].height : b.height }));
       const kept = scene.surfaces.filter((s) => s.behavior !== 'solid');
-      return this.setInteractiveScene(layerId, { ...scene, surfaces: [...blocks, ...kept].slice(0, 32) }) ? blocks.length : 0;
+      return this.setInteractiveScene(layerId, { ...scene, surfaces: [...blocks, ...kept].slice(0, 32) }, gesture) ? blocks.length : 0;
     },
 
     /** A 2D Interactive layer onto the Apparition stage: the new-layer stage from the shapes mapped now. One undo step. */
@@ -8474,3 +8474,35 @@ registerMacroAssignmentWriter((target, value) => {
     vjClipLauncher.updateClipEffectParamsById(target.clipId, target.effectId, patch, target.bank);
   }
 });
+
+
+/**
+ * Auto-follow mapped layers: an Interactive stage set to follow
+ * (`world.apparition.follow`) takes the corner-mapped layers' outlines again
+ * whenever one of them moves, its look kept. A drag of a mapping handle is
+ * one undo step with the mapping it follows. Returns the unsubscribe.
+ */
+export function startInteractiveStageFollow(): () => void {
+  const seen = new Map<string, string>();
+  let busy = false;
+  return project.subscribe((p) => {
+    if (busy) return;
+    for (const layer of p.layers) {
+      const scene = layer.source?.effectSource?.interactiveScene as InteractiveScene | undefined;
+      if (!scene?.world?.apparition?.follow) {
+        seen.delete(layer.id);
+        continue;
+      }
+      const shapes = JSON.stringify(stageShapes(p.layers, layer.id));
+      const before = seen.get(layer.id);
+      seen.set(layer.id, shapes);
+      if (before === undefined || before === shapes || shapes === '[]') continue;
+      busy = true;
+      try {
+        project.syncInteractiveStageShapes(layer.id, 'follow');
+      } finally {
+        busy = false;
+      }
+    }
+  });
+}
