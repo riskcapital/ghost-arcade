@@ -140,6 +140,9 @@
   // Collapsible sections state
   let showMaterial = true;
   let showApparition = true;
+  // The panel's own defaults for Apparition values a model has not set yet,
+  // so the mod chip's track starts where the value reads (not at 0).
+  const MODEL3D_UNSET_DEFAULTS: Record<string, number> = { apparitionHaze: 0.3, apparitionFocus: 0.25, apparitionReflections: 0.8 };
   let showWireframe = false;
   let showDeformation = false;
   let showAnimation = true;
@@ -339,7 +342,7 @@
     <EffectParamRow
       buttonOnly={true}
       label={param.label}
-      value={model3dParamValue(mc, param.key) ?? param.min}
+      value={model3dParamValue(mc, param.key) ?? MODEL3D_UNSET_DEFAULTS[param.key] ?? param.min}
       min={param.min}
       max={param.max}
       step={param.step}
