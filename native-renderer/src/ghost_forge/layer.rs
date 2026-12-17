@@ -691,7 +691,19 @@ pub(crate) fn scene_params(params: &Value) -> &Value {
     params.get("apparition").or_else(|| params.get("forge")).unwrap_or(params)
 }
 
+/// Particle fields one scene may run.
+pub(crate) const MAX_FIELDS: usize = 4;
+
 impl ForgeSceneDesc {
+    /// The particle fields a scene runs, in order (a Sun is three: surface,
+    /// prominences and corona).
+    pub(crate) fn field_descs(&self) -> Vec<&super::particle_field_scene::FieldDesc> {
+        self.producers.iter().filter_map(|p| match p {
+            Producer::Field(d) => Some(d.as_ref()),
+            _ => None,
+        }).take(MAX_FIELDS).collect()
+    }
+
     /// Consume an unmodulated scene so motion rates never compound between frames.
     pub(crate) fn with_master_audio(mut self, [audio0, audio1, audio2]: [[f32; 4]; 3]) -> Self {
         let raw_bands = [audio0[1], audio2[1].max(audio0[3])];
@@ -2038,10 +2050,7 @@ impl ForgeLayer {
             let model = desc.places.instance("particleSystem", i);
             self.particle_systems[i].update(queue, spec, model, time, has_fluid, desc.loop_period);
         }
-        let field_descs: Vec<&super::particle_field_scene::FieldDesc> = desc.producers.iter().filter_map(|p| match p {
-            Producer::Field(d) => Some(d.as_ref()),
-            _ => None,
-        }).take(2).collect();
+        let field_descs = desc.field_descs();
         let picture = self.field_frame.as_ref().map(|(view, rect)| (view, *rect));
         self.fields.update(device, queue, encoder, self.forge.field_pass(), &field_descs, time, desc.loop_period, picture);
         // A lyric line as particles (the Swarm look): built once per line and
@@ -2560,6 +2569,16 @@ mod tests {
         let quiet = draft.with_master_audio([[0.; 4]; 3]);
         let Producer::Mercurial(world) = &quiet.producers[0] else { panic!() };
         assert_eq!(world.bands, [0.; 4]);
+    }
+
+    #[test]
+    fn a_scene_runs_all_three_sun_fields() {
+        let field = |count: u32| serde_json::json!({ "kind": "particleField", "count": count });
+        let desc = ForgeSceneDesc::from_params(&serde_json::json!({ "producers": [field(393_216), field(131_072), {"kind":"mercurial"}, field(196_608)] }));
+        let counts: Vec<u32> = desc.field_descs().iter().map(|d| d.spec.count).collect();
+        assert_eq!(counts, [393_216, 131_072, 196_608]);
+        let many: Vec<_> = (0..6).map(|i| field(1000 + i)).collect();
+        assert_eq!(ForgeSceneDesc::from_params(&serde_json::json!({ "producers": many })).field_descs().len(), MAX_FIELDS);
     }
 
     #[test]
