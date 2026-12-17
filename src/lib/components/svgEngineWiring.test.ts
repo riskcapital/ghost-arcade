@@ -48,7 +48,9 @@ describe('SVG layer wiring in the panels', () => {
     const missing = [...read_].filter((key) => !noControl.has(key)
       && !tray.includes(`Param('${key}'`)
       && !(key === 'fillMode' && tray.includes('setSVGFillMode'))
-      && !(key === 'colorMode' && tray.includes('setSVGColorMode')));
+      && !(key === 'colorMode' && tray.includes('setSVGColorMode'))
+      // The Render mode picker sets it, next to the lit looks.
+      && !(key === 'renderMode' && tray.includes('renderMode: value as SVGRenderMode')));
     expect(missing).toEqual([]);
   });
 
