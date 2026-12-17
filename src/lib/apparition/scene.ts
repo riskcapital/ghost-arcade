@@ -10,7 +10,8 @@ import { plankton, thermocline } from '../forge/pelagic';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { liveMatterFields } from '../forge/forgeMatter';
-import { GOO_COLORS, GOO_NUMBERS, PARAM_SLOTS, POUR_SETTINGS, pourGroup, type PourKey, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
+import { GOO_GROUP_ORDER, gooSettings, gooStageControls } from './gooControls';
+import { GOO_NUMBERS, PARAM_SLOTS, POUR_SETTINGS, pourGroup, type PourKey, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
 /** The mirror room's Reflections controls, defaulting to what the system authored. */
 function roomControls(m?: ApparitionManifest): ParamControl[] {
@@ -53,6 +54,8 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
     return flight && typeof val === 'number' ? val : fallback;
   };
   const controls: ParamControl[] = [
+    // Goo first: its look, shape, motion, background and centre object.
+    ...gooStageControls(manifest.stage.goo, new Set(manifest.controls.map(c => c.key))),
     { kind: 'slider', group, key: 'orbit', label: 'Orbit', min: -3.14, max: 3.14, step: 0.01, default: c.orbit ?? 0.2 },
     { kind: 'slider', group, key: 'lens', label: 'Lens', min: 18, max: 120, step: 1, default: c.lens ?? (flight ? lensDefault('lens', 26) : 50) },
     { kind: 'slider', group, key: 'focus', label: 'Focus (m)', min: 0.5, max: flight ? 25 : 12, step: 0.01, default: c.focus ?? c.distance ?? (flight ? lensDefault('focus', 7.5) : 3.2) },
@@ -150,7 +153,20 @@ function fieldBackground(manifest: ApparitionManifest): { color: [number, number
 const PICTURE_LAYER_TYPES = ['media', 'gpu', 'text', 'svg', 'color', 'lines', 'splat', 'model3d', 'screen', 'pixel-fx', 'apparition', 'arcade', 'map-blocks', 'interactive', 'lightpainting', 'adv-lightpaint'];
 
 export function allControls(manifest: ApparitionManifest): ParamControl[] {
-  return [...manifest.controls, ...stageControls(manifest)];
+  const all = [...manifest.controls, ...stageControls(manifest)];
+  if (!manifest.stage.goo) return all;
+  // The Goo's sections mix kernel and scene controls: menus first, then colors, then sliders.
+  // (Display order only: kernel slots are packed from manifest.controls.)
+  const rank = (c: ParamControl) => (c.group?.startsWith('Goo') || c.group === 'Balls' || c.group === 'Background' || c.group === 'Center object')
+    ? c.kind === 'select' ? 0 : c.kind === 'color' ? 1 : 2 : 0;
+  const firstOfGroup = new Map<string, number>();
+  all.forEach((c, i) => { if (!firstOfGroup.has(c.group ?? '')) firstOfGroup.set(c.group ?? '', i); });
+  // The Goo's sections in their own order, where the first of them falls.
+  const gooAt = Math.min(...GOO_GROUP_ORDER.map((g) => firstOfGroup.get(g) ?? Infinity));
+  GOO_GROUP_ORDER.forEach((g, k) => { if (firstOfGroup.has(g)) firstOfGroup.set(g, gooAt + k / 100); });
+  return all.map((c, i) => ({ c, i }))
+    .sort((a, b) => firstOfGroup.get(a.c.group ?? '')! - firstOfGroup.get(b.c.group ?? '')! || rank(a.c) - rank(b.c) || a.i - b.i)
+    .map(({ c }) => c);
 }
 
 const srgbToLinear = (c: number) => Math.pow(Math.min(255, Math.max(0, c)) / 255, 2.2);
@@ -265,6 +281,9 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
   };
 
   const producers: Record<string, unknown>[] = [];
+  // Goo's background: a sweep or nothing leaves the floor out; nothing cuts the layer out.
+  const goo = manifest.stage.goo ? gooSettings(manifest.stage.goo, { resolve, layer: (key) => value(key) }) : undefined;
+  const floorShown = !goo || goo.background === 'stage';
   const g = manifest.glass;
   const matter = manifest.stage.matter;
   if (g && resolve<unknown>(g.enabled, true) !== false) {
@@ -363,6 +382,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     },
   });
   for (const sf of manifest.stage.surfaces ?? []) {
+    if (!floorShown && sf.shape === 'plane') continue;
     const mat = sf.material;
     const glow = mat ? num(mat.glow, 0) : 0;
     producers.push({
@@ -413,24 +433,28 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     });
   }
 
-  if (manifest.stage.goo) {
+  if (manifest.stage.goo && goo) {
     const g = manifest.stage.goo;
     // It splashes onto the stage: its spheres are colliders, a plane is the floor.
     const surfaces = manifest.stage.surfaces ?? [];
-    const colliders = surfaces.filter((sf) => sf.shape === 'sphere').slice(0, 4)
+    const colliders = surfaces.filter((sf) => sf.shape === 'sphere').slice(0, 3)
       .map((sf) => [sf.position[0], sf.position[1], sf.position[2], 0.5 * (sf.scale?.[0] ?? 1)]);
     const plane = surfaces.find((sf) => sf.shape === 'plane');
     const gn = (key: string, fallback: number) => num(g[key] as Ref<number> | undefined, fallback);
+    const center = g.center ?? [0, 1.2, 0];
+    const { background, centreHeight, gravity, ...settings } = goo;
     producers.push({
       kind: 'goo',
-      ...Object.fromEntries(GOO_NUMBERS.filter((k) => k !== 'gravity' && g[k] !== undefined).map((k) => [k, gn(k, 0)])),
-      gravity: [0, gn('gravity', 0), 0],
-      center: g.center ?? [0, 1.2, 0],
-      finish: g.finish ?? 'milk',
-      motion: g.motion ?? 'cloud',
-      ...Object.fromEntries(GOO_COLORS.filter((k) => g[k] !== undefined).map((k) => [k, resolve<unknown>(g[k], [1, 1, 1])])),
+      // Authored numbers the layer does not show (seed, picture).
+      ...Object.fromEntries(GOO_NUMBERS.filter((k) => !(k in settings) && k !== 'gravity' && k !== 'centreHeight' && g[k] !== undefined).map((k) => [k, gn(k, 0)])),
+      ...settings,
+      gravity: [0, Number(gravity ?? 0), 0],
+      center,
+      // The sweep is drawn only on a sweep; elsewhere it still lights reflections a little.
+      backdrop: background === 'sweep' ? Math.max(0.05, Number(settings.backdrop ?? 1)) : 0,
+      centrePos: [center[0], center[1] + Number(centreHeight ?? 0), center[2]],
       colliders,
-      ...(g.floor !== false ? { floor: plane ? plane.position[1] : 0 } : {}),
+      ...(g.floor !== false && background === 'stage' ? { floor: plane ? plane.position[1] : 0 } : {}),
     });
   }
 
@@ -589,6 +613,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       ...(opt?.shutter !== undefined ? { shutter: opt.shutter } : {}),
       ...(opt?.caustics !== undefined ? { caustics: opt.caustics } : {}),
       ...(opt?.causticStrength !== undefined ? { causticStrength: opt.causticStrength } : {}),
+      ...(goo?.background === 'transparent' ? { cutout: true } : {}),
     },
     producers,
   } };

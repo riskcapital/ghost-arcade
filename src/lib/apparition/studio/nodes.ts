@@ -16,6 +16,7 @@ import type { ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LightDecl, Materia
 import { apparitionControls } from '../../forge/apparitionLook';
 import { mercurialControls, SPECIES_OPTIONS } from '../../forge/mercurial';
 import { PARTICLE_NODES } from './particleNodes';
+import { GOO_BACKGROUND_OPTIONS, GOO_CENTRE_FINISH_OPTIONS, GOO_CENTRE_OPTIONS } from '../gooControls';
 import type { Family, ParamValue, PortType } from './graph';
 
 export interface ParamDef {
@@ -635,20 +636,29 @@ const forms: NodeDef[] = [
       num('splash', 'Beat splash', 0, 12, 3), num('react', 'Kick reaction', 0, 2, 0.6),
       num('roughness', 'Roughness', 0.01, 1, 0.08), num('glow', 'Glow', 0, 8, 0), num('ior', 'Glass IOR', 1, 2.5, 1.33),
       num('beads', 'Beads', 0, 1, 0), num('beadMetal', 'Metal beads', 0, 1, 0.5), color('beadColor', 'Bead color', [70, 165, 180]),
-      num('backdrop', 'Backdrop', 0, 4, 0), color('backdropTop', 'Backdrop top', [190, 200, 215]), color('backdropLow', 'Backdrop bottom', [90, 100, 120]),
+      num('beadSize', 'Ball size', 0.2, 5, 1.3), num('beadVariety', 'Ball size variety', 0, 1, 0), num('vortexWidth', 'Vortex width', 0.2, 3, 1),
+      select('background', 'Background', GOO_BACKGROUND_OPTIONS, 'stage'),
+      num('backdrop', 'Sweep brightness', 0, 4, 1), color('backdropTop', 'Sweep top', [190, 200, 215]), color('backdropLow', 'Sweep bottom', [90, 100, 120]),
+      select('centre', 'Center object', GOO_CENTRE_OPTIONS, 'none'), select('centreFinish', 'Center finish', GOO_CENTRE_FINISH_OPTIONS, 'auto'),
+      num('centreSize', 'Center size (m)', 0.05, 3, 0.55), num('centreHeight', 'Center height (m)', -2, 3, 0),
+      num('centreSpin', 'Center spin', -6, 6, 0.3), num('centreReact', 'Center beat response', 0, 2, 0.8),
+      color('centreColor', 'Center color', [255, 255, 255]), num('centreGlow', 'Center glow', 0, 8, 0),
       num('pictureMix', 'Picture', 0, 1, 0), num('pictureScale', 'Picture scale', 0.1, 8, 1),
       int('seed', 'Seed', 0, 9999, 7),
     ],
     goo: (c) => ({
       finish: String(c.v('finish')) as GooDecl['finish'],
       motion: String(c.v('motion')) as GooDecl['motion'],
+      background: String(c.v('background')) as GooDecl['background'],
+      centre: String(c.v('centre')), centreFinish: String(c.v('centreFinish')),
       colorA: c.mc('colorA') as never, colorB: c.mc('colorB') as never, beadColor: c.mc('beadColor') as never,
-      backdropTop: c.mc('backdropTop') as never, backdropLow: c.mc('backdropLow') as never,
+      backdropTop: c.mc('backdropTop') as never, backdropLow: c.mc('backdropLow') as never, centreColor: c.mc('centreColor') as never,
       center: [0, Number(c.v('centerY')), 0],
       floor: !!c.v('floor'),
       ...Object.fromEntries(['swirl', 'swirlScale', 'count', 'sizeMin', 'sizeMax', 'spread', 'flow', 'flowScale', 'speed', 'cohesion',
         'merge', 'stretch', 'wobble', 'gravity', 'drag', 'splash', 'react', 'roughness', 'glow', 'ior', 'pictureMix', 'pictureScale', 'seed',
-        'flatten', 'beads', 'beadMetal', 'backdrop', 'tip']
+        'flatten', 'beads', 'beadMetal', 'backdrop', 'tip', 'beadSize', 'beadVariety', 'vortexWidth',
+        'centreSize', 'centreHeight', 'centreSpin', 'centreReact', 'centreGlow']
         .map((k) => [k, c.m(k)])),
     }),
   },
@@ -1022,7 +1032,7 @@ const looks: NodeDef[] = [
     description: 'Liquid mirrors, tendril creatures and optional glowing plants. Connect to Life and frame with the stage camera.',
     inputs: [], outputs: [{ key: 'out', label: 'Life', type: 'pelagic' }],
     params: [num('scale','Body scale',0.2,2.5,1),num('lifeSpeed','Life speed',0,4,1),
-      int('mirrors','Mercury bodies',0,128,64),int('medusae','Tendril creatures',0,48,24),
+      int('mirrors','Mercury bodies',0,128,64),int('medusae','Medusae',0,48,24),
       num('travelSpeed','Travel speed (m/s)',0,8,2.2),num('fusion','Liquid fusion',0,1,0.89),
       num('glassShare','Glass fraction',0,1,0.23),int('crystals','Prisms / orbital knots',0,96,40),
       num('water','Surface light',0,2,1),int('space','Outer space',0,1,0),

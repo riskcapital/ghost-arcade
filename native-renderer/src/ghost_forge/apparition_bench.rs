@@ -183,7 +183,10 @@ fn apparition_audit() {
     let scenes = std::path::PathBuf::from(std::env::var("GA_APPARITION_SCENES").expect("GA_APPARITION_SCENES"));
     let mut files: Vec<_> = std::fs::read_dir(&scenes).expect("scene dir").filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
     files.sort();
-    let (warm, timed) = (60u32, 120u32);
+    // Fewer frames (GA_AUDIT_FRAMES=warm,timed) for a quick look on a shared GPU.
+    let (warm, timed) = std::env::var("GA_AUDIT_FRAMES").ok()
+        .and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse::<u32>().ok()?.max(1)))))
+        .unwrap_or((60u32, 120u32));
     for file in files {
         let name = file.file_stem().unwrap().to_string_lossy().to_string();
         let params: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
