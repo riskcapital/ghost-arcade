@@ -30,17 +30,17 @@
   Choose a starting point, then make it yours. Undo brings your previous scene back.
 </p>
 {#if apparition}
-  <div class="group-label">Apparition stage</div>
+  <div class="group-label">3D stage</div>
   <div class="starter-grid">
     {#each APPARITION_INTERACTIVE_PRESETS as preset}
       <button class="starter" onclick={() => onpreset(preset.id)}>
         <i class="swatch" style:--swatch={preset.color}></i>
         <strong>{preset.name}</strong>
-        <span>{preset.description}</span>
+        <span class="desc">{preset.description}</span>
       </button>
     {/each}
   </div>
-  <div class="group-label">Classic 2D</div>
+  <div class="group-label">Flat scenes</div>
 {/if}
 <div class="starter-grid">
   {#each INTERACTIVE_STARTERS as starter}
@@ -84,8 +84,14 @@
 {/if}
 
 <style>
+  /* The swatch stands where a starter's icon does; name and description sit beside it. */
+  .desc {
+    grid-column: 2;
+  }
   .swatch {
     display: block;
+    grid-row: span 2;
+    margin-top: 1px;
     width: 18px;
     height: 18px;
     border-radius: 50%;

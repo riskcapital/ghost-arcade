@@ -43,8 +43,14 @@
 
   $: full = effects.length >= MAX_INTERACTIVE_EFFECTS;
   $: stageKinds = (effects.some((e) => e.enabled && e.kind === 'balls3d') ? [] : ['balls3d']) as EffectKind[];
+  // One list: the stage's own elements, then the flat effects. A flat effect
+  // on a stage layer hands the whole layer to the older renderer for now
+  // (the panel says so), so the stage's elements come first.
   $: groups = onStage
-    ? stageKinds.length ? [{ label: '', kinds: stageKinds }] : []
+    ? [
+        ...(stageKinds.length ? [{ label: '3D stage', kinds: stageKinds }] : []),
+        { label: 'Flat effects (older renderer)', kinds: OFFERED_EFFECT_KINDS as EffectKind[] },
+      ]
     : world
     ? [
         { label: '3D world', kinds: OFFERED_WORLD_EFFECT_KINDS as EffectKind[] },
@@ -105,9 +111,7 @@
 <div class="panel-heading">
   <strong>Effect stack</strong><span>{effects.length}/{MAX_INTERACTIVE_EFFECTS}</span>
 </div>
-{#if !groups.length}
-<p class="hint">The Apparition stage plays the orbs. Switch to Classic in Look &amp; stage for the 2D and older 3D effects.</p>
-{:else if touch}
+{#if touch}
 <label class="wide add-effect-button add-effect-native" class:disabled={full}>
   <Icon name="plus" size={16} />Add effect
   <select aria-label="Add effect" disabled={full} onchange={pickNative}>
@@ -157,9 +161,7 @@
   {/if}
 </div>
 {/if}
-{#if !groups.length}
-  <!-- Said above. -->
-{:else if full}
+{#if full}
   <p class="hint limit">All {MAX_INTERACTIVE_EFFECTS} effect slots are in use. Remove one to add another.</p>
 {:else}
   <p class="hint">Use ↑ ↓ to reorder. The last effect sits on top.</p>

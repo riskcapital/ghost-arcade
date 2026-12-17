@@ -245,14 +245,14 @@ function presetSpec(id: ApparitionPresetId): PresetSpec {
           block('Flipper left', pts([[0.1, 0.78], [0.42, 0.86], [0.42, 0.89], [0.1, 0.81]]), 0.3, 'obsidian'),
           block('Flipper right', pts([[0.58, 0.86], [0.9, 0.78], [0.9, 0.81], [0.58, 0.89]]), 0.3, 'obsidian'),
         ],
-        stage: { surface: 'crystal-glass', orbs: 'emissive', orbGlowColor: '#2fe0ff', wallSurface: 'obsidian', heroShare: 0.08, practical: 1.1, gobo: 0.85, haze: 0.75, wet: 6 },
+        stage: { surface: 'crystal-glass', orbs: 'emissive', orbGlowColor: '#2fe0ff', wallSurface: 'limestone', heroShare: 0.08, practical: 1.1, gobo: 0.85, haze: 0.45, wet: 6 },
         balls: { x: 0.5, y: 0.03, radius: 0.3, amount: 160, size: 0.24, variety: 0.4, bounce: 0.88, friction: 0.08, lifetime: 18 },
         world: { sun: { azimuth: -30, elevation: 38, color: '#bcd6ff', power: 1.3, sway: 4 }, fill: { color: '#8a5cff', power: 1.3 } },
       };
     case 'alabaster-gallery':
       return {
         blocks: [0.16, 0.38, 0.6, 0.82].map((x, i) => block(`Plinth ${i + 1}`, box(x - 0.07, [0.5, 0.42, 0.56, 0.46][i], x + 0.07, 0.9), 0.4, 'alabaster')),
-        stage: { surface: 'alabaster', orbs: 'obsidian', wallSurface: 'obsidian', keyAzimuth: -72, keyElevation: 14, heroShare: 0.12, haze: 0.5, practical: 0.4, wet: 8 },
+        stage: { surface: 'alabaster', orbs: 'obsidian', wallSurface: 'obsidian', keyAzimuth: -72, keyElevation: 14, heroShare: 0.12, haze: 0.3, practical: 0.4, wet: 8 },
         balls: { x: 0.5, y: 0.03, radius: 0.42, amount: 180, size: 0.3, variety: 0.55, bounce: 0.5, friction: 0.3, lifetime: 16 },
         world: { sun: { azimuth: -40, elevation: 38, color: '#ffc878', power: 1.7, sway: 4 }, fill: { color: '#ff9a5a', power: 0.8 } },
       };
@@ -266,7 +266,7 @@ function presetSpec(id: ApparitionPresetId): PresetSpec {
           block('Inner right', box(0.62, 0.46, 0.66, 0.9), 0.3, 'chrome'),
           block('Keystone', diamond(0.5, 0.4, 0.04, 0.06), 0.34, 'chrome'),
         ],
-        stage: { surface: 'chrome', orbs: 'soap', wallSurface: 'obsidian', practical: 1.4, gobo: 0.95, haze: 0.55, heroShare: 0.1, bevel: 0.03, wet: 6 },
+        stage: { surface: 'chrome', orbs: 'soap', wallSurface: 'limestone', practical: 1.4, gobo: 0.95, haze: 0.4, heroShare: 0.1, bevel: 0.03, wet: 6 },
         balls: { x: 0.5, y: 0.03, radius: 0.4, amount: 200, size: 0.3, variety: 0.6, bounce: 0.62, friction: 0.18, lifetime: 16 },
         world: { sun: { azimuth: -40, elevation: 38, color: '#f2f4ff', power: 1.4, sway: 4 }, fill: { color: '#6fc8ff', power: 1.1 } },
       };
@@ -278,7 +278,7 @@ function presetSpec(id: ApparitionPresetId): PresetSpec {
           block('Monolith 3', box(0.6, 0.42, 0.68, 0.92), 0.45, 'brass'),
           block('Monolith 4', box(0.8, 0.58, 0.88, 0.92), 0.45, 'brass'),
         ],
-        stage: { surface: 'brass', orbs: 'crystal', wallSurface: 'obsidian', haze: 0.9, wet: 22, practical: 0.9, gobo: 0.5, heroShare: 0.12 },
+        stage: { surface: 'brass', orbs: 'crystal', wallSurface: 'alabaster', haze: 0.5, wet: 22, practical: 0.9, gobo: 0.5, heroShare: 0.12 },
         balls: { x: 0.5, y: 0.03, radius: 0.44, amount: 180, size: 0.3, variety: 0.55, bounce: 0.55, friction: 0.25, lifetime: 18 },
         world: { sun: { azimuth: -40, elevation: 38, color: '#ffb060', power: 1.6, sway: 4 }, fill: { color: '#ff6a3c', power: 1.0 } },
       };
@@ -303,7 +303,7 @@ function presetSpec(id: ApparitionPresetId): PresetSpec {
         ],
         stage: { surface: 'real-object', orbs: 'mercury', wallSurface: 'catcher', heroShare: 0.1 },
         balls: { x: 0.5, y: 0.03, radius: 0.4, amount: 160, size: 0.3, variety: 0.5, bounce: 0.55, friction: 0.25, lifetime: 14 },
-        world: { sun: { azimuth: -40, elevation: 38, color: '#fff0dc', power: 2.2, sway: 4 }, fill: { color: '#9ad0ff', power: 1.1 }, wall: { color: '#2a2826', rough: 0.85, catcher: true } },
+        world: { sun: { azimuth: -40, elevation: 38, color: '#fff0dc', power: 1.3, sway: 4 }, fill: { color: '#9ad0ff', power: 0.9 }, wall: { color: '#2a2826', rough: 0.85, catcher: true } },
       };
     case 'hand-arena':
       return {
@@ -314,7 +314,7 @@ function presetSpec(id: ApparitionPresetId): PresetSpec {
           block('Right rail', box(0.91, 0.11, 0.94, 0.89), 0.3, 'chrome'),
           block('Core', diamond(0.5, 0.5, 0.045, 0.08), 0.34, 'crystal-glass'),
         ],
-        stage: { surface: 'obsidian', orbs: 'emissive', orbGlowColor: '#ff4fd0', wallSurface: 'obsidian', haze: 0.7, practical: 0.8, gobo: 0.6, heroShare: 0.1, wet: 0 },
+        stage: { surface: 'obsidian', orbs: 'emissive', orbGlowColor: '#ff4fd0', wallSurface: 'limestone', haze: 0.45, practical: 0.8, gobo: 0.6, heroShare: 0.1, wet: 0 },
         balls: { x: 0.5, y: 0.2, radius: 0.35, amount: 240, size: 0.22, variety: 0.5, bounce: 0.8, friction: 0.05, lifetime: 40 },
         world: { gravity: 0.08, floor: false, sun: { azimuth: -40, elevation: 38, color: '#d8c8ff', power: 1.2, sway: 4 }, fill: { color: '#ff4fd0', power: 1.3 } },
         input: { tracking: 'both', force: 'vortex', strength: 0.9 },
