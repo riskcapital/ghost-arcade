@@ -83,6 +83,15 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
     controls.push({ kind: 'select', group: 'Background', key: 'background', label: 'Background', default: o?.background ?? 'scene', options: BACKGROUND_OPTIONS });
     controls.push({ kind: 'color', group: 'Background', key: 'backgroundColor', label: 'Colour', default: o?.backgroundColor ?? [12, 14, 20], showWhen: { background: 'color' } });
   }
+  // A particle field's background: a colour under it, faded to nothing to
+  // let the layers below show through (glow fades by its brightness).
+  const fieldBg = fieldBackground(manifest);
+  if (fieldBg) {
+    controls.push(
+      { kind: 'color', group: 'Background', key: 'background', label: 'Colour', default: fieldBg.color },
+      { kind: 'slider', group: 'Background', key: 'backgroundFill', label: 'Fill', min: 0, max: 1, step: 0.01, default: fieldBg.fill },
+    );
+  }
   // A particle field born from a picture: which layer's frame.
   const start = (manifest.stage.field as { start?: { shape?: string } } | undefined)?.start;
   if (start?.shape === 'picture') {
@@ -126,6 +135,15 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
     }
   }
   return flight ? controls.filter(c => c.key !== 'orbit') : controls;
+}
+
+/** A particle field's background, as its hub set it (sRGB colour, fill 0..1). */
+function fieldBackground(manifest: ApparitionManifest): { color: [number, number, number]; fill: number } | null {
+  const f = manifest.stage.field as { background?: { color?: unknown; fill?: unknown } } | undefined;
+  if (!f) return null;
+  const c = Array.isArray(f.background?.color) ? f.background!.color as number[] : [4, 4, 6];
+  const fill = Number(f.background?.fill);
+  return { color: [0, 1, 2].map((i) => Math.max(0, Math.min(255, Number(c[i]) || 0))) as [number, number, number], fill: Number.isFinite(fill) ? Math.max(0, Math.min(1, fill)) : 1 };
 }
 
 /** Layers whose frame a particle field can be born from. */
@@ -552,6 +570,13 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     fog: { density: n('haze', 0.01) * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1 },
     optics: {
       maxCoc: 13,
+      ...(fieldBackground(manifest) ? {
+        background: {
+          fill: n('backgroundFill', fieldBackground(manifest)!.fill),
+          color: ((value('background') as number[] | undefined) ?? [0, 0, 0]).map((c) => Math.pow(Math.max(0, Number(c) || 0), 1 / 2.2)),
+          glow: 2.5,
+        },
+      } : {}),
       bloom: n('bloom', 0.03),
       exposure: n('exposure', 1),
       streak: opt?.streak ?? 0.002,

@@ -13,7 +13,7 @@ import { onElectronEvent } from '$lib/bridge';
 import { deriveDefaults, type GpuShaderDef } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { listBundles, readBundle, validateInCore, type StoredBundle } from './api';
-import { AUDIO_MOTION_PRODUCERS, setApparitionMotionCheck } from '$lib/audio/audioMotion';
+import { AUDIO_MOTION_PRODUCERS, setApparitionMotionCheck, setApparitionMusicDefault } from '$lib/audio/audioMotion';
 import { allControls, apparitionParams } from './scene';
 import { parseBundle, type ApparitionBundle, type BundleIssue } from './schema';
 import type { ApparitionGraph } from './studio/graph';
@@ -64,6 +64,14 @@ export function apparitionReadsAudioMotion(shaderId: string): boolean {
   return reads;
 }
 setApparitionMotionCheck(apparitionReadsAudioMotion);
+
+/** A particle system's Music motion until its layer sets its own (its hub's `music`). */
+export function apparitionMusicDefault(shaderId: string): number | null {
+  const field = getApparitionSystem(shaderId)?.bundle?.manifest.stage.field as { music?: unknown } | undefined;
+  const amount = Number(field?.music);
+  return Number.isFinite(amount) && amount > 0 ? Math.min(1, amount) : null;
+}
+setApparitionMusicDefault(apparitionMusicDefault);
 
 export function getApparitionDef(shaderId: string): GpuShaderDef | undefined {
   return getApparitionSystem(shaderId)?.def;

@@ -116,6 +116,15 @@
         0
       ],
       "volumeHalf": 2.2,
+      "background": {
+        "color": [
+          4,
+          4,
+          6
+        ],
+        "fill": 1
+      },
+      "music": 0,
       "modes": {
         "meshes": 1,
         "meshSize": [

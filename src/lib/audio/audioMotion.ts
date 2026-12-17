@@ -61,6 +61,22 @@ export function setApparitionMotionCheck(check: (shaderId: string) => boolean): 
   apparitionReadsMotion = check;
 }
 
+/** How much Music motion an installed system asks for until the layer sets its own (null: off). */
+let apparitionMusicAmount: (shaderId: string) => number | null = () => null;
+
+export function setApparitionMusicDefault(amount: (shaderId: string) => number | null): void {
+  apparitionMusicAmount = amount;
+}
+
+/** A layer's Music motion: its own setting, else what its Specter asks for. */
+export function layerMusicMotion(content: { shaderId?: unknown; musicMotion?: MusicMotionSettings } | null | undefined): MusicMotionSettings | undefined {
+  if (!content) return undefined;
+  if (content.musicMotion) return content.musicMotion;
+  const id = typeof content.shaderId === 'string' ? content.shaderId.toLowerCase() : '';
+  const amount = id.startsWith('apparition:') ? apparitionMusicAmount(id) : null;
+  return amount && amount > 0 ? { on: true, amount } : undefined;
+}
+
 export function isAudioMotionSpecter(shaderId: unknown): boolean {
   if (typeof shaderId !== 'string') return false;
   const id = shaderId.toLowerCase();
@@ -191,7 +207,7 @@ export interface SpecterMotionSource {
 export function specterAudioMotion(content: SpecterMotionSource | null | undefined): AudioMotion | null {
   if (!content || !isAudioMotionSpecter(content.shaderId)) return null;
   if (content.audioMotion) return content.audioMotion;
-  const mm = content.musicMotion;
+  const mm = layerMusicMotion(content);
   if (!mm?.on) return null;
   return showAudioMotion(getVisualAudioSnapshot(), mm.amount);
 }
