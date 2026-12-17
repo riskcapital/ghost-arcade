@@ -242,6 +242,13 @@ export interface LinkAudioTap {
   release(): void;
 }
 
+/** Settings' listen opens channels through this (tests put a stand-in here). */
+let listenAcquire: typeof acquireLinkAudioInput = (...args) => acquireLinkAudioInput(...args);
+let listenGeneration = 0;
+export function setLinkAudioListenAcquireForTest(acquire: typeof acquireLinkAudioInput | null): void {
+  listenAcquire = acquire ?? ((...args) => acquireLinkAudioInput(...args));
+}
+
 export async function acquireLinkAudioInput(ctx: AudioContext, channelId: string, onLevel?: (peak: number, underruns: number) => void): Promise<LinkAudioTap> {
   let entry = shared.get(channelId);
   // A reader on a context that has closed stopped with it.
@@ -391,10 +398,17 @@ function createLinkAudioStore() {
     /** Listen to a channel here (Settings' meter; audible only if `monitor`). */
     async listen(channelId: string, monitor = false): Promise<boolean> {
       store.stopListening();
+      // A later listen or a stop while this one opens wins: this one lets its tap go.
+      const mine = ++listenGeneration;
       try {
         const ctx = await appAudioContext();
         if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
-        input = await acquireLinkAudioInput(ctx, channelId, (level, underruns) => update((s) => ({ ...s, level, underruns })));
+        const tap = await listenAcquire(ctx, channelId, (level, underruns) => { if (mine === listenGeneration) update((s) => ({ ...s, level, underruns })); });
+        if (mine !== listenGeneration) {
+          tap.release();
+          return false;
+        }
+        input = tap;
         if (monitor) {
           monitorGain = ctx.createGain();
           input.node.connect(monitorGain);
@@ -403,12 +417,13 @@ function createLinkAudioStore() {
         update((s) => ({ ...s, listening: channelId, level: 0, underruns: 0, error: null }));
         return true;
       } catch (err) {
-        update((s) => ({ ...s, listening: null, error: err instanceof Error ? err.message : String(err) }));
+        if (mine === listenGeneration) update((s) => ({ ...s, listening: null, error: err instanceof Error ? err.message : String(err) }));
         return false;
       }
     },
 
     stopListening(): void {
+      listenGeneration += 1;
       if (monitorGain) {
         try { input?.node.disconnect(monitorGain); } catch { /* gone */ }
         try { monitorGain.disconnect(); } catch { /* gone */ }
