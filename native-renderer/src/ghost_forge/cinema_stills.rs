@@ -1,0 +1,282 @@
+//! Lighting before/after harness: the shipped Apparition looks rendered
+//! through the whole Forge layer at 1920x1080, one still each plus the GPU
+//! time of the layer and of its lighting passes, so a lighting change can be
+//! judged on the same frame of every look and on its cost.
+//!
+//! Scenes: every `*.json` in `GA_CINEMA_SCENES` (the app's own, written by
+//! src/lib/forge/cinemaScenes.test.ts: Map Blocks, the Interactive default,
+//! Goo, particle Specters, a 3D model), plus a Lines look and a 3D text look
+//! built here as creative3d.ts builds them. A `model-*` scene draws a torus
+//! knot as its model. `GA_CINEMA_TIER` sets `qualityTier` as the app does
+//! (default `high`).
+//!
+//! `GA_CORE_PASS_TIMING=1 GA_CINEMA_SCENES=<dir> GA_CINEMA_OUT=<dir> cargo test --release --offline cinema_stills -- --ignored --nocapture`
+//!
+//! With `GA_CINEMA_BEFORE=<dir of an earlier run>` it also writes
+//! `contact-sheet.png` in the output folder: each look before | after |
+//! the difference x4.
+
+use serde_json::{Value, json};
+
+use super::gbuffer::Vertex;
+use super::layer::{ForgeLayer, ForgeSceneDesc};
+use super::{read_texture, test_gpu};
+
+const MODEL_SOURCE: &str = "gpu:model:model3d";
+
+/// A (2, 3) torus knot: a tube that passes close to itself, so its
+/// crossings show contact and occlusion. Centred where the model scenes aim.
+fn knot_model() {
+    let (rings, sides) = (360u32, 28u32);
+    let (big, small, tube) = (0.84f32, 0.36f32, 0.22f32);
+    let curve = |t: f32| {
+        let (p, q) = (2.0f32, 3.0f32);
+        let r = big + small * (q * t).cos();
+        [r * (p * t).cos(), 1.05 + small * (q * t).sin() * 1.4, r * (p * t).sin()]
+    };
+    let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let norm = |a: [f32; 3]| {
+        let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-6);
+        [a[0] / l, a[1] / l, a[2] / l]
+    };
+    // Clay: rgba8 (r in the low byte).
+    let clay = u32::from_le_bytes([196, 186, 172, 255]);
+    let mut vertices = Vec::new();
+    for i in 0..rings {
+        let t = i as f32 / rings as f32 * std::f32::consts::TAU;
+        let dt = std::f32::consts::TAU / rings as f32;
+        let c = curve(t);
+        let tangent = norm(sub(curve(t + dt * 0.5), curve(t - dt * 0.5)));
+        let side = norm(cross(tangent, [0.0, 1.0, 0.0]));
+        let up = cross(side, tangent);
+        for j in 0..sides {
+            let a = j as f32 / sides as f32 * std::f32::consts::TAU;
+            let n = [0, 1, 2].map(|k| side[k] * a.cos() + up[k] * a.sin());
+            let mut v = Vertex::new([0, 1, 2].map(|k| c[k] + n[k] * tube), n);
+            v.color = clay;
+            vertices.push(v);
+        }
+    }
+    let mut indices = Vec::new();
+    for i in 0..rings {
+        for j in 0..sides {
+            let (i1, j1) = ((i + 1) % rings, (j + 1) % sides);
+            let (a, b, c, d) = (i * sides + j, i1 * sides + j, i1 * sides + j1, i * sides + j1);
+            indices.extend_from_slice(&[a, b, c, a, c, d]);
+        }
+    }
+    super::forge_models::put(MODEL_SOURCE, bytemuck::cast_slice(&vertices), bytemuck::cast_slice(&indices), Vec::new()).unwrap();
+}
+
+/// A Lines layer in 3D (creative3d.ts `linesCreative3dProducer`): a frame,
+/// an inner frame and a row of chevrons, in fluted chrome.
+fn lines_scene() -> Value {
+    let mut lines = vec![
+        json!({ "p": [0.08, 0.12, 0.92, 0.12, 0.92, 0.88, 0.08, 0.88], "closed": true, "w": 0.012 }),
+        json!({ "p": [0.14, 0.2, 0.86, 0.2, 0.86, 0.8, 0.14, 0.8], "closed": true, "w": 0.008 }),
+    ];
+    for i in 0..7 {
+        let x = 0.2 + i as f32 * 0.1;
+        lines.push(json!({ "p": [x - 0.05, 0.7, x, 0.3, x + 0.05, 0.7], "w": 0.01 }));
+    }
+    creative(json!({ "kind": "creative", "mode": "lines", "aspect": 16.0 / 9.0, "material": "fluted-chrome", "lines": lines, "glow": 1.0, "wall": 0.05 }))
+}
+
+/// A Text layer in 3D: block letters, mirror chrome face, chrome bevel,
+/// brass sides (creative3d.ts defaults for text).
+fn text_scene() -> Value {
+    use base64::Engine as _;
+    let (w, h) = (256u32, 128u32);
+    let alpha: Vec<u8> = (0..w * h)
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            // "GA" in blocks: a G and an A, 20 px strokes.
+            let g = (16..112).contains(&x) && (16..112).contains(&y) && !((36..112).contains(&x) && (36..92).contains(&y)) || (64..112).contains(&x) && (60..112).contains(&y) && !((64..92).contains(&x) && (60..92).contains(&y));
+            let a = (144..240).contains(&x) && (16..112).contains(&y) && !((164..220).contains(&x) && (36..56).contains(&y)) && !((164..220).contains(&x) && (76..112).contains(&y));
+            if g || a { 255 } else { 0 }
+        })
+        .collect();
+    let aspect = 16.0f32 / 9.0;
+    let rw = 0.6f32;
+    let rh = rw * aspect * h as f32 / w as f32;
+    creative(json!({ "kind": "creative", "mode": "extrude", "aspect": aspect, "material": "chrome", "bevelMaterial": "chrome", "sideMaterial": "brass",
+        "depth": 0.08, "bevel": 0.08 * 0.22, "color": [1.0, 0.5, 0.2], "glow": 1.0, "wall": 0.05,
+        "mask": { "w": w, "h": h, "b64": base64::engine::general_purpose::STANDARD.encode(&alpha), "rect": [0.5 - rw / 2.0, 0.5 - rh / 2.0, rw, rh] } }))
+}
+
+/// creative3d.ts `creative3dScene` with the default settings (haze 0.3,
+/// focus 0.3, no backlight).
+fn creative(producer: Value) -> Value {
+    let (surface_h, surface_y) = (2.0f32, 1.2f32);
+    let aspect = 16.0f32 / 9.0;
+    let width = aspect * surface_h;
+    let distance = aspect * surface_h * 85.0 / 36.0;
+    json!({ "forge": {
+        "camera": { "position": [0.0, surface_y, distance], "target": [0.0, surface_y, 0.0], "focalLength": 85, "fStop": 16.0 - 14.0 * 0.3, "focusDistance": distance },
+        "lights": [
+            { "position": [-width * 0.75, surface_y + 1.9, 2.6], "target": [0.1, surface_y - 0.1, 0.0], "angle": 0.85, "innerAngle": 0.4, "intensity": 260, "color": [1.0, 0.93, 0.84], "softness": 0.8 },
+            { "position": [width * 0.8, surface_y - 0.6, 3.4], "target": [0.0, surface_y, 0.0], "angle": 0.8, "innerAngle": 0.3, "intensity": 90, "color": [0.62, 0.74, 1.0], "softness": 1.6 },
+        ],
+        "ambient": { "sky": [0.01, 0.011, 0.013], "ground": [0.004, 0.004, 0.004], "strips": 0.12 },
+        "fog": { "density": 0.3 * 0.012, "heightFalloff": 0.04, "anisotropy": 0.62, "noise": 0.55, "albedo": [0.9, 0.92, 0.96], "ambient": 0.0, "far": distance + 8.0 },
+        "smoke": { "density": 0 },
+        "optics": { "taa": true, "ssr": 0.7, "bloom": 0.32, "streak": 0.06, "dispersion": 0, "vignette": 0, "maxCoc": 3, "shutter": 0, "exposure": 1 },
+        "producers": [producer],
+    } })
+}
+
+fn shrink(img: &image::RgbaImage, w: u32, h: u32) -> image::RgbaImage {
+    image::imageops::resize(img, w, h, image::imageops::FilterType::Triangle)
+}
+
+#[test]
+#[ignore = "review stills: GA_CINEMA_SCENES=<dir> GA_CINEMA_OUT=<dir> cargo test --release cinema_stills -- --ignored --nocapture"]
+fn cinema_stills() {
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    crate::pass_timing::init(&gpu.device, &gpu.queue);
+    let (width, height) = (1920u32, 1080u32);
+    let out = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Cinema Stills"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: super::optics::OUTPUT_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = out.create_view(&Default::default());
+    let dir = std::path::PathBuf::from(std::env::var("GA_CINEMA_OUT").unwrap_or_else(|_| format!("{}/target/cinema-stills", env!("CARGO_MANIFEST_DIR"))));
+    std::fs::create_dir_all(&dir).unwrap();
+    let tier = std::env::var("GA_CINEMA_TIER").unwrap_or_else(|_| "high".into());
+    let only: Option<Vec<String>> = std::env::var("GA_CINEMA_ONLY").ok().map(|v| v.split(',').map(str::to_string).collect());
+    let mut scenes: Vec<(String, Value)> = Vec::new();
+    if let Ok(src) = std::env::var("GA_CINEMA_SCENES") {
+        let mut files: Vec<_> = std::fs::read_dir(&src).expect("scene dir").filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+        files.sort();
+        for file in files {
+            scenes.push((file.file_stem().unwrap().to_string_lossy().to_string(), serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap()));
+        }
+    }
+    scenes.push(("lines-fluted-chrome".into(), lines_scene()));
+    scenes.push(("text-chrome".into(), text_scene()));
+    knot_model();
+    let (warm, timed) = std::env::var("GA_CINEMA_FRAMES").ok()
+        .and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse::<u32>().ok()?.max(1)))))
+        .unwrap_or((90u32, 120u32));
+    let mut report = Vec::new();
+    for (name, mut params) in scenes {
+        if only.as_ref().is_some_and(|o| !o.contains(&name)) {
+            continue;
+        }
+        params["qualityTier"] = json!(tier);
+        let desc = ForgeSceneDesc::from_params(&params);
+        let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
+        layer.set_display_aspect(Some(width as f32 / height as f32));
+        if let Some(asset) = super::forge_models::get(MODEL_SOURCE) {
+            layer.set_model_asset(&gpu.device, MODEL_SOURCE, &asset);
+        }
+        let mut before = None;
+        let mut last: Option<crate::pass_timing::PassTimingReport> = None;
+        let mut per_frame = Vec::new();
+        for k in 0..warm + timed {
+            if k == warm {
+                before = crate::pass_timing::report();
+            }
+            crate::pass_timing::begin_frame(true);
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            let span = crate::pass_timing::slot("forge-layer");
+            if let Some((set, index)) = &span {
+                layer.timing_stamp(&gpu.device, &mut encoder, set, Some(*index), None);
+            }
+            // The still is the last warm frame's time on every run.
+            let t = 3.0 + k.min(warm - 1) as f32 / 60.0;
+            layer.render(&gpu.device, &gpu.queue, &mut encoder, &desc, t, &view, None, None);
+            if let Some((set, index)) = &span {
+                layer.timing_stamp(&gpu.device, &mut encoder, set, None, Some(index + 1));
+            }
+            crate::pass_timing::resolve(&mut encoder);
+            gpu.queue.submit([encoder.finish()]);
+            crate::pass_timing::after_submit();
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            if k >= warm {
+                // Per frame, so other work on a shared GPU shows as outliers
+                // the median ignores.
+                let now = crate::pass_timing::report();
+                if let (Some(a), Some(b)) = (&last, &now)
+                    && let (Some(x), Some(y)) = (a.passes.get("forge-layer"), b.passes.get("forge-layer"))
+                    && y.1 > x.1
+                {
+                    per_frame.push((y.0 - x.0) / (y.1 - x.1) as f64);
+                }
+                last = now;
+            }
+            if k + 1 == warm {
+                let pixels = read_texture(&gpu, &out, 4);
+                image::save_buffer(dir.join(format!("{name}.png")), &pixels, width, height, image::ColorType::Rgba8).unwrap();
+            }
+        }
+        crate::pass_timing::begin_frame(true);
+        let after = crate::pass_timing::report();
+        let mut line = format!("[cinema] {name:22} tier={tier}");
+        let mut row = json!({ "scene": name, "tier": tier });
+        per_frame.sort_by(f64::total_cmp);
+        if !per_frame.is_empty() {
+            let (p25, p50) = (per_frame[per_frame.len() / 4], per_frame[per_frame.len() / 2]);
+            line += &format!(" layer-median={p50:.3} p25={p25:.3}");
+            row["median"] = json!((p50 * 1000.0).round() / 1000.0);
+            row["p25"] = json!((p25 * 1000.0).round() / 1000.0);
+        }
+        if let (Some(a), Some(b)) = (&before, &after) {
+            let mut keys: Vec<_> = b.passes.keys().cloned().collect();
+            keys.sort();
+            for key in keys {
+                let (sum_b, n_b) = b.passes[&key];
+                let (sum_a, n_a) = a.passes.get(&key).copied().unwrap_or((0.0, 0));
+                if n_b > n_a {
+                    // Mean ms per frame (a pass run twice a frame counts twice).
+                    let ms = (sum_b - sum_a) / timed as f64;
+                    row[key.as_str()] = json!((ms * 1000.0).round() / 1000.0);
+                    if key == "forge-layer" || ms >= 0.05 {
+                        line += &format!(" {key}={ms:.3}");
+                    }
+                }
+            }
+        } else {
+            line += " (set GA_CORE_PASS_TIMING=1 for GPU times)";
+        }
+        eprintln!("{line}");
+        report.push(row);
+    }
+    std::fs::write(dir.join("timings.json"), serde_json::to_string_pretty(&report).unwrap()).unwrap();
+    crate::pass_timing::shutdown();
+    if let Ok(before) = std::env::var("GA_CINEMA_BEFORE") {
+        let before = std::path::PathBuf::from(before);
+        let (tw, th) = (640u32, 360u32);
+        let names: Vec<String> = report.iter().map(|r| r["scene"].as_str().unwrap().to_string()).filter(|n| before.join(format!("{n}.png")).exists()).collect();
+        let mut sheet = image::RgbaImage::from_pixel(tw * 3 + 8, (th + 4) * names.len() as u32, image::Rgba([16, 16, 18, 255]));
+        for (i, name) in names.iter().enumerate() {
+            let a = image::open(before.join(format!("{name}.png"))).unwrap().to_rgba8();
+            let b = image::open(dir.join(format!("{name}.png"))).unwrap().to_rgba8();
+            let mut diff = image::RgbaImage::new(a.width(), a.height());
+            let mut sum = 0f64;
+            for (p, (x, y)) in diff.pixels_mut().zip(a.pixels().zip(b.pixels())) {
+                let d: [u8; 3] = std::array::from_fn(|k| ((x[k] as i32 - y[k] as i32).unsigned_abs() * 4).min(255) as u8);
+                sum += (0..3).map(|k| (x[k] as f64 - y[k] as f64).abs()).sum::<f64>() / 3.0;
+                *p = image::Rgba([d[0], d[1], d[2], 255]);
+            }
+            eprintln!("[cinema] {name:22} mean |after - before| = {:.2} / 255", sum / (a.width() * a.height()) as f64);
+            let y = i as u32 * (th + 4);
+            image::imageops::overlay(&mut sheet, &shrink(&a, tw, th), 0, y as i64);
+            image::imageops::overlay(&mut sheet, &shrink(&b, tw, th), (tw + 4) as i64, y as i64);
+            image::imageops::overlay(&mut sheet, &shrink(&diff, tw, th), (tw * 2 + 8) as i64, y as i64);
+        }
+        sheet.save(dir.join("contact-sheet.png")).unwrap();
+        eprintln!("[cinema] wrote {}", dir.join("contact-sheet.png").display());
+    }
+    assert!(gpu.errors.lock().unwrap().is_empty(), "uncaptured errors: {:?}", gpu.errors.lock().unwrap());
+}
