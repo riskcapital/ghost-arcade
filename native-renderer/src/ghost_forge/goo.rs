@@ -231,6 +231,8 @@ pub(crate) struct Engine {
     /// holds this frame's blobs after the step).
     blobs: [wgpu::Buffer; 2],
     current: usize,
+    /// Each blob entry's bound, written by the step (see `seg_bounds`).
+    bounds: wgpu::Buffer,
     uniform: wgpu::Buffer,
     step: wgpu::ComputePipeline,
     /// `step_groups[k]` reads `blobs[k]` and writes `blobs[1 - k]`.
@@ -243,8 +245,9 @@ pub(crate) struct Engine {
     /// The half-resolution goo: (width, height, colour + coverage, depth).
     half: Option<(u32, u32, wgpu::TextureView, wgpu::TextureView)>,
     bin_layout: wgpu::BindGroupLayout,
-    /// Per screen tile, the blobs that can touch it: (tiles across, tiles down, buffer).
-    tiles: Option<(u32, u32, wgpu::Buffer)>,
+    /// Per screen tile, the segments that can touch it: (tiles across,
+    /// tiles down, slots a tile holds, buffer).
+    tiles: Option<(u32, u32, u32, wgpu::Buffer)>,
     sampler: wgpu::Sampler,
     blank: wgpu::TextureView,
     copies: Option<(u32, u32, wgpu::Texture, wgpu::TextureView, wgpu::Texture, wgpu::TextureView)>,
@@ -271,9 +274,20 @@ fn sources() -> (String, String, String) {
     (step, draw, bin)
 }
 
-/// Pixels a side of a screen tile, and the slots a tile's list holds (a count, then indices).
+/// Pixels a side of a screen tile.
 const TILE: u32 = 32;
-const TILE_SLOTS: u64 = 193;
+/// Entries a blob can put in a tile: its strand's segments (a bead: one).
+const ENTRIES_PER_BLOB: u32 = 7;
+/// The most the tile lists may hold (bytes): at 4K a full 256-blob goo
+/// would want 67 MB, so there the lists cap and drop their farthest bands.
+const TILE_BUDGET: u64 = 48 << 20;
+
+/// Slots a tile's list holds (its count, then entries) for `count` blobs
+/// over `tiles` tiles: room for every segment, within the budget.
+fn tile_slots(count: u32, tiles: u64) -> u32 {
+    let full = count.max(1) * ENTRIES_PER_BLOB + 1;
+    full.min((TILE_BUDGET / (tiles.max(1) * 4)) as u32).max(2)
+}
 
 impl Engine {
     pub(crate) fn new(device: &wgpu::Device, lit_layout: &wgpu::BindGroupLayout) -> Self {
@@ -288,6 +302,10 @@ impl Engine {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
         });
         let blobs = [blob_buffer(), blob_buffer()];
+        let bounds = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Goo Bounds"), size: 16 * 8 * MAX_BLOBS as u64,
+            usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false,
+        });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Goo"), size: std::mem::size_of::<Uniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
@@ -299,6 +317,7 @@ impl Engine {
                 super::uniform_layout_entry(0, compute),
                 wgpu::BindGroupLayoutEntry { binding: 1, visibility: compute, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
                 wgpu::BindGroupLayoutEntry { binding: 7, visibility: compute, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 8, visibility: compute, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
         let step = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -312,6 +331,7 @@ impl Engine {
                 wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: blobs[1 - k].as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 7, resource: blobs[k].as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: bounds.as_entire_binding() },
             ],
         });
         let step_groups = [step_group(0), step_group(1)];
@@ -332,6 +352,7 @@ impl Engine {
                 wgpu::BindGroupLayoutEntry { binding: 4, visibility: frag, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
                 texture(5, wgpu::TextureSampleType::Float { filterable: true }),
                 wgpu::BindGroupLayoutEntry { binding: 6, visibility: frag, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 8, visibility: frag, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
         let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
@@ -341,7 +362,7 @@ impl Engine {
         };
         let bin_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Goo Bin"),
-            entries: &[super::uniform_layout_entry(0, compute), storage(1, true), storage(2, false)],
+            entries: &[super::uniform_layout_entry(0, compute), storage(1, true), storage(2, false), storage(8, true)],
         });
         let bin = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("Goo Bin"),
@@ -393,7 +414,7 @@ impl Engine {
             usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default());
         Self {
-            blobs, current: 0, uniform, step, step_groups, draw, draw_layout, bin, bin_layout, tiles: None, composite, composite_layout, half: None,
+            blobs, current: 0, bounds, uniform, step, step_groups, draw, draw_layout, bin, bin_layout, tiles: None, composite, composite_layout, half: None,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
                 address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat, ..Default::default()
@@ -446,7 +467,7 @@ impl Engine {
             back_low: [s.backdrop_low[0], s.backdrop_low[1], s.backdrop_low[2], 0.0],
             view_proj: self.frame.view_proj,
             screen: self.frame.screen,
-            strand: [s.tip, 0.0, 0.0, 0.0],
+            strand: [s.tip, self.frame.strand[1], 0.0, 0.0],
         };
         self.reset = false;
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.frame));
@@ -463,17 +484,19 @@ impl Engine {
         let (w, h) = (targets.width, targets.height);
         // Bin the blobs into screen tiles: a pixel then looks only at its tile's.
         let (across, down) = (w.div_ceil(TILE), h.div_ceil(TILE));
-        if self.tiles.as_ref().is_none_or(|t| t.0 != across || t.1 != down) {
+        let slots = tile_slots(self.frame.shape[0] as u32, across as u64 * down as u64);
+        if self.tiles.as_ref().is_none_or(|t| t.0 != across || t.1 != down || t.2 != slots) {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Goo Tiles"), size: across as u64 * down as u64 * TILE_SLOTS * 4,
-                usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false,
+                label: Some("Goo Tiles"), size: across as u64 * down as u64 * slots as u64 * 4,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false,
             });
-            self.tiles = Some((across, down, buffer));
+            self.tiles = Some((across, down, slots, buffer));
         }
         self.frame.view_proj = view_proj;
         self.frame.screen = [w as f32, h as f32, across as f32, focal_px];
+        self.frame.strand[1] = slots as f32;
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.frame));
-        let Some((_, _, tiles)) = self.tiles.as_ref() else { return };
+        let Some((_, _, _, tiles)) = self.tiles.as_ref() else { return };
         {
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Goo Bin"), layout: &self.bin_layout,
@@ -481,9 +504,11 @@ impl Engine {
                     wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 1, resource: self.blobs[self.current].as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 2, resource: tiles.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 8, resource: self.bounds.as_entire_binding() },
                 ],
             });
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Goo Bin"), timestamp_writes: None });
+            let slot = crate::pass_timing::slot("goo-bin");
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Goo Bin"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
             pass.set_pipeline(&self.bin);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups((across * down).div_ceil(64), 1, 1);
@@ -517,6 +542,7 @@ impl Engine {
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(picture.unwrap_or(&self.blank)) },
                 wgpu::BindGroupEntry { binding: 6, resource: tiles.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: self.bounds.as_entire_binding() },
             ],
         });
         // Trace at half resolution.
@@ -578,8 +604,73 @@ impl Engine {
 }
 
 #[cfg(test)]
+impl Engine {
+    /// Each screen tile's entry count (every segment that touches it), and
+    /// the entries a list has room for (tests).
+    pub(crate) fn tile_counts(&self, gpu: &super::TestGpu) -> (Vec<u32>, u32) {
+        let Some((across, down, slots, tiles)) = self.tiles.as_ref() else { return (Vec::new(), 0) };
+        let size = tiles.size();
+        let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(tiles, 0, &staging, 0, size);
+        gpu.queue.submit([encoder.finish()]);
+        staging.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let bytes = staging.slice(..).get_mapped_range().expect("mapped").to_vec();
+        let words: &[u32] = bytemuck::cast_slice(&bytes);
+        ((0..(*across * *down) as usize).map(|t| words[t * *slots as usize]).collect(), *slots - 1)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A dense goo (every blob big, all crowded round home) at 1080p: no
+    /// screen tile may run out of slots (it would drop segments by index
+    /// and show as a square patch).
+    #[test]
+    fn dense_goo_fits_every_tile() {
+        use super::super::layer::{ForgeLayer, ForgeSceneDesc};
+        let Some(gpu) = super::super::test_gpu() else {
+            eprintln!("no GPU adapter: skipped");
+            return;
+        };
+        let (width, height) = (1920u32, 1080u32);
+        let format = wgpu::TextureFormat::Rgba16Float;
+        let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, format);
+        let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None, size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        let scenes = [
+            ("dense", serde_json::json!({ "kind": "goo", "count": 256, "sizeMin": 0.12, "sizeMax": 0.45, "spread": 0.7, "stretch": 0.8, "merge": 0.2, "seed": 11 })),
+            ("tendril sheets", serde_json::json!({ "kind": "goo", "finish": "gloss", "motion": "tendrils", "count": 120, "flatten": 0.8 })),
+        ];
+        for (name, goo) in scenes {
+            let desc = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": {
+                "camera": { "position": [0.0, 1.2, 2.6], "target": [0, 1.2, 0], "focalLength": 35 },
+                "optics": { "taa": false }, "producers": [goo] } }));
+            let mut worst = (0u32, 0usize);
+            for frame in 0..90 {
+                let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                layer.render(&gpu.device, &gpu.queue, &mut encoder, &desc, 3.0 + frame as f32 / 60.0, &view, None, None);
+                gpu.queue.submit([encoder.finish()]);
+                if frame % 15 == 14 {
+                    let (counts, room) = layer.goo_engine().unwrap().tile_counts(&gpu);
+                    let full = counts.iter().filter(|c| **c > room).count();
+                    let max = counts.iter().copied().max().unwrap_or(0);
+                    eprintln!("[goo tiles] {name} frame {frame}: max {max} full {full} of {}", counts.len());
+                    worst = (worst.0.max(max), worst.1.max(full));
+                }
+            }
+            assert_eq!(worst.1, 0, "{name}: tiles ran out of slots (max {})", worst.0);
+            assert!(worst.0 > 192, "{name}: crowded enough to have overflowed the old 192 slots");
+        }
+        assert!(gpu.errors.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn settings_read_with_defaults_and_clamps() {
@@ -600,6 +691,15 @@ mod tests {
                 .validate(&module)
                 .unwrap_or_else(|e| panic!("goo {name} validates: {e:?}"));
         }
+    }
+
+    #[test]
+    fn tile_lists_hold_every_segment_within_the_budget() {
+        let tiles_1080 = 60 * 34;
+        assert_eq!(tile_slots(72, tiles_1080), 72 * 7 + 1);
+        assert_eq!(tile_slots(MAX_BLOBS, tiles_1080), MAX_BLOBS * 7 + 1, "a full goo fits at 1080p");
+        let tiles_4k = 120 * 68;
+        assert!(u64::from(tile_slots(MAX_BLOBS, tiles_4k)) * tiles_4k * 4 <= TILE_BUDGET);
     }
 
     #[test]
