@@ -50,6 +50,11 @@ pub(crate) const WALL_HEIGHT: f32 = 4.0;
 /// forge's ground (fog height, floor occlusion). Physics stays in the
 /// Studio's own frame.
 const WALL_LIFT: f32 = WALL_HEIGHT * 0.5 + 0.6;
+/// The rig's own key, as a direction: about 49 degrees left of straight
+/// up, 11 degrees off the wall, 2.31 reaches out (`Settings::rig`).
+const KEY_AZIMUTH: f32 = -48.6;
+const KEY_ELEVATION: f32 = 11.2;
+const KEY_REACH: f32 = 2.311;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Surface {
@@ -226,6 +231,9 @@ pub(crate) struct Settings {
     pub(crate) key_color: Vec3,
     pub(crate) rim_color: Vec3,
     pub(crate) rim: f32,
+    /// The key's direction (degrees round the wall from 12 o'clock, degrees
+    /// up off it); none: the rig's raking key.
+    pub(crate) key_dir: Option<(f32, f32)>,
     pub(crate) practical: f32,
     pub(crate) gobo: f32,
     pub(crate) motion: AudioMotion,
@@ -332,6 +340,8 @@ impl Settings {
             key_color: vec3(v.get("keyColor"), [1.0, 0.8, 0.6]).map(|c| c.clamp(0.0, 4.0)),
             rim_color: vec3(v.get("rimColor"), [0.45, 0.74, 1.0]).map(|c| c.clamp(0.0, 4.0)),
             rim: num(v, "rim", 0.0, 4.0, 1.0),
+            key_dir: (v.get("keyAzimuth").is_some() || v.get("keyElevation").is_some())
+                .then(|| (num(v, "keyAzimuth", -180.0, 180.0, KEY_AZIMUTH), num(v, "keyElevation", 5.0, 85.0, KEY_ELEVATION))),
             practical: num(v, "practical", 0.0, 4.0, 0.6),
             gobo: num(v, "gobo", 0.0, 1.0, if look == Look::Sculpture { 0.65 } else { 0.0 }),
             motion: AudioMotion::parse(v),
@@ -464,8 +474,14 @@ impl Settings {
         // Intensity per square metre of throw (blocks.rs lights a pale wall at 10.5).
         let key_power = 6.5 * self.key * (0.88 + 0.24 * swell) * if catcher { 0.4 } else { 1.0 };
         let rim_power = 8.0 * self.rim * if catcher { 0.45 } else { 1.0 };
+        // A chosen direction: the same reach, round the wall and up off it.
+        let key_at = |reach_k: f32, fallback: Vec3| -> Vec3 {
+            let Some((az, el)) = self.key_dir else { return fallback };
+            let (az, el) = (az.to_radians(), el.to_radians());
+            at(az.sin() * el.cos() * reach_k, az.cos() * el.cos() * reach_k, el.sin() * reach_k)
+        };
         let mut lights = vec![
-            spot(if catcher { at(-1.25, 1.35, 1.6) } else { at(-1.7, 1.5, 0.45) }, at(0.05, -0.1, 0.0), self.key_color, key_power * if catcher { 1.0 } else { 1.5 }, if catcher { 0.2 } else { 0.32 }, if catcher { 0.5 } else { 0.0 }, 2.2),
+            spot(if catcher { key_at(2.39, at(-1.25, 1.35, 1.6)) } else { key_at(KEY_REACH, at(-1.7, 1.5, 0.45)) }, at(0.05, -0.1, 0.0), self.key_color, key_power * if catcher { 1.0 } else { 1.5 }, if catcher { 0.2 } else { 0.32 }, if catcher { 0.5 } else { 0.0 }, 2.2),
             spot(at(2.1, 1.0, 0.06), at(-0.4, -0.15, 0.12), self.rim_color, rim_power, if catcher { 0.16 } else { 0.3 }, 0.0, 1.0),
         ];
         if self.practical > 0.0 {
@@ -475,15 +491,19 @@ impl Settings {
     }
 
     /// The whole forge scene for this stage: haze, optics, ambient, dust.
-    pub(crate) fn scene(&self, producer: &Value) -> Value {
+    pub(crate) fn scene(&self, producer: &Value, tier: Option<&str>) -> Value {
         let catcher = self.look == Look::RealObjects;
+        // Below balanced: fewer motes, softer reflections and blur (the look's shape stays).
+        let low = matches!(tier, Some("low" | "performance" | "minimal"));
         let (c, mut e) = self.extent();
         // A wall laid out at aspect 1 is drawn about 16:9 wide.
         if self.aspect_free {
             e[0] *= 16.0 / 9.0;
         }
         // On a catcher, dust in front of a lit wall would project dark specks: none unless asked.
-        let dust = if catcher && producer.get("dust").is_none() { None } else { dust(c, e, catcher, producer.get("dust")) };
+        let low_dust = json!({ "count": 1200 });
+        let dust_v = producer.get("dust").or(if low { Some(&low_dust) } else { None });
+        let dust = if catcher && producer.get("dust").is_none() { None } else { dust(c, e, catcher, dust_v) };
         let mut producers = vec![producer.clone()];
         producers.extend(dust);
         let haze = num(producer, "haze", 0.0, 1.0, if catcher { 0.25 } else { 0.65 });
@@ -495,9 +515,9 @@ impl Settings {
             "smoke": { "density": 0 },
             "optics": {
                 "bloom": num(producer, "bloom", 0.0, 0.2, 0.04), "streak": 0.0, "dispersion": 0.0015,
-                "vignette": if catcher { 0.0 } else { 0.4 }, "shutter": 0.35, "maxCoc": num(producer, "maxCoc", 0.0, 32.0, 10.0),
+                "vignette": if catcher { 0.0 } else { 0.4 }, "shutter": 0.35, "maxCoc": num(producer, "maxCoc", 0.0, 32.0, if low { 6.0 } else { 10.0 }),
                 "taa": producer.get("taa").and_then(Value::as_bool).unwrap_or(true),
-                "ssr": num(producer, "ssr", 0.0, 1.0, 0.6),
+                "ssr": num(producer, "ssr", 0.0, 1.0, if low { 0.3 } else { 0.6 }),
                 "exposure": num(producer, "exposure", 0.1, 8.0, 1.0),
             },
             "ambient": if catcher {
@@ -532,12 +552,12 @@ pub(crate) fn dust(center: Vec3, half: Vec3, catcher: bool, v: Option<&Value>) -
 }
 
 /// The app's `interactiveStage` description as a whole forge scene.
-pub(crate) fn scene(stage: &Value) -> Value {
+pub(crate) fn scene(stage: &Value, tier: Option<&str>) -> Value {
     let mut producer = stage.clone();
     if let Some(p) = producer.as_object_mut() {
         p.insert("kind".into(), json!("interactive"));
     }
-    Settings::parse(&producer).scene(&producer)
+    Settings::parse(&producer).scene(&producer, tier)
 }
 
 fn parse_touches(v: Option<&Value>) -> Vec<[f32; 6]> {
@@ -749,6 +769,15 @@ pub(crate) fn block_records(faces: &[Face]) -> Vec<[f32; 4]> {
     out
 }
 
+/// The world's keys: what the orbs collide with, and how it is drawn.
+fn world_keys(s: &Settings) -> (Vec<u8>, Vec<u8>) {
+    let geometry: Vec<_> = s.faces.iter().map(|f| (f.origin, f.u, f.v, &f.points, f.depth.to_bits())).collect();
+    let physics = format!("{geometry:?}|{}|{}|{:?}|{:?}", s.wall, s.aspect.to_bits(), s.floor, s.plane).into_bytes();
+    let surfaces: Vec<_> = s.faces.iter().map(|f| f.surface.map(|x| x as u8)).collect();
+    let mesh = format!("{surfaces:?}|{}|{}|{}|{}", s.bevel.to_bits(), s.surface as u8, s.wall_surface as u8, s.look as u8).into_bytes();
+    (physics, mesh)
+}
+
 /// The wall and the floor ledge of the relief, as faces (drawn, not
 /// collided: the plane and floor have their own exact distances).
 fn relief_backdrop(s: &Settings) -> Vec<Face> {
@@ -865,7 +894,15 @@ pub(crate) struct Engine {
     shell_verts: u32,
     band_verts: u32,
     blocks: wgpu::Buffer,
-    world_key: Option<Vec<u8>>,
+    /// What the orbs collide with (faces, wall, floor, plane, aspect): a
+    /// change rebuilds the colliders and starts the orbs again.
+    physics_key: Option<Vec<u8>>,
+    /// How the world is drawn (bevel, materials, look): a change rebuilds
+    /// only the meshes, and the orbs carry on where they are.
+    mesh_key: Option<Vec<u8>>,
+    /// Bumped whenever the blocks or orb buffers are made again (the glass
+    /// pass keeps its bind group until then).
+    buffers_gen: u64,
     /// The beveled world: a mesh per surface preset (and the backdrop's own).
     pub(crate) world: Vec<(GpuMesh, Surface, bool)>,
     orbs: Option<OrbBuffers>,
@@ -927,7 +964,9 @@ impl Engine {
             shell_idx,
             band_idx,
             blocks: storage("Interactive Stage Blocks", &block_records(&[])),
-            world_key: None,
+            physics_key: None,
+            mesh_key: None,
+            buffers_gen: 0,
             world: Vec::new(),
             orbs: None,
             glass: std::cell::RefCell::new(None),
@@ -937,8 +976,18 @@ impl Engine {
         }
     }
 
-    fn rebuild_world(&mut self, device: &wgpu::Device, s: &Settings) {
+    /// The colliders: the faces' records. The orbs start again.
+    fn rebuild_blocks(&mut self, device: &wgpu::Device, s: &Settings) {
         use wgpu::util::DeviceExt;
+        self.blocks = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Interactive Stage Blocks"), contents: bytemuck::cast_slice(&block_records(&s.faces)), usage: wgpu::BufferUsages::STORAGE,
+        });
+        self.orbs = None;
+        self.buffers_gen += 1;
+    }
+
+    /// The drawn world: a beveled mesh per material.
+    fn rebuild_meshes(&mut self, device: &wgpu::Device, s: &Settings) {
         let mut groups: Vec<(Surface, bool, Vec<Vertex>, Vec<u32>)> = Vec::new();
         let mut add = |face: &Face, surface: Surface, back: bool, backdrop: bool, tag: u32| {
             let k = match groups.iter().position(|g| g.0 == surface && g.1 == backdrop) {
@@ -955,10 +1004,6 @@ impl Engine {
             add(f, f.surface.unwrap_or(s.surface), !s.wall, false, index as u32);
         }
         self.world = groups.into_iter().filter(|g| !g.3.is_empty()).map(|(surface, backdrop, v, i)| (GpuMesh::new(device, &v, &i), surface, backdrop)).collect();
-        self.blocks = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Interactive Stage Blocks"), contents: bytemuck::cast_slice(&block_records(&s.faces)), usage: wgpu::BufferUsages::STORAGE,
-        });
-        self.orbs = None;
     }
 
     fn rebuild_orbs(&mut self, device: &wgpu::Device, count: u32) {
@@ -1000,14 +1045,20 @@ impl Engine {
         let skin = group(&self.skin_shell, &[(0, &self.params), (1, &balls), (4, &self.shell_t), (6, &shell.vertices)]);
         let band = group(&self.skin_band, &[(0, &self.params), (1, &balls), (5, &self.band_t), (7, &ring.vertices)]);
         self.orbs = Some(OrbBuffers { count, balls, prev, step, skin, band, shell, ring, trail });
+        self.buffers_gen += 1;
     }
 
     /// Step the orbs to `time` (paused or scrubbed back: no step) and skin them.
     pub(crate) fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, s: &Settings, time: f32) {
-        let key = format!("{:?}|{:?}|{}|{}|{:?}|{:?}|{}", s.faces, (s.wall, s.aspect.to_bits(), s.bevel.to_bits()), s.surface as u8, s.wall_surface as u8, s.floor, s.plane, s.look as u8).into_bytes();
-        if self.world_key.as_ref() != Some(&key) {
-            self.rebuild_world(device, s);
-            self.world_key = Some(key);
+        let (physics, mesh) = world_keys(s);
+        let physics_changed = self.physics_key.as_ref() != Some(&physics);
+        if physics_changed {
+            self.rebuild_blocks(device, s);
+            self.physics_key = Some(physics);
+        }
+        if physics_changed || self.mesh_key.as_ref() != Some(&mesh) {
+            self.rebuild_meshes(device, s);
+            self.mesh_key = Some(mesh);
         }
         let count = s.orbs.count.min(MAX_ORBS);
         if self.orbs.as_ref().map(|o| o.count) != Some(count) {
@@ -1091,25 +1142,31 @@ impl Engine {
     /// Crystal blocks and orbs, refracting the lit frame: after the opaque
     /// surfaces, before the fog (`interactive_glass.rs`).
     pub(crate) fn encode_glass(&self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, forge: &super::GhostForge, prepared: &super::PreparedFrame) {
-        let Some((lift, blocks_glass, orbs_glass)) = self.glass_frame else { return };
+        let mut cell = self.glass.borrow_mut();
+        let Some((lift, blocks_glass, orbs_glass)) = self.glass_frame else {
+            if let Some(pass) = cell.as_mut() { pass.release(); }
+            return;
+        };
         let world = self.world.iter().find(|(_, surface, backdrop)| *surface == Surface::CrystalGlass && !backdrop).map(|(m, _, _)| m).filter(|_| blocks_glass);
         let orbs = self.orbs.as_ref().filter(|o| o.count > 0 && orbs_glass);
         if world.is_none() && orbs.is_none() {
+            // No crystal on the stage: give the frame copies back (the pipelines stay, for the next time).
+            if let Some(pass) = cell.as_mut() { pass.release(); }
             return;
         }
-        let mut cell = self.glass.borrow_mut();
         let pass = cell.get_or_insert_with(|| super::interactive_glass::GlassPass::new(device, &forge.lit_layout));
         let balls = self.orbs.as_ref().map_or(&self.blocks, |o| &o.balls);
         let uniform = super::interactive_glass::GlassUniform { lift: [lift, 1.52, 0.022, 0.035], absorb: [0.32, 0.1, 0.06, 0.0] };
-        pass.encode(device, queue, encoder, &forge.targets, &prepared.lit_group, uniform, &self.blocks, balls, (world, orbs.map(|o| &o.shell)));
+        pass.encode(device, queue, encoder, &forge.targets, &prepared.lit_group, uniform, &self.blocks, balls, self.buffers_gen, (world, orbs.map(|o| &o.shell)));
     }
 
     /// The world and the orbs as forge draws (the world lifted like the orbs).
     pub(crate) fn draws<'a>(&'a self, s: &Settings) -> Vec<MeshDraw<'a>> {
         let lift = super::camera::translation([0.0, s.lift(), 0.0]);
         let id = super::camera::IDENTITY;
-        // Crystal glass is drawn by the glass pass, not here.
-        let mut out: Vec<MeshDraw<'a>> = self.world.iter().filter(|(_, surface, _)| *surface != Surface::CrystalGlass).map(|(mesh, surface, backdrop)| {
+        // Crystal blocks are drawn by the glass pass, not here. A crystal
+        // backdrop has nothing behind it to refract: it is drawn here, as dark glass.
+        let mut out: Vec<MeshDraw<'a>> = self.world.iter().filter(|(_, surface, backdrop)| *surface != Surface::CrystalGlass || *backdrop).map(|(mesh, surface, backdrop)| {
             let mut material = surface.material();
             // The wall behind a sculpture recedes: the same stone, in shade.
             if *backdrop && s.look == Look::Sculpture {
@@ -1135,6 +1192,12 @@ impl Engine {
             }
         }
         out
+    }
+
+    /// The glass pass's frame copies (tests: none while no crystal is on the stage).
+    #[cfg(test)]
+    pub(crate) fn glass_copies(&self) -> bool {
+        self.glass.borrow().as_ref().is_some_and(|g| g.holds_copies())
     }
 
     /// Read the orbs back (tests): position and radius of each.
@@ -1209,11 +1272,11 @@ mod tests {
 
     #[test]
     fn the_scene_brings_taa_haze_and_dust_and_real_objects_drop_the_ambient() {
-        let lit = scene(&json!({ "look": "sculpture" }));
+        let lit = scene(&json!({ "look": "sculpture" }), None);
         assert_eq!(lit["optics"]["taa"], json!(true));
         assert!(lit["fog"]["density"].as_f64().unwrap() > 0.0);
         assert!(lit["producers"].as_array().unwrap().iter().any(|p| p["kind"] == "particleSystem"));
-        let dark = scene(&json!({ "look": "realObjects" }));
+        let dark = scene(&json!({ "look": "realObjects" }), None);
         assert_eq!(dark["ambient"]["strips"], json!(0.0));
         assert_eq!(dark["fog"]["ambient"], json!(0.0));
     }
@@ -1262,6 +1325,91 @@ mod tests {
             if b[3] > 0.0 && b[2] > 0.05 && b[2] < 0.55 && b[0].abs() < 2.8 {
                 assert!(b[1] > -0.2 + 0.0 || b[1] < -0.2 - b[3] * 0.5, "orb inside the ledge: {b:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_look_change_keeps_the_orbs_where_they_are_and_a_new_shape_starts_them_again() {
+        let Some(gpu) = super::super::test_gpu() else { eprintln!("no GPU adapter: skipped"); return };
+        let base = json!({
+            "faces": [{ "origin": [0, 0, 0.6], "u": [1, 0, 0], "v": [0, 1, 0], "depth": 0.6,
+                "points": [[-3.0, -0.2], [3.0, -0.2], [3.0, 0.0], [-3.0, 0.0]] }],
+            "orbs": { "count": 64, "radius": 0.08, "spawn": { "center": [0, 1.5, 0.3], "extent": [1.5, 0.1, 0.2] } },
+        });
+        let mut engine = Engine::new(&gpu.device);
+        let run = |engine: &mut Engine, s: &Settings, from: u32, frames: u32| {
+            for f in from..from + frames {
+                let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                engine.update(&gpu.device, &gpu.queue, &mut encoder, s, f as f32 / 60.0);
+                gpu.queue.submit([encoder.finish()]);
+            }
+        };
+        run(&mut engine, &Settings::parse(&base), 0, 120);
+        let before = engine.read_orbs(&gpu.device, &gpu.queue);
+        // Every look change at once: material, backdrop, orb finish, glow, bevel, light, haze, wet.
+        let mut look = base.clone();
+        let o = look.as_object_mut().unwrap();
+        for (k, v) in [("surface", json!("brass")), ("wallSurface", json!("chrome")), ("bevel", json!(0.07)), ("keyAzimuth", json!(60)), ("keyElevation", json!(40)),
+            ("keyColor", json!([0.2, 0.4, 1.0])), ("rimColor", json!([1.0, 0.2, 0.2])), ("haze", json!(0.1)), ("gobo", json!(0.1)), ("wet", json!(20))] {
+            o.insert(k.into(), v);
+        }
+        o.get_mut("orbs").unwrap().as_object_mut().unwrap().insert("finish".into(), json!("emissive"));
+        o.get_mut("orbs").unwrap().as_object_mut().unwrap().insert("glow".into(), json!([3.0, 0.2, 1.0]));
+        let looked = Settings::parse(&look);
+        // One frame with the new look: positions carry on from where they were (no respawn).
+        run(&mut engine, &looked, 120, 1);
+        let after = engine.read_orbs(&gpu.device, &gpu.queue);
+        let alive: Vec<_> = before.iter().zip(&after).filter(|(b, _)| b[3] > 0.0 && b[7] >= 0.0).collect();
+        assert!(alive.len() > 20, "orbs alive before the change: {}", alive.len());
+        let moved_far = alive.iter().filter(|(b, a)| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt() > 0.3).count();
+        assert_eq!(moved_far, 0, "a look change must not respawn orbs");
+        // A new shape is new physics: the orbs start again.
+        let mut moved = look.clone();
+        moved["faces"][0]["origin"] = json!([0, -0.5, 0.6]);
+        run(&mut engine, &Settings::parse(&moved), 121, 1);
+        let fresh = engine.read_orbs(&gpu.device, &gpu.queue);
+        assert!(fresh.iter().filter(|b| b[7] < 0.0).count() > 32, "a geometry change starts the orbs again");
+    }
+
+    #[test]
+    fn the_key_direction_defaults_to_the_rigs_own_key() {
+        let plain = Settings::parse(&json!({}));
+        let aimed = Settings::parse(&json!({ "keyAzimuth": KEY_AZIMUTH, "keyElevation": KEY_ELEVATION }));
+        let (a, b) = (plain.rig()[0].position, aimed.rig()[0].position);
+        for k in 0..3 { assert!((a[k] - b[k]).abs() < 0.05, "key {a:?} vs {b:?}"); }
+        let high = Settings::parse(&json!({ "keyAzimuth": 0, "keyElevation": 80 }));
+        assert!(high.rig()[0].position[2] > a[2] + 1.0, "a high key stands off the wall");
+        // Quality: low trims the dust and the reflections.
+        let low = scene(&json!({ "look": "sculpture" }), Some("low"));
+        assert!(low["optics"]["ssr"].as_f64().unwrap() < 0.6);
+        assert_eq!(scene(&json!({}), Some("balanced"))["optics"]["ssr"], scene(&json!({}), None)["optics"]["ssr"]);
+    }
+
+    #[test]
+    fn crystal_off_gives_the_glass_copies_back() {
+        let Some(gpu) = super::super::test_gpu() else { eprintln!("no GPU adapter: skipped"); return };
+        let (w, h) = (320u32, 180u32);
+        let out = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2, format: super::super::optics::OUTPUT_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[],
+        });
+        let view = out.create_view(&Default::default());
+        let mut layer = super::super::layer::ForgeLayer::new(&gpu.device, &gpu.queue, w, h, super::super::optics::OUTPUT_FORMAT);
+        let desc = |surface: &str| super::super::layer::ForgeSceneDesc::from_params(&json!({ "apparition": { "interactiveStage": {
+            "aspectFree": true, "surface": surface,
+            "faces": [{ "origin": [0, 0, 0.5], "u": [1, 0, 0], "v": [0, 1, 0], "depth": 0.5, "points": [[-1.5, -0.3], [1.5, -0.3], [1.5, 0.0], [-1.5, 0.0]] }],
+            "orbs": { "count": 16 } } } }));
+        let mut t = 0.0;
+        for (surface, copies) in [("crystal-glass", true), ("obsidian", false), ("crystal-glass", true), ("obsidian", false)] {
+            let d = desc(surface);
+            for _ in 0..3 {
+                t += 1.0 / 60.0;
+                let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                layer.render(&gpu.device, &gpu.queue, &mut encoder, &d, t, &view, None, None);
+                gpu.queue.submit([encoder.finish()]);
+            }
+            assert_eq!(layer.interactive_glass_copies(), Some(copies), "{surface}");
         }
     }
 }

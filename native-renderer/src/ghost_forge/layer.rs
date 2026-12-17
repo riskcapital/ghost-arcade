@@ -710,7 +710,18 @@ impl ForgeSceneDesc {
     pub(crate) fn from_params(params: &Value) -> Self {
         let p = scene_params(params);
         // An Interactive Stage brings its own haze, optics and dust.
-        let staged = p.get("interactiveStage").map(super::interactive_stage::scene);
+        let staged = p.get("interactiveStage").map(|stage| {
+            let mut scene = super::interactive_stage::scene(stage, p.get("qualityTier").or_else(|| params.get("qualityTier")).and_then(Value::as_str));
+            // The export's loop and the quality tier ride on the app's scene, outside the stage.
+            if let Some(o) = scene.as_object_mut() {
+                for key in ["loopPeriod", "loopCamera", "qualityTier"] {
+                    if let Some(v) = p.get(key) {
+                        o.insert(key.into(), v.clone());
+                    }
+                }
+            }
+            scene
+        });
         let p = staged.as_ref().unwrap_or(p);
         let null = Value::Null;
         let cam = p.get("camera").unwrap_or(&null);
@@ -1249,6 +1260,12 @@ impl ForgeLayer {
 
     /// The aspect the picture is shown at, when the layer's frame has
     /// another shape (a square shared source frame stretched to the output).
+    /// Whether the Interactive Stage's glass pass holds its frame copies (tests).
+    #[cfg(test)]
+    pub(crate) fn interactive_glass_copies(&self) -> Option<bool> {
+        self.interactive.as_ref().map(|e| e.glass_copies())
+    }
+
     pub(crate) fn set_display_aspect(&mut self, aspect: Option<f32>) {
         self.forge.display_aspect = aspect.filter(|a| a.is_finite() && *a > 0.0);
     }

@@ -24,6 +24,10 @@ pub(crate) struct GlassPass {
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
     copies: Option<(u32, u32, wgpu::Texture, wgpu::TextureView, wgpu::Texture, wgpu::TextureView)>,
+    /// Bumped when the copies are made again.
+    copies_gen: u64,
+    /// The bind group, kept until the copies or the stage's buffers change.
+    group: Option<((u64, u64), wgpu::BindGroup)>,
 }
 
 impl GlassPass {
@@ -90,7 +94,19 @@ impl GlassPass {
                 address_mode_u: wgpu::AddressMode::ClampToEdge, address_mode_v: wgpu::AddressMode::ClampToEdge, ..Default::default()
             }),
             copies: None,
+            copies_gen: 0,
+            group: None,
         }
+    }
+
+    /// Give back the full-resolution frame copies (no glass on the stage now).
+    pub(crate) fn release(&mut self) {
+        self.copies = None;
+        self.group = None;
+    }
+
+    pub(crate) fn holds_copies(&self) -> bool {
+        self.copies.is_some()
     }
 
     /// Copy the lit frame and depth, then draw `blocks` and `orbs` as glass.
@@ -105,6 +121,7 @@ impl GlassPass {
         uniform: GlassUniform,
         blocks: &wgpu::Buffer,
         balls: &wgpu::Buffer,
+        buffers_gen: u64,
         meshes: (Option<&GpuMesh>, Option<&GpuMesh>),
     ) {
         if meshes.0.is_none() && meshes.1.is_none() {
@@ -124,12 +141,15 @@ impl GlassPass {
             let (ct, cv) = make("Interactive Glass Scene", HDR_FORMAT);
             let (dt, dv) = make("Interactive Glass Depth", DEPTH_FORMAT);
             self.copies = Some((w, h, ct, cv, dt, dv));
+            self.copies_gen += 1;
         }
         let Some((_, _, ct, cv, dt, dv)) = self.copies.as_ref() else { return };
         let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
         encoder.copy_texture_to_texture(targets.hdr_color.0.as_image_copy(), ct.as_image_copy(), size);
         encoder.copy_texture_to_texture(targets.depth.0.as_image_copy(), dt.as_image_copy(), size);
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
+        let key = (self.copies_gen, buffers_gen);
+        if self.group.as_ref().is_none_or(|(k, _)| *k != key) {
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Interactive Glass"),
             layout: &self.layout,
@@ -142,6 +162,9 @@ impl GlassPass {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.sampler) },
             ],
         });
+            self.group = Some((key, group));
+        }
+        let Some((_, group)) = self.group.as_ref() else { return };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Interactive Glass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -158,7 +181,7 @@ impl GlassPass {
             multiview_mask: None,
         });
         pass.set_bind_group(0, lit_group, &[]);
-        pass.set_bind_group(1, &group, &[]);
+        pass.set_bind_group(1, group, &[]);
         for (pipeline, mesh) in [(&self.block, meshes.0), (&self.orb, meshes.1)] {
             let Some(mesh) = mesh.filter(|m| m.index_count > 0) else { continue };
             pass.set_pipeline(pipeline);
