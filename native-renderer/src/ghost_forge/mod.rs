@@ -198,7 +198,7 @@ struct Frame {
     key: vec4f,           // keyed background on, glow gain, fill opacity, _
     key_color: vec4f,     // the fill colour, display space
     cinema: vec4f,        // ambient occlusion strength (0 off), contact shadows (0: with reflections only), occlusion slices, steps
-    cinema2: vec4f,       // bounce light strength (0 off), soft shadows (0: fixed filter), _, _
+    cinema2: vec4f,       // bounce light strength (0 off), soft shadows (0: fixed filter), floor mist density, _
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -652,7 +652,7 @@ impl FrameUniforms {
             key: [o.background[0], o.background[1], o.background[2], 0.0],
             key_color: [o.background[4], o.background[5], o.background[6], 0.0],
             cinema: [0.0; 4],
-            cinema2: [0.0, if o.cinema.soft_shadows { 1.0 } else { 0.0 }, 0.0, 0.0],
+            cinema2: [0.0, if o.cinema.soft_shadows { 1.0 } else { 0.0 }, o.cinema.mist, 0.0],
         }
     }
 }

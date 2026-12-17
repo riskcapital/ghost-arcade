@@ -24,12 +24,15 @@ pub(crate) struct CinemaLighting {
     /// Bounce light from what is on screen (0 off), traced with the
     /// occlusion (needs it on).
     pub(crate) bounce: f32,
+    /// A low floor mist in the haze, density per metre (`fog.mist`; any
+    /// tier: 0, the default, costs nothing).
+    pub(crate) mist: f32,
 }
 
 impl Default for CinemaLighting {
     /// Off: what a scene got before (and what Low gets).
     fn default() -> Self {
-        Self { ambient_occlusion: 0.0, ao_quality: GtaoQuality::Balanced, contact_shadows: false, soft_shadows: false, bounce: 0.0 }
+        Self { ambient_occlusion: 0.0, ao_quality: GtaoQuality::Balanced, contact_shadows: false, soft_shadows: false, bounce: 0.0, mist: 0.0 }
     }
 }
 
@@ -56,6 +59,7 @@ impl CinemaLighting {
             contact_shadows: o.get("contactShadows").and_then(Value::as_bool).unwrap_or(on),
             soft_shadows: o.get("softShadows").and_then(Value::as_bool).unwrap_or(high),
             bounce: if ambient_occlusion > 0.0 { amount(o, "bounceLight", high) } else { 0.0 },
+            mist: 0.0,
         }
     }
 }
