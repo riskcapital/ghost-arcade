@@ -38,7 +38,7 @@ export const GHOSTFX_APPARITION_SCENES = [
   { value: 'aurora3d', label: 'Aurora — Light Curtains' },
   { value: 'orbs3d', label: 'Glass Orbs — Refracting Flow' },
   { value: 'quicksilver', label: 'Quicksilver — Mirror Droplets' },
-  { value: 'warp', label: 'Warp — Light Speed' },
+  { value: 'prism', label: 'Prism — Laser Vault' },
   { value: 'sun', label: 'Sun — Solar Core' },
 ] as const;
 export type GhostFxApparitionScene = typeof GHOSTFX_APPARITION_SCENES[number]['value'];
@@ -326,7 +326,7 @@ function phantomField(count: number, nuclei: number[][], presence: [number, numb
     start: { shape: 'ball', size: 0.35, center: [0, SURFACE_Y, 0] },
     volumeCenter: [0, SURFACE_Y, 0.2],
     volumeHalf: round(Math.max(1.2, aspect * 1.05)),
-    volumeRes: 64,
+    volumeRes: 32,
     density: 0.01,
     extinction: 12,
     occlusion: 0.8,
@@ -362,7 +362,8 @@ function phantomHands(params: Record<string, unknown>, input: ApparitionFxInput,
   return handScene(aspect, bg, {
     lights: [rimLight(accent, 120 * bright, aspect)],
     optics: { exposure: bright, bloom: 0.14 },
-  }, [phantomField(handFxParticleCount(params), nuclei, presence, 1, key, accent, aspect, trails, swirl)]);
+    // Two hands fill little of the frame: half the Particles count keeps them as dense as a body.
+  }, [phantomField(handFxParticleCount(params) / 2, nuclei, presence, 1, key, accent, aspect, trails, swirl)]);
 }
 
 function phantomBody(params: Record<string, unknown>, input: ApparitionFxInput, state: ApparitionFxState, aspect: number, bg: number): Scene {
@@ -374,7 +375,7 @@ function phantomBody(params: Record<string, unknown>, input: ApparitionFxInput, 
   const trails = clamp(params.handfxTrails, 0, 1, 0.5);
   const swirl = clamp(params.handfxSwirl, 0, 1, 0.5);
   const bright = clamp(params.handfxBrightness, 0, 2, 1);
-  const field = phantomField(Math.max(524_288, handFxParticleCount(params)), nuclei, [round(body?.presence ?? 0), 0], 0, key, accent, aspect, trails, swirl);
+  const field = phantomField(handFxParticleCount(params), nuclei, [round(body?.presence ?? 0), 0], 0, key, accent, aspect, trails, swirl);
   return handScene(aspect, bg, {
     lights: [rimLight(accent, 140 * bright, aspect)],
     optics: { exposure: bright, bloom: 0.14 },
@@ -525,65 +526,82 @@ function searchlights(params: Record<string, unknown>, input: ApparitionFxInput,
   const [key, accent] = handPalette(params, input.time);
   const bright = clamp(params.handfxBrightness, 0, 2, 1);
   const spread = clamp(params.handfxScale, 0.3, 3, 1);
-  const lights: unknown[] = [];
+  const t = input.time;
+  const beams: unknown[] = [];
+  const lenses: unknown[] = [];
   for (const h of hands) {
+    const side = h.side === 'Left' ? -1 : 1;
     TIPS.forEach((tip, k) => {
       const base = h.points[tip === 4 ? 2 : tip - 3];
-      const tipP = h.points[tip];
-      const d = [tipP[0] - base[0], tipP[1] - base[1], tipP[2] - base[2]];
-      const len = Math.hypot(d[0], d[1], d[2]) || 1;
-      // Along the finger, leaning toward the audience, so the beams fan out of the hand.
-      const dir: Vec3 = [d[0] / len, d[1] / len, d[2] / len - 0.9];
-      lights.push({
-        position: r3(tipP), target: r3([tipP[0] + dir[0] * 6, tipP[1] + dir[1] * 6, tipP[2] + dir[2] * 6]),
-        color: k % 2 ? accent : key, intensity: round(1800 * h.presence * bright),
-        angle: round(0.16 * spread), innerAngle: round(0.05 * spread), softness: 0.8, shadow: false,
+      const p = h.points[tip];
+      const fx = p[0] - base[0];
+      const fy = p[1] - base[1];
+      // The finger's heading in the picture, swept slowly side to side.
+      const sweep = 0.32 * Math.sin(t * 0.8 + k * 0.9 + side * 1.4) + 0.1 * Math.sin(t * 2.1 + k * 2.3);
+      const a = Math.atan2(fy, fx) + sweep;
+      const dir: Vec3 = [Math.cos(a), Math.sin(a), -0.28];
+      const color = k % 2 ? accent : key;
+      beams.push({
+        apex: r3(p), dir: r3(dir), throw: 14, angle: round(0.028 * spread), radius: round(0.012 * h.size),
+        color: color.map(round), power: round(3.2 * h.presence * bright), breakup: 0.35, hot: 2.2, minPx: 1.2, haze: 1,
+      });
+      lenses.push({
+        kind: 'primitive', shape: 'sphere', position: r3(p), scale: [0.018, 0.018, 0.018].map((s) => round(s * h.size)), shadow: false,
+        material: { albedo: [0, 0, 0], roughness: 1, emissive: color.map((c) => round(c * 8 * h.presence * bright)) },
       });
     });
   }
-  const dust = {
-    kind: 'particleField', count: 262_144,
-    start: { shape: 'ball', size: round(aspect * 1.1), center: [0, SURFACE_Y, -2.8] },
-    volumeCenter: [0, SURFACE_Y, -2.4], volumeHalf: round(Math.max(1.4, aspect * 1.2)), volumeRes: 48,
-    density: 0.002, extinction: 2, curl: [0.06, 0.9, 0.05, 0.5], drift: [0, 0.03, 0, 0.6],
-    palette: { a: [0.8, 0.8, 0.82, 0], b: [0, 0, 0, 0], c: [0, 0, 0, 0], d: [0, 0, 0, 0] },
-    look: [0, 0, 0.9, 0], look2: [0.4, 0.02, 1, 0], look3: [0.7, 0, 0, 1], modes: { grainSize: 0.0011 }, seed: 3,
-  };
   return handScene(aspect, bg, {
-    lights,
-    fog: { density: 0.03, anisotropy: 0.55, noise: 0.85, heightFalloff: 0.04, ambient: 0, far: 30 },
-    optics: { exposure: bright, bloom: 0.16, streak: 0.06 },
-  }, [dust], 8);
+    beams,
+    fog: { density: 0.004, anisotropy: 0.5, noise: 0.5, heightFalloff: 0.04, ambient: 0, far: 30 },
+    optics: { exposure: bright, bloom: 0.12, streak: 0.06 },
+  }, lenses, 16);
 }
 
 function singularity(params: Record<string, unknown>, input: ApparitionFxInput, state: ApparitionFxState, aspect: number, bg: number): Scene {
   const hands = trackHands(state, input, params);
   const [key, accent] = handPalette(params, input.time);
   const bright = clamp(params.handfxBrightness, 0, 2, 1);
-  const mass = clamp(params.handfxScale, 0.3, 3, 1);
+  const size = clamp(params.handfxScale, 0.3, 3, 1);
   const swirl = clamp(params.handfxSwirl, 0, 1, 0.5);
-  // The palms are the wells; a pinch makes one heavier.
-  const nuclei = hands.map((h) => [...r3(h.palm), round(h.presence * mass * (0.6 + 1.4 * h.pinch))]);
-  const field = {
-    kind: 'particleField', count: Math.max(524_288, handFxParticleCount(params)),
-    start: { shape: 'ball', size: round(aspect * 0.45), center: [0, SURFACE_Y, -1.2] },
-    volumeCenter: [0, SURFACE_Y, -0.8], volumeHalf: round(Math.max(1.3, aspect * 1.05)), volumeRes: 64,
-    density: 0.008, extinction: 10, occlusion: 0.8,
-    curl: [0.12, 1.6, 0.1, 0.5], drift: [0, 0, 0, 0.35],
-    swirl: [0, 0.2, 0.98, round(0.35 + 0.8 * swirl)], swirlCenter: [0, SURFACE_Y, -1.2, 0.03],
-    atoms: [nuclei.length, 0.55, 1.6, 0],
-    phys: [0, -10, 0, 0.25], boids: [0, 0, 0, 3.5],
-    // Colour by speed: what falls toward a hand burns hot.
-    palette: { a: [...mix3(key, [1, 1, 1], 0.35).map((c) => round(c * 0.7)), 1], b: [...accent.map((c) => round(c * 0.3)), 0.8], c: [0.5, 0.5, 0.5, 0], d: [0, 0, 0, 0] },
-    look: [0.08, 6, 0.9, 0], look2: [0.55, 0.03, 1, 0.5], look3: [0.3, 0.3, 0, 0.5],
-    modes: { grainSize: 0.0012 },
-    cores: nuclei.length, coreIntensity: round(5 * bright), coreColor: [1, 0.85, 0.7], coreSize: 0.06,
-    nuclei, seed: 13,
-  };
-  return handScene(aspect, bg, {
-    lights: [rimLight(accent, 80 * bright, aspect)],
-    optics: { exposure: bright, bloom: 0.18, streak: 0.05 },
-  }, [field]);
+  // Between the palms when both are up; over the one hand otherwise.
+  const left = hands.find((h) => h.side === 'Left');
+  const right = hands.find((h) => h.side === 'Right');
+  let centre: Vec3 = [0, SURFACE_Y, 0];
+  let outer = 0;
+  let presence = 0;
+  if (left && right) {
+    centre = mix3(left.palm, right.palm, 0.5);
+    outer = Math.min(1.5, Math.max(0.3, dist3(left.palm, right.palm) * 0.46));
+    presence = Math.min(left.presence, right.presence);
+  } else if (hands[0]) {
+    centre = hands[0].palm;
+    outer = 0.42 * hands[0].size;
+    presence = hands[0].presence;
+  }
+  outer *= size;
+  const inner = outer * 0.2;
+  const hot = mix3(accent, [1, 1, 1], 0.75);
+  // Born cool at the rim, white-hot as they fall in (colour by age).
+  const palette = { a: [...mix3(key, hot, 0.5).map(round), 4], b: [...[0, 1, 2].map((i) => round((hot[i] - key[i]) / 2)), 0.25], c: [0.5, 0.5, 0.5, 0], d: [0.5, 0.5, 0.5, 0] };
+  const disc = (count: number, axis: Vec3, r0: number, r1: number, life: [number, number], seed: number, gain: number) => ({
+    kind: 'particleField', count,
+    start: { shape: 'ball', size: 0.2, center: r3(centre) },
+    volumeCenter: r3(centre), volumeHalf: round(Math.max(0.6, r0 * 1.4)), volumeRes: 16,
+    density: 0, extinction: 0, curl: [0.04, 3, 0.4, 0.5], drift: [0, 0, 0, 0.3],
+    target: [4, 26, round(0.6 + 0.9 * swirl), 3], target2: [round(2 * Math.sqrt(26) * 0.9), round(presence), 0, 0],
+    emit: [1, life[0], life[1], 0.004], emitCenter: [0, 0, 0, 0],
+    nuclei: [[...r3(centre), round(r0 * (presence > 0 ? 1 : 0))], [...axis, round(r1)]],
+    palette, look: [1, round(gain * bright), 1, 0], look2: [0.85, 0.02, 1.1, 0], look3: [0, 0, 0, 0],
+    modes: { grainSize: 0.0013 }, seed,
+  });
+  const producers: unknown[] = [];
+  if (outer > 0) {
+    // The disc, almost edge on, and its lensed image: a ring bent up round the hole.
+    producers.push(disc(Math.max(393_216, handFxParticleCount(params) * 0.75), [0, 0.97, 0.24], outer, inner, [3.5, 6], 17, 2.6));
+    producers.push(disc(131_072, [0, 0.1, 1], inner * 1.9, inner * 1.15, [1.5, 2.5], 19, 3.4));
+  }
+  return handScene(aspect, bg, { optics: { exposure: bright, bloom: 0.28, streak: 0.12 } }, producers, 8);
 }
 
 function inkSmoke(params: Record<string, unknown>, input: ApparitionFxInput, state: ApparitionFxState, aspect: number, bg: number): Scene {
@@ -591,34 +609,33 @@ function inkSmoke(params: Record<string, unknown>, input: ApparitionFxInput, sta
   const [key, accent] = handPalette(params, input.time);
   const bright = clamp(params.handfxBrightness, 0, 2, 1);
   const amount = clamp(params.handfxScale, 0.3, 3, 1);
-  const impulses: unknown[] = [];
-  for (const h of hands) {
-    for (const tip of [0, 4, 8, 12, 16, 20]) {
-      if (impulses.length >= 16) break;
-      const v = h.velocity[tip];
-      const speed = Math.hypot(v[0], v[1], v[2]);
-      impulses.push({
-        position: r3(h.points[tip]), radius: round(0.09 * h.size),
-        velocity: r3([v[0] * 1.4, v[1] * 1.4, v[2] * 1.4]),
-        smoke: round(h.presence * amount * (0.08 + Math.min(0.5, speed * 0.25))),
-      });
-    }
-  }
-  const palm = hands[0]?.palm ?? [0, SURFACE_Y - 3, 0];
+  const trails = clamp(params.handfxTrails, 0, 1, 0.5);
+  const swirl = clamp(params.handfxSwirl, 0, 1, 0.5);
+  const { nuclei, presence } = handJoints(hands, 0.8);
+  const vel = (side: 'Left' | 'Right') => r3(hands.find((h) => h.side === side)?.palmVelocity ?? [0, 0, 0]);
+  const field = {
+    kind: 'particleField', count: handFxParticleCount(params),
+    start: { shape: 'ball', size: 0.2, center: [0, SURFACE_Y - 3, 0] },
+    volumeCenter: [0, SURFACE_Y, 0], volumeHalf: round(Math.max(1.3, aspect * 1.05)), volumeRes: 64,
+    // Thick enough to shadow itself: the billows' tops catch the key light.
+    density: round(0.022 * amount), extinction: 26, occlusion: 1,
+    curl: [round(0.45 + 0.6 * swirl), 1.3, 0.3, 0.6], drift: [0, 0.12, 0, 1.6],
+    target: [4, 0, 0.9, 1], target2: [0, presence[0], 0, presence[1]],
+    emit: [1, round(1.8 + 4 * trails), round(3.2 + 6 * trails), 0.04], emitCenter: [0, 0, 0, 0.35],
+    phys: [-0.7, -10, 0, 0.35],
+    // The palms drag the ink along and every new wisp leaves with its hand.
+    atoms2: [...vel('Left'), 0], layer: [...vel('Right'), 0], layer2: [0, 0, 0.7, 2.6],
+    palette: { a: [...mix3(key, accent, 0.5).map(round), 4], b: [...[0, 1, 2].map((i) => round((accent[i] - key[i]) / 2)), 0.3], c: [0.5, 0.5, 0.5, 0], d: [0, 0, 0, 0] },
+    look: [0, 0, 0.9, 0.15], look2: [0.45, 0.05, 1.4, 0.8], look3: [0.45, 0.5, 0, 0.35],
+    modes: { grainSize: 0.0022 }, nuclei, seed: 23,
+  };
   return handScene(aspect, bg, {
     lights: [
-      { position: [-aspect * 1.4, SURFACE_Y + 1.8, -2.5], target: [0, SURFACE_Y, 0], color: key, intensity: round(900 * bright), angle: 0.7, innerAngle: 0.3, softness: 1.5, shadow: true },
-      { position: [aspect * 1.5, SURFACE_Y - 0.6, -2], target: [0, SURFACE_Y, 0], color: accent, intensity: round(700 * bright), angle: 0.7, innerAngle: 0.3, softness: 1.5, shadow: false },
-      { position: [0, SURFACE_Y + 0.5, 6], target: [0, SURFACE_Y, 0], color: [1, 1, 1], intensity: round(60 * bright), angle: 0.8, innerAngle: 0.4, softness: 2, shadow: false },
+      { position: [-aspect * 1.3, SURFACE_Y + 2.2, 1.5], target: [0, SURFACE_Y, 0], color: [1, 0.96, 0.9], intensity: round(1500 * bright), angle: 0.75, innerAngle: 0.35, softness: 1.4, shadow: false },
+      { position: [aspect * 1.2, SURFACE_Y - 0.4, -3], target: [0, SURFACE_Y, 0], color: accent, intensity: round(1100 * bright), angle: 0.7, innerAngle: 0.3, softness: 1.4, shadow: false },
     ],
-    smoke: {
-      density: 1.1, speed: 1, wind: 0, lift: 0.25, swirl: round(0.6 + clamp(params.handfxSwirl, 0, 1, 0.5)), wrap: 0.6,
-      // The source sits in the palm (no hand: far below the frame).
-      source: r3(palm), life: round(1.6 + 3 * clamp(params.handfxTrails, 0, 1, 0.5)), turbulence: 0.8, width: 0.12,
-      tint: [0.92, 0.94, 1], impulses,
-    },
-    optics: { exposure: bright, bloom: 0.1 },
-  }, []);
+    optics: { exposure: bright, bloom: 0.08 },
+  }, [field], 5.6);
 }
 
 /** A HandFX look's Forge scene for this frame (`state` carries the tracking). */
@@ -693,34 +710,6 @@ function nebula(params: Record<string, unknown>, input: ApparitionFxInput, bg: n
   }]);
 }
 
-function aurora3d(params: Record<string, unknown>, input: ApparitionFxInput, bg: number): Scene {
-  const [key, accent, deep] = ghostPalette(params, input.time);
-  const width = clamp(params.ghostfxRibbonWidth, 0.02, 0.3, 0.1) / 0.1;
-  return ghostScene(bg, ghostCamera([0, 0.9, 6.5], [0, 2.4, -2], 26, 8, 0.03), {
-    ambient: { sky: deep.map((x) => round(x * 0.05)), ground: [0, 0, 0], strips: 0 },
-    optics: { bloom: 0.2, exposure: 1, mirrorFloor: 'water', mirrorLow: 0, mirrorWaves: 0.5, ssr: 1 },
-  }, [{
-    kind: 'particleField', count: 1_048_576,
-    start: { shape: 'sheet', size: 4.5, center: [0, 3.0, -3.2], jitter: round(0.03 * width) },
-    volumeCenter: [0, 3, -3.2], volumeHalf: 4, volumeRes: 48,
-    density: 0.003, extinction: 2,
-    curl: [0.22, 0.8, 0.12, 0.5], drift: [0.05, 0.02, 0, 0.6],
-    target: [1, 0.7, 0, 0], target2: [0.8, 0.04, 0.12, 0],
-    dye: { colors: [accent, key, [deep[0] * 6 + 0.25, deep[1] * 2 + 0.05, deep[2] * 4 + 0.45]], bands: 7, shares: [0.35, 0.4] },
-    palette: { a: [1, 1, 1, 0], b: [0, 0, 0, 0], c: [0, 0, 0, 1], d: [0, 0, 0, 0] },
-    look: [1, 2.2, 1, 0], look2: [0.22, 0.02, 1, 0], look3: [0, 0, 0, 0.6],
-    modes: { grainSize: 0.0016 },
-    seed: 31,
-  }, {
-    // Stars.
-    kind: 'particleField', count: 24_000,
-    start: { shape: 'shell', size: 14, center: [0, 1.6, 0] },
-    volumeCenter: [0, 1.6, 0], volumeHalf: 16, volumeRes: 16, density: 0, curl: [0, 1, 0, 0], drift: [0, 0, 0, 0],
-    palette: { a: [0.9, 0.92, 1, 0], b: [0, 0, 0, 0], c: [0, 0, 0, 0], d: [0, 0, 0, 0] },
-    look: [1, 1.2, 0, 0], look2: [0.8, 0.02, 1, 0], modes: { grainSize: 0.0035 }, seed: 2,
-  }]);
-}
-
 function orbs3d(params: Record<string, unknown>, input: ApparitionFxInput, bg: number): Scene {
   const [key, accent] = ghostPalette(params, input.time);
   const flow = clamp(params.ghostfxSpheresFlow, 0.2, 3, 1);
@@ -734,11 +723,13 @@ function orbs3d(params: Record<string, unknown>, input: ApparitionFxInput, bg: n
       { position: [-3.5, 3.5, -4], target: c, color: accent, intensity: 1500, angle: 0.18, innerAngle: 0.06, softness: 0.8, shadow: false },
     ],
     fog: { density: 0.02, anisotropy: 0.6, noise: 0.8, heightFalloff: 0.15, ambient: 0, far: 30 },
-    optics: { bloom: 0.08, ssr: 1, maxCoc: 24 },
+    // Screen-space reflections cost a third of the frame here; the glass
+    // already mirrors the room.
+    optics: { bloom: 0.08, ssr: 0, maxCoc: 24 },
   }, [{
     kind: 'primitive', shape: 'plane', position: [0, 0, 0], scale: [40, 1, 40], material: { albedo: [0.02, 0.02, 0.022], roughness: 0.12, clearcoat: 1 },
   }, {
-    kind: 'particleField', count: 1100,
+    kind: 'particleField', count: 800,
     start: { shape: 'ball', size: 2.4, center: c },
     modes: { spheres: 1, grains: false, sphereSize: [round(0.035 * size), round(0.12 * size)] },
     volumeCenter: c, volumeHalf: 2.4, volumeRes: 32, density: 0.0, cell: 0.25,
@@ -747,92 +738,179 @@ function orbs3d(params: Record<string, unknown>, input: ApparitionFxInput, bg: n
     target: [1, 0.15, 0, 0], target2: [0.5, 0.05, 0.05, 0],
     phys: [0, 0.05, 0.4, 0.1],
     palette: { a: [...mix3(key, [1, 1, 1], 0.6).map(round), 0], b: [...accent.map((x) => round(x * 0.35)), 0], c: [1, 1, 1, 0], d: [0, 0.2, 0.4, 0] },
-    sphere: [0, 0.03, 1, 2], sphere2: [1.48, 0.6, 0, 3], traceDistance: 5,
+    sphere: [0, 0.03, 1, 2], sphere2: [1.48, 0.6, 0, 2], traceDistance: 5,
     seed: 41,
+  }]);
+}
+
+function aurora3d(params: Record<string, unknown>, input: ApparitionFxInput, bg: number): Scene {
+  const [key, accent] = ghostPalette(params, input.time);
+  const width = clamp(params.ghostfxRibbonWidth, 0.02, 0.3, 0.1) / 0.1;
+  const bass = clamp(input.audio?.bass, 0, 4, 0);
+  const energy = clamp(input.audio?.energy, 0, 4, 0);
+  const t = input.time;
+  // Two curtains, each a folding line high in the sky; the music deepens the folds
+  // and lifts the rays.
+  const nuclei: number[][] = [];
+  const curtain = (z0: number, y0: number, phase: number, n: number, scale: number) => {
+    for (let i = 0; i < n; i += 1) {
+      const u = i / (n - 1);
+      const x0 = (u - 0.5) * 16;
+      const fold = (1.1 + 0.7 * energy) * Math.sin(u * 5.2 + t * 0.21 + phase) + 0.45 * Math.sin(u * 13 - t * 0.37 + phase * 2);
+      const x = x0 + 0.6 * Math.sin(u * 9 + t * 0.29 + phase);
+      const height = (2.3 + 0.9 * Math.sin(u * 7 + t * 0.17 + phase) + 0.8 * bass) * scale;
+      nuclei.push([round(x), round(y0 + 0.25 * Math.sin(u * 4 + t * 0.13)), round(z0 + fold), round(Math.max(0.3, height))]);
+    }
+    nuclei.push([0, 0, 0, -1]);
+  };
+  curtain(-7, 3.1, 0, 26, 1);
+  curtain(-10.5, 3.6, 2.1, 20, 0.8);
+  const high = mix3(accent, [0.1, 1, 0.45], 0.5);
+  const low = mix3(key, [0.75, 0.25, 1], 0.5);
+  return ghostScene(bg, ghostCamera([0, 0.55, 7], [0, 3.6, -6], 22, 11, 0), {
+    ambient: { sky: [0.0004, 0.0005, 0.001], ground: [0, 0, 0], strips: 0 },
+    optics: { bloom: 0.22, exposure: 1, mirrorFloor: 'water', mirrorLow: 0, mirrorWaves: 0.6, ssr: 1, streak: 0 },
+  }, [{
+    kind: 'particleField', count: 524_288,
+    start: { shape: 'ball', size: 4, center: [0, 4.5, -8] },
+    volumeCenter: [0, 4.5, -8], volumeHalf: 8, volumeRes: 16, density: 0, extinction: 0,
+    curl: [0.12, 0.6, 0.2, 0.5], drift: [0.05, 0.03, 0, 0.5],
+    // Hung from the lines in vertical rays; a strong spring folds them with the line.
+    target: [4, 6, round(width), 2], target2: [round(2 * Math.sqrt(6) * 0.8), 1, 0, 0],
+    atoms: [nuclei.length, 0, 0, 0.03],
+    nuclei,
+    // Green at the lower edge to violet at the top (colour by height).
+    palette: { a: [...mix3(low, high, 0.5).map(round), 2], b: [...[0, 1, 2].map((i) => round((high[i] - low[i]) / 2)), 0.33], c: [0.5, 0.5, 0.5, -1.05], d: [0.5, 0.5, 0.5, 0] },
+    look: [1, round(1.6 + 1.2 * bass), 1, 0], look2: [0.3, 0.02, 1.1, 0], look3: [0, 0, 0, 0.5],
+    modes: { grainSize: 0.0034 }, seed: 31,
+  }, {
+    kind: 'particleField', count: 20_000,
+    start: { shape: 'shell', size: 30, center: [0, 1.6, 0] },
+    volumeCenter: [0, 1.6, 0], volumeHalf: 32, volumeRes: 16, density: 0, curl: [0, 1, 0, 0], drift: [0, 0, 0, 0],
+    palette: { a: [0.9, 0.92, 1, 0], b: [0, 0, 0, 0], c: [0, 0, 0, 0], d: [0, 0, 0, 0] },
+    look: [1, 1.1, 1, 0], look2: [0.8, 0.02, 1, 0], modes: { grainSize: 0.008 }, seed: 2,
   }]);
 }
 
 function quicksilver(params: Record<string, unknown>, input: ApparitionFxInput, bg: number): Scene {
   const [key, accent] = ghostPalette(params, input.time);
   const swirl = clamp(params.ghostfxLiquidVorticity, 0, 3, 1.3);
-  const c: Vec3 = [0, 1.4, 0];
-  const n = 9_000;
-  return ghostScene(bg, ghostCamera([3.4, 1.9, 4.8], [0, 1.2, 0], 34, 4, 0.04), {
-    ambient: { sky: [0.002, 0.0022, 0.003], ground: [0.0005, 0.0005, 0.0005], strips: 1 },
+  const c: Vec3 = [0, 0.9, 0];
+  return ghostScene(bg, ghostCamera([2.6, 1.5, 3.6], [0, 0.55, 0], 32, 5, 0.03), {
+    ambient: { sky: [0.0006, 0.0006, 0.0008], ground: [0.0002, 0.0002, 0.0002], strips: 1.4 },
     lights: [
-      { position: [-1.5, 7, 3], target: c, color: [1, 0.94, 0.86], intensity: 2600, angle: 0.5, innerAngle: 0.25, softness: 1.4, shadow: true },
-      { position: [-2, 3.5, -6], target: c, color: key, intensity: 2400, angle: 0.45, innerAngle: 0.2, softness: 1.2, shadow: false },
-      { position: [4, 2, -3], target: c, color: accent, intensity: 1600, angle: 0.4, innerAngle: 0.2, softness: 1.2, shadow: false },
+      { position: [-1.5, 6, 2.5], target: c, color: [1, 0.95, 0.9], intensity: 2200, angle: 0.5, innerAngle: 0.25, softness: 1.4, shadow: true },
+      { position: [-2.5, 2.5, -5], target: c, color: key, intensity: 900, angle: 0.45, innerAngle: 0.2, softness: 1.2, shadow: false },
+      { position: [4, 1.5, -2.5], target: c, color: accent, intensity: 700, angle: 0.4, innerAngle: 0.2, softness: 1.2, shadow: false },
     ],
-    optics: { bloom: 0.07, ssr: 1, maxCoc: 26, mirrorFloor: 'mirror', mirrorLow: 0 },
+    optics: { bloom: 0.06, ssr: 1, maxCoc: 24 },
   }, [{
-    kind: 'particleField', count: n, agents: n,
-    start: { shape: 'ball', size: 1.3, center: c },
-    modes: { spheres: 1, grains: false, sphereSize: [0.025, 0.07] },
-    volumeCenter: c, volumeHalf: 2.2, volumeRes: 48, cell: 0.06,
-    density: 0.02, extinction: 1.5,
-    curl: [0.45, 0.7, 0.15, 0.4], drift: [0, 0, 0, 0.6],
-    swirl: [0, 1, 0, round(0.3 * swirl)], swirlCenter: [...c, 0.06],
-    boids: [0.9, 0.25, 0.5, 2.2], sph: [8, 0.6, 0.4, 0],
-    target: [1, 0.12, 0, 0], target2: [0.4, 0.2, 0.08, 0],
-    phys: [0, -10, 0, 0.05],
-    palette: { a: [0.86, 0.87, 0.9, 0], b: [0, 0, 0, 0], c: [0, 0, 0, 0], d: [0, 0, 0, 0] },
-    look: [0, 0, 1, 0.6], sphere: [1, 0.03, 0, 1], sphere2: [1.5, 0, 0, 6], traceDistance: 5,
-    shockOrigin: c,
-    seed: 51,
+    kind: 'primitive', shape: 'plane', position: [0, 0, 0], scale: [40, 1, 40], material: { albedo: [0.015, 0.015, 0.017], roughness: 0.06, clearcoat: 1, metallic: 0.2 },
+  }, {
+    // Liquid metal: blobs that pool on the floor, pull together, split and
+    // splash up on the beat.
+    kind: 'goo', finish: 'chrome', roughness: 0.03, count: 36,
+    sizeMin: 0.07, sizeMax: 0.3, center: c, spread: 0.85,
+    flow: round(0.6 + 0.3 * swirl), flowScale: 1.1, speed: 0.9, cohesion: 0.9, merge: 0.14, stretch: 0.55, wobble: 0.45,
+    gravity: [0, -2.2, 0], drag: 1.2, floor: 0, splash: 5, react: 1.5,
+    swirl: round(0.4 * swirl), motion: 'cloud', colorA: [0.92, 0.93, 0.96], colorB: [0.85, 0.88, 0.95], seed: 51,
   }]);
-}
-
-function warp(params: Record<string, unknown>, input: ApparitionFxInput, bg: number): Scene {
-  const [key, accent] = ghostPalette(params, input.time);
-  const motion = clamp(params.ghostfxVoyageMotion, 0, 2, 0.6);
-  const fall = round(20 + 40 * motion);
-  // The camera looks straight up a shaft; streaks born far above fall past the lens.
-  const shaft = (count: number, extra: Record<string, unknown>) => ({
-    kind: 'particleField', count,
-    start: { shape: 'ball', size: 8, center: [0, 30, 0] },
-    volumeCenter: [0, 20, 0], volumeHalf: 20, volumeRes: 16, density: 0, extinction: 0,
-    curl: [0.4, 0.15, 0.2, 0.5], drift: [0, 0, 0, 0.3],
-    emit: [2, 0.8, 1.6, 9], emitCenter: [0, 46, 0, 2], phys: [fall, -40, 0, 0],
-    ...extra,
-  });
-  return ghostScene(bg, { position: [0, 0, 0], target: [0.02, 40, 0.05], focalLength: 20, fStop: 16, focusDistance: 20 }, {
-    fog: { density: 0.004, anisotropy: 0.7, noise: 0.5, heightFalloff: 0, ambient: 0, far: 60 },
-    lights: [{ position: [0, 60, 0], target: [0, 0, 0], color: key, intensity: 9000, angle: 0.3, innerAngle: 0.05, softness: 1, shadow: false }],
-    optics: { bloom: 0.22, streak: 0.12, shutter: 0.8, ssr: 0 },
-  }, [
-    shaft(196_608, {
-      palette: { a: [...mix3(key, accent, 0.5).map(round), 0], b: [...accent.map((x) => round(x * 0.4)), 0], c: [1, 1, 1, 0], d: [0, 0.2, 0.4, 0] },
-      look: [1, 5, 0, 0], look2: [1, 0.02, 1.4, 0], modes: { grainSize: 0.012 }, seed: 61,
-    }),
-    shaft(2500, {
-      modes: { meshes: 1, grains: false, meshSize: [0.03, 0.06] }, meshShape: 'cube',
-      palette: { a: [...key, 0], b: [0, 0, 0, 0], c: [0, 0, 0, 0], d: [0, 0, 0, 0] },
-      mesh: [0, 0.2, 0, 0], mesh2: [1, 30, 14, 0], seed: 62,
-    }),
-  ]);
 }
 
 function sun(params: Record<string, unknown>, input: ApparitionFxInput, bg: number): Scene {
   const [key, accent] = ghostPalette(params, input.time);
   const bass = clamp(input.audio?.bass, 0, 4, 0);
+  const t = input.time;
   const c: Vec3 = [0, 1.6, 0];
-  return ghostScene(bg, ghostCamera([0, 1.9, 5.2], c, 34, 5, 0.06), {
-    optics: { bloom: 0.25, streak: 0.08, exposure: 1 },
+  const R = 0.85;
+  // The photosphere: hot plasma held on a sphere, churned into granules by the
+  // flow; faster cells burn brighter (colour by speed).
+  const deep = mix3(key, [1, 0.28, 0.03], 0.8);
+  const white = mix3(accent, [1, 0.85, 0.55], 0.8);
+  const surface = {
+    kind: 'particleField', count: 393_216,
+    start: { shape: 'shell', size: R, center: c, jitter: 0.004 },
+    volumeCenter: c, volumeHalf: 1.6, volumeRes: 16, density: 0, extinction: 0,
+    curl: [0.16, 7, 0.35, 0.6], drift: [0, 0, 0, 1.4],
+    target: [1, 7, 0, 0], target2: [3.6, 0.03, 0, 0],
+    palette: { a: [...mix3(deep, white, 0.5).map(round), 1], b: [...[0, 1, 2].map((i) => round((white[i] - deep[i]) / 2)), 2.6], c: [0.5, 0.5, 0.5, 0], d: [0.5, 0.5, 0.5, 0] },
+    look: [1, round(1.15 + 0.35 * Math.min(1.5, bass)), 1, 0], look2: [0.9, 0.02, 1.35, 0], look3: [0, 0, 0, 0.6],
+    modes: { grainSize: 0.0032 }, seed: 71,
+  };
+  // Prominences: loops of plasma arching off the limb, each a line the gas runs along.
+  const nuclei: number[][] = [];
+  for (let k = 0; k < 5; k += 1) {
+    const a0 = k * 1.3 + 0.6 + t * 0.03;
+    const span = 0.35 + 0.15 * Math.sin(k * 2.1);
+    const lift = (0.28 + 0.12 * Math.sin(t * 0.4 + k * 1.7)) * (1 + 0.35 * Math.min(1.5, bass));
+    const tilt = Math.sin(k * 1.9) * 0.6;
+    for (let i = 0; i <= 7; i += 1) {
+      const u = i / 7;
+      const a = a0 + (u - 0.5) * span;
+      const r = R * 1.01 + lift * Math.sin(Math.PI * u);
+      nuclei.push([round(c[0] + Math.cos(a) * r), round(c[1] + Math.sin(a) * r * Math.cos(tilt)), round(c[2] + Math.sin(a) * r * Math.sin(tilt)), 0]);
+    }
+    nuclei.push([0, 0, 0, -1]);
+  }
+  const prominences = {
+    kind: 'particleField', count: 131_072,
+    start: { shape: 'shell', size: R, center: c },
+    volumeCenter: c, volumeHalf: 1.8, volumeRes: 16, density: 0, extinction: 0,
+    curl: [0.08, 5, 0.5, 0.5], drift: [0, 0, 0, 0.6],
+    target: [4, 10, 1, 2], target2: [round(2 * Math.sqrt(10) * 0.7), 1, 0, 0],
+    atoms: [nuclei.length, 0, 0, 0.018], nuclei,
+    emit: [1, 0.6, 1.6, 0.005], emitCenter: [0, 0, 0, 0.15],
+    palette: { a: [...mix3(deep, [1, 0.45, 0.12], 0.5).map(round), 0], b: [0, 0, 0, 0], c: [0, 0, 0, 0], d: [0, 0, 0, 0] },
+    look: [1, 1.1, 1, 0], look2: [0.6, 0.02, 1.2, 0], modes: { grainSize: 0.0018 }, seed: 72,
+  };
+  // The corona: a thin halo of slow grains streaming out from the limb.
+  const corona = {
+    kind: 'particleField', count: 196_608,
+    start: { shape: 'shell', size: R * 1.05, center: c, jitter: 0.25 },
+    volumeCenter: c, volumeHalf: 2.4, volumeRes: 16, density: 0, extinction: 0,
+    curl: [0.05, 1.5, 0.2, 0.5], drift: [0, 0, 0, 0.4],
+    emit: [2, 3, 7, R * 1.02], emitCenter: [...c, 0.12],
+    palette: { a: [...mix3(white, [1, 1, 1], 0.4).map(round), 0], b: [0, 0, 0, 0], c: [0, 0, 0, 0], d: [0, 0, 0, 0] },
+    look: [1, 0.55, 1, 0], look2: [0.25, 0.02, 1, 0], modes: { grainSize: 0.0016 }, seed: 73,
+  };
+  return ghostScene(bg, ghostCamera([0, 1.75, 5.4], c, 40, 8, 0.02), {
+    ambient: { sky: [0, 0, 0], ground: [0, 0, 0], strips: 0 },
+    // Exposure held down: the surface reads as texture, not a white disc.
+    optics: { bloom: 0.14, streak: 0, exposure: 0.62, ssr: 0, vignette: 0.35 },
+  }, [surface, prominences, corona]);
+}
+
+function prism(params: Record<string, unknown>, input: ApparitionFxInput, bg: number): Scene {
+  const [key, accent] = ghostPalette(params, input.time);
+  const motion = clamp(params.ghostfxVoyageMotion, 0, 2, 0.6);
+  const bass = clamp(input.audio?.bass, 0, 4, 0);
+  const pulse = clamp(input.audio?.beatPulse, 0, 1, 0);
+  const t = input.time * (0.4 + motion);
+  // A vault of light: four heads on the floor throw fans of laser lines that
+  // meet overhead as ribs; the fans breathe with the music and turn slowly.
+  const beams: unknown[] = [];
+  const heads: Vec3[] = [[-3.2, 0.05, -2.5], [3.2, 0.05, -2.5], [-3.2, 0.05, -6.5], [3.2, 0.05, -6.5]];
+  heads.forEach((h, k) => {
+    const side = h[0] < 0 ? 1 : -1;
+    for (let j = 0; j < 12; j += 1) {
+      const u = j / 11;
+      const yaw = (u - 0.5) * (0.9 + 0.35 * Math.sin(t * 0.7 + k)) + 0.25 * Math.sin(t * 0.33 + k * 1.7);
+      const pitch = 0.55 + 0.25 * u + 0.12 * Math.sin(t * 0.9 + j * 0.4 + k);
+      const dir: Vec3 = [side * Math.cos(pitch) * Math.cos(yaw), Math.sin(pitch), Math.cos(pitch) * Math.sin(yaw)];
+      const color = mix3(key, accent, (j + k * 3) % 4 / 3);
+      beams.push({
+        apex: h, dir: r3(dir), throw: 16, angle: 0.0012, radius: 0.004, color: color.map(round),
+        power: round((2.2 + 3 * Math.min(1.5, bass) + 4 * pulse) * (0.6 + 0.4 * Math.sin(u * 9 + t * 2 + k))), breakup: 0.25, hot: 3, minPx: 1, haze: 1,
+      });
+    }
+  });
+  return ghostScene(bg, ghostCamera([0, 1.3, 6.5], [0, 2.6, -4.5], 22, 11, 0.02), {
+    beams,
+    ambient: { sky: [0.0003, 0.0003, 0.0005], ground: [0, 0, 0], strips: 0 },
+    fog: { density: 0.03, anisotropy: 0.6, noise: 0.85, heightFalloff: 0.1, ambient: 0, far: 40 },
+    optics: { bloom: 0.2, streak: 0.12, mirrorFloor: 'mirror', mirrorLow: 0, ssr: 1 },
   }, [{
-    kind: 'particleField', count: 786_432,
-    start: { shape: 'shell', size: 0.8, center: c, jitter: 0.06 },
-    volumeCenter: c, volumeHalf: 1.6, volumeRes: 80,
-    density: 0.01, extinction: 6, occlusion: 0.4,
-    curl: [0.4, 2.2, 0.25, 0.6], drift: [0, 0, 0, 1],
-    swirl: [0.1, 1, 0.2, 0.35], swirlCenter: [...c, -0.05],
-    // A held shell the flow tears into filaments, lit from the core inside.
-    target: [1, 0.9, 0, 0], target2: [0.8, 0.25, 0.15, 0], nuclei: [[...c, 1]],
-    palette: { a: [...accent.map((x) => round(0.6 + 0.4 * x)), 0], b: [0, 0, 0, 0], c: [0, 0, 0, 0], d: [0, 0, 0, 0] },
-    look: [0.06, 6, 0.9, 0], look2: [0.5, 0.03, 1, 0.5], look3: [0.15, 0.2, 0, 0.4],
-    modes: { grainSize: 0.0014 },
-    cores: 1, coreIntensity: round(40 + 30 * Math.min(1.5, bass)), coreColor: mix3(key, [1, 0.85, 0.6], 0.5), coreSize: 0.3,
-    seed: 71,
+    kind: 'primitive', shape: 'plane', position: [0, 0, 0], scale: [40, 1, 40], material: { albedo: [0.01, 0.01, 0.012], roughness: 0.05, clearcoat: 1 },
   }]);
 }
 
@@ -844,7 +922,7 @@ export function ghostFxApparitionParams(params: Record<string, unknown>, input: 
     case 'aurora3d': return aurora3d(params, input, bg);
     case 'orbs3d': return orbs3d(params, input, bg);
     case 'quicksilver': return quicksilver(params, input, bg);
-    case 'warp': return warp(params, input, bg);
+    case 'prism': return prism(params, input, bg);
     case 'sun': return sun(params, input, bg);
     default: return nebula(params, input, bg);
   }

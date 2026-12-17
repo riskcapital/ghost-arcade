@@ -8,7 +8,7 @@ import {
   handJoints,
   trackHands,
 } from './apparitionFx';
-import { apparitionFxKind, apparitionFxLayerParams } from './apparitionFxLayer';
+import { apparitionFxKind, apparitionFxLayerParams, setApparitionFxOutputSize } from './apparitionFxLayer';
 import { handFxDemoHands } from '$lib/renderer/nativePluginGraphs';
 import { getPluginByEffectType } from '$lib/plugins/registry';
 import { handFxTrackingNeeds } from '$lib/renderer/nativeHandFxField';
@@ -72,7 +72,7 @@ describe('HandFX in Apparition', () => {
     for (let f = 1; f < 30; f += 1) scene = handFxApparitionParams({ handfxMode: 'phantom', handfxQuality: 'medium' }, input(f / 60), state);
     const field = producers(scene)[0];
     expect(field.kind).toBe('particleField');
-    expect(field.count).toBe(262_144);
+    expect(field.count).toBe(131_072);
     expect(field.target[0]).toBe(4);
     expect(field.target[3]).toBe(1);
     expect(field.nuclei).toHaveLength(44);
@@ -152,8 +152,39 @@ describe('GhostFX in Apparition', () => {
     const a = ghostFxApparitionParams({ ghostfxScenePreset: 'nebula', ghostfxVortexStrength: 0 }, { width: 1920, height: 1080, time: 1, dt: 1 / 60 });
     const b = ghostFxApparitionParams({ ghostfxScenePreset: 'nebula', ghostfxVortexStrength: 6 }, { width: 1920, height: 1080, time: 1, dt: 1 / 60 });
     expect(producers(b)[0].swirl[3]).toBeGreaterThan(producers(a)[0].swirl[3]);
-    const ember = ghostFxApparitionParams({ ghostfxScenePreset: 'sun', ghostfxVoyagePalette: 1, ghostfxHueDriftSpeed: 0 }, { width: 1920, height: 1080, time: 1, dt: 1 / 60 });
-    const ocean = ghostFxApparitionParams({ ghostfxScenePreset: 'sun', ghostfxVoyagePalette: 0, ghostfxHueDriftSpeed: 0 }, { width: 1920, height: 1080, time: 1, dt: 1 / 60 });
+    const ember = ghostFxApparitionParams({ ghostfxScenePreset: 'nebula', ghostfxVoyagePalette: 1, ghostfxHueDriftSpeed: 0 }, { width: 1920, height: 1080, time: 1, dt: 1 / 60 });
+    const ocean = ghostFxApparitionParams({ ghostfxScenePreset: 'nebula', ghostfxVoyagePalette: 0, ghostfxHueDriftSpeed: 0 }, { width: 1920, height: 1080, time: 1, dt: 1 / 60 });
     expect(producers(ember)[0].coreColor).not.toEqual(producers(ocean)[0].coreColor);
   });
 });
+
+describe('HandFX layer plumbing', () => {
+  const frame = { handedness: 'Left', landmarks: Array.from({ length: 21 }, () => ({ x: 1, y: 0.5, z: 0 })) };
+
+  it('shows the camera under the scene, mirrored, at Camera opacity', () => {
+    const live = apparitionFxLayerParams('cam-a', { effectType: 'handfx', handfxMode: 'phantom', handfxCameraOpacity: 0.6 }, { time: 1, mirror: true });
+    expect(live.forge.underlay).toEqual({ opacity: 0.6, mirror: true });
+    const off = apparitionFxLayerParams('cam-b', { effectType: 'handfx', handfxMode: 'phantom', handfxCameraOn: false }, { time: 1 });
+    expect(off.forge.underlay).toBeUndefined();
+    const demo = apparitionFxLayerParams('cam-c', { effectType: 'handfx', handfxMode: 'phantom', handfxInput: 'demo' }, { time: 1 });
+    expect(demo.forge.underlay).toBeUndefined();
+  });
+
+  it('frames the stage to the output, so a hand at the picture edge lands at the frame edge', () => {
+    const edge = (w: number, h: number) => trackHands(createApparitionFxState('phantom'), { width: w, height: h, time: 1, dt: 1 / 60, mirror: false, hands: [frame] }, {})[0].points[0][0];
+    // The stage is 2 m tall; its half width is the aspect.
+    expect(edge(1920, 1080)).toBeCloseTo(16 / 9, 3);
+    expect(edge(1440, 1080)).toBeCloseTo(4 / 3, 3);
+    expect(edge(1080, 1920)).toBeCloseTo(9 / 16, 3);
+  });
+
+  it('uses the output size the render sync reports', () => {
+    setApparitionFxOutputSize(1080, 1080);
+    const scene = apparitionFxLayerParams('square', { effectType: 'handfx', handfxMode: 'phantom', handfxInput: 'demo' }, { time: 1 });
+    const cam = scene.forge.camera as { position: number[] };
+    // Square output: the camera stands back 2 m * 85 / 36 from the stage.
+    expect(cam.position[2]).toBeCloseTo((2 * 85) / 36, 3);
+    setApparitionFxOutputSize(1920, 1080);
+  });
+});
+

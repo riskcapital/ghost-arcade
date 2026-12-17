@@ -16,9 +16,11 @@ import {
 } from './apparitionFx';
 import { handFxDemoHands, handFxDemoPose } from '$lib/renderer/nativePluginGraphs';
 
-/** The core frames the stage from the output's aspect, as for the creative layers. */
-const STAGE_W = 1920;
-const STAGE_H = 1080;
+/** The output's size: the stage is framed to its aspect so hands land on the camera picture. */
+let outputSize: [number, number] = [1920, 1080];
+export function setApparitionFxOutputSize(width: number, height: number): void {
+  if (width > 0 && height > 0) outputSize = [width, height];
+}
 
 /** 'ghostfx' or 'handfx' when this effect's chosen look is drawn by Apparition, else null. */
 export function apparitionFxKind(source: object | null | undefined): 'ghostfx' | 'handfx' | null {
@@ -47,6 +49,9 @@ export type ApparitionFxFrame = {
   audio?: Partial<ApparitionFxAudio> | null;
   handFrame?: SignalFrame | null;
   mirror?: boolean;
+  /** Output size (default: the size the render sync last reported). */
+  width?: number;
+  height?: number;
 };
 
 /** The layer's Forge params for this frame. */
@@ -63,8 +68,8 @@ export function apparitionFxLayerParams(layerId: string, effectSource: Record<st
   const dt = Number.isFinite(last) && frame.time > last && frame.time - last < 0.25 ? frame.time - last : 1 / 60;
   const demo = effectSource.handfxInput === 'demo';
   const input = {
-    width: STAGE_W,
-    height: STAGE_H,
+    width: frame.width ?? outputSize[0],
+    height: frame.height ?? outputSize[1],
     time: frame.time,
     dt,
     mirror: frame.mirror,
@@ -72,7 +77,15 @@ export function apparitionFxLayerParams(layerId: string, effectSource: Record<st
     pose: demo ? handFxDemoPose(frame.time) : frame.handFrame?.pose ?? null,
     audio: frame.audio,
   };
-  if (kind === 'handfx') return handFxApparitionParams(effectSource, input, state);
+  if (kind === 'handfx') {
+    const scene = handFxApparitionParams(effectSource, input, state);
+    // Show camera: the camera under the scene where its background is keyed away.
+    if (!demo && effectSource.handfxCameraOn !== false) {
+      const opacity = Math.min(1, Math.max(0, Number(effectSource.handfxCameraOpacity ?? 1)));
+      if (opacity > 0) scene.forge.underlay = { opacity, mirror: frame.mirror !== false };
+    }
+    return scene;
+  }
   state.lastTime = frame.time;
   return ghostFxApparitionParams(effectSource, input);
 }
