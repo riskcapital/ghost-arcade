@@ -583,6 +583,9 @@ pub(crate) struct ForgeSceneDesc {
     pub(crate) gobos: Vec<(usize, String, f32)>,
     /// A scene's own stirs of the shared fluid (`smoke.impulses`).
     pub(crate) impulses: Vec<super::fluid::Impulse>,
+    /// Crisp analytic beams through the haze (`beams`, beams.rs), drawn
+    /// after the fog and before the lens.
+    pub(crate) beams: Vec<super::beams::Beam>,
     /// Apparition Stage: placed producer kinds and their lamps (stage.rs).
     pub(crate) places: super::stage::Placements,
     /// A camera rig (`camera.rig`), when the scene asks for one.
@@ -848,7 +851,8 @@ impl ForgeSceneDesc {
         let rig = super::stage::CameraRig::parse(cam);
         let loop_period = f(p, "loopPeriod", 0.0, 600.0, 0.0);
         let loop_camera = LoopCamera::parse(p.get("loopCamera").and_then(Value::as_str));
-        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, places, rig, loop_period, loop_camera }
+        let beams = p.get("beams").and_then(Value::as_array).map_or_else(Vec::new, |list| list.iter().take(MAX_BEAMS).filter_map(beam).collect());
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, beams, places, rig, loop_period, loop_camera }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -858,6 +862,31 @@ impl ForgeSceneDesc {
             _ => None,
         })
     }
+}
+
+/// Beams a scene draws at most.
+const MAX_BEAMS: usize = 64;
+
+/// One analytic beam: `{ apex: [x,y,z], dir: [x,y,z], throw, angle (half,
+/// radians), radius, color: [r,g,b], power, breakup, hot, minPx, haze }`.
+fn beam(v: &Value) -> Option<super::beams::Beam> {
+    let a = v.get("apex").and_then(Value::as_array)?;
+    let d = v.get("dir").and_then(Value::as_array)?;
+    let at = |a: &Vec<Value>, i: usize| a.get(i).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite());
+    let apex = [at(a, 0)?, at(a, 1)?, at(a, 2)?];
+    let dir = [at(d, 0)?, at(d, 1)?, at(d, 2)?];
+    let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+    if len < 1e-5 {
+        return None;
+    }
+    let c = v3(v, "color", [1.0, 1.0, 1.0]);
+    let power = f(v, "power", 0.0, 1000.0, 1.0);
+    Some(super::beams::Beam {
+        apex: [apex[0].clamp(-1e3, 1e3), apex[1].clamp(-1e3, 1e3), apex[2].clamp(-1e3, 1e3), f(v, "throw", 0.1, 200.0, 20.0)],
+        dir: [dir[0] / len, dir[1] / len, dir[2] / len, f(v, "angle", 0.0005, 1.2, 0.05).tan()],
+        color: [c[0] * power, c[1] * power, c[2] * power, f(v, "radius", 0.0, 2.0, 0.02)],
+        params: [f(v, "breakup", 0.0, 1.0, 0.5), f(v, "hot", 0.0, 10.0, 1.0), f(v, "minPx", 0.0, 8.0, 0.0), f(v, "haze", 0.0, 4.0, 1.0)],
+    })
 }
 
 /// A warm gobo key and three narrow coloured beams from the rig.
@@ -1018,6 +1047,10 @@ pub(crate) struct ForgeLayer {
     cutout: Option<super::blocks::Cutout>,
     /// Draws at 2x and averages down (scenes with hard edges: data rooms).
     supersample: Option<super::supersample::Supersample>,
+    /// The camera under a HandFX look (`underlay`), made on first use.
+    underlay: Option<super::underlay::Underlay>,
+    /// The scene's own beams (`beams`), made on first use.
+    beam_pass: Option<super::beams::BeamPass>,
     matter: Option<MatterLayer>,
     runoff: Option<super::runoff::Runoff>,
     splat_clouds: HashMap<String, SplatCloud>,
@@ -1130,6 +1163,8 @@ impl ForgeLayer {
             gobo_frames: Vec::new(),
             cutout: None,
             supersample: None,
+            underlay: None,
+            beam_pass: None,
             matter: None,
             runoff: None,
             environment: None,
@@ -2092,6 +2127,10 @@ impl ForgeLayer {
             if self.stages >= 2 {
                 self.forge.encode_fog(device, encoder, &prepared);
             }
+            if !desc.beams.is_empty() {
+                let pass = self.beam_pass.get_or_insert_with(|| super::beams::BeamPass::new(device));
+                pass.encode(device, queue, encoder, &self.forge, &desc.beams);
+            }
         }
         for ps in &mut self.particle_systems {
             ps.mark_initialized();
@@ -2390,6 +2429,18 @@ impl crate::App {
                 layer.supersample = Some(ss);
             }
             None => layer.render(&renderer.device, &renderer.queue, &mut encoder, &desc, time, &view, below, collider),
+        }
+        // Show camera: the layer's input (the camera) under the finished frame.
+        if let Some(settings) = super::underlay::UnderlaySettings::parse(scene_params(&graph_layer.params))
+            && let Some(&picture_slot) = self.source_frame_slots.get(&graph_layer.input_source_id)
+        {
+            let picture = renderer.slots.slot(picture_slot).view("Forge Underlay Picture", 0, 1);
+            if layer.underlay.as_ref().is_none_or(|u| !u.matches(format)) {
+                layer.underlay = Some(super::underlay::Underlay::new(&renderer.device, format));
+            }
+            if let Some(underlay) = &layer.underlay {
+                underlay.draw(&renderer.device, &renderer.queue, &mut encoder, &view, &picture, settings);
+            }
         }
         if let Some(err) = layer.splat_error.take() {
             let message = format!("forge layer `{}`: {err}", graph_layer.layer_id);
