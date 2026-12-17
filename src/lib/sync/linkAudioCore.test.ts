@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JitterBuffer, JitterController, StereoResampler, beatAfter, channelLabel, peakOf, sanitizeChannels } from './linkAudioCore';
+import { JitterBuffer, JitterController, StereoResampler, beatAfter, jitterLimitFor, channelLabel, peakOf, sanitizeChannels } from './linkAudioCore';
 import { beatOffsetsMs, detectOnsets, suggestTrim, summarizePass } from './linkCalibration';
 
 /** Interleaved stereo ramp: left = n, right = -n. */
@@ -40,6 +40,7 @@ describe('resampling a chunked stream', () => {
 describe('the jitter buffer', () => {
   it('waits for its target, plays in order, and waits again after an underrun', () => {
     const jb = new JitterBuffer(64, 8);
+    jb.rampFrames = 0;
     const l = new Float32Array(4);
     const r = new Float32Array(4);
     jb.write(ramp(0, 6));
@@ -63,6 +64,7 @@ describe('the jitter buffer', () => {
 
   it('drops the oldest audio beyond its limit', () => {
     const jb = new JitterBuffer(64, 4, 8);
+    jb.rampFrames = 0;
     jb.write(ramp(0, 12));
     expect(jb.waiting).toBe(8);
     expect(jb.dropped).toBe(4);
@@ -73,6 +75,43 @@ describe('the jitter buffer', () => {
 });
 
 describe('Link Audio helpers', () => {
+  it('fades in over a few ms when it starts, after an underrun and after a trim (no clicks)', () => {
+    const jb = new JitterBuffer(256, 8);
+    jb.rampFrames = 4;
+    const ones = (n: number) => new Float32Array(n * 2).fill(1);
+    const l = new Float32Array(8);
+    const r = new Float32Array(8);
+    jb.write(ones(16));
+    expect(jb.read(l, r)).toBe(true);
+    expect(Array.from(l.slice(0, 5))).toEqual([0, 0.25, 0.5, 0.75, 1]);
+    expect(jb.read(l, r)).toBe(true);
+    expect(l[0]).toBe(1);
+    jb.read(l, r); // underrun
+    jb.write(ones(16));
+    jb.read(l, r);
+    expect(l[0]).toBe(0);
+    jb.write(ones(64));
+    jb.trimTo(8);
+    jb.read(l, r);
+    expect(l[0]).toBe(0);
+    expect(l[7]).toBe(1);
+  });
+
+  it('keeps room above a raised wait for four more steps', () => {
+    expect(jitterLimitFor(48000 * 0.04, 48000)).toBe(12000);
+    expect(jitterLimitFor(9600, 48000)).toBe(13440);
+  });
+
+  it('a resampler coming back from pass-through starts on the next chunk’s first frame', () => {
+    const rs = new StereoResampler();
+    rs.setRates(48000, 48000);
+    rs.setDrift(1);
+    rs.push(Float32Array.from([0, 0, 1, 1, 2, 2]));
+    rs.setDrift(1.0001);
+    const out = rs.push(Float32Array.from([3, 3, 4, 4, 5, 5]));
+    expect(out[0]).toBeCloseTo(3, 3);
+  });
+
   it('beats run on at the tempo; peaks; channel lists are cleaned', () => {
     expect(beatAfter(10, 24000, 48000, 120)).toBeCloseTo(11, 9);
     expect(peakOf(Float32Array.from([0.1, -0.7, 0.3]))).toBeCloseTo(0.7, 6);
