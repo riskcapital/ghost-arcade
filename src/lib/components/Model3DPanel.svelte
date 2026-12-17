@@ -33,8 +33,8 @@
     Model3DContent,
   } from '../types';
   import { createAssetRefFromFile } from '../storage/assetRegistry';
-  import { MODEL3D_APPARITION_FINISHES, model3dClassicReason } from '../renderer/model3dApparition';
-  import type { Model3DApparitionFinish } from '../types';
+  import { applyModel3dLook, MODEL3D_APPARITION_FINISHES, MODEL3D_LIT_PREFIX, model3dClassicReason, model3dLookValue } from '../renderer/model3dApparition';
+  import { apparitionAvailable } from '../features';
 
   // Material types with descriptions
   const materialTypes: { value: Model3DMaterialType; label: string; description: string }[] = [
@@ -139,7 +139,6 @@
 
   // Collapsible sections state
   let showMaterial = true;
-  let showApparition = true;
   // The panel's own defaults for Apparition values a model has not set yet,
   // so the mod chip's track starts where the value reads (not at 0).
   const MODEL3D_UNSET_DEFAULTS: Record<string, number> = { apparitionHaze: 0.3, apparitionFocus: 0.25, apparitionReflections: 0.8 };
@@ -162,7 +161,23 @@
   // Where this layer sits in the stack: the mod chips' modulation keys.
   $: modelLayerIndex = layer ? $project.layers.findIndex((l) => l.id === layer.id) : -1;
   // Apparition: what keeps this model on the classic graph, and the layers a projector can throw.
+  let classicReason: string | null = null;
   $: classicReason = model3dClassicReason(mc);
+  // One Material picker: the material types and, beside them, the lit
+  // finishes (Apparition looks). Lit shading is the model's own whenever the
+  // engine is in the build; an effect only simple shading draws (echo,
+  // wireframe, vertex decoration) or an older project saved with simple
+  // shading pauses the lit options rather than switching modes.
+  const engineReady = apparitionAvailable();
+  const litFinishes = MODEL3D_APPARITION_FINISHES.filter((f) => f.value !== 'own');
+  $: lookValue = model3dLookValue(mc);
+  $: litFinish = lookValue.startsWith(MODEL3D_LIT_PREFIX) ? lookValue.slice(MODEL3D_LIT_PREFIX.length) : null;
+  $: savedSimple = mc?.apparition === false;
+  $: litPaused = !!classicReason || savedSimple;
+  function pickLook(value: string) {
+    const patch = applyModel3dLook(value, mc);
+    if (patch) updateContent(patch);
+  }
   $: projectionLayers = ($project?.layers ?? []).filter((l) => l.id !== layer?.id && l.type !== 'model3d' && l.type !== 'group');
 
   // Blob URLs and their files live in modelBlobFiles (module scope), so
@@ -336,6 +351,10 @@
   }
 </script>
 
+{#snippet pausedWhy()}
+  {#if classicReason}Paused while {classicReason} is on: it is drawn with simple shading.{:else}Paused: this project was saved with simple shading.{/if}
+{/snippet}
+
 {#snippet modelModButton(key: string)}
   {@const param = MODEL3D_AUTOMATABLE_PARAM_MAP.get(key)}
   {#if param && !isVJMode && modelLayerIndex >= 0 && mc}
@@ -405,97 +424,6 @@
       {/if}
     </div>
 
-    <!-- Apparition: the 3D engine draws the model (renderer/model3dApparition.ts) -->
-    <div class="section collapsible" class:open={showApparition}>
-      <button class="section-header" onclick={() => showApparition = !showApparition}>
-        <span>Apparition</span>
-        <span class="chevron">{showApparition ? '−' : '+'}</span>
-      </button>
-      {#if showApparition}
-        <div class="section-content">
-          <div class="property-row checkbox">
-            <label>
-              <input
-                type="checkbox"
-                checked={mc.apparition !== false}
-                onchange={(e) => updateContent({ apparition: (e.target as HTMLInputElement).checked })}
-                data-midi-path="map:model3d:apparition"
-                data-midi-label="Apparition"
-                data-midi-mode="toggle"
-              />
-              Draw with Apparition
-            </label>
-          </div>
-          {#if mc.apparition !== false && classicReason && mc.modelData}
-            <p class="hint">Classic renderer in use: Apparition does not draw this model's {classicReason}.</p>
-          {/if}
-          {#if mc.apparition !== false}
-            <div class="property-row">
-              <label>Finish</label>
-              <select
-                value={mc.apparitionFinish ?? 'own'}
-                onchange={(e) => updateContent({ apparitionFinish: (e.target as HTMLSelectElement).value as Model3DApparitionFinish })}
-                data-midi-path="map:model3d:apparitionFinish"
-                data-midi-label="Finish"
-                data-midi-discrete="own,chrome,coat-metal,glass,brass,porcelain,projection"
-              >
-                {#each MODEL3D_APPARITION_FINISHES as finish}
-                  <option value={finish.value} title={finish.description}>{finish.label}</option>
-                {/each}
-              </select>
-            </div>
-            {#if mc.apparitionFinish === 'projection'}
-              <div class="property-row">
-                <label>Projected layer</label>
-                <select
-                  value={mc.apparitionProjectionLayerId ?? ''}
-                  onchange={(e) => updateContent({ apparitionProjectionLayerId: (e.target as HTMLSelectElement).value || undefined })}
-                >
-                  <option value="">— Select a layer —</option>
-                  {#each projectionLayers as l}
-                    <option value={l.id}>{l.name}</option>
-                  {/each}
-                </select>
-              </div>
-            {/if}
-            <div class="property-row checkbox">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={mc.apparitionStage === true}
-                  onchange={(e) => updateContent({ apparitionStage: (e.target as HTMLInputElement).checked })}
-                />
-                Stage (floor, shadows and haze)
-              </label>
-            </div>
-            {#if mc.apparitionStage === true}
-              <div class="property-row">
-                <label>Haze</label>
-                <input type="range" min="0" max="1" step="0.01" value={mc.apparitionHaze ?? 0.3}
-                  oninput={(e) => updateContent({ apparitionHaze: parseFloat((e.target as HTMLInputElement).value) })} />
-                {@render modelModButton('apparitionHaze')}
-                <span class="value">{Math.round((mc.apparitionHaze ?? 0.3) * 100)}%</span>
-              </div>
-            {/if}
-            <div class="property-row">
-              <label>Depth of field</label>
-              <input type="range" min="0" max="1" step="0.01" value={mc.apparitionFocus ?? 0.25}
-                oninput={(e) => updateContent({ apparitionFocus: parseFloat((e.target as HTMLInputElement).value) })} />
-                {@render modelModButton('apparitionFocus')}
-              <span class="value">{Math.round((mc.apparitionFocus ?? 0.25) * 100)}%</span>
-            </div>
-            <div class="property-row">
-              <label>Reflections</label>
-              <input type="range" min="0" max="1" step="0.01" value={mc.apparitionReflections ?? 0.8}
-                oninput={(e) => updateContent({ apparitionReflections: parseFloat((e.target as HTMLInputElement).value) })} />
-                {@render modelModButton('apparitionReflections')}
-              <span class="value">{Math.round((mc.apparitionReflections ?? 0.8) * 100)}%</span>
-            </div>
-          {/if}
-        </div>
-      {/if}
-    </div>
-
     <!-- Material Section -->
     <div class="section collapsible" class:open={showMaterial}>
       <button class="section-header" onclick={() => showMaterial = !showMaterial}>
@@ -507,8 +435,8 @@
           <div class="property-row">
             <label>Type</label>
             <select
-              value={mc.materialType}
-              onchange={(e) => updateContent({ materialType: (e.target as HTMLSelectElement).value as Model3DMaterialType })}
+              value={lookValue}
+              onchange={(e) => pickLook((e.target as HTMLSelectElement).value)}
               data-midi-path="map:model3d:materialType"
               data-midi-label="Material Type"
               data-midi-min="0"
@@ -516,11 +444,46 @@
               data-midi-step="1"
               data-midi-discrete="source,standard,wireframe,glass,chrome,hologram,lava,ice,neon,xray,toon,fresnel,dissolve,glitch,normal,depth"
             >
-              {#each materialTypes as mat}
-                <option value={mat.value} title={mat.description}>{mat.label}</option>
-              {/each}
+              <optgroup label="Materials">
+                {#each materialTypes as mat}
+                  <option value={mat.value} title={mat.description}>{mat.label}</option>
+                {/each}
+              </optgroup>
+              {#if engineReady}
+                <optgroup label="Lit finishes">
+                  {#each litFinishes as finish}
+                    <option value={MODEL3D_LIT_PREFIX + finish.value} title={finish.description}>{finish.label}</option>
+                  {/each}
+                </optgroup>
+              {:else}
+                <optgroup label="Lit finishes">
+                  {#each litFinishes as finish}
+                    <option value={MODEL3D_LIT_PREFIX + finish.value} disabled title="Needs the Apparition engine, which this build does not include.">{finish.label}</option>
+                  {/each}
+                </optgroup>
+              {/if}
             </select>
           </div>
+          {#if litFinish && litPaused}
+            <p class="hint">{@render pausedWhy()}</p>
+          {/if}
+
+          {#if litFinish === 'projection'}
+            <div class="property-row">
+              <label>Projected layer</label>
+              <select
+                value={mc.apparitionProjectionLayerId ?? ''}
+                onchange={(e) => updateContent({ apparitionProjectionLayerId: (e.target as HTMLSelectElement).value || undefined })}
+              >
+                <option value="">— Select a layer —</option>
+                {#each projectionLayers as l}
+                  <option value={l.id}>{l.name}</option>
+                {/each}
+              </select>
+            </div>
+          {/if}
+
+          {#if !litFinish}
 
           <div class="property-row">
             <label>Color</label>
@@ -837,6 +800,52 @@
               />
             {@render modelModButton('chromeReflectivity')}
               <span class="value">{mc.chromeReflectivity.toFixed(1)}</span>
+            </div>
+          {/if}
+          {/if}
+
+          {#if engineReady}
+            <span class="subsection-label">Lit shading</span>
+            {#if litPaused && !litFinish}
+              <p class="hint">{@render pausedWhy()}</p>
+            {/if}
+            {#if savedSimple}
+              <div class="button-row">
+                <button class="secondary-button" type="button" onclick={() => updateContent({ apparition: true })}
+                  title="Draw this model with shadows, reflections and the lit finishes">Use lit shading</button>
+              </div>
+            {/if}
+            <div class="lit-options" class:paused={litPaused}>
+              <div class="property-row">
+                <label>Reflections</label>
+                <input type="range" min="0" max="1" step="0.01" value={mc.apparitionReflections ?? 0.8} disabled={litPaused}
+                  oninput={(e) => updateContent({ apparitionReflections: parseFloat((e.target as HTMLInputElement).value) })} />
+                {@render modelModButton('apparitionReflections')}
+                <span class="value">{Math.round((mc.apparitionReflections ?? 0.8) * 100)}%</span>
+              </div>
+              <div class="property-row">
+                <label>Depth of field</label>
+                <input type="range" min="0" max="1" step="0.01" value={mc.apparitionFocus ?? 0.25} disabled={litPaused}
+                  oninput={(e) => updateContent({ apparitionFocus: parseFloat((e.target as HTMLInputElement).value) })} />
+                {@render modelModButton('apparitionFocus')}
+                <span class="value">{Math.round((mc.apparitionFocus ?? 0.25) * 100)}%</span>
+              </div>
+              <div class="property-row checkbox">
+                <label>
+                  <input type="checkbox" checked={mc.apparitionStage === true} disabled={litPaused}
+                    onchange={(e) => updateContent({ apparitionStage: (e.target as HTMLInputElement).checked })} />
+                  Stage (floor, shadows and haze)
+                </label>
+              </div>
+              {#if mc.apparitionStage === true}
+                <div class="property-row">
+                  <label>Haze</label>
+                  <input type="range" min="0" max="1" step="0.01" value={mc.apparitionHaze ?? 0.3} disabled={litPaused}
+                    oninput={(e) => updateContent({ apparitionHaze: parseFloat((e.target as HTMLInputElement).value) })} />
+                  {@render modelModButton('apparitionHaze')}
+                  <span class="value">{Math.round((mc.apparitionHaze ?? 0.3) * 100)}%</span>
+                </div>
+              {/if}
             </div>
           {/if}
         </div>
@@ -1772,7 +1781,7 @@
           {/if}
 
           <!-- The classic graph draws no environment behind the model, so it has no opacity to set. -->
-          {#if (mc.backgroundMode ?? 'transparent') === 'color' || (mc.backgroundMode === 'environment' && mc.apparition !== false && !classicReason)}
+          {#if (mc.backgroundMode ?? 'transparent') === 'color' || (mc.backgroundMode === 'environment' && engineReady && mc.apparition !== false && !classicReason)}
             <div class="property-row">
               <label>BG opacity</label>
               <input
@@ -2297,6 +2306,8 @@
     font-size: var(--ga-text-body);
     color: var(--ga-ink-2);
   }
+
+  .lit-options.paused { opacity: 0.45; }
 
   .property-row {
     display: flex;

@@ -2304,7 +2304,7 @@ export class NativeRendererSync {
       return route;
     }
     // Map Blocks: the core's Forge layer draws the wall and its room (mapBlocks.ts).
-    if (layer.type === 'map-blocks' && layer.mapBlocksContent && this.supportsNativeGraphRoute('forge')) {
+    if (layer.type === 'map-blocks' && layer.mapBlocksContent && apparitionAvailable() && this.supportsNativeGraphRoute('forge')) {
       return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
     }
     if (layer.type === 'splat' && layer.splatContent?.filePath && this.supportsNativeGraphRoute('splat')) {
@@ -2327,7 +2327,8 @@ export class NativeRendererSync {
     if (!audioVoice && !isNativeReadyGpuShaderId(normalizedShaderId)) return null;
     // Glass & Liquid: the core's Forge layer renders the preset (forgeMatter.ts).
     if (isBuiltinApparition(normalizedShaderId) || normalizedShaderId.startsWith('apparition:')) {
-      return this.supportsNativeGraphRoute('forge') ? this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled) : null;
+      // A build without the engine draws nothing for them (the layer keeps its settings).
+      return apparitionAvailable() && this.supportsNativeGraphRoute('forge') ? this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled) : null;
     }
     let kind: NativeGraphRouteKind | null = null;
     if (audioVoice) {

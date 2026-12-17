@@ -24,6 +24,7 @@
   import MediaTrayScans from './MediaTrayScans.svelte';
   import MediaTraySpecters from './MediaTraySpecters.svelte';
   import MediaTrayMapBlocks from './MediaTrayMapBlocks.svelte';
+  import { apparitionAvailable } from '$lib/features';
   import { MAP_BLOCKS_LOOKS } from '../forge/mapBlocks';
   import { mapBlocksPresets } from '../stores/mapBlocksPresets';
   import type { MediaSource, ISFInputDef, ImageInputRef, JSAnimationSource, VideoPlaybackMode, MediaTrayFolder, IntegratedEffectSource, IntegratedEffectType } from '../types';
@@ -110,6 +111,8 @@
   let fxMode: FxLibraryMode = 'isf';
   const BUILTIN_MAP_BLOCKS_COUNT = MAP_BLOCKS_LOOKS.filter((l) => l.featured).length;
   $: mapBlocksCount = BUILTIN_MAP_BLOCKS_COUNT + $mapBlocksPresets.length;
+  // Specters and Map Blocks are drawn by the Apparition engine: without it their tabs fade out.
+  const engineReady = apparitionAvailable();
 
   // --- Plugin System (Integrated) ---
   import { getAllPlugins, getPlugin, type PluginManifest } from '../plugins/registry';
@@ -4664,6 +4667,9 @@
         data-midi-label="Library tab: Specters"
         data-midi-mode="toggle"
         data-tray-tab="specters"
+        class:unavailable={!engineReady}
+        disabled={!engineReady}
+        title={engineReady ? undefined : 'Needs the Apparition engine, which this build does not include.'}
         onclick={() => fxMode = 'specters'}
       >Specters</button>
       <button
@@ -4675,6 +4681,9 @@
         data-midi-label="Library tab: Map Blocks"
         data-midi-mode="toggle"
         data-tray-tab="blocks"
+        class:unavailable={!engineReady}
+        disabled={!engineReady}
+        title={engineReady ? undefined : 'Needs the Apparition engine, which this build does not include.'}
         onclick={() => fxMode = 'blocks'}
       >Map Blocks <span class="fx-pill-count">{mapBlocksCount}</span></button>
     </div>
@@ -5030,7 +5039,9 @@
     role="region"
     aria-label="Media drop zone"
   >
-    {#if activeTab === 'shaders' && !pickTitle && fxMode === 'specters'}
+    {#if activeTab === 'shaders' && !pickTitle && (fxMode === 'specters' || fxMode === 'blocks') && !engineReady}
+      <p class="hint engine-note">Needs the Apparition engine, which this build does not include.</p>
+    {:else if activeTab === 'shaders' && !pickTitle && fxMode === 'specters'}
       <MediaTraySpecters {vjMode} onVJAdd={vjMode ? (payload) => onVJAddPayload?.(payload) : null} />
     {:else if activeTab === 'shaders' && !pickTitle && fxMode === 'blocks'}
       <MediaTrayMapBlocks />
@@ -7955,6 +7966,9 @@
     border-color: var(--ga-line-3, rgba(255, 255, 255, 0.20));
     color: var(--ga-ink-0, #eef0f4);
   }
+
+  .js-filter-btn.unavailable { opacity: 0.4; cursor: not-allowed; }
+  .engine-note { margin: 12px; color: var(--ga-ink-2, #8a8f98); font-size: 12px; }
 
   .js-filter-btn.active {
     background: var(--ga-selection-bg, #1f3170);
