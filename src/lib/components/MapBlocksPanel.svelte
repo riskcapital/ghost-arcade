@@ -270,7 +270,7 @@
         <div class="row">
           <label>Music motion</label>
           <button
-            class="seg-btn"
+            class="seg-btn mm-btn"
             class:active={!!content.musicMotion?.on}
             onclick={() => set({ musicMotion: { on: !content.musicMotion?.on, amount: content.musicMotion?.amount ?? 0.7 } }, false)}
             title="Smooth spring-eased musical glide and breathing (no strobing)"
@@ -658,6 +658,15 @@
     text-overflow: ellipsis;
   }
 
+  /* Music motion's switch stands alone: give it a frame and a fixed width
+     so it reads as a button, with the amount slider beside it. */
+  .seg-btn.mm-btn {
+    flex: 0 0 76px;
+    height: 24px;
+    border: 1px solid var(--ga-line-2);
+    background: var(--ga-panel, #13151a);
+  }
+
   .seg-btn.active {
     background: var(--ga-sub);
     color: var(--ga-ink-0);
@@ -853,15 +862,20 @@
     text-overflow: ellipsis;
   }
 
+  /* Equal columns, so the shapes form a grid instead of a ragged wrap. */
   .pill-wrap {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(68px, 1fr));
     gap: 4px;
   }
 
   .pill-btn {
+    min-width: 0;
     height: 24px;
     padding: 0 9px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     border-radius: 999px;
     border: 1px solid var(--ga-line-2);
     background: var(--ga-sub);
@@ -877,10 +891,12 @@
     color: var(--ga-ink-0);
   }
 
+  /* Every row the same height, whether it holds a slider or a menu. */
   .row {
     display: flex;
     align-items: center;
     gap: 7px;
+    min-height: 26px;
   }
 
   .row label {
