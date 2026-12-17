@@ -15,6 +15,8 @@ import { mcpPolicy, liveOutputActive } from '../mcpPolicy';
 import { GROUP_IDS, TOOL_GROUPS } from '../toolGroups';
 import type { McpToolResult } from '../mcpTools';
 import { CREATABLE_LAYER_TYPES } from './layersMcp';
+import { audioLabSchema } from './audioLabMcp';
+import { abletonSchema } from './abletonMcp';
 import { UNKNOWN_LAYER, fail, layerById, ok } from './common';
 
 /**
@@ -23,7 +25,7 @@ import { UNKNOWN_LAYER, fail, layerById, ok } from './common';
  * so it cannot drift from what the app accepts.
  */
 
-const DOMAINS = ['layers', 'effects', 'signals', 'apparition', 'shaders', 'map-blocks', 'media', 'groups'] as const;
+const DOMAINS = ['layers', 'effects', 'signals', 'apparition', 'shaders', 'map-blocks', 'media', 'groups', 'audio-lab', 'ableton'] as const;
 
 function layersSchema() {
   return {
@@ -198,6 +200,8 @@ export async function getSchema(input: Record<string, unknown>): Promise<McpTool
     case 'map-blocks': return ok(mapBlocksSchema());
     case 'media': return ok({ kinds: ['video', 'image', 'shader', 'specter', 'map-blocks', 'threejs', 'p5', 'gpu'], note: 'list_media_library returns refs for set_layer_source.' });
     case 'groups': return ok(groupsSchema());
+    case 'audio-lab': return audioLabSchema(typeof input.section === 'string' ? input.section : 'all');
+    case 'ableton': return ok(abletonSchema());
     default: return fail(`domain must be one of ${DOMAINS.join(', ')}.`);
   }
 }

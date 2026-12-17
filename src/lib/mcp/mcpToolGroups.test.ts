@@ -26,7 +26,9 @@ describe('MCP permission groups', () => {
   });
 
   it('keeps the tool list disciplined', () => {
-    expect(server.TOOLS.length).toBeLessThanOrEqual(48);
+    // Detail lives behind get_schema; a client without Stage Presenter sees at most 40.
+    expect(server.toolsFor({ presenter: false }).length).toBeLessThanOrEqual(40);
+    expect(server.TOOLS.length).toBeLessThanOrEqual(52);
     for (const tool of server.TOOLS) {
       expect(tool.description.length).toBeGreaterThan(20);
       expect(tool.inputSchema.type).toBe('object');
@@ -59,6 +61,9 @@ describe('MCP permission groups', () => {
     expect(isStructuralCall('check_custom_code', {})).toBe(false);
     expect(isStructuralCall('set_layer', { opacity: 0 })).toBe(false);
     expect(isStructuralCall('get_preview_frame', {})).toBe(false);
+    expect(isStructuralCall('control_ableton_live', { action: 'launch_scene' })).toBe(false);
+    expect(isStructuralCall('control_ableton_live', { action: 'setup_set' })).toBe(true);
+    expect(isStructuralCall('control_audio_lab_live', { action: 'launch_row' })).toBe(false);
   });
 });
 
