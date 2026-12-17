@@ -2,10 +2,13 @@
  * Featured Specters: Studio systems that ship with the app. Each installs
  * into the library once, with its key settings as layer controls and its
  * own picture (public/apparition-featured/<template>.jpg, rendered by the
- * apparition_audit bench). One you delete stays deleted.
+ * apparition_audit bench). One you delete stays deleted. A copy installed
+ * earlier without a picture (a pre-release draft under the same id) is
+ * replaced once by the shipped one.
  */
 import { compileGraph } from './compiler';
 import { installBundle, takenIds } from './actions';
+import { readBundle } from './api';
 import { refreshApparitionSystems } from './registry';
 import { autoControls } from './studio/autoControls';
 import { FEATURED_SPECTERS, GRAPH_TEMPLATES } from './studio/templates';
@@ -41,13 +44,14 @@ export async function installFeaturedSpecters(): Promise<boolean> {
     const make = GRAPH_TEMPLATES.find((t) => t.id === template)?.make;
     if (!make) continue;
     const graph = autoControls(make());
-    if (have.has(graph.id)) {
+    const thumbnail = await picture(template);
+    const draft = have.has(graph.id) && !!thumbnail && !(await readBundle(graph.id).catch(() => null))?.files?.thumbnail;
+    if (have.has(graph.id) && !draft) {
       finished.add(template);
       continue;
     }
     const compiled = compileGraph(graph);
     if (!compiled.files) continue;
-    const thumbnail = await picture(template);
     const { issues } = await installBundle({ ...compiled.files, graph: JSON.stringify(graph), ...(thumbnail ? { thumbnail } : {}) }, { test: false });
     // Without the render core running, try again later.
     if (issues.length) left = true;

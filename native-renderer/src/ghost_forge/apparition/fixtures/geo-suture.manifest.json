@@ -1,0 +1,275 @@
+{
+  "schemaVersion": 1,
+  "id": "geo-suture",
+  "label": "Suture",
+  "author": "",
+  "description": "A ring of stone blocks flows toward you, a narrow seam of red light running through the masonry.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Block Passage",
+      "kind": "blocks",
+      "maxStrips": 3072,
+      "steps": 1,
+      "lanes": 1,
+      "count": 3072,
+      "castsShadow": true,
+      "material": {
+        "albedo": "$surfaceColor",
+        "metallic": "$metallic",
+        "roughness": "$roughness",
+        "clearcoat": "$clearCoat",
+        "glow": 3
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "blocks",
+      "label": "Blocks",
+      "group": "Shape",
+      "min": 0.05,
+      "max": 1,
+      "step": 0.00475,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "blockSize",
+      "label": "Block size",
+      "group": "Shape",
+      "min": 0.25,
+      "max": 2,
+      "step": 0.00875,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "sizeVariety",
+      "label": "Size variety",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.33
+    },
+    {
+      "kind": "slider",
+      "key": "spacing",
+      "label": "Spacing",
+      "group": "Shape",
+      "min": 0.6,
+      "max": 2.5,
+      "step": 0.0095,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "travelSpeed",
+      "label": "Travel speed",
+      "group": "Motion",
+      "min": 0,
+      "max": 4,
+      "step": 0.02,
+      "default": 1.32
+    },
+    {
+      "kind": "slider",
+      "key": "motionSpeed",
+      "label": "Motion speed",
+      "group": "Motion",
+      "min": 0,
+      "max": 3,
+      "step": 0.015,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "fold",
+      "label": "Fold",
+      "group": "Motion",
+      "min": 0,
+      "max": 1.65,
+      "step": 0.00825,
+      "default": 0.92
+    },
+    {
+      "kind": "slider",
+      "key": "beatResponse",
+      "label": "Beat response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 1
+    },
+    {
+      "kind": "color",
+      "key": "surfaceColor",
+      "label": "Surface color",
+      "group": "Color",
+      "default": [
+        215,
+        225,
+        230
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "glowColor",
+      "label": "Glow color",
+      "group": "Color",
+      "default": [
+        255,
+        48,
+        12
+      ]
+    },
+    {
+      "kind": "slider",
+      "key": "glow",
+      "label": "Glow",
+      "group": "Color",
+      "min": 0,
+      "max": 3,
+      "step": 0.015,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "roughness",
+      "label": "Roughness",
+      "group": "Material",
+      "min": 0.02,
+      "max": 1,
+      "step": 0.0049,
+      "default": 0.27
+    },
+    {
+      "kind": "slider",
+      "key": "metallic",
+      "label": "Metallic",
+      "group": "Material",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.31
+    },
+    {
+      "kind": "slider",
+      "key": "clearCoat",
+      "label": "Clear coat",
+      "group": "Material",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.3
+    },
+    {
+      "kind": "slider",
+      "key": "keyLight",
+      "label": "Key light",
+      "group": "Lighting",
+      "min": 0,
+      "max": 4000,
+      "step": 20,
+      "default": 1250
+    },
+    {
+      "kind": "slider",
+      "key": "rimLight",
+      "label": "Rim light",
+      "group": "Lighting",
+      "min": 0,
+      "max": 6000,
+      "step": 30,
+      "default": 2250
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 3,
+      "height": 0,
+      "target": [
+        0,
+        1,
+        0
+      ],
+      "lens": 24,
+      "focus": 5,
+      "fStop": 5
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 1.12,
+      "elevation": 0.35,
+      "sunIntensity": 40,
+      "strips": 6
+    },
+    "lights": [
+      {
+        "position": [
+          -1,
+          4,
+          3
+        ],
+        "color": [
+          0.8355277914608409,
+          0.9157501292792527,
+          1
+        ],
+        "intensity": "$keyLight",
+        "angle": 1.2
+      },
+      {
+        "position": [
+          1.6,
+          1.8,
+          -5
+        ],
+        "color": [
+          1,
+          0.025371276904734584,
+          0.0012017395224384016
+        ],
+        "intensity": "$rimLight",
+        "angle": 1.3
+      }
+    ],
+    "fog": {
+      "density": 0.04
+    },
+    "optics": {
+      "bloom": 0.12,
+      "exposure": 1,
+      "mirrorRoom": true,
+      "mirrorFloor": "off",
+      "mirrorCeiling": false,
+      "mirrorLow": -0.4,
+      "mirrorHigh": 3.6,
+      "mirrorWaves": 0.85,
+      "mirrorOrders": 2,
+      "ssr": 0,
+      "taa": false,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.002,
+      "dispersion": 0.001,
+      "vignette": 0.32,
+      "shutter": 0
+    }
+  }
+}
