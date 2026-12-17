@@ -210,8 +210,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             // Smoke: wisps billowing up from the line, spreading as they rise.
             let w = wind(vec3f(o.xy * 1.2, tau * 0.25 + s1 * 4.0)) * 0.16 * tau * push;
             pos = o + perp * (s2 - 0.5) * r * 2.0 + w + vec3f(0.0, 0.14 * tau * push, 0.04 * tau);
-            light = col * 0.22 * pow(1.0 - age, 1.4) * smoothstep(0.0, 0.15, age);
-            size = (0.03 + 0.2 * age) / 2.3;
+            light = col * 0.3 * pow(1.0 - age, 1.4) * smoothstep(0.0, 0.15, age);
+            size = (0.03 + 0.12 * age) / 2.3;
         }
     }
     // The drawing head sheds brightest.

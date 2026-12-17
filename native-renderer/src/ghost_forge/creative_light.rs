@@ -176,7 +176,7 @@ impl Shed {
             Self::Fireflies => 60.0,
             Self::Orbit => 180.0,
             Self::Motes => 90.0,
-            Self::Smoke => 30.0,
+            Self::Smoke => 24.0,
         }
     }
 
