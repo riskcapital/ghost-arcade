@@ -280,6 +280,7 @@ import {
   sharedTextureRejectBackoffActive,
   sharedTextureSenderName,
 } from './native/layers';
+import { setTextClipFrameClock } from './native/textClipTime';
 
 // Moved to ./native/; re-exported so every importer keeps working.
 export {
@@ -5374,6 +5375,8 @@ export class NativeRendererSync {
 
     const renderClock = this.renderClockCommand();
     commands.push(renderClock);
+    // Lyric looks in Apparition 3D step their clips on this frame's clock.
+    setTextClipFrameClock(nativeShaderClockSeconds(renderClock.time ?? 0), this.manualClockExportDepth > 0);
 
     const audioCommand = this.audioCommand(visual);
     if (audioCommand) commands.push(audioCommand);

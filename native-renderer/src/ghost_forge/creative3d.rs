@@ -45,12 +45,58 @@ const MAX_PIECES: usize = 600;
 /// Masks and meshes a layer keeps for pieces it may show again.
 const PIECE_CACHE: usize = 512;
 
-/// Pieces' masks by key, for the whole core: a mask arrives once (the app
-/// sends it again only now and then), and a layer whose graph is rebuilt
-/// must still find it.
-fn piece_masks() -> &'static std::sync::Mutex<HashMap<String, Mask>> {
-    static MASKS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Mask>>> = std::sync::OnceLock::new();
-    MASKS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+/// Pieces' and swarms' masks by key, for the whole core: a mask arrives once
+/// (the app sends it again only now and then), and a layer whose graph is
+/// rebuilt must still find it.
+fn piece_masks() -> &'static std::sync::Mutex<MaskCache> {
+    static MASKS: std::sync::OnceLock<std::sync::Mutex<MaskCache>> = std::sync::OnceLock::new();
+    MASKS.get_or_init(|| std::sync::Mutex::new(MaskCache::default()))
+}
+
+/// Masks the core keeps beyond the ones in use (a swarm's line mask is up to
+/// 1024 px wide); the least recently used go first.
+const MASK_CACHE: usize = 64;
+
+/// A small LRU of masks by key. Keys in use this update are never let go,
+/// so a line with more letters than the cap still finds all of them.
+#[derive(Default)]
+pub(crate) struct MaskCache {
+    masks: HashMap<String, (Mask, u64)>,
+    tick: u64,
+}
+
+impl MaskCache {
+    /// Store a fresh mask, or mark a known one used; either way it is the newest.
+    pub(crate) fn touch(&mut self, key: &str, fresh: Option<&Mask>) {
+        self.tick += 1;
+        let tick = self.tick;
+        match (fresh, self.masks.get_mut(key)) {
+            (Some(m), _) => { self.masks.insert(key.to_string(), (m.clone(), tick)); }
+            (None, Some(have)) => have.1 = tick,
+            (None, None) => {}
+        }
+    }
+
+    pub(crate) fn get(&self, key: &str) -> Option<&Mask> {
+        self.masks.get(key).map(|(m, _)| m)
+    }
+
+    /// Let the least recently used go until at most `MASK_CACHE` are left,
+    /// never one of `keep`.
+    pub(crate) fn trim(&mut self, keep: &std::collections::HashSet<&str>) {
+        while self.masks.len() > MASK_CACHE {
+            let oldest = self.masks.iter()
+                .filter(|(k, _)| !keep.contains(k.as_str()))
+                .min_by_key(|(_, (_, t))| *t)
+                .map(|(k, _)| k.clone());
+            let Some(k) = oldest else { break };
+            self.masks.remove(&k);
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.masks.len()
+    }
 }
 const MAX_POINTS: usize = 4096;
 
@@ -288,7 +334,8 @@ fn parse_swarm(v: &Value) -> Option<SwarmSpec> {
 /// The cached mask for a key (a swarm's alpha and word map come once).
 pub(crate) fn cached_mask(key: &str, fresh: Option<&Mask>) -> Option<Mask> {
     let mut masks = piece_masks().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(m) = fresh { masks.insert(key.to_string(), m.clone()); }
+    masks.touch(key, fresh);
+    masks.trim(&std::iter::once(key).collect());
     masks.get(key).cloned()
 }
 
@@ -994,13 +1041,8 @@ impl Creative3d {
                 self.parts.clear();
                 self.key = 0;
                 let mut masks = piece_masks().lock().unwrap_or_else(|e| e.into_inner());
-                for p in pieces {
-                    if let Some(m) = &p.mask { masks.insert(p.key.clone(), m.clone()); }
-                }
-                if masks.len() > PIECE_CACHE * 4 {
-                    let live: std::collections::HashSet<&str> = pieces.iter().map(|p| p.key.as_str()).collect();
-                    masks.retain(|k, _| live.contains(k.as_str()));
-                }
+                for p in pieces { masks.touch(&p.key, p.mask.as_ref()); }
+                masks.trim(&pieces.iter().map(|p| p.key.as_str()).collect());
                 let looks = [spec.look, spec.bevel_look, spec.side_look];
                 for p in pieces {
                     if self.piece_parts.get(&p.key).is_some_and(|(k, _)| *k == key) { continue; }
@@ -1225,5 +1267,28 @@ mod tests {
         assert_eq!(Look::Chrome.material([1.0; 3], 1.0).emissive, [0.0; 3]);
         let s = spec(serde_json::json!({ "mode": "extrude", "material": "neon", "bevelMaterial": "chrome" }));
         assert_eq!((s.look, s.bevel_look, s.side_look), (Look::Neon, Look::Chrome, Look::Chrome));
+    }
+
+    #[test]
+    fn mask_cache_keeps_the_recent_and_the_live() {
+        let m = |n: u8| Mask { width: 1, height: 1, alpha: Arc::new(vec![n]), rect: [0.0, 0.0, 1.0, 1.0] };
+        let mut c = MaskCache::default();
+        let none = std::collections::HashSet::new();
+        for i in 0..(MASK_CACHE + 40) {
+            c.touch(&format!("k{i}"), Some(&m(i as u8)));
+            // k0 is used all along: it stays however many come after it.
+            c.touch("k0", None);
+            c.trim(&none);
+        }
+        assert_eq!(c.len(), MASK_CACHE, "bounded");
+        assert!(c.get("k0").is_some(), "recently used stays");
+        assert!(c.get("k1").is_none(), "least recently used goes");
+        assert!(c.get(&format!("k{}", MASK_CACHE + 39)).is_some(), "newest stays");
+        // A line with more letters than the cap keeps all of them.
+        let keys: Vec<String> = (0..MASK_CACHE * 2).map(|i| format!("line{i}")).collect();
+        for k in &keys { c.touch(k, Some(&m(1))); }
+        c.trim(&keys.iter().map(String::as_str).collect());
+        assert_eq!(c.len(), MASK_CACHE * 2);
+        assert!(keys.iter().all(|k| c.get(k).is_some()));
     }
 }
