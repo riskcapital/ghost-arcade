@@ -1442,6 +1442,10 @@ export interface LightPaintingBrush {
   pressureSensitive: boolean;         // Use pressure for size
   smoothing: number;                  // Stroke smoothing 0-1 (0=raw, 1=max)
   speed: number;                      // Brush animation speed 0.1-5 (flame flicker, electric sparks, etc.)
+  /** A lit 3D brush (forge/creative3d.ts PAINT_BRUSHES_3D), drawn by the
+   *  Apparition engine and lit by this stroke's own 2D drawing; null or
+   *  absent: the 2D brush alone. */
+  look3d?: string | null;
   /** Per-stroke width multiplier at the START of the stroke
    *  (progress = 0). 1.0 = full brush width, 0.0 = pinched to a
    *  point. Combined with taperEnd this lets a single stroke paint

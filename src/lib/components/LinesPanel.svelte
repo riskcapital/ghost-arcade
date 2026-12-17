@@ -8,6 +8,8 @@
   import { project, selectedLayer, layers, scheduleHistorySnapshot } from '../stores/layers';
   import { linesStore } from '../stores/lines';
   import Creative3dControls from './Creative3dControls.svelte';
+  import { LINE_LOOKS_3D, creative3dLooksInUse, lineLook3d } from '$lib/forge/creative3d';
+  import { apparitionAvailable } from '$lib/features';
   import { generateUUID } from '../types';
   import type {
     LinesContent,
@@ -317,8 +319,16 @@
     const currentWidth = selectedEl.stroke.width;
 
     const stroke = strokeOfType(type, currentColor, currentWidth);
-    updateSelectedStroke(stroke);
+    // A 2D style: the line leaves any 3D look.
+    updateSelectedElement({ stroke, look3d: null });
   }
+
+  /** A lit 3D look: the line keeps its 2D style as the light it shows. */
+  function changeLook3d(id: string) {
+    if (!selectedEl || !apparitionAvailable()) return;
+    updateSelectedElement({ look3d: id });
+  }
+  const canApparition = apparitionAvailable();
 
   // === Element CRUD ===
   function selectElement(elementId: string | null) {
@@ -405,7 +415,6 @@
       <span class="lp-title">Lines</span>
       <span class="el-badge">{elements.length}</span>
     </div>
-    {#if layer?.type === 'lines' && !compact}<Creative3dControls {layer} inset={12} />{/if}
 
     <!-- Compact elements list — always visible -->
     {#if elements.length > 0}
@@ -593,13 +602,30 @@
           <div class="sec-label">Style</div>
           <div class="style-grid" role="listbox" aria-label="Line style">
             {#each strokeTypes as st}
-              <button class="style-card" class:on={selectedEl.stroke.type === st.type} role="option" aria-selected={selectedEl.stroke.type === st.type}
+              {@const on = selectedEl.stroke.type === st.type && lineLook3d(selectedEl, lc) === null}
+              <button class="style-card" class:on role="option" aria-selected={on}
                 title={st.label} onclick={() => changeStrokeType(st.type)}>
                 <img src={`${import.meta.env.BASE_URL}lines-styles/${st.type}.jpg`} alt="" loading="lazy" draggable="false" />
                 <span>{st.label}</span>
               </button>
             {/each}
+            <!-- Lit looks: real 3D light fixtures, lit by the line's own style. -->
+            {#each LINE_LOOKS_3D as look3d (look3d.id)}
+              {@const on = lineLook3d(selectedEl, lc) === look3d.id}
+              <button class="style-card style-lit" class:on class:unavailable={!canApparition} role="option" aria-selected={on}
+                disabled={!canApparition}
+                title={canApparition ? `${look3d.label}: lit 3D, driven by this line's style and animation` : 'Lit looks are not part of this build'}
+                onclick={() => changeLook3d(look3d.id)}>
+                <img src={`${import.meta.env.BASE_URL}lines-styles/a3d-${look3d.id}.jpg`} alt="" loading="lazy" draggable="false" />
+                <span>{look3d.label}</span>
+                <i class="lit-badge" aria-hidden="true"></i>
+              </button>
+            {/each}
           </div>
+          {#if layer && lineLook3d(selectedEl, lc) !== null}
+            <p class="lit-hint">Lit in 3D by this line's own colour, width, animation and patterns.</p>
+          {/if}
+          {#if layer?.type === 'lines' && creative3dLooksInUse(layer)}<Creative3dControls {layer} toggle={false} />{/if}
 
           <!-- Color (all types except rainbow) -->
           {#if 'color' in selectedEl.stroke}
@@ -1856,6 +1882,11 @@
   .style-card { display: flex; flex-direction: column; gap: 2px; padding: 3px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.10); background: rgba(0,0,0,0.25); color: inherit; cursor: pointer; text-align: center; }
   .style-card img { width: 100%; aspect-ratio: 240 / 136; object-fit: cover; border-radius: 4px; display: block; background: #05050a; }
   .style-card span { font-size: 10.5px; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* A lit 3D look: a small blue dot in its corner. */
+  .style-card.style-lit { position: relative; }
+  .lit-badge { position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--ga-blue); box-shadow: 0 0 6px var(--ga-blue); }
+  .style-card.unavailable { opacity: 0.35; cursor: default; }
+  .lit-hint { margin: 6px 0 0; font-size: var(--ga-text-meta); line-height: 1.45; color: var(--ga-ink-2); }
   .style-card:hover { border-color: rgba(255,255,255,0.28); }
   .style-card.on { border-color: rgba(120,160,255,0.9); background: rgba(99,140,255,0.16); }
   .style-card.on span { opacity: 1; }
