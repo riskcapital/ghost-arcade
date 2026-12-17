@@ -105,6 +105,25 @@ fn text_scene() -> Value {
         "mask": { "w": w, "h": h, "b64": base64::engine::general_purpose::STANDARD.encode(&alpha), "rect": [0.5 - rw / 2.0, 0.5 - rh / 2.0, rw, rh] } }))
 }
 
+/// What a room shows on materials: a chrome knot, a satin sphere and a
+/// gloss black floor under one dim key, nothing behind them.
+fn lookdev_scene() -> Value {
+    json!({ "forge": {
+        "camera": { "position": [0.0, 1.45, 4.0], "target": [0.0, 0.95, 0.0], "focalLength": 40, "fStop": 8, "focusDistance": 4.0 },
+        "lights": [{ "position": [2.0, 3.5, 2.5], "target": [0.0, 1.0, 0.0], "angle": 0.5, "innerAngle": 0.25, "intensity": 40, "color": [1.0, 0.96, 0.9], "softness": 1.2, "shadow": true }],
+        "ambient": { "sky": [0.004, 0.0045, 0.006], "ground": [0.002, 0.0018, 0.0016], "strips": 0.18 },
+        "fog": { "density": 0 },
+        "smoke": { "density": 0 },
+        "optics": { "taa": true, "ssr": 0.6, "bloom": 0.04, "streak": 0.0, "vignette": 0.2, "maxCoc": 0, "shutter": 0, "exposure": 1.4 },
+        "producers": [
+            { "kind": "primitive", "shape": "plane", "position": [0.0, 0.35, 0.0], "scale": [40, 1, 40], "material": { "albedo": [0.03, 0.03, 0.032], "roughness": 0.12 } },
+            { "kind": "model", "sourceId": MODEL_SOURCE, "position": [-0.55, 0.68, 0.0], "scale": [0.3, 0.3, 0.3], "spin": 0, "shadow": true,
+              "material": { "albedo": [0.97, 0.96, 0.94], "metallic": 1, "roughness": 0.04 } },
+            { "kind": "primitive", "shape": "sphere", "position": [0.6, 0.72, 0.1], "scale": [0.37, 0.37, 0.37], "material": { "albedo": [0.6, 0.6, 0.62], "roughness": 0.35 } },
+        ],
+    } })
+}
+
 /// creative3d.ts `creative3dScene` with the default settings (haze 0.3,
 /// focus 0.3, no backlight).
 fn creative(producer: Value) -> Value {
@@ -174,6 +193,12 @@ fn cinema_stills() {
             continue;
         }
         params["qualityTier"] = json!(tier);
+        // Look development: `GA_CINEMA_PATCH` (JSON) merged into the forge scene.
+        if let Ok(patch) = std::env::var("GA_CINEMA_PATCH")
+            && let Ok(patch) = serde_json::from_str::<Value>(&patch)
+        {
+            merge(forge_of(&mut params), &patch);
+        }
         let desc = ForgeSceneDesc::from_params(&params);
         let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
         layer.set_display_aspect(Some(width as f32 / height as f32));
@@ -281,6 +306,198 @@ fn cinema_stills() {
     assert!(gpu.errors.lock().unwrap().is_empty(), "uncaptured errors: {:?}", gpu.errors.lock().unwrap());
 }
 
+/// The scenes the harness draws: `GA_CINEMA_SCENES`' files, then the
+/// built-in Lines and text looks (filtered by `GA_CINEMA_ONLY`).
+fn review_scenes() -> Vec<(String, Value)> {
+    let only: Option<Vec<String>> = std::env::var("GA_CINEMA_ONLY").ok().map(|v| v.split(',').map(str::to_string).collect());
+    let mut scenes: Vec<(String, Value)> = Vec::new();
+    if let Ok(src) = std::env::var("GA_CINEMA_SCENES") {
+        let mut files: Vec<_> = std::fs::read_dir(&src).expect("scene dir").filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+        files.sort();
+        for file in files {
+            scenes.push((file.file_stem().unwrap().to_string_lossy().to_string(), serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap()));
+        }
+    }
+    scenes.push(("lines-fluted-chrome".into(), lines_scene()));
+    scenes.push(("text-chrome".into(), text_scene()));
+    knot_model();
+    scenes.retain(|(name, _)| only.as_ref().is_none_or(|o| o.contains(name)));
+    scenes
+}
+
+fn merge(into: &mut Value, patch: &Value) {
+    match (into, patch) {
+        (Value::Object(a), Value::Object(b)) => {
+            for (k, v) in b {
+                merge(a.entry(k.clone()).or_insert(Value::Null), v);
+            }
+        }
+        (slot, v) => *slot = v.clone(),
+    }
+}
+
+/// The forge description inside a scene's params (`forge`, or an
+/// Interactive Stage's own).
+fn forge_of(params: &mut Value) -> &mut Value {
+    if params.pointer("/apparition/interactiveStage").is_some() {
+        params.pointer_mut("/apparition/interactiveStage").unwrap()
+    } else {
+        params.get_mut("forge").unwrap()
+    }
+}
+
+fn layer_for(gpu: &super::TestGpu, desc: &ForgeSceneDesc, width: u32, height: u32) -> ForgeLayer {
+    let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
+    layer.set_display_aspect(Some(width as f32 / height as f32));
+    if let Some(asset) = super::forge_models::get(MODEL_SOURCE) {
+        layer.set_model_asset(&gpu.device, MODEL_SOURCE, &asset);
+    }
+    let _ = desc;
+    layer
+}
+
+/// One frame, timed as a whole layer when timing is on.
+fn timed_frame(gpu: &super::TestGpu, layer: &mut ForgeLayer, desc: &ForgeSceneDesc, t: f32, view: &wgpu::TextureView) {
+    crate::pass_timing::begin_frame(true);
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    let span = crate::pass_timing::slot("forge-layer");
+    if let Some((set, index)) = &span {
+        layer.timing_stamp(&gpu.device, &mut encoder, set, Some(*index), None);
+    }
+    layer.render(&gpu.device, &gpu.queue, &mut encoder, desc, t, view, None, None);
+    if let Some((set, index)) = &span {
+        layer.timing_stamp(&gpu.device, &mut encoder, set, None, Some(index + 1));
+    }
+    crate::pass_timing::resolve(&mut encoder);
+    gpu.queue.submit([encoder.finish()]);
+    crate::pass_timing::after_submit();
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+}
+
+fn output(gpu: &super::TestGpu, width: u32, height: u32) -> (wgpu::Texture, wgpu::TextureView) {
+    let out = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Cinema Stills"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: super::optics::OUTPUT_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = out.create_view(&Default::default());
+    (out, view)
+}
+
+/// What the new lighting costs on each look, on a GPU other work shares:
+/// the same scene with the new lighting off (A) and on (B, the tier's
+/// default), drawn in alternating blocks of frames at the same times, the
+/// median whole-layer GPU ms of each. `GA_CINEMA_TIER` as above.
+/// `GA_CORE_PASS_TIMING=1 GA_CINEMA_SCENES=<dir> cargo test --release cinema_ab -- --ignored --nocapture`
+#[test]
+#[ignore = "benchmark: GA_CORE_PASS_TIMING=1 GA_CINEMA_SCENES=<dir> cargo test --release cinema_ab -- --ignored --nocapture"]
+fn cinema_ab() {
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    crate::pass_timing::init(&gpu.device, &gpu.queue);
+    let (width, height) = (1920u32, 1080u32);
+    let (_out, view) = output(&gpu, width, height);
+    let tier = std::env::var("GA_CINEMA_TIER").unwrap_or_else(|_| "high".into());
+    let blocks: usize = std::env::var("GA_CINEMA_BLOCKS").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
+    let block = 12usize;
+    let mut rows = Vec::new();
+    for (name, mut params) in review_scenes() {
+        params["qualityTier"] = json!(tier);
+        let mut off = params.clone();
+        if off.pointer("/apparition/interactiveStage").is_some() {
+            // A stage writes its own optics: the Low tier turns both off.
+            off["qualityTier"] = json!("low");
+        } else {
+            merge(forge_of(&mut off), &json!({ "optics": { "ambientOcclusion": 0, "contactShadows": false } }));
+        }
+        let descs = [ForgeSceneDesc::from_params(&off), ForgeSceneDesc::from_params(&params)];
+        let mut layers = [layer_for(&gpu, &descs[0], width, height), layer_for(&gpu, &descs[1], width, height)];
+        let mut ms: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
+        for k in 0..45 {
+            for v in 0..2 {
+                timed_frame(&gpu, &mut layers[v], &descs[v], 3.0 + k as f32 / 60.0, &view);
+            }
+        }
+        for b in 0..blocks {
+            for v in 0..2 {
+                let mut last = crate::pass_timing::report();
+                for i in 0..block {
+                    let t = 4.0 + (b * block + i) as f32 / 60.0;
+                    timed_frame(&gpu, &mut layers[v], &descs[v], t, &view);
+                    let now = crate::pass_timing::report();
+                    // Timings land a frame late: the first of a block is the other variant's.
+                    if i > 0
+                        && let (Some(a), Some(n)) = (&last, &now)
+                        && let (Some(x), Some(y)) = (a.passes.get("forge-layer"), n.passes.get("forge-layer"))
+                        && y.1 > x.1
+                    {
+                        ms[v].push((y.0 - x.0) / (y.1 - x.1) as f64);
+                    }
+                    last = now;
+                }
+            }
+        }
+        let median = |v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            if v.is_empty() { f64::NAN } else { v[v.len() / 2] }
+        };
+        let (a, b) = (median(&mut ms[0]), median(&mut ms[1]));
+        eprintln!("[cinema-ab] {name:26} tier={tier} off={a:.3} ms on={b:.3} ms delta={:+.3} ms (n={}/{})", b - a, ms[0].len(), ms[1].len());
+        rows.push(json!({ "scene": name, "tier": tier, "off": a, "on": b, "delta": b - a }));
+    }
+    let dir = std::path::PathBuf::from(std::env::var("GA_CINEMA_OUT").unwrap_or_else(|_| format!("{}/target/cinema-stills", env!("CARGO_MANIFEST_DIR"))));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("ab-{tier}.json")), serde_json::to_string_pretty(&rows).unwrap()).unwrap();
+    crate::pass_timing::shutdown();
+    assert!(gpu.errors.lock().unwrap().is_empty(), "uncaptured errors: {:?}", gpu.errors.lock().unwrap());
+}
+
+/// The six preset rooms (ibl.rs) on the 3D model and text looks:
+/// `<scene>-<preset>.png` and `presets-sheet.png` in `GA_CINEMA_OUT`.
+#[test]
+#[ignore = "review stills: GA_CINEMA_SCENES=<dir> GA_CINEMA_OUT=<dir> cargo test --release cinema_presets -- --ignored --nocapture"]
+fn cinema_presets() {
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let (width, height) = (1920u32, 1080u32);
+    let (out, view) = output(&gpu, width, height);
+    let dir = std::path::PathBuf::from(std::env::var("GA_CINEMA_OUT").unwrap_or_else(|_| format!("{}/target/cinema-stills", env!("CARGO_MANIFEST_DIR"))));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut scenes: Vec<_> = review_scenes().into_iter().filter(|(n, _)| n.starts_with("text-")).collect();
+    scenes.insert(0, ("lookdev".into(), lookdev_scene()));
+    let presets = super::ibl::IblPreset::ALL;
+    let (tw, th) = (480u32, 270u32);
+    let mut sheet = image::RgbaImage::from_pixel(tw * presets.len() as u32 + 4 * (presets.len() as u32 - 1), (th + 4) * scenes.len() as u32, image::Rgba([16, 16, 18, 255]));
+    for (row, (name, params)) in scenes.iter().enumerate() {
+        for (col, preset) in presets.iter().enumerate() {
+            let mut p = params.clone();
+            p["qualityTier"] = json!("high");
+            forge_of(&mut p)["environment"] = json!({ "preset": preset.name() });
+            let desc = ForgeSceneDesc::from_params(&p);
+            let mut layer = layer_for(&gpu, &desc, width, height);
+            for k in 0..60 {
+                timed_frame(&gpu, &mut layer, &desc, 3.0 + k as f32 / 60.0, &view);
+            }
+            let pixels = read_texture(&gpu, &out, 4);
+            image::save_buffer(dir.join(format!("{name}-{}.png", preset.name())), &pixels, width, height, image::ColorType::Rgba8).unwrap();
+            let img = image::RgbaImage::from_raw(width, height, pixels).unwrap();
+            image::imageops::overlay(&mut sheet, &shrink(&img, tw, th), (col as u32 * (tw + 4)) as i64, (row as u32 * (th + 4)) as i64);
+        }
+    }
+    sheet.save(dir.join("presets-sheet.png")).unwrap();
+    eprintln!("[cinema] wrote {}", dir.join("presets-sheet.png").display());
+    assert!(gpu.errors.lock().unwrap().is_empty(), "uncaptured errors: {:?}", gpu.errors.lock().unwrap());
+}
+
 /// Frame after frame the Forge layer binds what it made before: once a
 /// scene is running (lit meshes, Map Blocks, Goo) no new bind group is
 /// made per frame.
@@ -321,5 +538,60 @@ fn forge_frames_reuse_their_bind_groups() {
     // History, reflections and ping-pong buffers settle within a few frames.
     assert!(groups[11] > 0, "the frame's groups come from the shared cache");
     assert_eq!(groups[5], groups[11], "bind groups made per frame: {groups:?}");
+    assert!(gpu.errors.lock().unwrap().is_empty(), "uncaptured errors: {:?}", gpu.errors.lock().unwrap());
+}
+
+/// A Perfect Loop still closes with occlusion and contact shadows on:
+/// rendered through one warm-up period and the loop at 60 fps, the frame
+/// at `t = L` matches `t = 0` (their noise follows the loop's own frame).
+#[test]
+fn perfect_loop_closes_with_occlusion_and_contact_shadows() {
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    knot_model();
+    let (width, height) = (320u32, 180u32);
+    let out = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Loop"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: super::optics::OUTPUT_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = out.create_view(&Default::default());
+    let period = 1.0f32;
+    let closure = |on: bool| {
+        let mut scene = lookdev_scene();
+        scene["forge"]["loopPeriod"] = json!(period);
+        scene["qualityTier"] = json!(if on { "high" } else { "low" });
+        let desc = ForgeSceneDesc::from_params(&scene);
+        assert_eq!(on, desc.optics.ambient_occlusion > 0.0 && desc.optics.contact_shadows);
+        let mut layer = layer_for(&gpu, &desc, width, height);
+        let n = (period * 60.0).round() as i32;
+        let (mut head, mut tail) = (Vec::new(), Vec::new());
+        for k in -n..=n {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            layer.render(&gpu.device, &gpu.queue, &mut encoder, &desc, k as f32 / 60.0, &view, None, None);
+            gpu.queue.submit([encoder.finish()]);
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            if k == 0 {
+                head = read_texture(&gpu, &out, 4);
+            } else if k == n {
+                tail = read_texture(&gpu, &out, 4);
+            }
+        }
+        let worst = head.iter().zip(&tail).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+        let mean = head.iter().zip(&tail).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / head.len() as f64;
+        (mean, worst)
+    };
+    let (off_mean, off_worst) = closure(false);
+    let (on_mean, on_worst) = closure(true);
+    eprintln!("[loop] frame L vs frame 0: without {off_mean:.4} mean, {off_worst} worst; with {on_mean:.4} mean, {on_worst} worst (/255)");
+    // Film dither and the like differ by a step already; the new lighting adds nothing.
+    assert!(on_worst <= off_worst.max(2) + 1 && on_mean <= off_mean + 0.01, "the loop does not close with occlusion on");
     assert!(gpu.errors.lock().unwrap().is_empty(), "uncaptured errors: {:?}", gpu.errors.lock().unwrap());
 }
