@@ -64,9 +64,11 @@
 {/if}
 
 <style>
-  details { margin: 6px 0; padding: 8px; background: #080b1166; border: 1px solid #ffffff18; border-radius: 6px; font: 11px/1.6 system-ui; font-variant-numeric: tabular-nums; color: #c3ccd6; }
-  summary { cursor: pointer; font-weight: 600; }
-  b { float: right; color: #86e1d4; }
+  /* A flat inspector row, not a box: the summary reads like a section
+     header with its live FPS in the value column. */
+  details { margin: 8px 0 0; padding: 6px 0; border-top: 1px solid var(--ga-line-1, #ffffff12); border-bottom: 1px solid var(--ga-line-1, #ffffff12); font-size: var(--ga-text-meta, 11px); line-height: 1.6; font-variant-numeric: tabular-nums; color: var(--ga-ink-1, #c3ccd6); }
+  summary { cursor: pointer; display: flex; align-items: center; gap: 6px; text-transform: uppercase; font-size: var(--ga-text-eyebrow); font-weight: 700; letter-spacing: var(--ga-eyebrow-tracking); color: var(--ga-ink-2); }
+  b { margin-left: auto; color: #86e1d4; }
   .line, .pass { display: flex; justify-content: space-between; gap: 4px; margin-top: 5px; }
   .grid { display: grid; grid-template-columns: 1fr repeat(3, auto); gap: 3px 7px; margin: 6px 0; text-align: right; }
   .grid > :nth-child(4n+1) { text-align: left; }

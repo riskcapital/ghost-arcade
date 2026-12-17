@@ -87,5 +87,5 @@
   button:hover:not(:disabled) { color: var(--ga-ink-0, #fff); }
   button.go { color: var(--ga-selection-ink, #e0e8ff); background: var(--ga-selection-bg, #1f3170); border-color: var(--ga-selection-line, #5278ff); }
   button:disabled { opacity: 0.5; cursor: default; }
-  .open { align-self: flex-start; }
+  .open { align-self: flex-start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>

@@ -155,8 +155,8 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 8px 0 10px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    padding: 12px 0;
+    border-bottom: 1px solid var(--ga-line-1, rgba(255, 255, 255, 0.07));
   }
   .apparition.dragging {
     outline: 1px dashed var(--accent-primary, #ff725f);
@@ -165,29 +165,46 @@
   .head {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
+  }
+  /* Same eyebrow as every other inspector section. */
+  .sec-label {
+    text-transform: uppercase;
+    font-size: var(--ga-text-eyebrow);
+    font-weight: 700;
+    letter-spacing: var(--ga-eyebrow-tracking);
+    color: var(--ga-ink-2);
   }
   .hint,
   .by {
-    color: var(--text-muted, #777);
-    font-size: 11px;
+    color: var(--ga-ink-2, #777);
+    font-size: var(--ga-text-meta, 11px);
+    line-height: 1.4;
   }
+  /* Equal two-column grid, so the actions line up instead of wrapping ragged. */
   .actions {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px;
   }
   .actions button {
-    font-size: 11px;
-    padding: 4px 8px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 4px;
-    color: var(--text-primary, #e8e8e8);
+    height: var(--ga-control-h-sm, 24px);
+    min-width: 0;
+    padding: 0 8px;
+    font: inherit;
+    font-size: var(--ga-text-meta, 11px);
+    background: var(--ga-surface-2, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+    border-radius: var(--ga-r-hard, 3px);
+    color: var(--ga-ink-1, #e8e8e8);
     cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .actions button:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.1);
+    color: var(--ga-ink-0, #fff);
+    border-color: var(--ga-line-3, rgba(255, 255, 255, 0.25));
   }
   .current {
     display: flex;
