@@ -157,6 +157,7 @@ import {
   type Model3DNativeMesh,
 } from '$lib/renderer/model3dNative';
 import { model3dApparitionSourceId, model3dUsesApparition, setModel3dMeshDiagonal } from '$lib/renderer/model3dApparition';
+import { apparitionAvailable } from '$lib/features';
 import { splatUsesForge } from '$lib/splat/splatForge';
 import {
   buildSmoke3DNativeComputeGraph,
@@ -2216,7 +2217,7 @@ export class NativeRendererSync {
       return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
     }
     // Map Blocks: the core's Forge layer draws the wall and its room (mapBlocks.ts).
-    if (layer.type === 'map-blocks' && layer.mapBlocksContent && this.supportsNativeGraphRoute('forge')) {
+    if (layer.type === 'map-blocks' && layer.mapBlocksContent && apparitionAvailable() && this.supportsNativeGraphRoute('forge')) {
       return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
     }
     if (layer.type === 'splat' && layer.splatContent?.filePath && this.supportsNativeGraphRoute('splat')) {
