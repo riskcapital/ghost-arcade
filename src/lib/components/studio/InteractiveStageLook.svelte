@@ -287,11 +287,6 @@
     font-size: var(--ga-text-meta, 11px);
     font-weight: 600;
   }
-  .section:first-child {
-    margin-top: 0;
-    padding-top: 0;
-    border-top: 0;
-  }
   .row {
     display: grid;
     grid-template-columns: 96px minmax(0, 1fr) 52px;
@@ -312,6 +307,13 @@
     width: 100%;
     min-width: 0;
     margin: 0;
+  }
+  /* Menus take the value column too: their labels are words, not numbers. */
+  .row select {
+    grid-column: 2 / 4;
+  }
+  .row i {
+    display: none;
   }
   .row input[type='color'] {
     width: 40px;

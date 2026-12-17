@@ -117,7 +117,7 @@
       <div class="row"><span></span><button class="btn-small" onclick={sync}>Sync from mapped layers</button></div>
       {#if note}<p class="note">{note}</p>{/if}
       <label class="row">
-        <span>Real object mode</span>
+        <span>Real objects</span>
         <input type="checkbox" checked={stage.surface === 'real-object'} onchange={(e) => realObjectMode(e.currentTarget.checked)} />
       </label>
       {#if world && world.source !== 'room'}
@@ -168,15 +168,9 @@
     text-overflow: ellipsis;
   }
   .row > button,
-  .row > .ga-segmented,
   .row > .value {
     grid-column: 2 / 4;
     justify-self: start;
-  }
-  .row > .ga-segmented {
-    justify-self: stretch;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
   }
   .row input[type='range'] {
     width: 100%;
@@ -195,6 +189,7 @@
   }
   .value {
     color: var(--ga-ink-0, #e6e9ee);
+    font-family: var(--ga-font-ui, system-ui, sans-serif);
   }
   .note {
     margin: 0;
