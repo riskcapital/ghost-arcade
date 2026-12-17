@@ -10,6 +10,7 @@
   import SettingsToggle from '../SettingsToggle.svelte';
   import TimecodeSettings from '../../show/TimecodeSettings.svelte';
   import AbletonLinkMonitor from '../../AbletonLinkMonitor.svelte';
+  import AbletonLanSettings from './AbletonLanSettings.svelte';
   import { abletonLink } from '../../../sync/abletonLink';
   import { linkAudio } from '../../../sync/linkAudio';
   import { channelLabel } from '../../../sync/linkAudioCore';
@@ -144,6 +145,8 @@
     <SettingsRow sub hintText="Ableton Link unavailable: {$abletonLink.error}" />
   {/if}
 </SettingsCard>
+
+<AbletonLanSettings />
 
 <SettingsCard title="MIDI clock" anchor="midi-clock" tour="midi-clock" hintText="Kept on this computer.">
   {#if !$midiStore.available}

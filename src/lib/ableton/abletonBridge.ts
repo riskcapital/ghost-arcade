@@ -127,6 +127,30 @@ export function setPhraseLinkLauncher(launcher: PhraseLinkLauncher | null): void
   phraseLinkLauncher = launcher;
 }
 
+/** The bridge's LAN mode, as the main process reports it. */
+export interface LanBridgeStatus {
+  enabled: boolean;
+  /** Six characters the exported script's config shares: the same on both screens means the same key. */
+  pairingCode: string | null;
+  /** The Live computer heard in the last ten seconds. */
+  peer: string | null;
+  /** Datagrams from the network dropped for a missing or bad signature. */
+  rejected: number;
+  lastReject: string | null;
+  addresses: { name: string; address: string }[];
+}
+
+export function normalizeLanStatus(raw: any): LanBridgeStatus {
+  return {
+    enabled: !!raw?.enabled,
+    pairingCode: typeof raw?.pairingCode === 'string' ? raw.pairingCode : null,
+    peer: typeof raw?.peer === 'string' ? raw.peer : null,
+    rejected: Number(raw?.rejected) || 0,
+    lastReject: typeof raw?.lastReject === 'string' ? raw.lastReject : null,
+    addresses: Array.isArray(raw?.addresses) ? raw.addresses.filter((a: any) => typeof a?.address === 'string').map((a: any) => ({ name: String(a.name ?? ''), address: a.address })) : [],
+  };
+}
+
 export interface ScriptStatus {
   installed: boolean;
   current: boolean;
@@ -1369,6 +1393,23 @@ function createAbletonBridge() {
 
     revealScript() {
       void api()?.revealScript();
+    },
+
+    /** LAN mode (Live on another computer): whether it is on, its pairing code, the peer heard, datagrams refused, this computer's addresses. */
+    async lanStatus(): Promise<LanBridgeStatus | null> {
+      const r = await api()?.lan?.();
+      return r ? normalizeLanStatus(r) : null;
+    },
+
+    /** Turn LAN mode on or off; `newKey` replaces the key (a script exported before stops working). */
+    async setLan(enabled: boolean, newKey = false): Promise<LanBridgeStatus | null> {
+      const r = await api()?.setLan?.({ enabled, newKey });
+      return r ? normalizeLanStatus(r) : null;
+    },
+
+    /** Save the script for the Live computer, set to send to `appHost` with the key (opens a folder picker). */
+    async exportLanScript(appHost: string): Promise<{ ok: boolean; path?: string; pairingCode?: string; error?: string; canceled?: boolean } | null> {
+      return (await api()?.exportLanScript?.({ appHost })) ?? null;
     },
 
     // ── Live remote ─────────────────────────────────────────────────
