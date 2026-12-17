@@ -28,3 +28,14 @@ export function presenterFeatureEnabled(): boolean {
   if (env.VITE_FLAVOR === 'drostic') return true;
   return ['1', 'on', 'true'].includes(String(env.VITE_PRESENTER ?? '').toLowerCase());
 }
+
+/**
+ * The Apparition engine (Ghost Forge): the looks rendered as lit 3D (letter
+ * slabs, 3D lyric looks, 3D line and brush looks). On by default;
+ * VITE_APPARITION=0 (or off/false), as a build without the engine would set
+ * it, fades those looks out of the pickers, and a layer saved with one draws
+ * its flat look instead. The one check every 3D look goes through.
+ */
+export function apparitionAvailable(): boolean {
+  return !['0', 'off', 'false'].includes(String(import.meta.env?.VITE_APPARITION ?? '').toLowerCase());
+}
