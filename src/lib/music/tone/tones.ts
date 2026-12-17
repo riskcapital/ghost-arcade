@@ -23,12 +23,12 @@ const env = (a: number, d: number, s: number, r: number): Env => ({ a, d, s, r }
 // Keep the upstroke and its return identical before the effects so the
 // transition into a dub section sounds like opening a send on the same desk.
 const upstroke: TonePatch = {
-  osc1: { wave: 'square', pw: 0.23, level: 0.46 },
+  osc1: { wave: 'saw', level: 0.29 }, osc2: { wave: 'square', pw: .19, level: .125, detune: -4 },
   partials: [[2, 0.28, 0.07], [3.02, 0.18, 0.028], [6.1, 0.12, 0.012]],
-  noise: 0.046,
+  noise: 0.078,
   filter: { mode: 'lp', cutoff: 970, res: 0.16, env: 1.65, keyTrack: 0.5, vel: 0.6 },
   fenv: env(0.002, 0.085, 0.1, 0.03), aenv: env(0.002, 0.15, 0.12, 0.045),
-  poly: 8, vel: 0.83, gain: 0.57,
+  poly: 8, vel: 0.83, gain: 0.63, fx: { spring: .29 },
 };
 
 export const TONES: Tone[] = [
@@ -573,6 +573,40 @@ export const TONES: Tone[] = [
   },
   ...PRISM_TONES,
   {
+    id: 'bass.below', name: 'Underpass', family: 'bass',
+    blurb: 'A centred sine under moving octave saws. Pressure opens the filter.',
+    patch: {
+      osc1: { wave: 'saw', oct: 1, level: .29 }, osc2: { wave: 'sine', level: .84 },
+      unison: { voices: 3, detune: 31, spread: .74 },
+      filter: { mode: 'lp', cutoff: 242, res: .25, keyTrack: .21, env: 1.61, vel: .92 },
+      aenv: env(.004,.22,.87,.052), fenv: env(.04,.32,.15,.12),
+      lfo1: { rate: .23, beats: 3, shape: 'sine', cutoff: .83 },
+      lfo2: { rate: .14, beats: 8, shape: 'tri', cutoff: .68 },
+      mono: true, legato: true, glide: .059, wheel: 'cutoff', vel: .81, fx: { drive: .14 }, gain: .51,
+    },
+  },
+  {
+    id: 'bass.flatwound', name: 'Flatwound', family: 'bass',
+    blurb: 'Thick muted string with a short finger attack, a little fret buzz and a soft low end',
+    patch: {
+      osc1: { wave: 'sine', level: .78 }, partials: [[2.001,.41,.19],[3.01,.32,.109],[4.03,.15,.055],[7.1,.19,.026],[11.3,.12,.012]],
+      filter: { mode: 'lp', cutoff: 440, res: .12, keyTrack: .28, env: 1.56, vel: .82 },
+      fenv: env(.003,.126,.04,.08), aenv: env(.007,.97,.63,.105),
+      pitchEnv: { cents: 31, time: .022 }, mono: true, glide: .028, vel: .88, fx: {drive:.11}, gain: .54,
+    },
+  },
+  {
+    id: 'lead.reed-throw', name: 'Reed Throw', family: 'lead',
+    blurb: 'Breathy keyed reed with a bent attack and a dark echo',
+    patch: {
+      osc1: { wave: 'square', pw: .36, level: .34 }, osc2:{wave:'tri', level:.24, detune:6}, noise:.037,
+      filter: { mode: 'lp', cutoff: 1420, res: .21, keyTrack: .67, env: .58, vel: .47 },
+      aenv: env(.021,.29,.69,.11), fenv: env(.038,.18,.13,.15),
+      lfo1: {rate:5.2,shape:'sine',pitch:11,delay:.39}, pitchEnv:{cents:-52,time:.074},
+      fx: {spring:.26,delay:{beats:.75,mix:.43,fb:.53,tone:.13}}, mono: true, glide: .029, gain:.46,
+    },
+  },
+  {
     id: 'bass.sound-system', name: 'Sound System', family: 'bass',
     blurb: 'Single sine fundamental with a short upper knock and a warm sustained edge',
     patch: {
@@ -584,12 +618,12 @@ export const TONES: Tone[] = [
   },
   {
     id: 'keys.sound-chop', name: 'Sound Chop', family: 'lead',
-    blurb: 'Dry muted upstroke with a sharp pick attack', patch: upstroke,
+    blurb: 'Muted upstroke with a sharp pick attack', patch: upstroke,
   },
   {
     id: 'keys.sound-return', name: 'Sound Return', family: 'lead',
     blurb: 'The same upstroke with a dark dotted-eighth return',
-    patch: { ...upstroke, fx: { delay: { beats: 0.75, mix: 0.47, fb: 0.59, tone: 0.35 } } },
+    patch: { ...upstroke, fx: { spring: .42, delay: { beats: 0.75, mix: 0.77, fb: 0.71, tone: 0.12 } } },
   },
 ];
 

@@ -58,12 +58,12 @@ export const cuts = {
     bpm: 172,
     swing: 0.055,
     key: { root: 2, scale: 'dorian' },
-    kit: 'roller',
-    bass: 'prism-seam',
+    kit: 'splice',
+    bass: 'sound-system',
     chords: 'prism-tine',
-    lead: 'prism-bowl',
+    lead: 'keys.prism-bowl',
     texture: 'prism-vellum',
-    harmony: '14514651',
+    harmony: '64116451',
     line: ['1-----..5.8---..', '1---..3.5----.3.', '1------...8-.5-.', '1--.5-..3---..5.'],
     kicks: [
       [0, 10],
@@ -80,12 +80,12 @@ export const cuts = {
     bpm: 174,
     swing: 0.028,
     key: { root: 5, scale: 'minor' },
-    kit: 'breaks',
-    bass: 'reese-wide',
-    chords: 'stab',
-    lead: 'prism-foil',
+    kit: 'splice',
+    bass: 'below',
+    chords: 'prism-reed',
+    lead: 'lead.pluck-delay',
     texture: 'prism-fog',
-    harmony: '11631451',
+    harmony: '11161451',
     line: ['1---..8.1-..5-..', '..1----.5.8-..7.', '1-..1.5-..1---..', '5-1---..8-..3.5.'],
     kicks: [
       [0, 10],
@@ -93,7 +93,7 @@ export const cuts = {
       [0, 8, 10],
       [0, 7, 11],
     ],
-    cue: 'Rolling D&B. The clipped FM call comes back over a broken second verse.',
+    cue: 'Rolling D&B. The delayed pluck comes back over a broken second verse.',
   },
   aurora: {
     source: 189,
@@ -102,12 +102,12 @@ export const cuts = {
     bpm: 103,
     swing: 0.19,
     key: { root: 4, scale: 'dorian' },
-    kit: 'chopped-room',
-    bass: 'slap-fm',
+    kit: 'baffle',
+    bass: 'flatwound',
     chords: 'prism-clav',
-    lead: 'prism-flute',
+    lead: 'lead.prism-flute',
     texture: 'prism-warp',
-    harmony: '1641242114112421',
+    harmony: '1141225114112451',
     line: ['1-.8..5.1--.3.5.', '1..3.5-.8..5..3.', '1--..8.71-.5..8.', '..1.3-5..8.7.5..'],
     kicks: [
       [0, 3, 6, 10],
@@ -115,7 +115,7 @@ export const cuts = {
       [0, 3, 10, 13],
       [0, 6, 9, 11],
     ],
-    cue: 'Pocket funk. Pull the flute down to expose the clav and slap exchanges.',
+    cue: 'Pocket funk. Pull the flute down to expose the clav and muted string exchanges.',
   },
   blacksteel: {
     source: 163,
@@ -124,12 +124,12 @@ export const cuts = {
     bpm: 176,
     swing: 0.012,
     key: { root: 4, scale: 'minor' },
-    kit: 'roller',
-    bass: 'prism-rift',
-    chords: 'prism-spinet',
-    lead: 'prism-ore',
+    kit: 'splice',
+    bass: 'below',
+    chords: 'prism-clav',
+    lead: 'lead.prism-foil',
     texture: 'prism-silt',
-    harmony: '6151615114256451',
+    harmony: '1161115114416451',
     line: ['1------.1.8-..5.', '1-..8.7...1----.', '..1--.5.1---..8.', '1-.1-.1...5--.7.'],
     kicks: [
       [0, 10],
@@ -146,12 +146,12 @@ export const cuts = {
     bpm: 168,
     swing: 0.105,
     key: { root: 5, scale: 'dorian' },
-    kit: 'chopped-room',
-    bass: 'sound-system',
-    chords: 'skank-ep',
-    lead: 'prism-marimba',
+    kit: 'splice',
+    bass: 'below',
+    chords: 'prism-reed',
+    lead: 'lead.reed-throw',
     texture: 'prism-halo',
-    harmony: '1511414111411111',
+    harmony: '1511414111411141',
     line: ['1----..58--.5...', '..1--.5.1-----..', '1--.5.8-..7.5-..', '1---..1..5.8-...'],
     kicks: [
       [0, 2, 10],
@@ -159,7 +159,7 @@ export const cuts = {
       [0, 5, 8, 11],
       [0, 2, 7, 10],
     ],
-    cue: 'Ragga jungle. Listen for the cut-up snare answers and the low bass under the wood bars.',
+    cue: 'Ragga jungle. Listen for the cut-up snare answers and the octave saws under the reed.',
   },
   cobalt: {
     source: 169,
@@ -168,10 +168,10 @@ export const cuts = {
     bpm: 116,
     swing: 0.13,
     key: { root: 7, scale: 'major' },
-    kit: 'club-pocket',
+    kit: 'baffle',
     bass: 'prism-rubber',
     chords: 'prism-reed',
-    lead: 'prism-ribbon',
+    lead: 'lead.prism-ribbon',
     texture: 'prism-orbit',
     harmony: '1251125121552151',
     line: ['1..5..8.1-.3.5..', '1-..8..75-.3..5.', '1..8.5..1..8..7.', '1-.35..8.7.5..3.'],
@@ -190,10 +190,10 @@ export const cuts = {
     bpm: 82,
     swing: 0.103,
     key: { root: 7, scale: 'minor' },
-    kit: 'roots-session',
-    bass: 'rockers-growl',
+    kit: 'veranda',
+    bass: 'flatwound',
     chords: 'skank-piano',
-    lead: 'prism-ribbon',
+    lead: 'lead.reed-throw',
     texture: 'prism-fog',
     harmony: '1141454111414541',
     line: ['1---..5.8-..5-..', '1-..3-.51----...', '..1--.3.5-.8..5.', '1---5..83-..5...'],
@@ -211,14 +211,14 @@ export const cuts = {
     feel: 'one drop',
     bpm: 73,
     swing: 0.16,
-    key: { root: 2, scale: 'major' },
-    kit: 'roots-session',
-    bass: 'sound-system',
+    key: { root: 5, scale: 'dorian' },
+    kit: 'veranda',
+    bass: 'flatwound',
     chords: 'sound-chop',
-    lead: 'prism-tine',
+    lead: 'lead.reed-throw',
     texture: 'prism-snow',
-    harmony: '11122551',
-    line: ['..1---..5-8-..5.', '1----.3.5---....', '..1-..5.8---5-..', '1--.3.5...3-..5.'],
+    harmony: '11145551',
+    line: ['..1----.5--3---.', '1------.3-5---..', '..1---1.5--.8--.', '5---3--.1----.5.'],
     kicks: [[8], [8], [8], [8]],
     cue: 'One drop. The bass arrives before the kick. Punch the guitar back in after the organ drops out.',
   },
@@ -229,12 +229,12 @@ export const cuts = {
     bpm: 77,
     swing: 0.115,
     key: { root: 9, scale: 'dorian' },
-    kit: 'roots-session',
-    bass: 'prism-seam',
+    kit: 'veranda',
+    bass: 'sound-system',
     chords: 'skank-ep',
-    lead: 'prism-flute',
+    lead: 'lead.prism-flute',
     texture: 'prism-choir',
-    harmony: '5155255151642551',
+    harmony: '1155255111642551',
     line: ['1--..35.8---..5.', '1-----..5.3-..5.', '..1-.5..1---.3..', '5.1---..8-5...3.'],
     kicks: [
       [0, 8],
@@ -251,10 +251,10 @@ export const cuts = {
     bpm: 69,
     swing: 0.18,
     key: { root: 5, scale: 'major' },
-    kit: 'roots-session',
+    kit: 'veranda',
     bass: 'sound-system',
     chords: 'sound-chop',
-    lead: 'pluck-delay',
+    lead: 'keys.prism-tine',
     texture: 'prism-vellum',
     harmony: '1151114111516511',
     line: ['1-----..3-5-....', '..1---..8-..5...', '1---3.5...1---..', '..5.1---..3.5...'],
@@ -273,6 +273,10 @@ function fast(c: Cut) {
 // Each row is a playable phrase. Reprise the full hook after the contrasting
 // second strain, or let the dub mix answer it in the second half.
 export function structure(c: Cut): Row[] {
+  if (c.feel === 'jungle') return ['Chorus', 'Verse', 'Drop', 'Intro', 'Break', 'Verse 2', 'Bridge', 'Drop', 'Chorus', 'Outro'];
+  if (c.feel === 'one drop') return ['Verse', 'Chorus', 'Drop', 'Intro', 'Verse 2', 'Break', 'Bridge', 'Chorus', 'Outro'];
+  if (c.feel === 'tech') return ['Intro', 'Bridge', 'Drop', 'Verse', 'Chorus', 'Break', 'Verse 2', 'Drop', 'Outro'];
+  if (c.feel === 'dub') return ['Intro', 'Drop', 'Verse', 'Break', 'Chorus', 'Verse 2', 'Bridge', 'Drop', 'Outro'];
   if (isDub(c)) return ['Intro', 'Verse', 'Chorus', 'Bridge', 'Drop', 'Break', 'Verse 2', 'Chorus', 'Drop', 'Outro'];
   if (fast(c)) return ['Intro', 'Verse', 'Bridge', 'Drop', 'Chorus', 'Break', 'Verse 2', 'Bridge', 'Chorus', 'Drop', 'Outro'];
   return ['Intro', 'Verse', 'Chorus', 'Verse 2', 'Bridge', 'Drop', 'Break', 'Chorus', 'Outro'];
@@ -280,6 +284,21 @@ export function structure(c: Cut): Row[] {
 export function barCount(row: Row) {
   return row === 'Intro' || row === 'Bridge' || row === 'Outro' ? 4 : 8;
 }
+
+// Velocity contours for the right hand. The soft notes between accents
+// excite the brass differently. A zero leaves the other hand in the clear.
+const hats: Record<Feel, string> = {
+  liquid: '5070306440703060',
+  roller: '7054605370546053',
+  jungle: '8053604570356052',
+  tech: '6070607060706070',
+  pocket: '7053604070256043',
+  boogie: '5080407350804070',
+  'one drop': '3060407350603073',
+  rockers: '4073407060734070',
+  steppers: '4060407240604072',
+  dub: '3050006040500070',
+};
 
 export function breaks(c: Cut, row: Row) {
   if (row === 'Break') return null;
@@ -307,16 +326,33 @@ export function breaks(c: Cut, row: Row) {
         hit('kick', s, s % 4 === 0 ? 0.98 : s === 10 ? 0.91 : 0.74);
       }
     }
-    for (let s = 0; s < 16; s += 2) {
-      if ((thin && s % 4 === 0) || (row === 'Bridge' && last && s >= 8)) continue;
-      const open = s === 14 && !turn && (peak || b % 2 === 1);
-      hit(open ? 'hatOpen' : 'hatClosed', s, (s % 4 === 2 ? 0.68 : 0.43) * (thin ? 0.67 : 1) * (s === 6 ? 0.85 : 1));
-      if (!thin && !half && ((s + b * 2) % 8 === 2 || (c.feel === 'jungle' && s === 10))) hit('hatClosed', s + 1, 0.23);
+    for (let s = 0; s < 16; s++) {
+      if ((thin && s % 4 !== 2) || (half && s % 4 !== 0) || (row === 'Bridge' && last && s >= 8)) continue;
+      if ((turn && s > 12) || (row === 'Drop' && dub && b % 2 && s >= 8)) continue;
+      const index = (s + (b % 2 && c.feel !== 'tech' ? 8 : 0)) % 16;
+      const strength = Number(hats[c.feel][index]);
+      if (!strength) continue;
+      const open = !thin && ((s === 14 && b % 2 === 1) || (s === 6 && b === 4 && !dub));
+      hit(open ? 'hatOpen' : 'hatClosed', s, strength * 0.105 * (thin ? 0.71 : 1) * (peak ? 1 : 0.91));
+    }
+    if (thin && row === 'Intro' && last) {
+      hit('tom', 10, 0.57);
+      hit('snare', 12, 0.74);
+      hit('rim', 14, 0.59);
+      hit('snare', 15, 0.35);
     }
     if (thin) continue;
+    if (dub && row === 'Drop' && (b === 1 || b === 5)) {
+      hit('hatOpen', 6, .64);
+      hit('rim', 11, .42);
+      hit('tom', 13, .65);
+    }
     if (peak && !b && !dub) hit('crash', 0, 0.53);
     if (dub) {
-      hit('rim', 8, 0.94);
+      const send = (row === 'Drop' && (b === 2 || b === 5)) || (row === 'Bridge' && b === 2);
+      hit('rim', 8, send ? 1 : [0.84, 0.76, 0.88, 0.81][b % 4]);
+      if (row === 'Drop' && b === 2) hit('tom', 14, 0.78);
+      if (row === 'Verse 2' && b % 2) hit('rim', 5, 0.38);
       if (c.feel === 'steppers' || (c.feel === 'rockers' && peak)) hit('snare', 8, 0.64);
       if (b % 2 === 1 && row !== 'Drop') hit('rim', 14, 0.28);
       if (turn && row !== 'Drop') {
@@ -334,13 +370,18 @@ export function breaks(c: Cut, row: Row) {
       hit('kick', 8, 1);
       continue;
     }
-    const splice = c.feel === 'jungle' && variation % 2 === 1;
+    const splice = c.feel === 'jungle' && [1, 3, 6].includes(b) && row !== 'Verse';
     for (const s of half ? [8] : splice ? [4, 9, 14] : [4, 12]) {
-      hit('snare', s, s === 9 ? 0.73 : 0.96);
+      hit('snare', s, s === 9 ? 0.73 : s === 4 ? 0.98 : 0.91);
       if (peak && !dnb) hit('clap', s + 0.5, 0.49);
     }
     if (!half) {
-      hit('snare', variation === 1 ? 3 : 7, 0.26);
+      hit('snare', [7, 3, 7, 6][variation], [0.37, 0.31, 0.41, 0.36][variation]);
+      if (dnb && b % 4 === 2 && peak) {
+        hit('snare', 6.5, 0.29);
+        hit('hatOpen', 8, 0.64);
+        if (c.feel === 'jungle') hit('snare', 11.5, 0.38);
+      }
       if (!splice) hit('snare', variation === 2 ? 15 : 9, 0.31);
       if (!dnb) hit('rim', b % 2 ? 11 : 5, 0.36);
       if (splice) {
@@ -352,6 +393,12 @@ export function breaks(c: Cut, row: Row) {
     if (turn) {
       if (last && (row === 'Verse' || row === 'Drop')) {
         for (const track of Object.values(p.tracks)) track.fill(0, b * 32 + 26, b * 32 + 32);
+      } else if (dnb && !last && peak) {
+        hit('snare', 12, 0.87);
+        hit('snare', 12.5, 0.28);
+        hit('kick', 13, 0.75);
+        hit('snare', 14, 0.68);
+        hit('kick', 15, 0.88);
       } else {
         hit('tom', 13, 0.57);
         hit('snare', 14, 0.72);
@@ -388,14 +435,14 @@ export function arrange(c: Cut, row: Row) {
   const scale = SCALES[c.key.scale].steps;
   const pitch = (d: number) => c.key.root + scale[((d % 7) + 7) % 7] + 12 * Math.floor(d / 7);
   const fold = (n: number, low: number) => low + ((((n - low) % 12) + 12) % 12);
-  const leadBase = c.source === 170 ? 60 : 48;
+  const leadBase = Math.max(...score.flatMap((bar) => theme(bar).map((n) => pitch(n.degree)))) <= 12 ? 60 : 48;
   const organ = dub && (row === 'Verse' || row === 'Verse 2');
   const echo = dub && ['Drop', 'Outro', 'Bridge'].includes(row);
-  const leadIsKey = ['prism-bowl', 'prism-tine', 'prism-marimba'].includes(c.lead);
+  const dark = c.feel === 'tech' || c.feel === 'jungle' || c.feel === 'roller';
   const tones: Record<LoopRole, string> = {
-    bass: 'bass.' + c.bass,
+    bass: 'bass.' + (dark && row === 'Verse' ? 'sound-system' : c.bass),
     chords: 'keys.' + (echo ? 'sound-return' : c.chords),
-    lead: (leadIsKey ? 'keys.' : 'lead.') + c.lead,
+    lead: c.lead,
     texture: organ ? 'keys.bubble-organ' : 'pad.' + c.texture,
   };
   for (let b = 0; b < bars; b++) {
@@ -407,20 +454,31 @@ export function arrange(c: Cut, row: Row) {
       parts[role].push({ beat, dur: Math.min(dur, 4 * (b + 1) - beat), note, velocity });
     };
     const melody = theme(score[index]);
-    const send = dub && row === 'Break' ? melody.filter((n) => n.at < 2.5).at(-1) : undefined;
-    // The printed melody is exposed in the chorus. Elsewhere leave the tail
-    // of each call free for a response, or isolate a pickup before the cut.
+    // Recut the 1907 melody into calls, with whole bars left to the
+    // rhythm section. The response comes from the tune's second strain.
     if (['Chorus', 'Verse 2', 'Bridge', 'Break'].includes(row)) {
-      for (const n of melody) {
-        if (row === 'Bridge' && (b % 2 === 0 || n.at >= 2)) continue;
-        if (row === 'Break' && (b % 2 === 1 || n.at >= 2.5)) continue;
-        if (row === 'Verse 2' && score.length === 8 && b % 2 === 1) continue;
-        const key = leadBase + pitch(n.degree);
-        add('lead', n.at, n.length * (dub ? 0.64 : 0.79), key, (n.at === 0 ? 0.92 : 0.79) * (row === 'Break' ? 0.68 : 1));
-        // Two selective, decaying dotted-eighth returns in the negative space.
-        if (n === send) {
-          add('lead', n.at + 0.75, 0.21, key, 0.41);
-          add('lead', n.at + 1.5, 0.17, key, 0.23);
+      const answer = row === 'Verse 2';
+      const open = row === 'Break';
+      const play =
+        row === 'Bridge'
+          ? b === 1 || b === 2
+          : open
+            ? b % 4 < 2
+            : answer
+              ? [1, 3, 4, 6].includes(b)
+              : dub
+                ? [0, 2, 3, 5, 6].includes(b)
+                : dark
+                  ? [0, 1, 4, 6].includes(b)
+                  : b % 4 !== 3;
+      if (play) {
+        const cut = row === 'Bridge' ? 2 : dark && !open ? 2.5 : dub && !open ? 3 : 4;
+        const call = melody.filter((n) => n.at < cut);
+        const pickup = open ? 0 : dark ? (b % 2 ? 0.25 : 0.75) : dub ? 0.52 : 0.25;
+        for (const [i, n] of call.entries()) {
+          const at = pickup + n.at * (open ? 1 : dub ? 0.875 : 0.75);
+          const length = n.length * (open ? 0.89 : i === call.length - 1 ? 0.74 : 0.56);
+          add('lead', at, length, leadBase + pitch(n.degree), (i === 0 ? 0.82 : i % 2 ? 0.54 : 0.69) * (open ? 0.8 : 1));
         }
       }
     }
@@ -431,46 +489,91 @@ export function arrange(c: Cut, row: Row) {
       !(dub && row === 'Drop' && b === 6)
     ) {
       const line = c.line[(b + (row === 'Verse 2' ? 2 : row === 'Drop' ? 1 : 0)) % 4];
-      const low = fold(pitch(root), dnb ? 29 : 31);
+      const low = fold(pitch(root), dnb || dub ? 29 : 31);
+      // Let the tune answer from the low register in the second four bars.
+      // These are the original figure's pitches in the bass player's pocket.
+      const reply = b >= 4 && b % 2 === 1 && row !== 'Drop';
+      const slide = dark && (row === 'Drop' || row === 'Chorus') && b % 4 === 2;
       for (const m of line.matchAll(/([13578])(-*)/g)) {
         const pos = m.index!;
         if ((row === 'Bridge' && pos >= 7) || (row === 'Outro' && pos >= 4) || (row === 'Verse' && b % 2 === 0 && pos >= 12))
           continue;
         const degree = Number(m[1]) - 1;
+        if (slide && pos >= 7) continue;
+        if (reply && pos >= 8) continue;
         const note = low + pitch(root + degree) - pitch(root);
         const length = (1 + m[2].length) * 0.25;
         const gate = Math.min(
-          length * (dub ? 0.91 : dnb ? 0.95 : 0.73),
+          length * (dub ? 0.98 : dnb ? 0.95 : 0.73),
           swingBeat(pos / 4 + length, c.swing) - swingBeat(pos / 4, c.swing) - 0.012,
         );
-        add('bass', pos / 4, gate, note, pos === 0 ? 0.95 : degree === 0 ? 0.88 : 0.77);
+        const lag = dub && pos % 4 ? 0.022 : 0;
+        add('bass', pos / 4 + lag, Math.max(0.05, gate - lag), note, pos === 0 ? 0.9 : degree === 0 ? 0.83 : 0.71);
+      }
+      if (reply) {
+        const tail = melody.slice(-3);
+        for (const [i, n] of tail.entries()) {
+          const note = fold(pitch(n.degree), dnb ? 32 : 35);
+          add('bass', [2.018, 2.75, 3.5][i], [0.48, 0.33, 0.384][i], note, [0.87, 0.6, 0.76][i]);
+        }
+      }
+      if (slide) {
+        add('bass', 2, 0.84, low + 12, 0.76);
+        add('bass', 2.75, 1.12, low, 0.92);
       }
     }
     // Compact inversions keep the offbeats out of the sub register.
     const chord = (at: number, dur: number, vel: number) => {
-      const degrees = dub ? [0, 2, 4] : [0, 2, 4, 6];
-      for (const d of degrees) add('chords', at, dur, fold(pitch(root + d), 53), vel * (d === 6 ? 0.75 : 1));
+      const degrees = dub ? [0, 2, 4] : dark ? [2, 6, 8] : [2, 4, 6, 8];
+      const voicing = degrees.map((d) => fold(pitch(root + d), dub ? 59 : 54)).sort((a, b) => b - a);
+      // Brush from the top string down. Stop the whole hand together.
+      for (const [i, note] of voicing.entries()) {
+        const rake = i * (dub ? 0.01 : 0.006);
+        add('chords', at + rake, dur - rake, note, vel * (1 - i * 0.075));
+      }
     };
     if (echo) {
-      if (b === 0 || b === bars - 2 || (row === 'Drop' && b === 3)) chord(b === 3 ? 2.52 : 0.52, 0.135, 0.91);
+      if (b === 0 || b === bars - 2 || (row === 'Drop' && b === 3)) chord(b === 3 ? 2.52 : 0.52, 0.15, 0.82);
     } else if (row === 'Break' || row === 'Intro') {
-      chord(0, dub ? 0.16 : 2.76, 0.56);
+      if (!dub || b % 2 === 0) chord(dub ? 0.53 : 0, dub ? 0.13 : dark ? 0.23 : 1.6, 0.55);
       if (dub && b % 2 === 0) chord(2.52, 0.13, 0.68);
     } else if (dub) {
       for (const s of [2, 6, 10, 14]) {
         if ((b % 4 === 3 && s >= 10) || (row === 'Verse 2' && s === 6)) continue;
-        chord(s / 4 + 0.024, 0.12, s === 6 || s === 14 ? 0.76 : 0.61);
-        if (organ)
-          for (const side of [-1, 1])
-            add('texture', (s + side) / 4, 0.083, fold(pitch(root + (side < 0 ? 2 : 4)), 60), side < 0 ? 0.38 : 0.46);
+        chord(s / 4 + 0.024, 0.12, s === 6 || s === 14 ? 0.77 : 0.63);
+        if (organ) {
+          // Left hand before the chop, a lighter right-hand reply after it.
+          add('texture', (s - 1) / 4, 0.152, fold(pitch(root), 48), .55);
+          if ((s === 6 || s === 14) && b % 4 !== 2) {
+            for (const d of [2, 4]) add('texture', (s + 1) / 4, 0.113, fold(pitch(root + d), 59), 0.37);
+          }
+        }
       }
     } else if (row !== 'Drop' || b % 4 === 3) {
-      const placements = dnb ? (b % 2 ? [3, 10] : [0, 7, 14]) : b % 2 ? [2, 5, 10, 15] : [1, 6, 9, 14];
-      for (const s of placements) chord(s / 4, dnb ? 0.33 : 0.16, s === 0 || s === 6 ? 0.81 : 0.67);
+      const placements = dark
+        ? [[6], [3, 14], [], [7, 10]][b % 4]
+        : dnb
+          ? [[0, 10], [3], [0, 7], [6, 14]][b % 4]
+          : [
+              [1, 6, 9, 14],
+              [2, 5, 10, 15],
+              [1, 3, 6, 11],
+              [2, 7, 10],
+            ][b % 4];
+      for (const s of placements) chord(s / 4, dark ? 0.22 : dnb ? 0.76 : 0.154, s === 0 || s === 6 ? 0.77 : 0.59);
     }
     if (['Intro', 'Bridge', 'Chorus', 'Break', 'Outro'].includes(row)) {
-      for (const d of [0, 4])
-        add('texture', 0, row === 'Bridge' && b === 3 ? 1.25 : 3.65, fold(pitch(root + d), 48), row === 'Chorus' ? 0.32 : 0.5);
+      // Clear the floor for the bass and let the upper voices hang in the gaps.
+      if (row !== 'Chorus' || b % 4 === 2) {
+        for (const d of [2, 6])
+          add(
+            'texture',
+            0.03,
+            row === 'Bridge' && b === 3 ? 0.87 : 2.8,
+            fold(pitch(root + d), 57),
+            row === 'Chorus' ? 0.29 : 0.43,
+          );
+      }
     }
   }
   for (const notes of Object.values(parts)) notes.sort((a, b) => a.beat - b.beat || a.note - b.note);

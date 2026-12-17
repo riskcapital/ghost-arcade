@@ -7,13 +7,14 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 const drums: number[] = [];
+const pitches: number[] = [];
 vi.mock('./audioEngine', () => {
   class MusicAudioEngine {
     constructor() {
       return new Proxy(this, {
         get: (_t, prop) => (...args: unknown[]) => {
-          const ev = args[0] as { instrument?: string; type?: string; time?: number } | undefined;
-          if (prop === 'play' && ev?.instrument === 'drums' && ev.type === 'on') drums.push(ev.time ?? 0);
+          const ev = args[0] as { instrument?: string; type?: string; time?: number; note?: number } | undefined;
+          if (prop === 'play' && ev?.instrument === 'drums' && ev.type === 'on') { drums.push(ev.time ?? 0); pitches.push(ev.note!); }
           return 0;
         },
       });
@@ -98,4 +99,35 @@ describe('a transport start for a beat', () => {
     expect(drums).toEqual([]);
     runtime.killAll();
   });
+});
+
+
+it('launches drum bar one with the keys and switches inside the audio lookahead without editing the prior row', async () => {
+  const { createPattern } = await import('./drumPattern');
+  const { DRUM_NOTES } = await import('./noteEvents');
+  const { get } = await import('svelte/store');
+  const a = createPattern(128);
+  a.tracks.kick[0] = 1;
+  a.tracks.rim[16] = 1;
+  const b = createPattern(128);
+  b.tracks.snare[0] = 1;
+  store.musicStudio.setSessionClip('beats', 0, { kind: 'beat', id: 'first', name: 'A', pattern: a });
+  store.musicStudio.setSessionClip('beats', 1, { kind: 'beat', id: 'second', name: 'B', pattern: b });
+  runtime.killAll();
+  pitches.length = 0;
+  clock.beat = 52;
+  runtime.launchRow(0);
+  await wait(55);
+  expect(pitches).toEqual([DRUM_NOTES.kick]);
+  clock.beat = 55;
+  runtime.launchRow(1);
+  clock.beat = 55.88;
+  await wait(55);
+  expect(pitches).toEqual([DRUM_NOTES.kick, DRUM_NOTES.snare]);
+  clock.beat = 56.03;
+  await wait(55);
+  expect(runtime.clipPosition('second')).toBeCloseTo(.03);
+  expect(pitches).toHaveLength(2);
+  expect(get(store.musicStudio).session.beats[0]).toMatchObject({pattern:a});
+  runtime.killAll();
 });
