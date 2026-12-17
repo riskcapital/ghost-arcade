@@ -348,6 +348,66 @@ export interface SetupPlan {
 }
 export interface SetupResult { tracks: number; scenes: number; errors: string[] }
 
+const SETUP_MAX = 64;
+const setupName = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 64) : null);
+const setupColor = (v: unknown): number | undefined | null =>
+  v === undefined ? undefined : Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 0xffffff ? (v as number) : null;
+
+/**
+ * A set-up plan with only what the script reads: tracks, scenes and renames,
+ * each field checked. Anything else (a stray `t`, an `id`) is dropped, so a
+ * plan can never become another command. A string says what is wrong.
+ */
+export function normalizeSetupPlan(raw: unknown): SetupPlan | string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'plan must be an object';
+  const r = raw as Record<string, unknown>;
+  const list = (key: string): unknown[] | null | string => {
+    if (r[key] === undefined) return null;
+    if (!Array.isArray(r[key])) return `${key} must be a list`;
+    return (r[key] as unknown[]).length > SETUP_MAX ? `${key} has more than ${SETUP_MAX} entries` : (r[key] as unknown[]);
+  };
+  const plan: SetupPlan = {};
+  const tracks = list('tracks');
+  if (typeof tracks === 'string') return tracks;
+  if (tracks) {
+    plan.tracks = [];
+    for (const t of tracks) {
+      const o = (t && typeof t === 'object' ? t : {}) as Record<string, unknown>;
+      const name = setupName(o.name);
+      const color = setupColor(o.color);
+      if (!name || typeof o.midi !== 'boolean' || color === null) return 'each track is { name, midi: true|false, color?: 0xRRGGBB }';
+      plan.tracks.push({ name, midi: o.midi, ...(color !== undefined ? { color } : {}) });
+    }
+  }
+  const scenes = list('scenes');
+  if (typeof scenes === 'string') return scenes;
+  if (scenes) {
+    plan.scenes = [];
+    for (const sc of scenes) {
+      const o = (sc && typeof sc === 'object' ? sc : {}) as Record<string, unknown>;
+      const name = setupName(o.name);
+      const color = setupColor(o.color);
+      if (!name || color === null) return 'each scene is { name, color?: 0xRRGGBB }';
+      plan.scenes.push({ name, ...(color !== undefined ? { color } : {}) });
+    }
+  }
+  const rename = list('rename');
+  if (typeof rename === 'string') return rename;
+  if (rename) {
+    plan.rename = [];
+    for (const rn of rename) {
+      const o = (rn && typeof rn === 'object' ? rn : {}) as Record<string, unknown>;
+      const name = o.name === undefined ? undefined : setupName(o.name);
+      const color = setupColor(o.color);
+      if ((o.k !== 'track' && o.k !== 'scene') || !Number.isInteger(o.i) || (o.i as number) < 0 || (o.i as number) >= 1000 || name === null || color === null || (name === undefined && color === undefined)) {
+        return 'each rename is { k: track|scene, i, name?, color? } with a name or a colour';
+      }
+      plan.rename.push({ k: o.k, i: o.i as number, ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}) });
+    }
+  }
+  return plan;
+}
+
 export interface StudioFeed {
   /** MIDI tracks whose clip notes the studio wants. */
   noteTracks: number[];
@@ -1470,7 +1530,8 @@ function createAbletonBridge() {
       return new Promise((resolve) => {
         const timer = setTimeout(() => { setups.delete(id); resolve(null); }, 8000);
         setups.set(id, (result) => { clearTimeout(timer); resolve(result); });
-        send({ t: 'setup', id, ...plan });
+        // The plan's own fields first: they can never replace the command or its id.
+        send({ ...plan, t: 'setup', id });
       });
     },
     /** Fire a clip. Script protocol 5: `q` launch quantise for this launch
