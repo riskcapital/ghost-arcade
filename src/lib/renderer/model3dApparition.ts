@@ -24,6 +24,7 @@ import { MODEL3D_DEFORM_ORDER, model3dDeformAxisIndex } from '$lib/model3d/model
 import { animatedTransform } from './model3dNative';
 import { modelLayerLook } from '$lib/forge/forgeMatter';
 import { mul, rotX, rotY, rotZ, scale3, translate, type Mat4 } from './forgeMatrix';
+import { apparitionAvailable } from '$lib/features';
 
 export const MODEL3D_APPARITION_FINISHES: ReadonlyArray<{ value: Model3DApparitionFinish; label: string; description: string }> = [
   { value: 'own', label: 'Own materials', description: "The model's own colours and texture, with the Material settings above" },
@@ -60,9 +61,45 @@ export function model3dClassicReason(c: Partial<Model3DContent> | null | undefin
   return null;
 }
 
-/** Drawn by Apparition: on unless turned off, and nothing classic-only in use. */
+/**
+ * Drawn by Apparition: whenever the build has the engine and nothing
+ * classic-only is in use. `apparition: false` is only ever an older
+ * project's choice (the panel no longer offers it): it keeps that
+ * project's simple shading until a lit finish or Use lit shading is picked.
+ */
 export function model3dUsesApparition(c: Partial<Model3DContent> | null | undefined): boolean {
-  return !!c?.modelData && c.apparition !== false && model3dClassicReason(c) === null;
+  return !!c?.modelData && c.apparition !== false && model3dClassicReason(c) === null && apparitionAvailable();
+}
+
+/** The Material picker's value for a lit finish (the material types are their own values). */
+export const MODEL3D_LIT_PREFIX = 'lit:';
+
+/**
+ * The model's look as the Material picker shows it: a lit finish (an
+ * Apparition look) or its material type. A finish saved on a project that
+ * draws classic (simple shading, or a build without the engine) never
+ * showed, so the material type is what the picture is.
+ */
+export function model3dLookValue(c: Partial<Model3DContent> | null | undefined): string {
+  const finish = c?.apparitionFinish ?? 'own';
+  if (finish !== 'own' && c?.apparition !== false && apparitionAvailable()) return MODEL3D_LIT_PREFIX + finish;
+  return c?.materialType ?? 'source';
+}
+
+/**
+ * What picking a look in the Material picker writes. A material type keeps
+ * the model's own surface (drawn lit whenever the engine is there); a lit
+ * finish replaces it and, on an older project saved with simple shading,
+ * turns lit shading on, since that is the only way the finish shows.
+ * Null when a lit finish is picked in a build without the engine.
+ */
+export function applyModel3dLook(value: string, c: Partial<Model3DContent> | null | undefined): Partial<Model3DContent> | null {
+  if (value.startsWith(MODEL3D_LIT_PREFIX)) {
+    const finish = value.slice(MODEL3D_LIT_PREFIX.length) as Model3DApparitionFinish;
+    if (!MODEL3D_APPARITION_FINISHES.some((f) => f.value === finish) || !apparitionAvailable()) return null;
+    return { apparitionFinish: finish, ...(c?.apparition === false ? { apparition: true } : {}) };
+  }
+  return { materialType: value as Model3DContent['materialType'], ...(c?.apparitionFinish && c.apparitionFinish !== 'own' ? { apparitionFinish: 'own' as const } : {}) };
 }
 
 /**
