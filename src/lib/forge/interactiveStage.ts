@@ -222,6 +222,26 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
     ...(stage.gobo !== undefined ? { gobo: stage.gobo } : {}),
     ...(stage.haze !== undefined ? { haze: stage.haze } : {}),
     ...(stage.wet !== undefined ? { wet: stage.wet } : {}),
+    ...(stage.swarm && stage.swarm.count > 0
+      ? {
+          swarm: {
+            count: stage.swarm.count, color: linearRgb(stage.swarm.color), glow: stage.swarm.glow,
+            // 0..1 to metres (4 mm to 40 mm), and the current's strength.
+            size: 0.004 + 0.036 * stage.swarm.size, drift: stage.swarm.drift * 6, gravity: stage.swarm.gravity, lifetime: 12,
+          },
+        }
+      : {}),
+    ...(stage.embers && stage.embers.count > 0
+      ? { embers: { count: stage.embers.count, color: linearRgb(stage.embers.color), glow: stage.embers.glow, rise: stage.embers.rise, drift: 3, lifetime: 3.5 } }
+      : {}),
+    ...(stage.goo && stage.goo.count > 0
+      ? {
+          goo: {
+            count: stage.goo.count, finish: stage.goo.finish, colorA: linearRgb(stage.goo.colorA), colorB: linearRgb(stage.goo.colorB),
+            glow: stage.goo.glow, sizeMin: 0.04 + 0.08 * stage.goo.size, sizeMax: 0.12 + 0.3 * stage.goo.size, gravity: [0, 0, 0],
+          },
+        }
+      : {}),
     ...(stage.beams && stage.beams.count > 0
       ? { beams: { count: stage.beams.count, color: linearRgb(stage.beams.color), power: stage.beams.power, spread: stage.beams.spread, speed: stage.beams.speed, follow: stage.beams.follow } }
       : {}),

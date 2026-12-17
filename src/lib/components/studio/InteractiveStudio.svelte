@@ -1382,7 +1382,7 @@
             onreorder={reorder}
           />
           {#if onStage}
-            <InteractiveStageLook {scene} onscene={stageEdit} onstart={beginEdit} sections={['orbs', 'beams']} />
+            <InteractiveStageLook {scene} onscene={stageEdit} onstart={beginEdit} sections={['orbs', 'swarm', 'embers', 'goo', 'beams']} />
           {/if}
           <InteractiveEffectParams
             effect={activeEffect}

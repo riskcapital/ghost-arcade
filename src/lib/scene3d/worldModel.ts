@@ -85,7 +85,21 @@ export type ApparitionStage = {
   follow?: boolean;
   /** Moving light beams through the haze (an element of the stage, with the orbs). */
   beams?: StageBeams;
+  /** A swarm of glowing grains on the same colliders as the orbs. */
+  swarm?: StageSwarm;
+  /** Fire: embers rising from the stage's feet, gathering under overhangs, with their flickering light. */
+  embers?: StageEmbers;
+  /** Goo drifting on the stage: touches that pull gather it, touches that repel part it. */
+  goo?: StageGoo;
 };
+export type StageEmbers = { count: number; color: string; glow: number; rise: number };
+export const defaultStageEmbers = (): StageEmbers => ({ count: 4000, color: '#ff6a14', glow: 5, rise: 0.2 });
+export const GOO_FINISHES = ['chrome', 'milk', 'glass', 'gold', 'pearl', 'iridescent', 'lacquer'] as const;
+export type GooFinish = (typeof GOO_FINISHES)[number];
+export type StageGoo = { count: number; finish: GooFinish; colorA: string; colorB: string; glow: number; size: number };
+export const defaultStageGoo = (): StageGoo => ({ count: 48, finish: 'chrome', colorA: '#ff4fa8', colorB: '#3f8cff', glow: 0, size: 0.5 });
+export type StageSwarm = { count: number; color: string; glow: number; size: number; drift: number; gravity: number };
+export const defaultStageSwarm = (): StageSwarm => ({ count: 4000, color: '#ff9a4a', glow: 3, size: 0.35, drift: 0.4, gravity: 0.25 });
 export type StageBeams = { count: number; color: string; power: number; spread: number; speed: number; follow: boolean };
 export const defaultStageBeams = (): StageBeams => ({ count: 3, color: '#ffd29a', power: 1, spread: 6, speed: 0.25, follow: true });
 export const defaultApparitionStage = (): ApparitionStage => ({ engine: 'apparition', surface: 'obsidian', orbs: 'mercury' });
@@ -277,6 +291,40 @@ export function validateApparitionStage(raw: unknown): ApparitionStage {
       spread: num(b.spread, 'beam width', d0.spread, 1, 30),
       speed: num(b.speed, 'beam sweep', d0.speed, 0, 2),
       follow: bool(b.follow, 'beams follow', d0.follow),
+    };
+  }
+  if (a.swarm !== undefined) {
+    const w = obj(a.swarm, 'swarm');
+    const d1 = defaultStageSwarm();
+    out.swarm = {
+      count: Math.round(num(w.count, 'swarm count', d1.count, 0, 16384)),
+      color: color(w.color, 'swarm color', d1.color),
+      glow: num(w.glow, 'swarm glow', d1.glow, 0, 12),
+      size: num(w.size, 'grain size', d1.size, 0, 1),
+      drift: num(w.drift, 'swarm drift', d1.drift, 0, 1),
+      gravity: num(w.gravity, 'swarm gravity', d1.gravity, 0, 1),
+    };
+  }
+  if (a.embers !== undefined) {
+    const w = obj(a.embers, 'embers');
+    const d2 = defaultStageEmbers();
+    out.embers = {
+      count: Math.round(num(w.count, 'ember count', d2.count, 0, 16384)),
+      color: color(w.color, 'ember color', d2.color),
+      glow: num(w.glow, 'ember glow', d2.glow, 0, 12),
+      rise: num(w.rise, 'ember rise', d2.rise, 0, 1),
+    };
+  }
+  if (a.goo !== undefined) {
+    const w = obj(a.goo, 'goo');
+    const d3 = defaultStageGoo();
+    out.goo = {
+      count: Math.round(num(w.count, 'goo count', d3.count, 0, 96)),
+      finish: pick(w.finish, GOO_FINISHES, d3.finish, 'goo finish'),
+      colorA: color(w.colorA, 'goo color', d3.colorA),
+      colorB: color(w.colorB, 'goo second color', d3.colorB),
+      glow: num(w.glow, 'goo glow', d3.glow, 0, 8),
+      size: num(w.size, 'goo size', d3.size, 0, 1),
     };
   }
   if (a.follow !== undefined) out.follow = bool(a.follow, 'follow mapped layers', false);
