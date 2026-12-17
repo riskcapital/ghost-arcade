@@ -1234,6 +1234,11 @@ impl ForgeLayer {
         self.matter.as_ref()
     }
 
+    #[cfg(test)]
+    pub(crate) fn goo_engine(&self) -> Option<&super::goo::Engine> {
+        self.goo.as_ref()
+    }
+
     /// Forget temporal history (a cut).
     pub(crate) fn reset_history(&mut self) {
         self.forge.reset_history();

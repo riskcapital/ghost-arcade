@@ -30,12 +30,19 @@ struct Goo {
     back_low: vec4f, // backdrop rgb at the bottom
     view_proj: mat4x4f, // this frame's camera (for binning blobs into screen tiles)
     screen: vec4f,   // width, height, tiles across, focal length (px)
-    strand: vec4f,   // tip thickness (share of the blob's radius), _
+    strand: vec4f,   // tip thickness (share of the blob's radius), slots a tile's list holds, _, _
 }
 const TILE: f32 = 32.0;
 // A tile lists strand segments, not blobs: an entry is blob * 8 + segment
-// (0..6), or blob * 8 + 7 for a bead. A count, then up to 192 entries.
-const TILE_SLOTS: u32 = 193u;
+// (0..6), or blob * 8 + 7 for a bead. A count, then the entries, nearest
+// depth band first (see `bin`). goo.rs sizes a list (G.strand.y slots, the
+// count included) for every segment the goo has, so a tile never drops one.
+fn tile_slots() -> u32 { return u32(G.strand.y); }
+// Depth bands for ordering a tile's list: four an octave from 5 cm.
+const BANDS: u32 = 32u;
+fn depth_band(z: f32) -> u32 { return u32(clamp(log2(max(z, 0.05) / 0.05) * 4.0, 0.0, f32(BANDS - 1u))); }
+// The nearest view depth a band holds.
+fn band_floor(k: u32) -> f32 { return select(0.05 * exp2(f32(k) * 0.25), -1e9, k == 0u); }
 const CAPS: u32 = 7u;
 struct Cap { a: vec4f, b: vec4f }
 // Segment j of a blob's strand: from the blob (j = 0) or the point before,
@@ -57,6 +64,18 @@ const TRAIL: u32 = 7u;
 fn bound(b: Blob) -> vec4f { return b.bound; }
 fn is_bead(i: u32) -> bool { return hash(u32(G.size.z) * 131u + i * 7u + 13u) < G.extra.z; }
 struct Blob { pos: vec4f, vel: vec4f, home: vec4f, bound: vec4f, trail: array<vec4f, 7> }
+// A tile's entry `j` of blob `i`: its bound, or w < 0 when it adds nothing.
+fn entry_bound(b: Blob, i: u32, j: u32) -> vec4f {
+    let bead = is_bead(i);
+    // A bead is one sphere (entry 7); goo is its strand's segments.
+    if (bead != (j == CAPS)) { return vec4f(-1.0); }
+    if (bead) { return vec4f(b.pos.xyz, b.pos.w * 1.3 + 0.01); }
+    let c = capsule(b, j);
+    // A collapsed segment adds nothing beyond the one before it.
+    if (j > 0u && dot(c.b.xyz - c.a.xyz, c.b.xyz - c.a.xyz) < 1e-6) { return vec4f(-1.0); }
+    return cap_bound(c);
+}
+
 
 @group(1) @binding(0) var<uniform> G: Goo;
 @group(1) @binding(1) var<storage, read_write> blobs: array<Blob>;
@@ -64,6 +83,10 @@ struct Blob { pos: vec4f, vel: vec4f, home: vec4f, bound: vec4f, trail: array<ve
 // `blobs` (goo.rs swaps the pair each frame), so no thread reads a
 // neighbour another thread is rewriting. Only the step binds it.
 @group(1) @binding(7) var<storage, read> blobs_in: array<Blob>;
+// Each entry's bound (blob * 8 + entry, as `entry_bound`), written by the
+// step for the blobs it moves: binning and drawing read four floats an
+// entry, not the blob and its strand.
+@group(1) @binding(8) var<storage, read_write> seg_bounds: array<vec4f>;
 
 fn hash(n: u32) -> f32 {
     var x = n * 747796405u + 2891336453u;
@@ -111,6 +134,7 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
         for (var k = 0u; k < TRAIL; k++) { b.trail[k] = vec4f(b.pos.xyz, 0.0); }
         b.bound = vec4f(b.pos.xyz, r * 1.2 + G.shape.z);
         blobs[i] = b;
+        write_bounds(b, i);
         return;
     }
     let dt = G.motion.x;
@@ -219,6 +243,12 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
     b.pos = vec4f(p, r);
     b.vel = vec4f(v, fract(b.vel.w + dt * 0.03 * (hash(seed + 6u) - 0.5)));
     blobs[i] = b;
+    write_bounds(b, i);
+}
+
+// The step's own: this blob's entry bounds for binning and drawing.
+fn write_bounds(b: Blob, i: u32) {
+    for (var j = 0u; j < CAPS + 1u; j++) { seg_bounds[i * 8u + j] = entry_bound(b, i, j); }
 }
 
 // ── Drawing ─────────────────────────────────────────────────────────────
@@ -297,7 +327,9 @@ fn goo(p: vec3f) -> vec2f {
     for (var n = 0u; n < near_count; n++) {
         // Marching: only segments whose bounds this point of the ray is inside.
         if (march_t >= 0.0 && (march_t < near_t[n] || march_t > near_x[n])) {
-            if (near_t[n] > march_t) { next_enter = min(next_enter, near_t[n]); }
+            // The list runs nearest entry first: this and every one after
+            // begin past here, and this one first.
+            if (near_t[n] > march_t) { next_enter = min(next_enter, near_t[n]); break; }
             continue;
         }
         let e = near[n];
@@ -315,7 +347,7 @@ fn goo(p: vec3f) -> vec2f {
         // The blend scales with the segment: big bodies fuse softly, fine tips stay crisp.
         let kk = max(min(k, max(c.a.w, c.b.w) * 1.6), 1e-4);
         // A segment whose whole reach is beyond the blend cannot change the result.
-        let cb = cap_bound(c);
+        let cb = seg_bounds[e];
         if (length(p - cb.xyz) - cb.w > d + kk) { continue; }
         let di = cap_distance(b, c, p);
         let s = smin(d, di, kk);
@@ -410,20 +442,18 @@ fn fs_goo(in: FullOut) -> GooOut {
     var t0 = 1e5;
     var t1 = 0.0;
     // Only the blobs binned into this pixel's screen tile.
-    let tile = (u32(pxi.y) / u32(TILE) * u32(G.screen.z) + u32(pxi.x) / u32(TILE)) * TILE_SLOTS;
-    let listed = tiles[tile];
+    let tile = (u32(pxi.y) / u32(TILE) * u32(G.screen.z) + u32(pxi.x) / u32(TILE)) * tile_slots();
+    let listed = min(tiles[tile], tile_slots() - 1u);
     for (var j = 0u; j < listed; j++) {
         let e = tiles[tile + 1u + j];
-        let i = e / 8u;
-        var bb4: vec4f;
-        if (e % 8u == 7u) {
-            let bp = blobs[i].pos;
-            bb4 = vec4f(bp.xyz, bp.w * 1.3 + 0.01);
-        } else {
-            bb4 = cap_bound(capsule(blobs[i], e % 8u));
-        }
+        let bb4 = seg_bounds[e];
         let c = bb4.xyz;
         let rad = bb4.w;
+        // The list runs in depth bands, nearest first, and a ray meets a
+        // bound no nearer than the bound's nearest view depth: once this
+        // pixel's list is full and the band starts past its farthest
+        // entry, nothing after can get in.
+        if (near_count == MAX_NEAR && band_floor(depth_band((G.view_proj * vec4f(c, 1.0)).w - rad)) > near_t[MAX_NEAR - 1u]) { break; }
         let oc = ro - c;
         let bb = dot(oc, rd);
         let cc = dot(oc, oc) - rad * rad;
@@ -479,14 +509,7 @@ fn fs_goo(in: FullOut) -> GooOut {
     var kept = 0u;
     for (var j = 0u; j < near_count; j++) {
         let e = near[j];
-        let i = e / 8u;
-        var bb: vec4f;
-        if (e % 8u == 7u) {
-            let bp = blobs[i].pos;
-            bb = vec4f(bp.xyz, bp.w * 1.3 + 0.01);
-        } else {
-            bb = cap_bound(capsule(blobs[i], e % 8u));
-        }
+        let bb = seg_bounds[e];
         if (length(p - bb.xyz) - bb.w < SHADE_REACH) {
             near[kept] = e;
             kept += 1u;
@@ -620,7 +643,20 @@ fn fs_goo(in: FullOut) -> GooOut {
 // ── Binning
 @group(0) @binding(2) var<storage, read_write> tile_lists: array<u32>;
 
-// One thread per 32 px screen tile: the blobs whose projected bounds touch it, nearest first enough.
+// Whether bound `bd` (clip position `clip`) can touch the tile centred at `mid`.
+fn touches(bd: vec4f, clip: vec4f, mid: vec2f) -> bool {
+    if (clip.w <= bd.w) {
+        // At or behind the camera plane: it may cover anything.
+        return clip.w > -bd.w;
+    }
+    let px = vec2f(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * G.screen.xy;
+    let r = bd.w * G.screen.w / (clip.w - bd.w) + 2.0;
+    let d = max(abs(px - mid) - vec2f(TILE * 0.5), vec2f(0.0));
+    return dot(d, d) < r * r;
+}
+
+// One thread per 32 px screen tile: the segments whose projected bounds
+// touch it, in depth bands, nearest first (a count, then a placement).
 @compute @workgroup_size(64)
 fn bin(@builtin(global_invocation_id) gid: vec3u) {
     let across = u32(G.screen.z);
@@ -629,40 +665,42 @@ fn bin(@builtin(global_invocation_id) gid: vec3u) {
     if (tile >= across * down) { return; }
     let lo = vec2f(f32(tile % across), f32(tile / across)) * TILE;
     let mid = lo + vec2f(TILE * 0.5);
-    let base = tile * TILE_SLOTS;
-    var n = 0u;
+    let base = tile * tile_slots();
+    let room = tile_slots() - 1u;
     let count = u32(G.shape.x);
+    var at: array<u32, 32>;
+    var n = 0u;
     for (var i = 0u; i < count; i++) {
-        let b = blobs[i];
-        let bead = is_bead(i);
         for (var j = 0u; j < CAPS + 1u; j++) {
-            // A bead is one sphere (entry 7); goo is its strand's segments.
-            if (bead != (j == CAPS)) { continue; }
-            var bd: vec4f;
-            if (bead) {
-                bd = vec4f(b.pos.xyz, b.pos.w * 1.3 + 0.01);
-            } else {
-                let c = capsule(b, j);
-                // A collapsed segment adds nothing beyond the one before it.
-                if (j > 0u && dot(c.b.xyz - c.a.xyz, c.b.xyz - c.a.xyz) < 1e-6) { continue; }
-                bd = cap_bound(c);
-            }
+            let bd = seg_bounds[i * 8u + j];
+            if (bd.w < 0.0) { continue; }
             let clip = G.view_proj * vec4f(bd.xyz, 1.0);
-            var hit = false;
-            if (clip.w <= bd.w) {
-                // At or behind the camera plane: it may cover anything.
-                hit = clip.w > -bd.w;
-            } else {
-                let px = vec2f(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * G.screen.xy;
-                let r = bd.w * G.screen.w / (clip.w - bd.w) + 2.0;
-                let d = max(abs(px - mid) - vec2f(TILE * 0.5), vec2f(0.0));
-                hit = dot(d, d) < r * r;
-            }
-            if (hit && n < TILE_SLOTS - 1u) {
-                tile_lists[base + 1u + n] = i * 8u + j;
+            if (touches(bd, clip, mid)) {
+                at[depth_band(clip.w - bd.w)] += 1u;
                 n += 1u;
             }
         }
     }
+    // Each band's first slot.
+    var sum = 0u;
+    for (var k = 0u; k < BANDS; k++) {
+        let c = at[k];
+        at[k] = sum;
+        sum += c;
+    }
+    for (var i = 0u; i < count; i++) {
+        for (var j = 0u; j < CAPS + 1u; j++) {
+            let bd = seg_bounds[i * 8u + j];
+            if (bd.w < 0.0) { continue; }
+            let clip = G.view_proj * vec4f(bd.xyz, 1.0);
+            if (touches(bd, clip, mid)) {
+                let k = depth_band(clip.w - bd.w);
+                // Past the room (only when goo.rs capped the lists' memory) the farthest bands go.
+                if (at[k] < room) { tile_lists[base + 1u + at[k]] = i * 8u + j; }
+                at[k] += 1u;
+            }
+        }
+    }
+    // Every entry that touches, even past the room (the draw reads at most the room).
     tile_lists[base] = n;
 }
