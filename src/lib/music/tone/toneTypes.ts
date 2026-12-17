@@ -143,8 +143,9 @@ export interface DrumSound {
 }
 
 export interface DrumKit {
-  /** Acoustic excitation, stereo room, parallel compression and optional tape sends. */
-  live?: { room: number; crush: number; echo?: boolean };
+  /** Acoustic excitation, stereo room, parallel compression and optional tape sends.
+   *  `echo`: the tape send's level, 0-1 (true is 1: the kit's own). */
+  live?: { room: number; crush: number; echo?: boolean | number };
   id: string;
   name: string;
   blurb: string;
@@ -170,7 +171,8 @@ export type ToneMessage =
   | { t: 'kit'; kit: DrumKit }
   | { t: 'on'; note: number; vel: number; at: number }
   | { t: 'off'; note: number; at: number }
-  | { t: 'hit'; slot: number; vel: number; at: number; tweak: DrumTweak }
+  /** `played`: hit live (pads, keys, MIDI), not from a pattern: a normal-strength rim reaches a kit's dub echo. */
+  | { t: 'hit'; slot: number; vel: number; at: number; tweak: DrumTweak; played?: boolean }
   | { t: 'expr'; wheel?: number; pressure?: number; bend?: number }
   | { t: 'tempo'; bpm: number }
   /** Silence now; `flush` also empties the engine's own echo and chorus (Kill). */

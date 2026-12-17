@@ -83,7 +83,8 @@ export class DrumRoom {
       if (++this.l === left.length) this.l = 0;
       if (++this.r === right.length) this.r = 0;
       let echo = 0;
-      if (live.echo) {
+      // A tape loop runs once a kit has one (its level only scales what goes in), so turning it down lets the echoes ring out.
+      if (live.echo !== undefined && live.echo !== false) {
         this.delay += this.slew * (period - this.delay);
         const read = (this.w + tape.length - this.delay) % tape.length;
         const j = Math.floor(read);

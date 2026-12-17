@@ -3235,6 +3235,7 @@ export function ensureMusicRuntime(): void {
     wasOpen = s.isOpen;
     audio.setSynthPatch(s.synthPatch);
     audio.setKeysPatch(s.keysPatch);
+    audio.setKitLive(s.kitLive);
     audio.setTones({ synth: s.synthTone, keys: s.keysTone, kit: s.drumKit });
     audio.setDronePatch(s.dronePatch);
     audio.setPadSounds(s.fxPads[s.set]);
