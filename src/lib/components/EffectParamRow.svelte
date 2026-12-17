@@ -650,7 +650,9 @@
   }
   .epr-value {
     flex: 0 0 auto;
-    min-width: 44px;
+    /* Wide enough for five digits (0.055, 1600, -50.0) so the Mod chip
+       beside it stays in one column down the panel. */
+    min-width: 52px;
     background: transparent;
     border: 1px dashed transparent;
     color: var(--ga-blue-300);
