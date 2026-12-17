@@ -3,6 +3,7 @@
 // apparition/fixtures/, which the Rust tests compile with naga: the
 // generated code must stay valid WGSL for the engine's prelude.
 // Regenerate them with UPDATE_APPARITION_FIXTURES=1 npx vitest run src/lib/apparition.
+import { particleKitchenSink } from './studio/particleTemplates';
 import { describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -83,7 +84,7 @@ describe('the Apparition Studio compiler', () => {
   });
 
   it('compiles every template and graphs that use every node, fast', () => {
-    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures];
+    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink()];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
     expect(NODE_DEFS.filter((d) => !used.has(d.type)).map((d) => d.type)).toEqual([]);
     mkdirSync(FIXTURES, { recursive: true });

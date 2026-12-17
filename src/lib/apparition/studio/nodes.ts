@@ -14,6 +14,7 @@
 import type { ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
 import { apparitionControls } from '../../forge/apparitionLook';
 import { mercurialControls, SPECIES_OPTIONS } from '../../forge/mercurial';
+import { PARTICLE_NODES } from './particleNodes';
 import type { Family, ParamValue, PortType } from './graph';
 
 export interface ParamDef {
@@ -98,6 +99,8 @@ export interface NodeDef {
   surface?(c: EmitContext): SurfaceDecl;
   particles?(c: EmitContext): ParticlesDecl;
   goo?(c: EmitContext): GooDecl;
+  /** Particle field nodes: their part of the field's description (particleNodes.ts). */
+  fieldPart?(c: EmitContext): Record<string, unknown>;
   environment?(c: EmitContext): { environment: EnvironmentDecl; optics?: StageDecl['optics'] };
   light?(c: EmitContext): LightDecl;
   camera?(c: EmitContext): Record<string, unknown>;
@@ -1165,6 +1168,7 @@ const output: NodeDef = {
     { key: 'surfaces', label: 'Stage', type: 'surface', multi: true },
     { key: 'particles', label: 'Swarm', type: 'particles' },
     { key: 'goo', label: 'Goo', type: 'goo' },
+    { key: 'field', label: 'Particle Field', type: 'pfield' },
     { key: 'lights', label: 'Lights', type: 'light', multi: true },
     { key: 'environment', label: 'Sky & Optics', type: 'environment' },
     { key: 'pelagic', label: 'Life', type: 'pelagic' }, { key: 'school', label: 'School', type: 'school' },
@@ -1443,13 +1447,14 @@ const worlds: NodeDef[] = [
     worldSettings('audioDrive', 'impact', 'bassForce', 'spark', 'release')),
 ];
 
-export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...signals, output];
+export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...signals, output];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 /** Nodes that become a parameter slot (an inspector control). */
 export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc']);
 
 export const FAMILY_LABELS: Record<Family, string> = {
   world: 'Mercurial Worlds',
+  particle: 'Particle Fields',
   form: 'Forms & Emitters',
   deform: 'Deformers & Physics',
   look: 'Materials, Lights & Optics',

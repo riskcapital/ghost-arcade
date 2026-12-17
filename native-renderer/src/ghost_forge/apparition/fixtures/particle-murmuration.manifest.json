@@ -1,0 +1,195 @@
+{
+  "schemaVersion": 1,
+  "id": "particle-murmuration",
+  "label": "Mercury Murmuration",
+  "author": "",
+  "description": "A vast flock of mirror beads folding over itself, reflecting each other in traced rays.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.62,
+      "distance": 6.4,
+      "height": -0.9,
+      "target": [
+        0,
+        2.6,
+        0
+      ],
+      "lens": 30,
+      "focus": 6.4,
+      "fStop": 4
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 4
+    },
+    "lights": [
+      {
+        "position": [
+          -1.5,
+          8,
+          3.5
+        ],
+        "color": [
+          1,
+          0.8993845130465294,
+          0.7742273142184415
+        ],
+        "intensity": 3800,
+        "angle": 0.32,
+        "softness": 1.6
+      },
+      {
+        "position": [
+          -2,
+          3.5,
+          -6
+        ],
+        "color": [
+          0.4423229488192018,
+          0.6253447208024265,
+          1
+        ],
+        "intensity": 3200,
+        "angle": 0.45,
+        "softness": 1.6
+      }
+    ],
+    "field": {
+      "count": 160000,
+      "seed": 1,
+      "speed": 1,
+      "volumeCenter": [
+        0,
+        2.6,
+        0
+      ],
+      "volumeHalf": 4.8,
+      "modes": {
+        "spheres": 1,
+        "sphereSize": [
+          0.007,
+          0.016
+        ],
+        "grains": false
+      },
+      "sphere2": [
+        null,
+        null,
+        null,
+        6
+      ],
+      "traceDistance": 5,
+      "density": 0.03,
+      "extinction": 1.5,
+      "occlusion": 1,
+      "glassShadow": 0.6,
+      "sphere": [
+        1,
+        0.015,
+        0,
+        1
+      ],
+      "palette": {
+        "a": [
+          0.8433697303921693,
+          0.8591735696585323,
+          0.907547199521614,
+          0
+        ],
+        "b": [
+          0,
+          0,
+          0,
+          null
+        ],
+        "c": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "d": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "curl": [
+        0.35,
+        0.55,
+        0.1,
+        0.35
+      ],
+      "drift": [
+        null,
+        null,
+        null,
+        0.5
+      ],
+      "agents": 160000,
+      "boids": [
+        1,
+        0,
+        0.6,
+        2
+      ],
+      "cell": 0.06,
+      "target": [
+        1,
+        1,
+        0,
+        1
+      ],
+      "target2": [
+        0.5,
+        0,
+        0,
+        null
+      ],
+      "start": {
+        "shape": "sheet",
+        "size": 4.2,
+        "center": [
+          0,
+          2.6,
+          0
+        ],
+        "jitter": 0,
+        "text": "GHOST"
+      }
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.09,
+      "exposure": 1,
+      "ssr": 0.9,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.02,
+      "dispersion": 0.003,
+      "vignette": 0.28,
+      "shutter": 0
+    }
+  }
+}
