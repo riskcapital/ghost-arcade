@@ -17,6 +17,9 @@
 @group(1) @binding(9) var grad_tex: texture_3d<f32>;
 @group(1) @binding(10) var vsmp: sampler;
 @group(1) @binding(11) var lit_tex: texture_3d<f32>;
+// The front grain's screen motion, one packed word a pixel. Kept apart from
+// the colour sums so neither buffer passes the 128 MiB binding limit at 4K.
+@group(1) @binding(12) var<storage, read_write> mbuf: array<atomic<u32>>;
 
 const W_FIX: f32 = 4096.0;
 
@@ -111,7 +114,7 @@ fn splat_color(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups
             }
             let wf = w * W_FIX;
             if (wf < 1.0) { continue; }
-            let o = pix * 5u;
+            let o = pix * 4u;
             atomicAdd(&abuf[o], u32(color.r * wf));
             atomicAdd(&abuf[o + 1u], u32(color.g * wf));
             atomicAdd(&abuf[o + 2u], u32(color.b * wf));
@@ -119,7 +122,7 @@ fn splat_color(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups
             // The front grain's own motion stands for the pixel's (one plain
             // store, not two more sums).
             if (r == 0 && bitcast<u32>(1.0 / pr.w) == front_key) {
-                atomicStore(&abuf[o + 4u], pack2x16float(clamp(motion, vec2f(-0.5), vec2f(0.5))));
+                atomicStore(&mbuf[pix], pack2x16float(clamp(motion, vec2f(-0.5), vec2f(0.5))));
             }
         }
     }

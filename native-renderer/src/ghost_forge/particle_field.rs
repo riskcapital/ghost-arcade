@@ -35,6 +35,8 @@ use wgpu::util::DeviceExt;
 pub(crate) const MAX_PARTICLES: u32 = 4_194_304;
 const ARGS_U32: usize = 24;
 const ACCUM_STRIDE: u64 = 8;
+/// Largest volume edge: its bins must fit one default storage binding.
+pub(crate) const MAX_VOLUME_RES: u32 = 160;
 
 const COMMON: &str = include_str!("particle_field_common.wgsl");
 const LIT: &str = include_str!("particle_field_lit.wgsl");
@@ -407,9 +409,9 @@ impl FieldPass {
             device,
             "Field Splat",
             cs,
-            &[(0, Uniform), (1, Ro), (2, Ro), (3, Ro), (4, Rw), (5, Rw), (6, Depth), (7, Tex3d), (8, Tex3d), (9, Tex3d), (10, Sampler), (11, Tex3d)],
+            &[(0, Uniform), (1, Ro), (2, Ro), (3, Ro), (4, Rw), (5, Rw), (6, Depth), (7, Tex3d), (8, Tex3d), (9, Tex3d), (10, Sampler), (11, Tex3d), (12, Rw)],
         );
-        let resolve_layout = layout(device, "Field Resolve", vf, &[(0, Uniform), (1, Ro), (2, Ro)]);
+        let resolve_layout = layout(device, "Field Resolve", vf, &[(0, Uniform), (1, Ro), (2, Ro), (3, Ro)]);
         // Binding 4 is SSR's depth pyramid: R32Float, not filterable.
         let draw_layout = layout(
             device,
@@ -683,7 +685,9 @@ impl FieldPass {
         width: u32,
         height: u32,
     ) -> PreparedField<'f> {
-        let screen = field.screen_buffers(width, height);
+        // Point splats only: a field of spheres, meshes, wires or soft
+        // particles needs no per-pixel buffers.
+        let screen = if field.spec.splat.is_empty() { None } else { field.screen_buffers(width, height) };
         let b = whole;
         let (ssr_color, ssr_depth) = ssr.map_or((&self.dummy_2d, &self.dummy_2d), |(c, d)| (c, d));
         let draw = group(
@@ -731,26 +735,35 @@ impl FieldPass {
                 (15, wgpu::BindingResource::TextureView(depth)),
             ],
         );
-        let splat = group(
-            device,
-            "Field Splat",
-            &self.splat_layout,
-            &[
-                (0, b(&field.uniforms)),
-                (1, b(&field.pos)),
-                (2, b(&field.vel)),
-                (3, b(&field.home_b)),
-                (4, b(&screen.0)),
-                (5, b(&screen.1)),
-                (6, wgpu::BindingResource::TextureView(depth)),
-                (7, wgpu::BindingResource::TextureView(&field.shade.1)),
-                (8, wgpu::BindingResource::TextureView(&field.glow.1)),
-                (9, wgpu::BindingResource::TextureView(&field.grad.1)),
-                (10, wgpu::BindingResource::Sampler(&self.sampler)),
-                (11, wgpu::BindingResource::TextureView(&field.lit.1)),
-            ],
-        );
-        let resolve = group(device, "Field Resolve", &self.resolve_layout, &[(0, b(&field.uniforms)), (1, b(&screen.0)), (2, b(&screen.1))]);
+        let splat_resolve = screen.as_ref().map(|screen| {
+            let splat = group(
+                device,
+                "Field Splat",
+                &self.splat_layout,
+                &[
+                    (0, b(&field.uniforms)),
+                    (1, b(&field.pos)),
+                    (2, b(&field.vel)),
+                    (3, b(&field.home_b)),
+                    (4, b(&screen.depth)),
+                    (5, b(&screen.sums)),
+                    (6, wgpu::BindingResource::TextureView(depth)),
+                    (7, wgpu::BindingResource::TextureView(&field.shade.1)),
+                    (8, wgpu::BindingResource::TextureView(&field.glow.1)),
+                    (9, wgpu::BindingResource::TextureView(&field.grad.1)),
+                    (10, wgpu::BindingResource::Sampler(&self.sampler)),
+                    (11, wgpu::BindingResource::TextureView(&field.lit.1)),
+                    (12, b(&screen.motion)),
+                ],
+            );
+            let resolve = group(
+                device,
+                "Field Resolve",
+                &self.resolve_layout,
+                &[(0, b(&field.uniforms)), (1, b(&screen.depth)), (2, b(&screen.sums)), (3, b(&screen.motion))],
+            );
+            (splat, resolve)
+        });
         let soft = group(
             device,
             "Field Soft",
@@ -768,7 +781,7 @@ impl FieldPass {
             ],
         );
         let shadow = group(device, "Field Shadow", &self.shadow_layout, &[(0, b(&field.uniforms)), (1, b(&field.pos)), (2, b(&field.vel))]);
-        PreparedField { field, draw, shade, splat, resolve, soft, shadow, screen }
+        PreparedField { field, draw, shade, splat_resolve, soft, shadow, screen }
     }
 
     /// Volume, neighbour grid, step, draw lists. Before the shadow maps.
@@ -922,9 +935,10 @@ impl FieldPass {
             pass.set_pipeline(&self.sphere);
             pass.draw_indirect(&f.args, 0);
         }
-        if !s.splat.is_empty() {
-            encoder.clear_buffer(&frame.screen.0, 0, None);
-            encoder.clear_buffer(&frame.screen.1, 0, None);
+        if let (Some(screen), Some((splat, resolve))) = (&frame.screen, &frame.splat_resolve) {
+            encoder.clear_buffer(&screen.depth, 0, None);
+            encoder.clear_buffer(&screen.sums, 0, None);
+            encoder.clear_buffer(&screen.motion, 0, None);
             {
                 let slot = crate::pass_timing::slot("field-splat-depth");
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -932,7 +946,7 @@ impl FieldPass {
                     timestamp_writes: crate::pass_timing::compute_writes(&slot),
                 });
                 pass.set_bind_group(0, lit, &[]);
-                pass.set_bind_group(1, &frame.splat, &[]);
+                pass.set_bind_group(1, splat, &[]);
                 pass.set_pipeline(&self.compute["splat_depth"]);
                 dispatch_1d(&mut pass, s.splat.len() as u32);
             }
@@ -943,13 +957,13 @@ impl FieldPass {
                     timestamp_writes: crate::pass_timing::compute_writes(&slot),
                 });
                 pass.set_bind_group(0, lit, &[]);
-                pass.set_bind_group(1, &frame.splat, &[]);
+                pass.set_bind_group(1, splat, &[]);
                 pass.set_pipeline(&self.compute["splat_color"]);
                 dispatch_1d(&mut pass, s.splat.len() as u32);
             }
             let mut pass = targets.begin_pass_timed(encoder, false, "field-resolve");
             pass.set_bind_group(0, lit, &[]);
-            pass.set_bind_group(1, &frame.resolve, &[]);
+            pass.set_bind_group(1, resolve, &[]);
             pass.set_pipeline(&self.resolve_opaque);
             pass.draw(0..3, 0..1);
             pass.set_pipeline(&self.resolve_thin);
@@ -982,12 +996,25 @@ pub(crate) struct PreparedField<'f> {
     field: &'f ParticleField,
     draw: wgpu::BindGroup,
     shade: wgpu::BindGroup,
-    splat: wgpu::BindGroup,
-    resolve: wgpu::BindGroup,
+    /// The point rasterizer's groups; `None` without point splats, or when
+    /// the frame is too large for the device's storage binding limit.
+    splat_resolve: Option<(wgpu::BindGroup, wgpu::BindGroup)>,
     soft: wgpu::BindGroup,
     shadow: wgpu::BindGroup,
-    screen: std::sync::Arc<(wgpu::Buffer, wgpu::Buffer)>,
+    screen: Option<std::sync::Arc<ScreenBuffers>>,
 }
+
+/// The point rasterizer's per-pixel buffers: nearest depth (4 B), colour and
+/// weight sums (16 B) and the front grain's motion (4 B). Split so that no
+/// one binding passes the default 128 MiB limit at 3840x2160.
+pub(crate) struct ScreenBuffers {
+    depth: wgpu::Buffer,
+    sums: wgpu::Buffer,
+    motion: wgpu::Buffer,
+}
+
+/// Bytes a pixel in `ScreenBuffers::sums`.
+const SUMS_BYTES_PER_PIXEL: u64 = 16;
 
 /// A field: its particles, neighbour grid, volume and draw lists.
 pub(crate) struct ParticleField {
@@ -1025,7 +1052,7 @@ pub(crate) struct ParticleField {
     cull_group: wgpu::BindGroup,
     sim_layer: Option<wgpu::TextureView>,
     device: wgpu::Device,
-    screen: std::sync::Mutex<Option<(u32, u32, std::sync::Arc<(wgpu::Buffer, wgpu::Buffer)>)>>,
+    screen: std::sync::Mutex<Option<(u32, u32, Option<std::sync::Arc<ScreenBuffers>>)>>,
     last_pulse: f32,
     /// The state at the loop's start (position, velocity per particle).
     start: wgpu::Buffer,
@@ -1128,7 +1155,9 @@ impl ParticleField {
         let slot = storage("Field Grid Slots", u64::from(neighbours.max(1)) * 8, wgpu::BufferUsages::empty());
         let table = storage("Field Grid Table", (u64::from(table_size) * 2 + u64::from(table_size / 1024)) * 4, wgpu::BufferUsages::empty());
         let sorted = storage("Field Grid Sorted", u64::from(neighbours.max(1)) * 4, wgpu::BufferUsages::empty());
-        let res = spec.volume_res.clamp(16, 192);
+        // 160³ volume bins are 125 MiB, inside the 128 MiB storage binding
+        // limit; 192³ would be 216 MiB.
+        let res = spec.volume_res.clamp(16, MAX_VOLUME_RES);
         let accum = storage("Field Volume Bins", u64::from(res).pow(3) * ACCUM_STRIDE * 4, wgpu::BufferUsages::empty());
         let list_len = spec.spheres.len() + spec.meshes.len() + spec.wires.len();
         let lists = storage("Field Draw Lists", list_len as u64 * 4, wgpu::BufferUsages::empty());
@@ -1292,7 +1321,7 @@ impl ParticleField {
         }
     }
 
-    fn screen_buffers(&self, width: u32, height: u32) -> std::sync::Arc<(wgpu::Buffer, wgpu::Buffer)> {
+    fn screen_buffers(&self, width: u32, height: u32) -> Option<std::sync::Arc<ScreenBuffers>> {
         let mut guard = self.screen.lock().unwrap();
         if let Some((w, h, buffers)) = guard.as_ref() {
             if *w == width && *h == height {
@@ -1300,6 +1329,15 @@ impl ParticleField {
             }
         }
         let pixels = u64::from(width) * u64::from(height);
+        let limits = self.device.limits();
+        let max_binding = u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size);
+        if pixels * SUMS_BYTES_PER_PIXEL > max_binding {
+            // Larger than this device can bind: draw no point splats rather
+            // than fail validation (and lose the device) every frame.
+            eprintln!("[GhostRenderCore] particle field: {width}x{height} is past the storage binding limit; point splats skipped");
+            *guard = Some((width, height, None));
+            return None;
+        }
         let make = |label: &str, size: u64| {
             self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -1308,7 +1346,11 @@ impl ParticleField {
                 mapped_at_creation: false,
             })
         };
-        let buffers = std::sync::Arc::new((make("Field Splat Depth", pixels * 4), make("Field Splat Sums", pixels * 20)));
+        let buffers = Some(std::sync::Arc::new(ScreenBuffers {
+            depth: make("Field Splat Depth", pixels * 4),
+            sums: make("Field Splat Sums", pixels * SUMS_BYTES_PER_PIXEL),
+            motion: make("Field Splat Motion", pixels * 4),
+        }));
         *guard = Some((width, height, buffers.clone()));
         buffers
     }
@@ -1331,7 +1373,7 @@ impl ParticleField {
 
     /// GPU memory this field holds.
     pub(crate) fn memory_bytes(&self) -> u64 {
-        let screen = self.screen.lock().unwrap().as_ref().map_or(0, |(w, h, _)| u64::from(*w) * u64::from(*h) * 24);
+        let screen = self.screen.lock().unwrap().as_ref().map_or(0, |(w, h, b)| if b.is_some() { u64::from(*w) * u64::from(*h) * 24 } else { 0 });
         self.pos.size() * 4 + self.slot.size() + self.table.size() + self.sorted.size() + self.accum.size() + self.lists.size() + self.segments.size()
             + u64::from(self.spec.volume_res).pow(3) * 8 * 5
             + screen
@@ -1640,6 +1682,74 @@ mod tests {
         let errors = gpu.errors.lock().unwrap();
         assert!(errors.is_empty(), "GPU errors: {:?}", errors.first());
         assert!(mean[1] > mean[0] + 1.0, "the field drew nothing: {mean:?}");
+    }
+
+    /// A 3840x2160 frame on the render core's own limits (128 MiB storage
+    /// bindings): point splats render without a validation error, a field
+    /// with no splats holds no per-pixel buffers, and an oversized volume is
+    /// capped inside one binding.
+    #[test]
+    fn particle_field_renders_at_4k_within_core_limits() {
+        use super::super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, camera::Camera, read_texture, test_gpu_core_limits};
+        let Some(gpu) = test_gpu_core_limits() else { return };
+        let (w, h) = (3840u32, 2160u32);
+        let mut forge = GhostForge::new(&gpu.device, &gpu.queue, w, h);
+        let n = 20_000u32;
+        let make_init = || {
+            let mut rng = Rng(5);
+            let mut init = FieldInit::default();
+            for _ in 0..n {
+                let b = rng.ball();
+                init.pos.push([b[0], 1.5 + b[1], b[2], 0.01]);
+                init.home_b.push([b[0], 1.5 + b[1], b[2], pack_color([0.9, 0.6, 0.3])]);
+            }
+            init
+        };
+        let splats = FieldSpec { count: n, splat: 2000..n, spheres: 0..2000, volume_res: 192, look: [0.05, 4.0, 1.0, 1.0], ..FieldSpec::default() };
+        let spheres_only = FieldSpec { count: n, splat: 0..0, spheres: 0..n, volume_res: 32, ..FieldSpec::default() };
+        let mut field = ParticleField::new(&gpu.device, &gpu.queue, forge.field_pass(), splats, make_init());
+        let mut plain = ParticleField::new(&gpu.device, &gpu.queue, forge.field_pass(), spheres_only, make_init());
+        assert_eq!(field.spec.volume_res, MAX_VOLUME_RES);
+        let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: super::super::optics::OUTPUT_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        let cam = Camera { position: [0.0, 1.6, 5.0], target: [0.0, 1.5, 0.0], ..Camera::default() };
+        for _ in 0..2 {
+            field.update(&gpu.queue, 1.0 / 60.0);
+            plain.update(&gpu.queue, 1.0 / 60.0);
+            let scene = ForgeScene {
+                camera: cam,
+                prev_camera: cam,
+                lights: Vec::new(),
+                fog: FogSettings { density: 0.0, height_falloff: 0.2, anisotropy: 0.3, noise: 0.0, albedo: [1.0; 3], ambient: 0.0, ground: 0.0, far: 30.0 },
+                optics: OpticsSettings { taa: true, ..OpticsSettings::default() },
+                ambient: Ambient { sky: [0.05; 3], ground: [0.02; 3], strips: 0.2 },
+                meshes: Vec::new(),
+                particles: None,
+                swarm: None,
+                particle_systems: Vec::new(),
+                splats: Vec::new(),
+                fields: vec![&field, &plain],
+                time: 1.0,
+            };
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            forge.render(&gpu.device, &gpu.queue, &mut encoder, &scene, &view);
+            gpu.queue.submit([encoder.finish()]);
+        }
+        let pixels = read_texture(&gpu, &output, 4);
+        let errors = gpu.errors.lock().unwrap();
+        assert!(errors.is_empty(), "GPU errors at 4K: {:?}", errors.first());
+        assert!(pixels.iter().any(|&v| v > 0), "nothing drawn at 4K");
+        assert!(field.screen.lock().unwrap().as_ref().is_some_and(|(_, _, b)| b.is_some()), "splats got no screen buffers");
+        assert!(plain.screen.lock().unwrap().is_none(), "a field without splats allocated screen buffers");
     }
 
     fn read_positions(gpu: &super::super::TestGpu, field: &ParticleField) -> Vec<[f32; 4]> {
