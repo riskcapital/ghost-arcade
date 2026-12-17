@@ -1,6 +1,6 @@
 import { hasShaderContent } from '$lib/types';
 import { layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
-import {sanitizeStoredInteractive} from '../mobile/studio/interactive';
+import {sanitizeStoredInteractive, validateScene, type InteractiveScene} from '../mobile/studio/interactive';
 import { safetyList } from '../community/blocklist';
 import { dropRetiredLayerSource, isRetiredEffectClip } from '../plugins/retiredEffects';
 import { addonUsable, checkAddons } from '../addons/addonAccess';
@@ -854,7 +854,7 @@ void main() {
     addInteractive3DLayer(): string | undefined {
       const current = get({ subscribe });
       const scene = reliefStarterScene(stageShapes(current.layers));
-      const id = this.addLayer('Interactive 3D', 'interactive');
+      const id = this.addLayer('Interactive', 'interactive');
       if (!id) return undefined;
       update((project) => ({
         ...project,
@@ -868,6 +868,58 @@ void main() {
       // Add and fill are one step: undo removes the layer at once.
       amendLastHistoryStep();
       return id;
+    },
+
+    /**
+     * Replace an Interactive layer's scene (its inline panel). With `gesture`
+     * (a slider drag) the edits of that gesture are one undo step; without,
+     * this edit is one step. The scene is validated first; a bad one is refused.
+     */
+    setInteractiveScene(layerId: string, scene: InteractiveScene, gesture?: string): boolean {
+      let next: InteractiveScene;
+      try {
+        next = validateScene(scene);
+      } catch (error) {
+        console.warn('[Store] Interactive scene refused:', error);
+        return false;
+      }
+      let changed = false;
+      update((project) => ({
+        ...project,
+        layers: project.layers.map((l) => {
+          if (l.id !== layerId || !l.source?.effectSource?.interactiveScene) return l;
+          changed = true;
+          return { ...l, source: { ...l.source, effectSource: { ...l.source.effectSource, interactiveScene: next } } };
+        }),
+      }));
+      if (!changed) return false;
+      if (gesture) scheduleHistorySnapshot(editKey('interactive', layerId, gesture));
+      else recordDiscreteAction();
+      return true;
+    },
+
+    /**
+     * The stage's blocks from the shapes mapped now (each visible
+     * corner-mapped layer's outline), keeping the stage's look: each new
+     * block takes an old block's finish in turn, zones stay. One undo step.
+     * Returns how many shapes came in (0: nothing mapped, nothing changed).
+     */
+    syncInteractiveStageShapes(layerId: string): number {
+      const current = get({ subscribe });
+      const scene = current.layers.find((l) => l.id === layerId)?.source?.effectSource?.interactiveScene as InteractiveScene | undefined;
+      if (!scene?.world) return 0;
+      const fresh = reliefStarterScene(stageShapes(current.layers, layerId)).surfaces.filter((s) => s.behavior === 'solid');
+      if (!stageShapes(current.layers, layerId).length) return 0;
+      const old = scene.surfaces.filter((s) => s.behavior === 'solid');
+      const blocks = fresh.map((b, i) => ({ ...b, finish: old.length ? old[i % old.length].finish : b.finish, height: old.length ? old[i % old.length].height : b.height }));
+      const kept = scene.surfaces.filter((s) => s.behavior !== 'solid');
+      return this.setInteractiveScene(layerId, { ...scene, surfaces: [...blocks, ...kept].slice(0, 32) }) ? blocks.length : 0;
+    },
+
+    /** A 2D Interactive layer onto the Apparition stage: the new-layer stage from the shapes mapped now. One undo step. */
+    startInteractiveStage(layerId: string): boolean {
+      const current = get({ subscribe });
+      return this.setInteractiveScene(layerId, reliefStarterScene(stageShapes(current.layers, layerId)));
     },
 
     /**

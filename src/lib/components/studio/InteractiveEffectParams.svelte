@@ -18,6 +18,8 @@
   export let supportsCrossfader = false;
   /** Offer the keyframe button on each parameter. */
   export let keyframes = false;
+  /** The Apparition stage draws the scene: only the params it plays are shown (its orbs' look and physics sit in Orbs above), without per-param modulation, which the stage does not read. */
+  export let onStage = false;
 
   export let onmove: (delta: number) => void;
   export let onremove: () => void;
@@ -56,8 +58,10 @@
     'haze',
   ];
 
-  $: definitions = effect ? effectParams(effect.kind) : [];
-  $: basicDefinitions = definitions.filter((d) => essentialKeys.includes(d.key)).slice(0, 7);
+  /** The Bouncing Balls params the stage plays here: where the orbs fall from. */
+  const STAGE_KEYS = ['x', 'y', 'radius'];
+  $: definitions = effect ? effectParams(effect.kind).filter((d) => !onStage || STAGE_KEYS.includes(d.key)) : [];
+  $: basicDefinitions = onStage ? definitions : definitions.filter((d) => essentialKeys.includes(d.key)).slice(0, 7);
   $: advancedDefinitions = definitions.filter((d) => !basicDefinitions.includes(d));
   $: positionable = definitions.some((d) => d.key === 'x' || d.key === 'lightX');
 
@@ -77,7 +81,7 @@
         <button class="danger" onclick={onremove} aria-label="Remove effect">×</button>
       </div>
     </div>
-    {#if isEmitter(current.kind)}
+    {#if isEmitter(current.kind) && !onStage}
       <label>
         Emit from
         <select value={current.target} onchange={(e) => onpatch({ target: e.currentTarget.value })}>
@@ -109,13 +113,13 @@
             : '◎ Position emitter on canvas'}
       </button>
     {/if}
-    {#each [{ defs: basicDefinitions, extra: false }, { defs: advancedDefinitions, extra: true }] as section}
+    {#each [{ defs: basicDefinitions, extra: false }, { defs: advancedDefinitions, extra: true }].filter((x) => x.defs.length) as section}
       {#if section.extra}
         <button class="wide disclosure" aria-expanded={advanced} onclick={() => (advanced = !advanced)}>
           {advanced ? '−' : '＋'} Advanced controls <span>{section.defs.length}</span>
         </button>
       {:else}
-        <div class="group-label">Look & motion</div>
+        <div class="group-label">{onStage ? 'Where they fall from' : 'Look & motion'}</div>
       {/if}
       {#if !section.extra || advanced}
         {#each section.defs.filter((d) => applies(d, current.emission)) as def}
@@ -129,6 +133,7 @@
             auto={current.paramAuto?.[def.key]}
             onauto={(v) => onauto(def.key, v)}
             {supportsCrossfader}
+            modulate={!onStage}
             onkeyframe={keyframes ? () => onkeyframe(def) : undefined}
           />
         {/each}

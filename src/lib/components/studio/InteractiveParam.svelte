@@ -10,6 +10,8 @@
   export let mod: ParamModulation | undefined = undefined;
   export let auto: AutoConfig | undefined = undefined;
   export let supportsCrossfader = true;
+  /** Offer Mod / Auto (off where the engine plays only the stored value). */
+  export let modulate = true;
 
   /** The value is about to change: remember the scene for undo. */
   export let onstart: () => void = () => {};
@@ -71,6 +73,7 @@
   <div class="head">
     <label for={inputId}>{def.label}</label>
     <output>{value.toFixed(def.step === 1 ? 0 : 2)}</output>
+{#if modulate}
     <button
       bind:this={anchor}
       class:assigned={!!auto || (!!mod && mod.source !== 'manual')}
@@ -79,6 +82,7 @@
     >
       {modSourceLabel(activeSource, !!auto)}
     </button>
+    {/if}
     {#if onkeyframe}
       <button onclick={onkeyframe} title="Add keyframe at playhead" aria-label={`Keyframe ${def.label}`}>◇</button>
     {/if}
