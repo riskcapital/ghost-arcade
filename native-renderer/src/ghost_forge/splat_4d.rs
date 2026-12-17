@@ -123,18 +123,30 @@ impl GaussianCloud {
     /// Read a splat or point-cloud PLY, at most `max` Gaussians evenly over
     /// the file.
     pub(crate) fn read_ply(path: &Path, max: usize) -> Result<Self, String> {
+        Self::read_ply_with_progress(path, max, &LoadProgress::new())
+    }
+
+    fn read_ply_with_progress(path: &Path, max: usize, progress: &LoadProgress) -> Result<Self, String> {
         let file = std::fs::File::open(path).map_err(|err| format!("{}: {err}", path.display()))?;
-        Self::from_reader(file, max)
+        if let Ok(meta) = file.metadata() {
+            progress.total.store(meta.len(), std::sync::atomic::Ordering::Relaxed);
+        }
+        Self::from_reader_with(Counted { inner: file, progress }, max, Some(progress))
     }
 
     /// A `.ply` or `.splat` file, by extension.
     pub(crate) fn read(path: &Path, max: usize) -> Result<Self, String> {
+        Self::read_with_progress(path, max, &LoadProgress::new())
+    }
+
+    /// `read`, reporting how far it has got.
+    pub(crate) fn read_with_progress(path: &Path, max: usize, progress: &LoadProgress) -> Result<Self, String> {
         let splat = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("splat"));
         if splat {
             let bytes = std::fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
             Self::from_splat_bytes(&bytes, max)
         } else {
-            Self::read_ply(path, max)
+            Self::read_ply_with_progress(path, max, progress)
         }
     }
 
@@ -183,6 +195,10 @@ impl GaussianCloud {
     }
 
     pub(crate) fn from_reader(reader: impl std::io::Read, max: usize) -> Result<Self, String> {
+        Self::from_reader_with(reader, max, None)
+    }
+
+    fn from_reader_with(reader: impl std::io::Read, max: usize, progress: Option<&LoadProgress>) -> Result<Self, String> {
         use crate::audio_visuals::ply_reader::read_vertex_table;
         let mut names: Vec<String> = [
             "x", "y", "z", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3", "opacity", "f_dc_0", "f_dc_1",
@@ -250,7 +266,7 @@ impl GaussianCloud {
         }
         let mut cloud = Self { gaussians, source_count: table.source_count, native };
         if !native {
-            cloud.estimate_surfels(&positions);
+            cloud.estimate_surfels(&positions, progress);
         }
         cloud.normalise();
         Ok(cloud)
@@ -271,8 +287,11 @@ impl GaussianCloud {
     /// Points to surfels: each point's neighbours (a hash grid) give a
     /// covariance; its two long axes span the disc, the shortest is the
     /// normal. Sized to the local spacing so the surface closes.
-    fn estimate_surfels(&mut self, points: &[[f32; 3]]) {
+    fn estimate_surfels(&mut self, points: &[[f32; 3]], progress: Option<&LoadProgress>) {
         let n = points.len();
+        if let Some(p) = progress {
+            p.surfels(0, n);
+        }
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
         for p in points {
             for k in 0..3 {
@@ -295,6 +314,11 @@ impl GaussianCloud {
         }
         let mut near: Vec<(f32, u32)> = Vec::with_capacity(64);
         for (i, p) in points.iter().enumerate() {
+            if let Some(progress) = progress
+                && i % 16_384 == 0
+            {
+                progress.surfels(i, n);
+            }
             near.clear();
             let (cx, cy, cz) = key(p);
             for dz in -1..=1 {
@@ -350,7 +374,9 @@ impl GaussianCloud {
                 m = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
             }
             let ratio = (values[order[0]].max(1e-12) / values[order[1]].max(1e-12)).sqrt().clamp(1.0, 1.8);
-            let tangent = local.clamp(spacing * 0.4, spacing * 3.0) * 0.47;
+            // Wide enough that neighbours overlap into a closed surface: thinner
+            // discs left pinholes the back of the scan (lit from behind) showed through.
+            let tangent = local.clamp(spacing * 0.4, spacing * 3.0) * 0.55;
             let g = &mut self.gaussians[i];
             g.scale[0] = tangent * ratio.sqrt();
             g.scale[1] = tangent / ratio.sqrt();
@@ -387,7 +413,7 @@ impl GaussianCloud {
             source_count: count as u64,
             native: false,
         };
-        cloud.estimate_surfels(&points);
+        cloud.estimate_surfels(&points, None);
         cloud
     }
 
@@ -494,46 +520,137 @@ fn quat_from_columns(m: [[f32; 3]; 3]) -> [f32; 4] {
     q.map(|v| v / len)
 }
 
+/// How far a read has got, for the app's progress (`forge_splat_loads`):
+/// the file's bytes read, then (a plain point cloud) the surfels shaped.
+#[derive(Debug, Default)]
+pub(crate) struct LoadProgress {
+    bytes: std::sync::atomic::AtomicU64,
+    total: std::sync::atomic::AtomicU64,
+    /// Surfels shaped, per mille; `u32::MAX` until that stage starts.
+    surfels: std::sync::atomic::AtomicU32,
+}
+
+/// What a read in progress is doing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LoadStage {
+    Read,
+    Surfels,
+}
+
+impl LoadProgress {
+    fn new() -> Self {
+        let p = Self::default();
+        p.surfels.store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
+        p
+    }
+
+    /// The stage, and how far through the whole read (0..1): the file is
+    /// the first 70% for a point cloud (its surfels the rest), all of it for
+    /// a splat file.
+    pub(crate) fn get(&self) -> (LoadStage, f32) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let total = self.total.load(Relaxed).max(1) as f32;
+        let read = (self.bytes.load(Relaxed) as f32 / total).clamp(0.0, 1.0);
+        match self.surfels.load(Relaxed) {
+            u32::MAX => (LoadStage::Read, read * 0.7),
+            done => (LoadStage::Surfels, 0.7 + 0.3 * (done as f32 / 1000.0).clamp(0.0, 1.0)),
+        }
+    }
+
+    fn surfels(&self, done: usize, of: usize) {
+        self.surfels.store((done * 1000 / of.max(1)) as u32, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// A reader that counts its bytes into a `LoadProgress`.
+struct Counted<'a, R> {
+    inner: R,
+    progress: &'a LoadProgress,
+}
+
+impl<R: std::io::Read> std::io::Read for Counted<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.progress.bytes.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
 /// A splat file read on a worker thread; the render thread only looks.
+///
+/// Reads are shared: the app preloads a Splat layer's file before it hands
+/// the layer to Apparition (`forge_splat_preload`), and the Forge layer that
+/// then asks for the same file gets the same read, finished or not. A
+/// finished cloud is kept a while after the last ask, so switching Relight
+/// off and on, or back to a file just used, does not read it again.
 #[derive(Debug)]
 pub(crate) struct SplatLoad {
     pub(crate) path: String,
+    /// Most Gaussians it reads (`maxSplats`).
+    pub(crate) max: usize,
     state: Mutex<Option<Result<Arc<GaussianCloud>, String>>>,
     /// When it started (a failed read is tried again a little later).
     pub(crate) started: std::time::Instant,
+    progress: LoadProgress,
 }
 
-/// The last cloud read, kept a while: switching Relight off and on drops the
-/// layer's GPU copy, and reading a large scan again took seconds of nothing.
-static LAST_CLOUD: Mutex<Option<(String, usize, std::time::Instant, Arc<GaussianCloud>)>> = Mutex::new(None);
-const LAST_CLOUD_KEEP: std::time::Duration = std::time::Duration::from_secs(120);
+/// Every read, and when it was last asked for.
+static LOADS: Mutex<Vec<(Arc<SplatLoad>, std::time::Instant)>> = Mutex::new(Vec::new());
+/// How long a finished cloud nobody draws is kept.
+const LOAD_KEEP: std::time::Duration = std::time::Duration::from_secs(120);
+/// At most this many finished clouds nobody draws are kept (each is ~160 bytes a Gaussian).
+const LOAD_KEEP_IDLE: usize = 2;
 
 impl SplatLoad {
+    /// The read of `path` (at most `max` Gaussians): one already under way
+    /// or kept that serves it, or a new one.
     pub(crate) fn start(path: String, max: usize) -> Arc<Self> {
-        let load = Arc::new(Self { path: path.clone(), state: Mutex::new(None), started: std::time::Instant::now() });
-        if let Ok(mut last) = LAST_CLOUD.lock() {
-            match last.as_mut() {
-                Some((p, m, at, cloud)) if *p == path && *m == max && at.elapsed() < LAST_CLOUD_KEEP => {
-                    *at = std::time::Instant::now();
-                    if let Ok(mut state) = load.state.lock() {
-                        *state = Some(Ok(Arc::clone(cloud)));
-                    }
-                    return load;
-                }
-                Some((_, _, at, _)) if at.elapsed() >= LAST_CLOUD_KEEP => *last = None,
-                _ => {}
-            }
+        let Ok(mut loads) = LOADS.lock() else { return Self::spawn(path, max) };
+        let now = std::time::Instant::now();
+        // Forget failures (they are tried again) and idle clouds past their time.
+        loads.retain(|(load, asked)| {
+            !matches!(load.ready(), Err(_)) && (Arc::strong_count(load) > 1 || asked.elapsed() < LOAD_KEEP)
+        });
+        let mut idle: Vec<usize> = (0..loads.len()).filter(|&i| Arc::strong_count(&loads[i].0) == 1).collect();
+        if idle.len() > LOAD_KEEP_IDLE {
+            idle.sort_by_key(|&i| loads[i].1);
+            let drop: std::collections::HashSet<usize> = idle[..idle.len() - LOAD_KEEP_IDLE].iter().copied().collect();
+            let mut k = 0;
+            loads.retain(|_| {
+                k += 1;
+                !drop.contains(&(k - 1))
+            });
         }
+        if let Some(entry) = loads.iter_mut().find(|(load, _)| load.path == path && load.serves(max)) {
+            entry.1 = now;
+            return Arc::clone(&entry.0);
+        }
+        let load = Self::spawn(path, max);
+        loads.push((Arc::clone(&load), now));
+        load
+    }
+
+    /// Whether this read can stand in for one of `max` Gaussians: it reads
+    /// at least as many, or it holds the whole file. A finished read of far
+    /// more than asked (a lower Point Density) is not used.
+    fn serves(&self, max: usize) -> bool {
+        match self.ready() {
+            Ok(Some(cloud)) => {
+                let complete = cloud.gaussians.len() as u64 >= cloud.source_count;
+                (complete || self.max >= max) && cloud.gaussians.len() <= max.saturating_mul(2).max(1000)
+            }
+            Ok(None) => self.max >= max,
+            Err(_) => false,
+        }
+    }
+
+    fn spawn(path: String, max: usize) -> Arc<Self> {
+        let load = Arc::new(Self { path: path.clone(), max, state: Mutex::new(None), started: std::time::Instant::now(), progress: LoadProgress::new() });
         let worker = Arc::clone(&load);
         let spawned = std::thread::Builder::new().name("forge-splat-ply".to_string()).spawn(move || {
             // App paths arrive as ghost-asset:// or file:// URIs.
             let file = crate::media_decode::local_media_path_from_uri(&path).unwrap_or_else(|| path.clone().into());
-            let result = GaussianCloud::read(&file, max).map(Arc::new);
-            if let Ok(cloud) = &result
-                && let Ok(mut last) = LAST_CLOUD.lock()
-            {
-                *last = Some((path.clone(), max, std::time::Instant::now(), Arc::clone(cloud)));
-            }
+            let result = GaussianCloud::read_with_progress(&file, max, &worker.progress).map(Arc::new);
             if let Ok(mut state) = worker.state.lock() {
                 *state = Some(result);
             }
@@ -552,6 +669,22 @@ impl SplatLoad {
             None => Ok(None),
             Some(Ok(cloud)) => Ok(Some(Arc::clone(cloud))),
             Some(Err(err)) => Err(err.clone()),
+        }
+    }
+
+    /// Where the read is, for the status: `{ path, state, stage, progress, points, reason }`.
+    pub(crate) fn status(&self) -> serde_json::Value {
+        match self.ready() {
+            Ok(Some(cloud)) => serde_json::json!({ "path": self.path, "state": "ready", "points": cloud.gaussians.len() }),
+            Ok(None) => {
+                let (stage, progress) = self.progress.get();
+                let stage = match stage {
+                    LoadStage::Read => "read",
+                    LoadStage::Surfels => "surfels",
+                };
+                serde_json::json!({ "path": self.path, "state": "loading", "stage": stage, "progress": progress })
+            }
+            Err(reason) => serde_json::json!({ "path": self.path, "state": "failed", "reason": reason }),
         }
     }
 }
@@ -693,13 +826,15 @@ struct SplatUniforms {
     brush: [f32; 4],   // shatter brush origin xyz (cloud units), radius
     brush_x: [f32; 4], // shattered now, a frame ago
     fx: [f32; 4],      // effect kind, x now, x a frame ago, shape
-    fx2: [f32; 4],     // point graph motion on, point size scale, glow gain, _
+    fx2: [f32; 4],     // point graph motion on, point size scale, glow gain, surfels (a point cloud)
     fit: Mat4,
     unfit: Mat4,
 }
 
 /// One cloud's GPU buffers.
 pub(crate) struct SplatCloud {
+    /// Surfels shaped from a plain point cloud (not a splat file's own Gaussians).
+    pub(crate) surfels: bool,
     /// Local forward travel, last step and scale variety for the built-in pelagic stream.
     pub(crate) passage:Option<[f32;3]>,
     pub(crate) count: u32,
@@ -755,6 +890,7 @@ impl SplatCloud {
             count,
             radius,
             box_fit,
+            surfels: !cloud.native,
             passage:None,
             gaussians: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Forge Splat Gaussians"),
@@ -844,6 +980,8 @@ pub(crate) struct PreparedSplat<'a> {
     /// Shadow layers whose light can reach the cloud.
     shadow_layers: u32,
     shadow_instances: u32,
+    /// Cores drawn: every `core stride`-th Gaussian by index.
+    core_instances: u32,
 }
 
 /// The point graph's per-point motion (generated from splatNative.ts).
@@ -867,7 +1005,7 @@ struct Splat {
     brush: vec4f,   // shatter brush origin (cloud units), radius
     brush_x: vec4f, // shattered now, a frame ago
     fx: vec4f,      // effect kind (splat_fx.rs), x now, x a frame ago, shape
-    fx2: vec4f,     // point graph motion on, point size scale, glow gain, _
+    fx2: vec4f,     // point graph motion on, point size scale, glow gain, surfels (a point cloud)
     fit: mat4x4f,   // cloud space -> the point graph's framing (splat_frame.rs)
     unfit: mat4x4f,
 };
@@ -1243,6 +1381,8 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
     let i = id.x + id.y * groups.x * 256u;
     if (i >= u32(splat.origin.w)) { return; }
     keys[i] = INVALID;
+    // No core unless this frame says so (cores are drawn by index, below).
+    projected[i].prev.w = 0.0;
     let l = live[i];
     let opacity = l.pos.w;
     if (opacity < 1.0 / 255.0) { return; }
@@ -1283,8 +1423,9 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
     if (abs(b) > 1e-9) { v1 = normalize(vec2f(b, l1 - a)); } else if (c > a) { v1 = vec2f(0.0, 1.0); }
     let v2 = vec2f(-v1.y, v1.x);
     // Extent where the Gaussian falls to 1/96 (the rest is invisible
-    // under the blend and costs a third of the fill).
-    let k = sqrt(2.0 * log(max(opacity * 96.0, 1.0001)));
+    // under the blend and costs a third of the fill); a point cloud's
+    // surfels overlap their neighbours, so theirs stop at 1/48.
+    let k = sqrt(2.0 * log(max(opacity * select(96.0, 48.0, splat.fx2.w > 0.5), 1.0001)));
     let r1 = min(k * sqrt(l1), 1024.0);
     let r2 = min(k * sqrt(l2), 1024.0);
 
@@ -1351,7 +1492,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
     // The core's depth sits a little behind the Gaussian (its own depth
     // and a margin for the surface's thickness), so the blended pass after
     // it keeps every splat of the front surface and early-Z drops the rest.
-    let margin = 2.5 * max(max(length(ax), length(ay)), length(az)) + 0.002 * tz;
+    let margin = 3.5 * max(max(length(ax), length(ay)), length(az)) + 0.002 * tz;
     let back_clip = frame.proj * vec4f(t.xy, t.z - margin, 1.0);
     // Where alpha falls below the core threshold, relative to the extent.
     let core_k = sqrt(2.0 * log(max(opacity / max(splat.extra.y, 1e-3), 1.0001)));
@@ -1438,20 +1579,28 @@ struct VsOut {
     @location(2) @interpolate(flat) color: vec4f,
     @location(3) @interpolate(flat) normal: vec4f,
     @location(4) @interpolate(flat) velocity: vec2f,
+    // The quad's own coordinates, -1..1 (the core's ellipse is inside them).
+    @location(5) corner: vec2f,
 };
 
 fn splat_vertex(v: u32, instance: u32, core: bool) -> VsOut {
-    var index = instance;
-    if (core) { index = min(instance * u32(splat.sort.w), arrayLength(&sorted) - 1u); }
-    let s = projected[sorted[index]];
+    // Cores are opaque depth: their order does not matter, so a dense cloud
+    // draws a fixed subset of them by index (every `core stride`-th
+    // Gaussian). A subset of the sorted list changed from frame to frame
+    // with the drift and the sort's ties, and the holes between cores
+    // shimmered.
+    var s: Projected;
+    if (core) { s = projected[min(instance * u32(splat.sort.w), u32(splat.origin.w) - 1u)]; }
+    else { s = projected[sorted[instance]]; }
     let corner = array(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0))[v];
     var offset = corner.x * s.axes.xy + corner.y * s.axes.zw;
     var z = s.center.z;
     if (core) {
-        // The quad inscribed in the ellipse where alpha passes the core
-        // threshold (opaque all over: no discard, so early-Z and hidden
-        // surface removal stay on), pushed back.
-        offset *= min(s.prev.w * 0.72 * sqrt(splat.sort.w), 1.0);
+        // The quad around the ellipse where alpha passes the core threshold
+        // (fs_core keeps the ellipse), pushed back. The inscribed square it
+        // was left gaps between neighbours, and the back of the cloud shone
+        // through them.
+        offset *= min(s.prev.w * sqrt(splat.sort.w), 1.0);
         z = s.prev.z;
     }
     let size = vec2f(frame.cam_params.y, frame.cam_params.z);
@@ -1459,6 +1608,7 @@ fn splat_vertex(v: u32, instance: u32, core: bool) -> VsOut {
     out.clip = vec4f(s.center.xy + offset * 2.0 / size, z, 1.0);
     if (core && s.prev.w <= 0.0) { out.clip = vec4f(2.0, 2.0, 2.0, 1.0); }
     out.offset = offset;
+    out.corner = corner;
     out.conic = s.conic.xyz;
     out.color = vec4f(s.color.rgb, s.center.w);
     out.normal = s.normal;
@@ -1499,6 +1649,10 @@ struct CoreOut {
 
 @fragment
 fn fs_core(in: VsOut) -> CoreOut {
+    // The core is the ellipse inside its quad (the Gaussian's own shape), not
+    // the square: corners past a thin strand or an edge cut dark notches
+    // into what is behind it.
+    if (dot(in.corner, in.corner) > 1.0) { discard; }
     var out: CoreOut;
     out.color = vec4f(0.0);
     out.norm_rough = in.normal;
@@ -1533,7 +1687,10 @@ fn vs_splat_shadow(@builtin(vertex_index) v: u32, @builtin(instance_index) insta
     var a = rot[0] * s.x; var b = rot[1] * s.y;
     if (s.x <= s.y && s.x <= s.z) { a = rot[1] * s.y; b = rot[2] * s.z; }
     else if (s.y <= s.x && s.y <= s.z) { a = rot[0] * s.x; b = rot[2] * s.z; }
-    let p = l.pos.xyz + (corner.x * a + corner.y * b) * (2.0 * sqrt(f32(stride)));
+    // A point cloud's surfels are drawn wider than they cast (splat_4d
+    // `estimate_surfels`): its casting discs stay the size they were.
+    let grow = select(2.0, 1.7, splat.fx2.w > 0.5);
+    let p = l.pos.xyz + (corner.x * a + corner.y * b) * (grow * sqrt(f32(stride)));
     out.clip = light_view_proj * (splat.model * vec4f(p, 1.0));
     out.uv = corner;
     return out;
@@ -1795,7 +1952,7 @@ impl SplatPass {
             brush: [draw.brush.origin[0], draw.brush.origin[1], draw.brush.origin[2], draw.brush.radius.max(1e-3)],
             brush_x: [draw.brush.x, draw.brush.prev, cloud.passage.map_or(-1., |p| p[0]), cloud.passage.map_or(0., |p| p[1])],
             fx: draw.fx,
-            fx2: [if draw.classic.is_some() { 1.0 } else { 0.0 }, draw.point_scale.max(0.01), 3.0, 0.0],
+            fx2: [if draw.classic.is_some() { 1.0 } else { 0.0 }, draw.point_scale.max(0.01), 3.0, if cloud.surfels { 1.0 } else { 0.0 }],
             fit: cloud.box_fit,
             unfit: inverse(&cloud.box_fit),
         };
@@ -1814,6 +1971,7 @@ impl SplatPass {
             shadow: bind(device, &self.shadow_layout, &[&c.uniforms, &c.live]),
             shadow_layers,
             shadow_instances: c.count.div_ceil(stride),
+            core_instances: c.count.div_ceil(core_stride),
         }
     }
 
@@ -1913,11 +2071,10 @@ impl SplatPass {
     #[cfg(test)]
     pub(crate) fn draw_part(&self, pass: &mut wgpu::RenderPass, lit_group: &wgpu::BindGroup, splats: &[PreparedSplat], core: bool) {
         pass.set_bind_group(0, lit_group, &[]);
-        let (pipeline, args) = if core { (&self.core, 16) } else { (&self.color, 0) };
-        pass.set_pipeline(pipeline);
+        pass.set_pipeline(if core { &self.core } else { &self.color });
         for s in splats {
             pass.set_bind_group(1, &s.raster, &[]);
-            pass.draw_indirect(&s.draw.cloud.args, args);
+            if core { pass.draw(0..4, 0..s.core_instances) } else { pass.draw_indirect(&s.draw.cloud.args, 0) }
         }
     }
 
@@ -1929,12 +2086,15 @@ impl SplatPass {
             return;
         }
         pass.set_bind_group(0, lit_group, &[]);
-        for (pipeline, args) in [(&self.core, 16), (&self.color, 0)] {
-            pass.set_pipeline(pipeline);
-            for s in splats {
-                pass.set_bind_group(1, &s.raster, &[]);
-                pass.draw_indirect(&s.draw.cloud.args, args);
-            }
+        pass.set_pipeline(&self.core);
+        for s in splats {
+            pass.set_bind_group(1, &s.raster, &[]);
+            pass.draw(0..4, 0..s.core_instances);
+        }
+        pass.set_pipeline(&self.color);
+        for s in splats {
+            pass.set_bind_group(1, &s.raster, &[]);
+            pass.draw_indirect(&s.draw.cloud.args, 0);
         }
     }
 }
