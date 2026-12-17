@@ -1041,9 +1041,12 @@
   font-weight: var(--ga-weight-control, 600);
   color: var(--ga-ink-0);
 }
+/* One equal column per option, whatever the count (Engine has two,
+   Effects on the world three). */
 .interactive-workspace .world-flat {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 2px;
   padding: 2px;
   background: var(--ga-slot);
@@ -1052,7 +1055,13 @@
 }
 .interactive-workspace .world-flat button:not(:where(.param *, .mt *, .studio-timeline *)) {
   min-height: var(--ga-control-h-sm, 22px);
+  min-width: 0;
   padding: 0 6px;
+  justify-content: center;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-color: transparent;
   background: transparent;
   color: var(--ga-ink-1);
@@ -1354,8 +1363,9 @@
   stroke-width: 3px;
 }
 
-.interactive-workspace .world-source {
-  grid-template-columns: repeat(2, 1fr);
+/* A segmented row's note sits under it with a little air. */
+.interactive-workspace .world-flat + .hint {
+  margin-top: 6px;
 }
 
 .interactive-workspace .file-button {
