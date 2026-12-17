@@ -24,6 +24,11 @@ pub(crate) struct Matter {
 }
 
 impl Matter {
+    /// GPU bytes of the shared passes' frame-sized targets.
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        self.mpm.memory_bytes() + self.sdf.memory_bytes()
+    }
+
     pub(crate) fn new(device: &wgpu::Device, forge: &GhostForge) -> Self {
         let sdf = SdfPasses::new(device, &forge.lit_layout);
         let mpm = MpmPasses::new(device, &forge.lit_layout, &sdf.light_layout, &sdf.scene_layout);
@@ -50,7 +55,17 @@ impl Matter {
         fresh_liquid: bool,
     ) {
         self.sdf.write_lights(queue, lights);
-        let draws: Vec<_> = solvers.iter().filter(|s| s.active > 0).map(|s| self.mpm.prepare(device, s)).collect();
+        let live: Vec<&MpmSolver> = solvers.iter().copied().filter(|s| s.active > 0).collect();
+        self.mpm.retain_draws(&live);
+        let draws: Vec<_> = live.iter().map(|s| self.mpm.prepare(device, queue, s)).collect();
+        // Screen-space targets nothing draws into this frame go (a pour that
+        // stopped, or a liquid now drawn as a volume): tens of MB at 1080p.
+        if !draws.iter().any(MpmPasses::is_liquid) {
+            self.mpm.release_liquid();
+        }
+        if draws.iter().all(MpmPasses::is_liquid) {
+            self.mpm.release_grains();
+        }
         forge.particle_pass.encode_simulate(encoder, &frame.lit_group, &frame.particle_systems);
         forge.splat_pass.encode_deform(encoder, &frame.lit_group, &frame.splats);
         // Particle fields run the same four stages as the forge path
@@ -116,7 +131,7 @@ impl Matter {
         let glass = volumes.iter().any(|v| v.is_glass());
         // One liquid surface per frame shares the filter targets.
         if let Some(draw) = liquids.first().filter(|_| fresh_liquid || !self.mpm.has_liquid_surface()) {
-            self.mpm.encode_liquid(device, encoder, targets, &frame.lit_group, draw, focal_px);
+            self.mpm.encode_liquid(device, queue, encoder, targets, &frame.lit_group, draw, focal_px);
         }
         if glass || !liquids.is_empty() {
             self.sdf.copy_scene(device, encoder, targets);
