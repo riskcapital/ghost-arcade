@@ -1,5 +1,15 @@
-import { beforeAll, describe, expect, it } from 'vitest';
-import { get } from 'svelte/store';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { get, writable } from 'svelte/store';
+
+// A Link Audio session with one channel, and listening that only records the ask.
+vi.mock('../sync/linkAudio', async (original) => ({
+  ...(await original<typeof import('../sync/linkAudio')>()),
+  linkAudio: writable({ enabled: true, channels: [{ id: 'ch-1', name: 'Main', peer: 'Live' }], listening: null, level: 0, underruns: 0, error: null }),
+}));
+vi.mock('./musicRuntime', async (original) => ({
+  ...(await original<typeof import('./musicRuntime')>()),
+  startLiveInput: vi.fn(async () => {}),
+}));
 
 // The stores this test loads expect a browser; the same shim the layer tests use.
 function installDomShim(): void {
@@ -64,6 +74,13 @@ describe('Audio Lab actions for agents', () => {
     expect(A.setDrumKit('kit.nope').ok).toBe(false);
     expect(A.setDrumKit('kit.boom', { room: 1 })).toMatchObject({ ok: false });
     expect(A.getAudioLabState().kitLive['kit.veranda'].room).toBe(0.5);
+  });
+
+  it('routes a Link Audio channel to a band input with its monitor off (no doubling, no howl)', async () => {
+    musicStudio.setLiveInput(0, { monitor: true });
+    expect(await A.routeLinkAudioChannel('ch-1', { bandInput: 0 })).toEqual({ ok: true, value: undefined });
+    expect(get(musicStudio).inputDevices[0]).toBe('link-audio:ch-1');
+    expect(get(musicStudio).liveInputs[0].monitor).toBe(false);
   });
 
   it('refuses what cannot work, with why', () => {

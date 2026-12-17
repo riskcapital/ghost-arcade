@@ -8,10 +8,11 @@
   import { onMount } from 'svelte';
   import { musicStudio } from '../../music/musicStudioStore';
   import { startLiveInput } from '../../music/musicRuntime';
-  import { SYSTEM_AUDIO_DEVICE, inputKind, linkAudioChannelOf, linkAudioDeviceId, listAudioInputs, type AudioInputDevice } from '../../music/liveInput';
+  import { SYSTEM_AUDIO_DEVICE, heardWithoutMonitor, inputKind, linkAudioChannelOf, linkAudioDeviceId, listAudioInputs, type AudioInputDevice } from '../../music/liveInput';
   import { linkAudio } from '../../sync/linkAudio';
   import { channelLabel } from '../../sync/linkAudioCore';
   import { liveInputLabel } from '../../music/mixer';
+  import { linkAudioPublish } from '../../music/linkAudioPublishApp';
 
   /** compact drops the hint below it; class styles the select where it sits. */
   let { index, compact = false, class: cls = '' }: { index: number; compact?: boolean; class?: string } = $props();
@@ -25,6 +26,8 @@
   const phone = $derived(devices.filter((d) => inputKind(d.label) === 'phone'));
   const line = $derived(devices.filter((d) => inputKind(d.label) === 'interface'));
   const linkChannel = $derived(linkAudioChannelOf(deviceId));
+  // Monitoring a Link Audio channel while Audio Lab publishes its master can feed it back into itself.
+  const feedbackRisk = $derived(!!linkChannel && s.liveInputs[index]?.monitor === true && $linkAudioPublish.on);
 
   async function refresh() {
     devices = await listAudioInputs();
@@ -44,9 +47,9 @@
 
   function choose(id: string) {
     musicStudio.setInputDevice(index, id);
-    // System audio already plays through this computer: hearing it again
-    // through the mix would double it.
-    if (id === SYSTEM_AUDIO_DEVICE) musicStudio.setLiveInput(index, { monitor: false });
+    // System audio and Link Audio are already heard: monitoring them again
+    // doubles them, or feeds Audio Lab's own published master back into it.
+    if (heardWithoutMonitor(id)) musicStudio.setLiveInput(index, { monitor: false });
     // Choosing where to listen is asking to listen.
     if (!$musicStudio.inputOn) void startLiveInput();
   }
@@ -76,7 +79,9 @@
   {/if}
 </select>
 {#if !compact}
-  {#if linkChannel}
+  {#if feedbackRisk}
+    <span class="hint warn">Monitor is on while Audio Lab shares its sound over Link Audio: if this is that channel it feeds back. Turn Monitor off.</span>
+  {:else if linkChannel}
     <span class="hint">A channel shared over Link Audio: digital, in time with the session, no interface needed.</span>
   {:else if deviceId === SYSTEM_AUDIO_DEVICE}
     <span class="hint">Hears everything this computer plays: a DJ app, a stream, a playlist.{#if isMac} The first time, allow Screen &amp; System Audio Recording.{/if}</span>
@@ -88,4 +93,5 @@
 <style>
   .source { min-width: 0; max-width: 100%; }
   .hint { font-size: var(--ga-text-micro, 10px); line-height: 1.3; color: var(--studio-muted); white-space: normal; }
+  .hint.warn { color: var(--studio-ink); }
 </style>

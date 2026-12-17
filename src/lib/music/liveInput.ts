@@ -50,6 +50,16 @@ export function linkAudioChannelOf(deviceId: string): string | null {
   return deviceId.startsWith(LINK_AUDIO_DEVICE_PREFIX) ? deviceId.slice(LINK_AUDIO_DEVICE_PREFIX.length) || null : null;
 }
 
+/**
+ * A source already heard elsewhere: system audio plays through this computer
+ * and a Link Audio channel through the peer that shares it (or, when it is
+ * Audio Lab's own published master, straight back into the mix: a howl).
+ * Choosing one turns the input's monitor off.
+ */
+export function heardWithoutMonitor(deviceId: string): boolean {
+  return deviceId === SYSTEM_AUDIO_DEVICE || linkAudioChannelOf(deviceId) !== null;
+}
+
 export type InputKind = 'computer' | 'phone' | 'interface';
 
 /** Where an input device lives, from its name: the computer, a phone nearby, or an interface/line input. */

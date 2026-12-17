@@ -7,7 +7,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LiveInputs, linkAudioDeviceId, type BandInputSpec } from './liveInput';
+import { LiveInputs, SYSTEM_AUDIO_DEVICE, heardWithoutMonitor, linkAudioDeviceId, type BandInputSpec } from './liveInput';
 
 const linkTaps = vi.hoisted(() => [] as Array<{ node: object; release: () => void }>);
 vi.mock('../sync/linkAudio', () => ({
@@ -240,5 +240,14 @@ describe('LiveInputs', () => {
     expect(inputs.statuses()[0].error).toBe('The audio input was disconnected.');
     expect(vi.getTimerCount()).toBe(0);
     await flush;
+  });
+});
+
+describe('heardWithoutMonitor', () => {
+  it('is true for sources already heard elsewhere', () => {
+    expect(heardWithoutMonitor(SYSTEM_AUDIO_DEVICE)).toBe(true);
+    expect(heardWithoutMonitor(linkAudioDeviceId('ch-1'))).toBe(true);
+    expect(heardWithoutMonitor('')).toBe(false);
+    expect(heardWithoutMonitor('usb-interface-1')).toBe(false);
   });
 });
