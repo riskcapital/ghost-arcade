@@ -88,7 +88,7 @@ export function setSongSections(songId: string, sections: unknown): ActionResult
 /** Put a clip on the session grid (a beat clip may carry its own kit); null clears the cell. */
 export function setSessionClip(track: TrackId, row: number, raw: unknown | null): ActionResult<string | null> {
   const s = get(musicStudio);
-  if (!(track in s.session)) return fail(`No track "${track}"`);
+  if (!Object.hasOwn(s.session, track)) return fail(`No track "${track}"`);
   if (!Number.isInteger(row) || row < 0 || row >= 64) return fail('Row out of range');
   if (raw === null) {
     musicStudio.setSessionClip(track, row, null);
@@ -106,12 +106,11 @@ export function setSessionClip(track: TrackId, row: number, raw: unknown | null)
 /** The set's drum kit (null: the built-in drums), and optionally a live kit's room, crush and dub echo (0-1). */
 export function setDrumKit(kitId: string | null, live?: Partial<KitLiveSettings> | null): ActionResult<KitLiveSettings | null> {
   if (kitId !== null && !kitById(kitId)) return fail(`No kit "${kitId}"`);
-  musicStudio.setDrumKit(kitId);
   const kit = kitById(kitId);
-  if (live !== undefined && kit) {
-    if (!kit.live) return fail('Room, crush and dub echo are for live kits (kit.splice, kit.veranda, kit.baffle)');
-    musicStudio.setKitLive(kit.id, live);
-  }
+  // Checked before anything changes: a refused call leaves the set's kit alone.
+  if (live !== undefined && live !== null && kit && !kit.live) return fail('Room, crush and dub echo are for live kits (kit.splice, kit.veranda, kit.baffle)');
+  musicStudio.setDrumKit(kitId);
+  if (live !== undefined && kit?.live) musicStudio.setKitLive(kit.id, live);
   return ok(kit?.live ? kitLiveOf(kit, get(musicStudio).kitLive) : null);
 }
 
@@ -121,8 +120,9 @@ export function setDrumKit(kitId: string | null, live?: Partial<KitLiveSettings>
 export function connectCable(from: string, to: string, shape: Partial<CableShape> = {}): ActionResult<string> {
   if (!/^[\w.:-]{1,120}$/.test(from) || !/^[\w.:-]{1,120}$/.test(to)) return fail('Bad jack id');
   const s = get(musicStudio);
-  const id = `cable-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  musicStudio.setCables(s.set, [...(s.cables[s.set] ?? []), { id, from, to, ...shape } as Cable]);
+  const id = `cable-${crypto.randomUUID().slice(0, 13)}`;
+  // The shape first: it can never replace the cable's id or its ends.
+  musicStudio.setCables(s.set, [...(s.cables[s.set] ?? []), { ...shape, id, from, to } as Cable]);
   return get(musicStudio).cables[s.set]?.some((c) => c.id === id) ? ok(id) : fail('That connection is not allowed');
 }
 
@@ -167,7 +167,8 @@ export async function publishAudioLab(on: boolean, name?: string): Promise<Actio
   const { linkAudioPublish } = await import('./linkAudioPublishApp');
   if (name !== undefined) linkAudioPublish.setName(name);
   await linkAudioPublish.setOn(on);
-  return ok();
+  const st = get(linkAudioPublish);
+  return on && st.status === 'error' ? fail(st.error ?? 'Could not publish to Link Audio') : ok();
 }
 
 /** Where a Link Audio channel is heard: the visuals' audio input, or an Audio Lab band input (from 0). */
@@ -176,7 +177,8 @@ export async function routeLinkAudioChannel(channelId: string, to: { visuals: tr
   if ('visuals' in to) {
     const { audioStore } = await import('../stores/audio');
     await audioStore.startLinkAudio(channelId);
-    return ok();
+    const err = get(audioStore).error;
+    return err ? fail(err) : ok();
   }
   const { linkAudioDeviceId } = await import('./liveInput');
   const { startLiveInput } = await import('./musicRuntime');
@@ -194,6 +196,8 @@ export function setLiveMode(mode: LiveMode): ActionResult {
   if (!LIVE_MODES.some((m) => m.id === mode)) return fail('standalone, hybrid or follow');
   musicStudio.setLiveMode(mode);
   if (mode !== 'standalone' && !get(abletonBridge).enabled) void abletonBridge.enable();
+  // Hybrid and Follow Live run on one Ableton Link clock with Live.
+  if (mode !== 'standalone' && !get(abletonLink).enabled) void abletonLink.enable();
   return ok();
 }
 
@@ -218,9 +222,11 @@ export function controlLive(cmd: LiveCommand): ActionResult {
       break;
     case 'clip':
       if (!Number.isInteger(cmd.track) || cmd.track < 0 || cmd.track >= b.tracks.length) return fail('No such track');
+      if (!Number.isInteger(cmd.slot) || cmd.slot < 0 || cmd.slot >= (b.tracks[cmd.track].slots?.length ?? b.scenes.length)) return fail('No such clip slot');
       abletonBridge.launchClip(cmd.track, cmd.slot);
       break;
     case 'stop-track':
+      if (!Number.isInteger(cmd.track) || cmd.track < 0 || cmd.track >= b.tracks.length) return fail('No such track');
       abletonBridge.stopTrack(cmd.track);
       break;
     case 'looper':
