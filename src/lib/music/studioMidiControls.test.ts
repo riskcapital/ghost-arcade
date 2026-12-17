@@ -73,6 +73,7 @@ describe('the studio controls a controller can learn', () => {
       'build.toggle', 'build.drop', 'build.cancel', 'build.length-next', 'build.style-next',
       ...['synth', 'keys', 'drums', 'drone', 'bowls', 'acid', 'xy', 'dubbass', 'siren', 'shots', 'analog', 'scan'].flatMap((id) => ['volume', 'pan', 'mute', 'solo', 'trim', 'send.reverb', 'send.echo', 'send.spring'].map((c) => `mix.${id}.${c}`)),
       'mix.return.reverb', 'mix.return.echo', 'mix.return.spring', 'mix.master',
+      ...['splice', 'veranda', 'baffle'].flatMap((k) => ['room', 'crush', 'echo'].map((c) => `kit.${k}.${c}`)),
       'studio.kill', 'studio.play',
     ];
     expect(controls.STUDIO_MIDI_CONTROLS.map((c) => c.id)).toEqual(expected);

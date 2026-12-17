@@ -9,6 +9,7 @@
   import { musicStudio } from '../../music/musicStudioStore';
   import { kitById, kitLiveOf, kitMenuGroups } from '../../music/tone/kits';
   import StudioKnob from './StudioKnob.svelte';
+  import { kitControlId } from '../../music/studioMidiControls';
 
   let {
     value,
@@ -34,9 +35,9 @@
   </select>
   {#if kit && live}
     <div class="live" role="group" aria-label="{kit.name} live sound">
-      <StudioKnob label="Room" value={live.room} defaultValue={kitLiveOf(kit, {}).room} size={20} format={percent} title="How much of the kit's room you hear" midiPath="studio:kit.{kit.id}.room" onchange={(v) => musicStudio.setKitLive(kit.id, { room: v })} />
-      <StudioKnob label="Crush" value={live.crush} defaultValue={kitLiveOf(kit, {}).crush} size={20} format={percent} title="Parallel compression: a squashed room under the dry hits" midiPath="studio:kit.{kit.id}.crush" onchange={(v) => musicStudio.setKitLive(kit.id, { crush: v })} />
-      <StudioKnob label="Dub echo" value={live.echo} defaultValue={kitLiveOf(kit, {}).echo} size={20} format={percent} title="The tape send on toms and rims: every tom, accented rims in a pattern, and rims you play" midiPath="studio:kit.{kit.id}.echo" onchange={(v) => musicStudio.setKitLive(kit.id, { echo: v })} />
+      <StudioKnob label="Room" value={live.room} defaultValue={kitLiveOf(kit, {}).room} size={20} format={percent} title="How much of the kit's room you hear" midiPath="studio:{kitControlId(kit.id, 'room')}" onchange={(v) => musicStudio.setKitLive(kit.id, { room: v })} />
+      <StudioKnob label="Crush" value={live.crush} defaultValue={kitLiveOf(kit, {}).crush} size={20} format={percent} title="Parallel compression: a squashed room under the dry hits" midiPath="studio:{kitControlId(kit.id, 'crush')}" onchange={(v) => musicStudio.setKitLive(kit.id, { crush: v })} />
+      <StudioKnob label="Dub echo" value={live.echo} defaultValue={kitLiveOf(kit, {}).echo} size={20} format={percent} title="The tape send on toms and rims: every tom, accented rims in a pattern, and rims you play" midiPath="studio:{kitControlId(kit.id, 'echo')}" onchange={(v) => musicStudio.setKitLive(kit.id, { echo: v })} />
       {#if moved}<button class="studio-btn reset" onclick={() => musicStudio.setKitLive(kit.id, null)} title="Put the kit's own room, crush and echo back">Reset</button>{/if}
     </div>
   {/if}
