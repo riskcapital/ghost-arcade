@@ -280,6 +280,16 @@ export interface StageDecl {
     taa?: boolean;
     ssr?: number;
     mirrorRoom?: boolean;
+    /** The mirror room's authored settings (the Reflections controls' defaults). */
+    mirrorFloor?: 'off' | 'mirror' | 'water';
+    mirrorCeiling?: boolean;
+    mirrorLow?: number;
+    mirrorHigh?: number;
+    mirrorWaves?: number;
+    mirrorOrders?: number;
+    /** The empty background's default: the scene's, a colour, or none (cut out). */
+    background?: 'scene' | 'color' | 'none';
+    backgroundColor?: [number, number, number];
     streak?: number;
     dispersion?: number;
     vignette?: number;
@@ -593,6 +603,11 @@ function normalizeStage(
       exposure: isNum(o.exposure) ? o.exposure : undefined,
       ...(typeof o.taa === 'boolean' ? { taa: o.taa } : {}),
       ...(o.mirrorRoom === true ? { mirrorRoom: true } : {}),
+      ...(['off', 'mirror', 'water'].includes(o.mirrorFloor) ? { mirrorFloor: o.mirrorFloor } : {}),
+      ...(typeof o.mirrorCeiling === 'boolean' ? { mirrorCeiling: o.mirrorCeiling } : {}),
+      ...(['scene', 'color', 'none'].includes(o.background) ? { background: o.background } : {}),
+      ...(isVec3(o.backgroundColor) ? { backgroundColor: o.backgroundColor } : {}),
+      ...Object.fromEntries((['mirrorLow', 'mirrorHigh', 'mirrorWaves', 'mirrorOrders'] as const).filter((k) => isNum(o[k])).map((k) => [k, o[k]])),
       ...(isNum(o.ssr) ? { ssr: o.ssr } : {}),
       ...(isNum(o.streak) ? { streak: o.streak } : {}),
       ...(isNum(o.dispersion) ? { dispersion: o.dispersion } : {}),

@@ -48,6 +48,9 @@ pub(crate) struct FrameTargets {
     pub(crate) depth: (wgpu::Texture, wgpu::TextureView),
     pub(crate) norm_rough: (wgpu::Texture, wgpu::TextureView),
     pub(crate) velocity: (wgpu::Texture, wgpu::TextureView),
+    /// The colour the HDR target clears to: the scene's empty background
+    /// (`OpticsSettings::background`), black unless a scene picks one.
+    pub(crate) clear: [f32; 3],
 }
 
 impl FrameTargets {
@@ -59,6 +62,7 @@ impl FrameTargets {
             depth: target_texture(device, "Forge Depth", width, height, DEPTH_FORMAT),
             norm_rough: target_texture(device, "Forge Normal Roughness", width, height, NORMAL_FORMAT),
             velocity: target_texture(device, "Forge Velocity", width, height, VELOCITY_FORMAT),
+            clear: [0.0; 3],
         }
     }
 
@@ -80,7 +84,7 @@ impl FrameTargets {
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Forge G-Buffer"),
             color_attachments: &[
-                attachment(&self.hdr_color.1, op(wgpu::Color::BLACK)),
+                attachment(&self.hdr_color.1, op(wgpu::Color { r: self.clear[0] as f64, g: self.clear[1] as f64, b: self.clear[2] as f64, a: 1.0 })),
                 attachment(&self.norm_rough.1, op(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 })),
                 attachment(&self.velocity.1, op(wgpu::Color::TRANSPARENT)),
             ],
