@@ -1215,6 +1215,8 @@
     padBitmap = null;
   });
 
+  // The Apparition Map Sim covers this view: stop drawing it underneath.
+  $: renderer?.setSuspended(isDesktopApp && !!$projectionSimScene.environment.apparition);
   $: renderer?.setGizmoMode($projectionSimGizmoMode);
   $: renderer?.setPickProjectors(editProjectors);
   $: renderer?.setSelection($selectedProjectionSimTarget);
