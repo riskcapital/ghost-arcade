@@ -445,4 +445,33 @@ describe('undo history', () => {
     expect(runtime.studioTransportPlaying()).toBe(true);
     runtime.killAll();
   });
+
+  it('plays an idle song through from now, on a bar line of the shared clock', async () => {
+    const { createPattern } = await import('./drumPattern');
+    const { launchClockPosition } = await import('../stores/launchClock');
+    const { nextBar } = await import('./loops');
+    const pattern = createPattern(16);
+    pattern.tracks.kick[0] = 1;
+    studio.musicStudio.setSessionClip('beats', 0, { kind: 'beat', id: 'intro-beat', name: 'Intro', pattern });
+    const song = songs.saveSong('Through')!;
+    studio.musicStudio.updateSong(song.id, { grid: { ...song.grid!, sections: [{ name: 'Intro', row: 0, bars: 2 }, { name: 'Out', row: 0, bars: 1 }] } });
+    runtime.killAll();
+    expect(runtime.studioTransportPlaying()).toBe(false);
+    // Mid-bar on the clock.
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    while (launchClockPosition().beat % 4 < 0.5 || launchClockPosition().beat % 4 > 3.5) await wait(20);
+    expect(songs.playSong(0)).toBe(true);
+    const p = get(songs.songPlayback)!;
+    const now = launchClockPosition().beat;
+    // It starts now (no wait for the next bar), and its bar one is a bar line of the clock,
+    // so its sections end on bar lines and the next song's handoff lands on time.
+    expect(p.startBeat % 4).toBe(0);
+    expect(now - p.startBeat).toBeGreaterThanOrEqual(0);
+    expect(now - p.startBeat).toBeLessThan(0.25);
+    const end = p.startBeat + 2 * 4;
+    expect(nextBar(end - 0.3)).toBe(end);
+    expect(runtime.clipPosition('intro-beat')).toBeCloseTo(now - p.startBeat, 1);
+    songs.stopSongPlay();
+    runtime.killAll();
+  });
 });
