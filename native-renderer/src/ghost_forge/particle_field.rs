@@ -320,7 +320,8 @@ fn layout(device: &wgpu::Device, label: &str, visibility: wgpu::ShaderStages, en
 
 fn group(device: &wgpu::Device, label: &str, layout: &wgpu::BindGroupLayout, entries: &[(u32, wgpu::BindingResource)]) -> wgpu::BindGroup {
     let entries: Vec<_> = entries.iter().map(|(binding, resource)| wgpu::BindGroupEntry { binding: *binding, resource: resource.clone() }).collect();
-    device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
+    // The same resources give back last frame's group (no per-frame churn).
+    crate::gpu_object_cache::bind_group(device, Some(label), layout, &entries)
 }
 
 fn whole(buffer: &wgpu::Buffer) -> wgpu::BindingResource<'_> {
@@ -1298,6 +1299,11 @@ impl ParticleField {
     /// A layer's picture for the field to be born from and coloured by
     /// (target mode 3): `Backdrop::set_layer_frame`'s view, or any texture.
     pub(crate) fn set_layer(&mut self, device: &wgpu::Device, pass: &FieldPass, view: Option<&wgpu::TextureView>) {
+        self.spec.layer2[2] = if view.is_some() { 1.0 } else { 0.0 };
+        // The same picture every frame keeps its binding.
+        if view.is_some() && self.sim_layer.as_ref() == view {
+            return;
+        }
         self.sim_layer = view.cloned();
         let layer = self.sim_layer.as_ref().unwrap_or(&pass.dummy_2d);
         self.sim_group = Self::make_sim_group(

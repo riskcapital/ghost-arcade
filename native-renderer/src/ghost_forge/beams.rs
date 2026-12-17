@@ -211,15 +211,11 @@ impl BeamPass {
             self.buffer = Self::make_buffer(device, self.capacity);
         }
         queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(beams));
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Forge Beams"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: forge.frame_buffer().as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&forge.targets.depth.1) },
-                wgpu::BindGroupEntry { binding: 2, resource: self.buffer.as_entire_binding() },
-            ],
-        });
+        let group = crate::gpu_object_cache::bind_group(device, Some("Forge Beams"), &self.layout, &[
+            wgpu::BindGroupEntry { binding: 0, resource: forge.frame_buffer().as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&forge.targets.depth.1) },
+            wgpu::BindGroupEntry { binding: 2, resource: self.buffer.as_entire_binding() },
+        ]);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Forge Beams"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
