@@ -1,6 +1,5 @@
 import { get } from 'svelte/store';
 import { project } from '../../stores/layers';
-import { runAsOneStep } from '../../stores/historyHooks';
 import { compileGraph, type CompileResult } from '../../apparition/compiler';
 import { validateInCore } from '../../apparition/api';
 import { installBundle, openStudio, playSystem, studioTarget, takenIds } from '../../apparition/actions';
@@ -18,7 +17,7 @@ import {
   BUILT_INS, STAGE_SHADER_ID, cannotAdd, stageDef, uniqueInstanceId, writeInstances, type StageInstance,
 } from '../../forge/apparitionStage';
 import type { McpToolResult } from '../mcpTools';
-import { UNKNOWN_LAYER, fail, finite, isObj, layerById, layerIds, newLayerIdSince, ok } from './common';
+import { UNKNOWN_LAYER, fail, finite, isObj, layerById, layerIds, newLayerIdSince, ok, oneStep } from './common';
 
 /**
  * Apparition Studio and Stage for AI clients.
@@ -299,7 +298,7 @@ async function writeGraph(input: Record<string, unknown>): Promise<McpToolResult
   if ('error' in saved) return fail(saved.error, saved.details as unknown[] | undefined);
   if (!layerById(layer!.id)) return fail('The layer was removed meanwhile; the system is saved in the library as ' + saved.id + '.');
   const def = get(apparitionSystems).find((s) => s.id === saved.id)?.def;
-  runAsOneStep(() => project.updateGPULayerContent(layer!.id, { shaderId: apparitionShaderId(saved.id), params: { ...(def?.defaultParams ?? {}) } }));
+  oneStep(() => project.updateGPULayerContent(layer!.id, { shaderId: apparitionShaderId(saved.id), params: { ...(def?.defaultParams ?? {}) } }));
   return ok({ target, layerId: layer!.id, system: saved.id, graph: describeGraph(graph) });
 }
 
@@ -340,7 +339,7 @@ async function writeStage(input: Record<string, unknown>): Promise<McpToolResult
   if (problems.length) return fail('The Stage was not changed.', problems);
 
   let layerId = layer?.id ?? '';
-  runAsOneStep(() => {
+  oneStep(() => {
     if (!layerId) {
       const before = layerIds();
       project.addLayer('Agent Stage', 'apparition');
@@ -362,7 +361,7 @@ async function writeStage(input: Record<string, unknown>): Promise<McpToolResult
 
 async function thumbnail(result: CompileResult): Promise<string | null> {
   if (!result.bundle || typeof document === 'undefined') return null;
-  const v = await renderAndJudge(apparitionParams(result.bundle), () => false, { settle: 1200, gap: 250, limit: 7000 }).catch(() => null);
+  const v = await renderAndJudge(apparitionParams(result.bundle), () => false, { settle: 1200, gap: 250, limit: 15000 }).catch(() => null);
   return v ? 'data:image/jpeg;base64,' + v.jpeg : null;
 }
 
@@ -408,7 +407,7 @@ async function saveSpecter(input: Record<string, unknown>): Promise<McpToolResul
   let layerId: string | undefined;
   if (assign) {
     const def = get(apparitionSystems).find((s) => s.id === saved.id)?.def;
-    runAsOneStep(() => {
+    oneStep(() => {
       if (assign === 'new') layerId = playSystem(saved.id, name, { newLayer: true });
       else if (layerById(assign)) {
         layerId = assign;
