@@ -22,7 +22,7 @@
 
 use super::camera::Vec3;
 use super::creative3d::{arc, hash_bytes, hash_f32s, point_at, strip_indices, Look, Spec, Stroke, SURFACE_H, SURFACE_Y};
-use super::gbuffer::{Finish, GpuMesh, Material, MicroPattern, ModelLook, Vertex};
+use super::gbuffer::{Finish, GpuMesh, Material, ModelLook, Vertex};
 
 /// G-buffer look modes (gbuffer.rs `fs_mesh`).
 pub(crate) const MODE_LIGHT: u32 = 62;
@@ -61,6 +61,8 @@ pub(crate) enum Style {
     Ribbon = 13,
     /// A 2D line or stroke shown flat: the frame itself, pixel for pixel.
     Flat = 14,
+    /// Mirror metal reflecting a studio (liquid chrome): no glow of its own.
+    Mirror = 15,
 }
 
 /// The Lines layer's ten 3D looks.
@@ -165,16 +167,26 @@ impl Shed {
     /// Particles per metre of line at amount 1.
     pub(crate) fn density(self) -> f32 {
         match self {
-            Self::Embers => 700.0,
-            Self::Sparks => 600.0,
-            Self::Pollen => 800.0,
-            Self::Streamers => 900.0,
-            Self::Glitter => 700.0,
-            Self::Dissolve => 1400.0,
-            Self::Fireflies => 160.0,
-            Self::Orbit => 700.0,
-            Self::Motes => 450.0,
-            Self::Smoke => 170.0,
+            Self::Embers => 140.0,
+            Self::Sparks => 260.0,
+            Self::Pollen => 90.0,
+            Self::Streamers => 300.0,
+            Self::Glitter => 160.0,
+            Self::Dissolve => 500.0,
+            Self::Fireflies => 60.0,
+            Self::Orbit => 180.0,
+            Self::Motes => 90.0,
+            Self::Smoke => 30.0,
+        }
+    }
+
+    /// Particles per chain (creative_sparks.rs: a streak, a ribbon, a comet).
+    pub(crate) fn chain(self) -> usize {
+        match self {
+            Self::Sparks => 5,
+            Self::Streamers => 24,
+            Self::Orbit => 6,
+            _ => 1,
         }
     }
 }
@@ -572,7 +584,7 @@ fn step_for(r: f32) -> f32 { (r * 1.2).clamp(0.002, 0.03) }
 /// A line's fixture radius (metres): a 3D light stands proud of the 2D
 /// stroke it follows, about two and a half times its width, never hairline.
 fn line_radius(line: &super::creative3d::Line, spec: &Spec) -> f32 {
-    (1.25 * line.width * SURFACE_H * spec.thickness).max(0.005)
+    (1.6 * line.width * SURFACE_H * spec.thickness).max(0.011 * spec.thickness.max(0.3))
 }
 
 /// Each visible line's centre, resampled (what its particles shed from).
@@ -634,76 +646,72 @@ fn look_parts(look: LineLook) -> Vec<Built> {
     match look {
         // Parts are opaque in the G-buffer: nothing glowing sits inside
         // another part (the outer one would hide it). A glass tube shades
-        // its own gas core.
+        // its own gas core, refraction and streaks.
         LineLook::NeonGlass => vec![
             Built::light(Style::Glass, 1.6, 0.0),
             Built::body(Style::Plain, Surface::Housing),
         ],
-        LineLook::Laser => vec![Built::light(Style::Soft, 10.0, 3.0)],
-        LineLook::LiquidChrome => vec![Built::body(Style::Chrome, Surface::Chrome), Built::light(Style::Core, 4.0, 0.0)],
-        LineLook::Plasma => vec![Built::light(Style::Plasma, 3.2, 0.0)],
+        LineLook::Laser => vec![Built::light(Style::Soft, 9.0, 3.5)],
+        LineLook::LiquidChrome => vec![Built::light(Style::Mirror, 1.0, 0.0)],
+        LineLook::Plasma => vec![Built::light(Style::Plasma, 3.0, 0.0)],
         LineLook::Fibre => vec![Built::light(Style::Fibre, 3.0, 0.0)],
         LineLook::LedTape => vec![Built::body(Style::Plain, Surface::Housing), Built::light(Style::Led, 4.5, 0.0)],
         LineLook::Molten => vec![Built::light(Style::Molten, 4.0, 0.0)],
-        LineLook::Arc => vec![Built::light(Style::Core, 6.0, 0.0), Built::light(Style::Arc, 5.0, 0.0), Built::light(Style::Arc, 4.0, 0.0)],
-        LineLook::Hologram => vec![Built::light(Style::Holo, 2.6, 0.0)],
-        LineLook::Volumetric => vec![Built::light(Style::Soft, 3.2, 1.4)],
+        LineLook::Arc => vec![Built::light(Style::Core, 6.0, 0.0), Built::light(Style::Arc, 5.0, 0.0)],
+        LineLook::Hologram => vec![Built::light(Style::Holo, 2.4, 0.0), Built::light(Style::Holo, 1.1, 1.0)],
+        LineLook::Volumetric => vec![Built::light(Style::Soft, 2.6, 2.2)],
     }
 }
 
-/// One line built as its look, into that look's parts.
+/// One line built as its look, into that look's parts. `r` is the
+/// fixture's radius: thickness and material do most of the work.
 fn build_line(spec: &Spec, line: &super::creative3d::Line, li: usize, look: LineLook, parts: &mut [Built]) {
-    {
-        let mut pts: Vec<[f32; 2]> = line.points.iter().map(|q| spec.at(q[0], q[1])).collect();
-        if line.closed && pts.len() > 2 { pts.push(pts[0]); }
-        if pts.len() < 2 { return; }
-        let r = line_radius(line, spec);
-        let path = resample(spec, &pts, step_for(r), r);
-        if path.is_empty() { return; }
-        let caps = !line.closed;
-        let none = |_: &Sample| [0.0, 0.0];
-        let tag = (li % 256) as u8;
-        match look {
-            LineLook::NeonGlass => {
-                tube(&path, 1.0, r * 2.2, 16, tag, caps, &mut parts[0], none);
-                for x in every(&path, 0.22) { block(&x, [r * 0.8, r * 0.8, r * 1.3], 0.0, tag, &mut parts[1]); }
-            }
-            LineLook::Laser => {
-                tube(&path, 0.5, r * 1.5, 12, tag, caps, &mut parts[0], none);
-            }
-            LineLook::LiquidChrome => {
-                tube(&path, 1.0, r * 1.02, 20, tag, caps, &mut parts[0], none);
-                tube(&path, 0.18, r * 2.0, 8, tag, caps, &mut parts[1], none);
-            }
-            LineLook::Plasma => {
-                tube(&path, 1.0, r * 1.6, 20, tag, caps, &mut parts[0], none);
-            }
-            LineLook::Fibre => {
-                // Five strands: one down the middle, four twisting round it.
-                tube(&path, 0.36, r * 1.2, 8, 0, caps, &mut parts[0], none);
-                for k in 0..4 {
-                    let phase = k as f32 / 4.0 * std::f32::consts::TAU;
-                    tube(&path, 0.36, r * 1.2, 8, (k + 1) as u8, caps, &mut parts[0], move |x: &Sample| {
-                        let a = phase + x.s / (r * 22.0) * std::f32::consts::TAU;
-                        [a.cos() * r * 0.66, a.sin() * r * 0.66]
-                    });
-                }
-            }
-            LineLook::LedTape => {
-                ribbon(&path, 1.25, r * 0.15, |_| 0.0, tag, &mut parts[0]);
-                for x in every(&path, r * 2.2) { block(&x, [r * 1.3, r * 1.3, r * 0.5], r * 0.2, tag, &mut parts[1]); }
-            }
-            LineLook::Molten => tube(&path, 1.0, r * 1.05, 18, tag, caps, &mut parts[0], none),
-            LineLook::Arc => {
-                tube(&path, 0.16, r * 2.1, 6, tag, caps, &mut parts[0], none);
-                tube(&path, 1.2, r * 2.1, 16, tag, caps, &mut parts[1], none);
-                tube(&path, 2.0, r * 2.1, 20, tag.wrapping_add(97), caps, &mut parts[2], none);
-            }
-            LineLook::Hologram => ribbon(&path, 2.4, r * 1.2, |_| 0.0, tag, &mut parts[0]),
-            LineLook::Volumetric => {
-                tube(&path, 1.6, r * 1.8, 18, tag, caps, &mut parts[0], none);
+    let mut pts: Vec<[f32; 2]> = line.points.iter().map(|q| spec.at(q[0], q[1])).collect();
+    if line.closed && pts.len() > 2 { pts.push(pts[0]); }
+    if pts.len() < 2 { return; }
+    let r = line_radius(line, spec);
+    let path = resample(spec, &pts, step_for(r), r);
+    if path.is_empty() { return; }
+    let caps = !line.closed;
+    let none = |_: &Sample| [0.0, 0.0];
+    let tag = (li % 256) as u8;
+    match look {
+        LineLook::NeonGlass => {
+            // A glass tube on dark standoffs.
+            tube(&path, 1.0, r * 2.2, 18, tag, caps, &mut parts[0], none);
+            for x in every(&path, 0.2) { block(&x, [r * 1.1, r * 0.9, r * 1.6], 0.0, tag, &mut parts[1]); }
+        }
+        LineLook::Laser => tube(&path, 0.7, r * 1.5, 12, tag, caps, &mut parts[0], none),
+        LineLook::LiquidChrome => tube(&path, 1.35, r * 1.4, 24, tag, caps, &mut parts[0], none),
+        LineLook::Plasma => {
+            tube(&path, 1.2, r * 1.8, 22, tag, caps, &mut parts[0], none);
+        }
+        LineLook::Fibre => {
+            // Five strands twisting round each other.
+            tube(&path, 0.48, r * 1.4, 10, 0, caps, &mut parts[0], none);
+            for k in 0..4 {
+                let phase = k as f32 / 4.0 * std::f32::consts::TAU;
+                tube(&path, 0.42, r * 1.4, 10, (k + 1) as u8, caps, &mut parts[0], move |x: &Sample| {
+                    let a = phase + x.s / (r * 26.0) * std::f32::consts::TAU;
+                    [a.cos() * r * 0.82, a.sin() * r * 0.82]
+                });
             }
         }
+        LineLook::LedTape => {
+            ribbon(&path, 1.6, r * 0.2, |_| 0.0, tag, &mut parts[0]);
+            for x in every(&path, r * 2.4) { block(&x, [r * 1.5, r * 1.5, r * 0.8], r * 0.25, tag, &mut parts[1]); }
+        }
+        LineLook::Molten => tube(&path, 1.3, r * 1.35, 20, tag, caps, &mut parts[0], none),
+        LineLook::Arc => {
+            tube(&path, 0.2, r * 2.1, 6, tag, caps, &mut parts[0], none);
+            tube(&path, 1.6, r * 2.1, 16, tag, caps, &mut parts[1], none);
+        }
+        LineLook::Hologram => {
+            // Two translucent sheets, one floating in front of the other.
+            ribbon(&path, 2.8, r * 0.6, |_| 0.0, tag, &mut parts[1]);
+            ribbon(&path, 2.2, r * 2.4, |_| 0.0, tag, &mut parts[0]);
+        }
+        LineLook::Volumetric => tube(&path, 3.2, r * 3.4, 20, tag, caps, &mut parts[0], none),
     }
 }
 
@@ -753,7 +761,7 @@ impl PaintPart {
 pub(crate) fn paint_fixtures(spec: &Spec, strokes: &[Stroke]) -> Vec<Built> {
     let mut kinds: Vec<PaintPart> = Vec::new();
     let mut parts: Vec<Built> = Vec::new();
-    let mut get = |k: PaintPart, kinds: &mut Vec<PaintPart>, parts: &mut Vec<Built>| -> usize {
+    let get = |k: PaintPart, kinds: &mut Vec<PaintPart>, parts: &mut Vec<Built>| -> usize {
         if let Some(i) = kinds.iter().position(|x| *x == k) { return i; }
         kinds.push(k);
         parts.push(k.built());
@@ -899,10 +907,9 @@ pub(crate) fn fixture_draw(f: &Fixture, spec: &Spec, boost: f32, framed: bool, f
     let material = match (f.role, f.surface) {
         (Role::Body, Surface::Chrome) => Look::LiquidChrome.material(fallback, 0.0),
         (Role::Body, Surface::Housing) => Material { albedo: [0.025, 0.026, 0.028], roughness: 0.32, metallic: 0.6, clearcoat: 0.4, ..dark },
-        (_, Surface::Glass) if f.style == Style::Glass => Material {
-            albedo: [0.05, 0.052, 0.056], roughness: 0.06, finish: Finish { micro: MicroPattern::Frost, micro_scale: 140.0, micro_strength: 0.12, ..Finish::NONE }, ..dark
-        },
-        _ => dark,
+        // Light: pure emission. Rough and coat-free, so no reflection
+        // passes run on it (its gloss, where it has one, is shaded in).
+        _ => Material { albedo: [0.0; 3], roughness: 1.0, clearcoat: 0.0, ..dark },
     };
     let gain = match f.role {
         // A 2D line shown flat: the frame's own brightness, untouched.
