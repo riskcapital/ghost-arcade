@@ -61,13 +61,18 @@ export type TrackOptions = {
 
 /**
  * The filter's resting cutoff for a Smoothing value (0..1): 3 Hz to 0.2 Hz
- * (the default 0.15 is about 2 Hz). Moving, the cutoff rises with speed, so
- * a still hand is steady and a fast one does not lag.
+ * (the default 0.15 is about 2 Hz), and 0 is no filtering at all (the raw
+ * points, as the setting says). Moving, the cutoff rises with speed, so a
+ * still hand is steady and a fast one does not lag.
  */
 export function smoothingCutoff(smoothing: number): number {
   const s = Math.min(1, Math.max(0, Number.isFinite(smoothing) ? smoothing : 0.15));
+  if (s <= 0) return Number.POSITIVE_INFINITY;
   return 3 * Math.pow(0.2 / 3, s);
 }
+
+/** The most a point is led ahead of where it was seen (stage units): a landmark that jumps does not throw it off the screen. */
+export const MAX_LEAD = 0.12;
 
 const smoothstep = (t: number) => t * t * (3 - 2 * t);
 
@@ -122,7 +127,8 @@ export class PointTrack {
     for (let i = 0; i < this.count * 3; i += 1) {
       const f = this.filters[i];
       this.velocity[i] = f.speed;
-      this.points[i] = f.value + (valid ? f.speed * predict : 0);
+      const lead = valid ? Math.max(-MAX_LEAD, Math.min(MAX_LEAD, f.speed * predict)) : 0;
+      this.points[i] = f.value + lead;
     }
   }
 }
