@@ -1,3 +1,4 @@
+import { isApparitionShaderId as isBuiltinApparition } from '../forge/apparition';
 import { hasShaderContent } from '$lib/types';
 import { engineDate } from '../recording/renderClock';
 import { liveEmittersFor, liveSplatPointer } from '../control/liveEmitters';
@@ -2238,7 +2239,7 @@ export class NativeRendererSync {
     if (audioVoice && (!isEngineVoiceLayer(layer) || !audioReactiveInstrumentsAvailable() || !this.supportsNativeGraphRoute(normalizedShaderId as NativeGraphRouteKind))) return null;
     if (!audioVoice && !isNativeReadyGpuShaderId(normalizedShaderId)) return null;
     // Glass & Liquid: the core's Forge layer renders the preset (forgeMatter.ts).
-    if (normalizedShaderId === 'forge-orrery' || normalizedShaderId === 'forge-bloom' || normalizedShaderId === 'forge-tectonic' || normalizedShaderId === 'forge-loom' || normalizedShaderId === 'forge-mill' || normalizedShaderId === 'forge-mercurial' || normalizedShaderId === 'forge-matter' || normalizedShaderId === 'forge-sculpture' || normalizedShaderId === 'forge-room' || normalizedShaderId === 'apparition-stage' || normalizedShaderId.startsWith('apparition:')) {
+    if (isBuiltinApparition(normalizedShaderId) || normalizedShaderId.startsWith('apparition:')) {
       return this.supportsNativeGraphRoute('forge') ? this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled) : null;
     }
     let kind: NativeGraphRouteKind | null = null;

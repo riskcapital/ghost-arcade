@@ -53,6 +53,22 @@ function installDomShim(): void {
 describe('Music motion on an Apparition particle field', () => {
   beforeAll(installDomShim);
 
+  it('routes the built-in particle instruments on both layer types and honors Music motion off', async () => {
+    const { REEL_IDS } = await import('../forge/particleForms');
+    const { nativeGraphParamsForLayer } = await import('$lib/sync/native/graphs');
+    const { createLayer, createDefaultGPULayerContent } = await import('../types');
+    for (const shaderId of REEL_IDS) {
+      for (const type of ['gpu', 'apparition'] as const) {
+        const layer = createLayer('l1', 'Particles', type);
+        layer.gpuLayerContent = { ...createDefaultGPULayerContent(), shaderId, params: {} };
+        const producer = () => nativeGraphParamsForLayer(layer, 'forge').forge.producers[0];
+        expect(producer()).toMatchObject({ kind: 'particleField', audioMotion: { active: true } });
+        layer.gpuLayerContent.musicMotion = { on: false, amount: 1 };
+        expect(producer().audioMotion).toBeUndefined();
+      }
+    }
+  });
+
   it('reaches the particle field producer end to end', async () => {
     const { refreshApparitionSystems, apparitionShaderId } = await import('./registry');
     const { isAudioMotionSpecter } = await import('$lib/audio/audioMotion');

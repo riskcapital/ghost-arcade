@@ -6,6 +6,7 @@
  * `FieldSpec`. Vectors may be partial: a null entry keeps what another
  * node or the default set.
  */
+import { PARTICLE_FORMS, PARTICLE_WAVES } from '../../forge/particleForms';
 import type { EmitContext, NodeDef, ParamDef, PortDef } from './nodes';
 
 type Part = Record<string, unknown>;
@@ -20,6 +21,7 @@ const text = (key: string, label: string, def: string): ParamDef => ({ key, labe
 export const POINT_SETS: Array<[string, string]> = [
   ['ball', 'Ball'], ['shell', 'Sphere shell'], ['ring', 'Ring'], ['knot', 'Knot'], ['knotSkin', 'Knot lattice'],
   ['sheet', 'Folding sheet'], ['funnel', 'Funnel'], ['cloud', 'Billowing cloud'], ['gyroid', 'Gyroid'],
+  ...PARTICLE_FORMS,
   ['column', 'Twisting column'], ['text', 'Text'], ['picture', 'Layer picture'],
 ];
 const MORPH_SETS = POINT_SETS.filter(([k]) => k !== 'picture');
@@ -217,6 +219,14 @@ export const PARTICLE_NODES: NodeDef[] = [
     inputs: [], outputs: forceOut,
     params: [num('gravity', 'Gravity', -10, 10, 0), num('floor', 'Floor (m)', -10, 3, 0), num('bounce', 'Bounce', 0, 1, 0.3), num('drag', 'Drag', 0, 4, 0.1)],
     fieldPart: (c) => ({ phys: [N(c, 'gravity'), N(c, 'floor'), N(c, 'bounce'), N(c, 'drag')] }),
+  },
+  {
+    type: 'pWave', label: 'Traveling Wave', family: fam,
+    description: 'Send a wave through a Target / Morph formation. Its particles follow with spring inertia.',
+    inputs: [], outputs: forceOut,
+    params: [select('waveMode', 'Motion', PARTICLE_WAVES, '1'), num('depth', 'Depth', 0, 1, 0.34),
+      num('frequency', 'Frequency', 0.1, 14, 4), num('speed', 'Speed', -6, 6, 1.8)],
+    fieldPart: (c) => ({ deformation: [Number(c.v('waveMode')), N(c, 'depth'), N(c, 'frequency'), N(c, 'speed')] }),
   },
   {
     type: 'pShock', label: 'Audio Shock', family: fam,

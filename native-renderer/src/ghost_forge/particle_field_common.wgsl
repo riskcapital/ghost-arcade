@@ -46,6 +46,7 @@ struct Field {
     extra2: vec4f,     // core colour rgb, core size
     loopv: vec4f,      // loop start time, blend share of the period, on, unused
     rect: vec4f,       // the picture's uv rect in its frame (x, y, w, h)
+    deformation: vec4f, // family, amplitude, frequency, speed
     nuclei: array<vec4f, 16>,
 };
 
