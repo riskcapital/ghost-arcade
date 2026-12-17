@@ -158,3 +158,23 @@ describe('Live Loopers through the bridge', () => {
     ]);
   });
 });
+
+describe('Setting up the Live set', () => {
+  it('sends a plan as a setup command that the plan cannot rename or renumber', async () => {
+    const bridge = await load();
+    deliver([hello(8)]);
+    sent.length = 0;
+    void bridge.setupSet({ tracks: [{ name: 'Drums', midi: false }], t: 'delete_track', id: 999 } as never);
+    expect(sent.at(-1)).toMatchObject({ t: 'setup', tracks: [{ name: 'Drums', midi: false }] });
+    expect(sent.at(-1)!.id).not.toBe(999);
+  });
+
+  it('keeps only what the script reads, checked', async () => {
+    const { normalizeSetupPlan } = await import('./abletonBridge');
+    expect(normalizeSetupPlan({ t: 'stop', tracks: [{ name: ' Bass ', midi: true, color: 0xff0000, extra: 1 }], rename: [{ k: 'scene', i: 2, name: 'Drop' }] }))
+      .toEqual({ tracks: [{ name: 'Bass', midi: true, color: 0xff0000 }], rename: [{ k: 'scene', i: 2, name: 'Drop' }] });
+    for (const bad of [null, [], { tracks: 'x' }, { tracks: [{ name: 'A' }] }, { scenes: [{ name: '' }] }, { rename: [{ k: 'device', i: 0, name: 'x' }] }, { rename: [{ k: 'track', i: -1, name: 'x' }] }, { tracks: [{ name: 'A', midi: true, color: 'red' }] }, { scenes: Array.from({ length: 65 }, () => ({ name: 'S' })) }]) {
+      expect(typeof normalizeSetupPlan(bad), JSON.stringify(bad)?.slice(0, 60)).toBe('string');
+    }
+  });
+});

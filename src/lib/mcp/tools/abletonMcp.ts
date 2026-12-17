@@ -1,5 +1,5 @@
 import { get } from 'svelte/store';
-import { abletonBridge, abletonCrossfader } from '../../ableton/abletonBridge';
+import { abletonBridge, abletonCrossfader, normalizeSetupPlan } from '../../ableton/abletonBridge';
 import { LOOPER_COMMANDS, type LooperCommand } from '../../ableton/abletonLooper';
 import { sanitizeAction, type AbletonSource, type VisualAction } from '../../ableton/abletonLinks';
 import { abletonLink } from '../../sync/abletonLink';
@@ -114,9 +114,9 @@ async function control(input: Record<string, unknown>): Promise<McpToolResult> {
       return res.error ? fail(res.error) : ok({ armed: res.armed, input: res.input });
     }
     case 'setup_set': {
-      const plan = isObj(input.plan) ? input.plan : null;
-      if (!plan) return fail('plan is { tracks?: [{ name, midi, color? }], scenes?: [{ name, color? }], rename?: [{ k: track|scene, i, name?, color? }] }.');
-      const res = await abletonBridge.setupSet(plan as never);
+      const plan = normalizeSetupPlan(input.plan);
+      if (typeof plan === 'string') return fail(`${plan}. plan is { tracks?: [{ name, midi, color? }], scenes?: [{ name, color? }], rename?: [{ k: track|scene, i, name?, color? }] }.`);
+      const res = await abletonBridge.setupSet(plan);
       return res ? ok(res) : fail('Live did not answer (the control surface script may need updating).');
     }
     case 'set_locators': {
