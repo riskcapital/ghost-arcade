@@ -77,8 +77,10 @@ export type ApparitionFxState = {
   look: string;
   hands: { Left: PointTrack; Right: PointTrack };
   body: PointTrack;
-  /** Fingertip trails (Comet silk): per tip, uv + speed points, newest last. */
+  /** Fingertip trails (Comet silk): per tip, uv + speed + time points, newest last. */
   trails: number[][];
+  /** Whether each trail's hand was seen last frame (a hand back starts a new trail). */
+  trailLive: boolean[];
   lastTime: number;
 };
 
@@ -88,6 +90,7 @@ export function createApparitionFxState(look: string): ApparitionFxState {
     hands: { Left: new PointTrack(21), Right: new PointTrack(21) },
     body: new PointTrack(BODY_JOINTS),
     trails: Array.from({ length: 10 }, () => []),
+    trailLive: Array.from({ length: 10 }, () => false),
     lastTime: Number.NaN,
   };
 }
@@ -472,30 +475,36 @@ function cometSilk(params: Record<string, unknown>, input: ApparitionFxInput, st
   const [key, accent] = handPalette(params, input.time);
   const bright = clamp(params.handfxBrightness, 0, 2, 1);
   const linger = clamp(params.handfxTrailFade, 0.9, 0.999, 0.985);
-  // Linger 0.9..0.999 as a tail of 0.4..2.4 s at 60 points a second.
-  const keep = Math.round(12 + (linger - 0.9) / 0.099 * 80);
+  // Linger 0.9..0.999 as a tail of 0.4..2.4 s, at any frame rate.
+  const tailSeconds = 0.4 + (linger - 0.9) / 0.099 * 2;
+  const STRIDE = 4;
   const width = clamp(params.handfxTrailThickness, 1, 8, 3) / 3;
   const strokes: unknown[] = [];
   for (const side of ['Left', 'Right'] as const) {
     const h = hands.find((x) => x.side === side);
     TIPS.forEach((tip, k) => {
-      const trail = state.trails[(side === 'Right' ? 5 : 0) + k];
-      if (h && h.presence > 0.05) {
-        const [u, v] = stageUv(aspect, h.points[tip]);
-        const sp = Math.hypot(h.velocity[tip][0], h.velocity[tip][1]);
-        trail.push(u, v, sp);
-      } else if (trail.length) {
-        trail.splice(0, 3);
+      const slot = (side === 'Right' ? 5 : 0) + k;
+      let trail = state.trails[slot];
+      const seen = !!h && h.presence > 0.05;
+      if (seen) {
+        // Back after being lost: a new stroke, not a slash from where it left.
+        if (!state.trailLive[slot] && trail.length) trail = state.trails[slot] = [];
+        const [u, v] = stageUv(aspect, h!.points[tip]);
+        const sp = Math.hypot(h!.velocity[tip][0], h!.velocity[tip][1]);
+        trail.push(u, v, sp, input.time);
       }
-      while (trail.length > keep * 3) trail.splice(0, 3);
-      const n = trail.length / 3;
+      state.trailLive[slot] = seen;
+      // The tail by its age in seconds (a seek back clears it).
+      while (trail.length && (input.time - trail[3] > tailSeconds || trail[3] > input.time + 1e-3)) trail.splice(0, STRIDE);
+      const n = trail.length / STRIDE;
       if (n < 3) return;
       const p: number[] = [];
       for (let i = 0; i < n; i += 1) {
         const age = i / (n - 1);
+        const sp = trail[i * STRIDE + 2];
         // Thin at the tail, full at the fingertip, swelling with speed.
-        const pressure = Math.min(1, Math.pow(age, 1.6) * (0.45 + Math.min(0.55, trail[i * 3 + 2] * 0.3)));
-        p.push(round(trail[i * 3]), round(trail[i * 3 + 1]), round(pressure), round(Math.sin(i * 0.15 + k) * 0.6), round(Math.min(1, trail[i * 3 + 2] * 0.4)));
+        const pressure = Math.min(1, Math.pow(age, 1.6) * (0.45 + Math.min(0.55, sp * 0.3)));
+        p.push(round(trail[i * STRIDE]), round(trail[i * STRIDE + 1]), round(pressure), round(Math.sin(i * 0.15 + k) * 0.6), round(Math.min(1, sp * 0.4)));
       }
       const c = mix3(key, accent, k / 4);
       strokes.push({ p, w: round(0.016 * width * (h?.size ?? 1)), c: c.map((x) => round(x * 2.2 * bright)) });
@@ -570,14 +579,19 @@ function singularity(params: Record<string, unknown>, input: ApparitionFxInput, 
   let centre: Vec3 = [0, SURFACE_Y, 0];
   let outer = 0;
   let presence = 0;
-  if (left && right) {
-    centre = mix3(left.palm, right.palm, 0.5);
-    outer = Math.min(1.5, Math.max(0.3, dist3(left.palm, right.palm) * 0.46));
-    presence = Math.min(left.presence, right.presence);
-  } else if (hands[0]) {
-    centre = hands[0].palm;
-    outer = 0.42 * hands[0].size;
-    presence = hands[0].presence;
+  // The hand most here holds it; the second hand eases it out to between
+  // the palms as it fades in (and back as it fades out), never a jump.
+  const lead = left && right ? (left.presence >= right.presence ? left : right) : hands[0];
+  if (lead) {
+    centre = lead.palm;
+    outer = 0.42 * lead.size;
+    presence = lead.presence;
+    const other = left && right ? (lead === left ? right : left) : null;
+    if (other) {
+      const both = other.presence;
+      centre = mix3(centre, mix3(left!.palm, right!.palm, 0.5), both);
+      outer += (Math.min(1.5, Math.max(0.3, dist3(left!.palm, right!.palm) * 0.46)) - outer) * both;
+    }
   }
   outer *= size;
   const inner = outer * 0.2;
