@@ -35,7 +35,7 @@
     SPLAT_AUTOMATABLE_PARAM_MAP,
     type SplatParamDescriptor,
   } from '../splat/splatParamSchema';
-  import { SPLAT_FORGE_PARAMS, splatForgeValue, splatUsesForge } from '../splat/splatForge';
+  import { SPLAT_FORGE_FX, SPLAT_FORGE_FX_DRIVES, SPLAT_FORGE_GROUPS, SPLAT_FORGE_MAGNET_SHAPES, SPLAT_FORGE_PARAMS, SPLAT_FORGE_SLICE_AXES, splatForgeValue, splatUsesForge } from '../splat/splatForge';
   import { splatForgeLayerPath } from '../sync/native/media';
   import {
     SPLAT_IMPORT_ORIENTATION_OPTIONS,
@@ -762,7 +762,7 @@
       {#if showForge}
         <div class="section-content">
           <div class="property-row checkbox">
-            <label title="Render with Apparition: real spot lights, shadows and haze relight the scan, and a beat shatters it into shards that spring back.">
+            <label title="Render with Apparition: real spot lights, shadows, haze and depth of field relight the scan, with its effects. Off: the point renderer.">
               <input
                 type="checkbox"
                 checked={splatUsesForge(sc)}
@@ -771,7 +771,7 @@
                 data-midi-label="Apparition"
                 data-midi-mode="toggle"
               />
-              Relight and shatter
+              Relight in Apparition
             </label>
           </div>
           {#if splatUsesForge(sc)}
@@ -788,30 +788,70 @@
                 Stage (floor, wall, plinth)
               </label>
             </div>
-            <div class="property-row">
-              <button class="forge-shatter" onclick={pulseShatter} title="Shatter now. Route a bass stem or the beat to Shatter to drive it from the music.">Shatter</button>
-            </div>
-            {#each SPLAT_FORGE_PARAMS as param (param.key)}
-              {@const value = splatForgeValue(sc, param.key as 'forgeImpulse')}
-              <div class="property-row">
-                <label for={`${forgeIdBase}-${param.key}`}>{param.label}</label>
-                <input
-                  id={`${forgeIdBase}-${param.key}`}
-                  type="range"
-                  min={param.min}
-                  max={param.max}
-                  step={param.step}
-                  {value}
-                  oninput={(e) => updateNumericControl(param.key, parseFloat((e.target as HTMLInputElement).value))}
-                  data-midi-path={`map:splat:${param.key}`}
-                  data-midi-label={`Apparition ${param.label}`}
-                  data-midi-min={param.min}
-                  data-midi-max={param.max}
-                  data-midi-step={param.step}
-                />
-                {@render splatModButton(param.key)}
-                <span class="value">{formatSplatParamValue(param, value)}</span>
-              </div>
+            {#each SPLAT_FORGE_GROUPS as group (group.label)}
+              <div class="subsection-label forge-group-label">{group.label}</div>
+              {#if group.label === 'Effect'}
+                {@const fx = splatForgeValue(sc, 'forgeFx')}
+                <div class="property-row">
+                  <label for={`${forgeIdBase}-fx`}>Effect</label>
+                  <select id={`${forgeIdBase}-fx`} value={fx} onchange={(e) => doUpdate({ forgeFx: (e.target as HTMLSelectElement).value } as Partial<SplatContent>)}>
+                    {#each SPLAT_FORGE_FX as option (option.value)}
+                      <option value={option.value} title={option.description}>{option.label}</option>
+                    {/each}
+                  </select>
+                </div>
+                {#if fx !== 'none'}
+                  <div class="property-row">
+                    <label for={`${forgeIdBase}-drive`}>Drive</label>
+                    <select id={`${forgeIdBase}-drive`} value={splatForgeValue(sc, 'forgeFxDrive')} onchange={(e) => doUpdate({ forgeFxDrive: (e.target as HTMLSelectElement).value } as Partial<SplatContent>)}>
+                      {#each SPLAT_FORGE_FX_DRIVES as option (option.value)}
+                        <option value={option.value} title={option.description}>{option.label}</option>
+                      {/each}
+                    </select>
+                  </div>
+                  {#if fx === 'magnet' || fx === 'slice'}
+                    <div class="property-row">
+                      <label for={`${forgeIdBase}-shape`}>{fx === 'magnet' ? 'Shape' : 'Direction'}</label>
+                      <select id={`${forgeIdBase}-shape`} value={String(splatForgeValue(sc, 'forgeFxShape'))} onchange={(e) => doUpdate({ forgeFxShape: Number((e.target as HTMLSelectElement).value) } as Partial<SplatContent>)}>
+                        {#each fx === 'magnet' ? SPLAT_FORGE_MAGNET_SHAPES : SPLAT_FORGE_SLICE_AXES as name, i (name)}
+                          <option value={String(i)}>{name}</option>
+                        {/each}
+                      </select>
+                    </div>
+                  {/if}
+                {/if}
+              {/if}
+              {#if group.label === 'Shatter'}
+                <div class="property-row">
+                  <span class="row-spacer" aria-hidden="true"></span>
+                  <button class="forge-shatter" onclick={pulseShatter} title="Shatter now. Route a bass stem or the beat to Shatter to drive it from the music.">Shatter now</button>
+                </div>
+              {/if}
+              {#each group.keys as key (key)}
+                {@const param = SPLAT_FORGE_PARAMS.find((d) => d.key === key)}
+                {#if param && (group.label !== 'Effect' || splatForgeValue(sc, 'forgeFx') !== 'none')}
+                  {@const value = splatForgeValue(sc, param.key as 'forgeImpulse')}
+                  <div class="property-row">
+                    <label for={`${forgeIdBase}-${param.key}`}>{param.label}</label>
+                    <input
+                      id={`${forgeIdBase}-${param.key}`}
+                      type="range"
+                      min={param.min}
+                      max={param.max}
+                      step={param.step}
+                      {value}
+                      oninput={(e) => updateNumericControl(param.key, parseFloat((e.target as HTMLInputElement).value))}
+                      data-midi-path={`map:splat:${param.key}`}
+                      data-midi-label={`Apparition ${param.label}`}
+                      data-midi-min={param.min}
+                      data-midi-max={param.max}
+                      data-midi-step={param.step}
+                    />
+                    {@render splatModButton(param.key)}
+                    <span class="value">{formatSplatParamValue(param, value)}</span>
+                  </div>
+                {/if}
+              {/each}
             {/each}
           {/if}
         </div>
@@ -3128,13 +3168,27 @@
     color: var(--ga-ink-2);
   }
 
+  .forge-group-label {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--ga-line-1, var(--ga-line-2));
+  }
+
+  .row-spacer {
+    width: 96px;
+    flex-shrink: 0;
+  }
+
   .forge-shatter {
-    width: 100%;
-    padding: 6px 10px;
-    border-radius: 6px;
-    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.16));
-    background: var(--bg-tertiary, rgba(255, 255, 255, 0.06));
-    color: inherit;
+    flex: 1;
+    min-width: 0;
+    height: var(--ga-control-h);
+    padding: 0 10px;
+    border-radius: var(--ga-r-hard);
+    border: 1px solid var(--ga-line-2);
+    background: var(--ga-slot);
+    color: var(--ga-ink-0);
+    font-size: var(--ga-text-control);
     font-weight: 600;
     cursor: pointer;
   }
