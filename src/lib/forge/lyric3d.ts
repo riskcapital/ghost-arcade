@@ -158,6 +158,19 @@ export function lyric3dPieces(
 ): Lyric3dFrame {
   const motion = motionFor(look, glowing);
   const space = look.layout === 'space';
+  const composed = COMPOSED_LOOKS.has(look.preset);
+  // Each word's centre (canvas px) and letter count, and the hero: the marked one, else the longest.
+  const centres = new Map<number, { x: number; y: number; n: number }>();
+  for (const d of draws) {
+    if (!d.stage || !d.char?.trim()) continue;
+    const c = centres.get(d.stage.word) ?? { x: 0, y: 0, n: 0 };
+    c.x += d.x + num(d.offsetX); c.y += d.y + num(d.offsetY); c.n += 1;
+    centres.set(d.stage.word, c);
+  }
+  let heroWord = -1;
+  for (const d of draws) if (d.stage?.hero) heroWord = d.stage.word;
+  if (heroWord < 0) for (const [w, c] of centres) if (heroWord < 0 || c.n > (centres.get(heroWord)?.n ?? 0)) heroWord = w;
+  const support = [...centres.keys()].filter((w) => w !== heroWord).sort((a, b) => a - b);
   const palette: Array<[number, number, number]> = [cssLinear(content.color, [1, 0.3, 0.6]), cssLinear(look.accent, [0.35, 0.55, 1]), cssLinear(look.edge, [1, 0.45, 0.2])];
   const seed = num(look.seed, 1);
   const pieces: Lyric3dPiece[] = [];
@@ -214,7 +227,13 @@ export function lyric3dPieces(
       // Words already sung on a spot look sink back.
       if (look.reveal === 'spot') g *= 0.35 + 0.65 * Math.max(a, alpha);
       // Out.
-      if (e > 0) {
+      if (e > 0 && composed) {
+        // The composed looks recede into the dark rather than break.
+        const k = smooth(e);
+        z -= 2.6 * k;
+        s *= 1 - 0.25 * k;
+        if (e >= 1) s = 0;
+      } else if (e > 0) {
         if (glowing) {
           g *= e < 0.6 ? ignite(1 - e / 0.6, d.index * 2 + seed) : 0;
         } else {
@@ -245,9 +264,35 @@ export function lyric3dPieces(
       r[1] += d.wrap.angle;
       if (Math.cos(d.wrap.angle) <= 0.05) s = 0;
     }
+    // The composed looks place words by composition, not by the line.
+    if (composed && st) {
+      const c = centres.get(word);
+      const cu = c ? c.x / c.n / REF_W : u;
+      const cv = c ? c.y / c.n / REF_H : v;
+      if (look.preset === 'long-lens') {
+        // A phrase on a receding diagonal: each word a step further back, to the right and a touch higher.
+        z -= word * 0.7;
+        u += word * 0.055;
+        v -= word * 0.012;
+      } else if (look.preset === 'monument') {
+        // The hero huge on the left third; the rest a small caption column on the right.
+        const hero = word === heroWord;
+        const k = hero ? 0 : support.indexOf(word);
+        const big = 2.6 + 1.2 * clamp01(num(look.varB, 0.5));
+        const [U, V, S] = hero ? [0.36, 0.5, big] : [0.74, 0.39 + k * 0.075, 0.5];
+        u = U + (u - cu) * S;
+        v = V + (v - cv) * S;
+        s *= S;
+        if (!hero) z += 0.15;
+      } else if (look.preset === 'backlit') {
+        // Dark against the light until sung; lit from within while sung; a low glow after.
+        const lit = Math.max(st.a, (st.sung ?? 0) >= 1 ? 0.3 : 0);
+        g = 0.04 + 1.7 * lit;
+      }
+    }
     // On the surface camera, a piece moved in depth stays on its line of sight (coming forward
-    // must not slide it sideways into its neighbour). Space has its own camera.
-    if (!space && !d.wrap && z !== 0) {
+    // must not slide it sideways into its neighbour). Space and the composed looks have their own camera.
+    if (!space && !composed && !d.wrap && z !== 0) {
       const k = Math.max(0.02, (CAMERA_DISTANCE - z) / CAMERA_DISTANCE);
       u = 0.5 + (u - 0.5) * k;
       v = 0.5 + (v - 0.5) * k;
@@ -349,6 +394,144 @@ export function swarmMorph(stages: ReadonlyArray<{ p: number }>): { morph: numbe
   return { morph: Math.min(1, Math.max(0, morph)), spread };
 }
 
+// ---------------------------------------------------------------- composed looks
+
+/**
+ * A composed look's camera, light and air at block time `t` (pure in `t`, so
+ * renders match scrubbing).
+ *  - Long Lens: a slow dolly past the receding phrase; focus pulls to the word
+ *    arriving and holds on the word being sung; the rest falls into bokeh.
+ *  - Backlit: a hard light behind the phrase streams through thick haze at the
+ *    camera; the letters cut shafts out of it.
+ *  - Monument: a raking light crosses the hero over the line; a low camera
+ *    turns slowly round it.
+ */
+function composeScene(look: LyricLook, forge: Record<string, any>, frame: Lyric3dFrame, t: number, dur: number, settings: Creative3dSettings) {
+  if (!COMPOSED_LOOKS.has(look.preset)) return;
+  const words = frame.words;
+  const mid = words.length
+    ? { x: words.reduce((m, w) => m + w.x, 0) / words.length, y: words.reduce((m, w) => m + w.y, 0) / words.length, z: words.reduce((m, w) => m + w.z, 0) / words.length }
+    : { x: 0, y: CREATIVE3D_SURFACE.centreY, z: 0 };
+  if (look.preset === 'long-lens') {
+    // The focus point glides to each word as it comes in, then rests on the one being sung.
+    let at = words[0] ?? mid;
+    for (let i = 1; i < words.length; i++) {
+      if (words[i].p <= 0) break;
+      const k = smooth(words[i].p);
+      at = { ...words[i], x: at.x + (words[i].x - at.x) * k, y: at.y + (words[i].y - at.y) * k, z: at.z + (words[i].z - at.z) * k };
+    }
+    const sung = words.find((w) => w.a > 0.5);
+    if (sung) at = sung;
+    const cam = [round4(-1.0 + 0.08 * t), round4(CREATIVE3D_SURFACE.centreY + 0.22), round4(5.6 - 0.05 * t)];
+    const d = Math.hypot(at.x - cam[0], at.y - cam[1], at.z - cam[2]);
+    const dof = clamp01(num(look.varB, 0.75));
+    forge.camera = { position: cam, target: [round4(mid.x + 0.15), round4(mid.y), round4(mid.z)], focalLength: 60, fStop: round4(1.4 + 5 * (1 - dof)), focusDistance: round4(d) };
+    forge.optics = { ...forge.optics, maxCoc: Math.round(8 + dof * 14), bloom: 0.28 };
+    forge.fog = { ...forge.fog, density: round4(settings.haze * 0.006), far: 30 };
+  } else if (look.preset === 'backlit') {
+    // The light behind the phrase, aimed at the lens through thick air.
+    forge.lights = [
+      // Aimed just over the lens: the shafts rake past the camera instead of flooding it.
+      { position: [round4(mid.x), round4(mid.y - 0.1), -1.8], target: [round4(mid.x), round4(mid.y + 2.4), 9], angle: 0.3, innerAngle: 0.08, intensity: round4(26 + 34 * clamp01(num(look.varB, 0.6))), color: [1, 0.86, 0.66], softness: 0.25 },
+      { position: [-4, 4, 6], target: [0, CREATIVE3D_SURFACE.centreY, 0], angle: 0.6, innerAngle: 0.3, intensity: 12, color: [0.6, 0.7, 1], softness: 1.5 },
+    ];
+    forge.fog = { ...forge.fog, density: round4(0.0025 + 0.005 * clamp01(num(look.varA, 0.6))), anisotropy: 0.75, far: 24 };
+    forge.optics = { ...forge.optics, bloom: 0.36, streak: 0 };
+  } else if (look.preset === 'monument') {
+    const sweep = clamp01(t / Math.max(0.5, dur));
+    const hero = words.reduce((best, w) => (best && best.x < w.x ? best : w), words[0] as Lyric3dFrame['words'][number] | undefined) ?? mid;
+    forge.lights = [
+      { position: [round4(-3.0 + 4.6 * sweep), 3.1, 1.4], target: [round4(hero.x), round4(hero.y), 0], angle: 0.42, innerAngle: 0.14, intensity: 520, color: [1, 0.9, 0.76], softness: 0.3 },
+      { position: [3.5, 2.4, 4.5], target: [0.6, CREATIVE3D_SURFACE.centreY - 0.1, 0], angle: 0.7, innerAngle: 0.35, intensity: 90, color: [0.62, 0.72, 1], softness: 1.2 },
+    ];
+    const orbit = Math.sin(t * 0.18) * 0.5;
+    forge.camera = { position: [round4(0.3 + orbit), round4(CREATIVE3D_SURFACE.centreY - 0.75), 6.6], target: [-0.1, round4(CREATIVE3D_SURFACE.centreY + 0.05), 0], focalLength: 50, fStop: 6.3, focusDistance: 6.7 };
+    forge.fog = { ...forge.fog, density: round4(settings.haze * 0.008) };
+  }
+}
+
+/** Looks that compose the phrase in the scene (their own camera, light and materials). */
+const COMPOSED_LOOKS = new Set(['long-lens', 'backlit', 'monument']);
+
+/** The slab materials a composed look is made of (wider than the panel's list). */
+const LOOK_MATERIALS: Record<string, { material: string; bevelMaterial: string; sideMaterial: string; depth?: number }> = {
+  'long-lens': { material: 'brass', bevelMaterial: 'chrome', sideMaterial: 'brass' },
+  backlit: { material: 'emissive', bevelMaterial: 'chrome', sideMaterial: 'chrome' },
+  monument: { material: 'gold-leaf', bevelMaterial: 'brass', sideMaterial: 'brass', depth: 0.16 },
+};
+
+// ---------------------------------------------------------------- legible particles
+
+/**
+ * How long a line must sit fully formed to be read: subtitle practice reads
+ * 12-20 characters a second and never shows anything under about a second.
+ * Sung lyrics are heard as they are read, so we take the fast end (20) plus
+ * time to find the line and decode the face; the clock only runs once the
+ * line is still. On a stage screen, longer. Snapped up to the beat.
+ */
+export function lyricReadTime(chars: number, beat: number, stage = false): number {
+  const raw = Math.max(0.8, 0.45 + Math.max(0, chars) / 20) * (stage ? 1.35 : 1);
+  if (!(beat > 0.12)) return raw;
+  return Math.ceil(raw / beat - 0.15) * beat;
+}
+
+/** When a particle line gathers, how long it is held to be read, and when it lets go (block seconds). */
+export interface SwarmSchedule {
+  gatherAt: number;
+  gather: number;
+  /** The shortest hold that still reads, and when the release starts. */
+  read: number;
+  releaseAt: number;
+  release: number;
+  /** Too short to gather and still be read: the line starts formed. */
+  preformed: boolean;
+}
+
+/**
+ * Gather (about a beat) so the line is formed a little before its first word
+ * is sung, hold it at least its read time, release on the line's end. A
+ * short line first gives up gather and release time (down to a fifth of a
+ * second each), then its gather altogether: it starts formed. The hold is
+ * never what gets cut.
+ */
+export function swarmSchedule(words: ReadonlyArray<{ text: string; start: number; end: number }>, duration: number, beat: number, stage = false): SwarmSchedule {
+  const dur = Math.max(0.1, Number.isFinite(duration) ? duration : 4);
+  const chars = words.reduce((n, w) => n + w.text.length, 0) + Math.max(0, words.length - 1);
+  const read = Math.min(dur, lyricReadTime(chars, beat, stage));
+  const b = beat > 0.12 ? beat : 0.5;
+  let gather = Math.min(0.9, Math.max(0.35, b));
+  let release = Math.min(0.8, Math.max(0.3, b));
+  const lead = 0.15;
+  const first = words.length ? Math.max(0, words[0].start) : 0;
+  const room = dur - read;
+  if (gather + release > room) {
+    const k = Math.max(0, room) / (gather + release);
+    gather = Math.max(0.2, gather * k);
+    release = Math.max(0.2, release * k);
+  }
+  const preformed = gather + release > room + 1e-6;
+  if (preformed) {
+    gather = 0;
+    release = Math.min(release, Math.max(0.15, room));
+  }
+  const gatherAt = preformed ? 0 : Math.max(0, Math.min(first - gather - lead, dur - read - release - gather));
+  const releaseAt = Math.max(gatherAt + gather + read, dur - release);
+  return { gatherAt, gather, read, releaseAt, release: Math.max(0.05, dur - releaseAt), preformed };
+}
+
+/** The field's state at block time `t`: gathering, held crisp, or let go. */
+export function swarmState(s: SwarmSchedule, t: number): { morph: number; hold: number; seek: number; damping: number } {
+  const g = s.preformed ? 1 : clamp01((t - s.gatherAt) / Math.max(0.01, s.gather));
+  const r = clamp01((t - s.releaseAt) / Math.max(0.01, s.release));
+  const morph = smooth(g);
+  const hold = smooth((g - 0.8) / 0.2) * (1 - smooth(r * 4));
+  // Gathering: a spring with a little life in it. Held: stiff and critically damped
+  // (no ringing, no fuzz). Released: the springs let go into the flow.
+  const seek = (14 + 26 * hold) * (1 - smooth(r));
+  const damping = seek > 0.05 ? 2 * Math.sqrt(seek) * (0.7 + 0.3 * hold) : 0.3;
+  return { morph, hold, seek, damping };
+}
+
 // ---------------------------------------------------------------- scene
 
 interface LayerState {
@@ -431,13 +614,15 @@ export function lyric3dForgeParams(layer: Layer, settings: Creative3dSettings): 
   // Swarm: the grains are the letters; no slabs.
   const frame = swarm ? { pieces: [], words: [] } : lyric3dPieces(content, look, draws, glowing, state.sent, resend, glyphMask, now);
   const space = look.layout === 'space';
+  const lookMat = LOOK_MATERIALS[look.preset];
+  const sceneCamera = space || look.preset === 'long-lens' || look.preset === 'monument';
   const producer: Record<string, unknown> = {
     kind: 'creative',
     mode: 'pieces',
-    material: settings.material,
-    bevelMaterial: settings.bevelMaterial,
-    sideMaterial: settings.sideMaterial,
-    depth: round4(settings.depth * CREATIVE3D_SURFACE.height * 0.5),
+    material: lookMat?.material ?? settings.material,
+    bevelMaterial: lookMat?.bevelMaterial ?? settings.bevelMaterial,
+    sideMaterial: lookMat?.sideMaterial ?? settings.sideMaterial,
+    depth: round4((lookMat?.depth ?? settings.depth) * CREATIVE3D_SURFACE.height * 0.5),
     bevel: round4(settings.depth * CREATIVE3D_SURFACE.height * 0.5 * settings.bevel),
     color: cssLinear(content.color, [1, 0.4, 0.15]),
     glow: settings.glow,
@@ -446,7 +631,8 @@ export function lyric3dForgeParams(layer: Layer, settings: Creative3dSettings): 
     music: settings.music,
     audioMotion: audioMotionPayload(motion),
     pieces: frame.pieces,
-    ...(space ? { camera: 'scene' } : {}),
+    ...(sceneCamera ? { camera: 'scene' } : {}),
+    ...(look.preset === 'backlit' ? { wall: 0 } : {}),
   };
   if (swarm) {
     const mask = lyricSwarmMask(content, state.letters, clip.words ?? []);
@@ -460,8 +646,9 @@ export function lyric3dForgeParams(layer: Layer, settings: Creative3dSettings): 
         st.x += d.x; st.y += d.y; st.n += 1;
       }
       const list = stages.filter(Boolean);
-      const { morph, spread } = swarmMorph(list);
-      const leaving = list.reduce((m, st) => Math.max(m, st.e), 0);
+      const bpm = num(getVisualAudioSnapshot().bpm, 0);
+      const schedule = swarmSchedule(clip.words ?? [], num(clip.duration, Infinity), bpm > 30 ? 60 / bpm : 0);
+      const field = swarmState(schedule, time);
       const sung = list.reduce((best, st) => (st.a > (best?.a ?? 0) ? st : best), null as (typeof list)[number] | null);
       const first = state.sent.get(mask.key);
       const send = resend || first === undefined || now - first < MASK_FRESH_MS;
@@ -471,12 +658,17 @@ export function lyric3dForgeParams(layer: Layer, settings: Creative3dSettings): 
         rect: mask.rect,
         ...(send ? { mask: { w: mask.w, h: mask.h, b64: mask.alpha }, words: { w: mask.w, h: mask.h, b64: mask.words } } : {}),
         count: Math.round(60000 + 240000 * clamp01(num(look.varA, 0.5))),
-        morph: round4(morph),
-        spread,
-        seek: round4(9 * (1 - smooth(leaving))),
-        size: 0.0032,
+        // The phrase gathers as one, its words in a gentle cascade.
+        morph: round4(field.morph),
+        spread: 1.2,
+        seek: round4(field.seek),
+        damping: round4(field.damping),
+        hold: round4(field.hold),
+        preformed: schedule.preformed,
+        size: 0.0026,
         color: cssLinear(content.color, [0.85, 0.97, 1]),
-        glow: round4(settings.glow * (0.4 + 1.2 * clamp01(num(look.varB, 0.6))) * (1 + (sung?.a ?? 0) * 0.6)),
+        // Held, the grains read as type: bright and even, no bloom haze over the letters.
+        glow: round4(settings.glow * (0.4 + 1.2 * clamp01(num(look.varB, 0.6))) * (1 + (sung?.a ?? 0) * 0.35) * (1 - 0.35 * field.hold)),
         shock: sung && sung.n ? [round4(sung.x / sung.n / REF_W), round4(sung.y / sung.n / REF_H - 0.03)] : [0.5, 0.5],
       };
     }
@@ -507,6 +699,7 @@ export function lyric3dForgeParams(layer: Layer, settings: Creative3dSettings): 
       });
     }
   }
+  composeScene(look, forge, frame, time, num(clip.duration, 4), settings);
   if (space) {
     const dur = num(clip.duration, Infinity);
     const leaving = Number.isFinite(dur) ? smooth((time - (dur - Math.max(0.2, num(look.exitLength, 0.4)))) / Math.max(0.2, num(look.exitLength, 0.4))) : 0;

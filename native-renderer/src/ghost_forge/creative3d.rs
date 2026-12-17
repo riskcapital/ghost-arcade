@@ -315,6 +315,13 @@ pub(crate) struct SwarmSpec {
     pub(crate) glow: f32,
     /// Where a hit sends its shock from (surface uv).
     pub(crate) shock: [f32; 2],
+    /// 0..1 how fully the line is held to be read: the flow stills, the music
+    /// stops pushing the grains, and they sit crisp on their letters.
+    pub(crate) hold: f32,
+    /// How quickly a grain's spring settles (critical is about 2 sqrt(seek)).
+    pub(crate) damping: f32,
+    /// A line too short to gather and still be read: its grains are born on their letters.
+    pub(crate) preformed: bool,
 }
 
 fn parse_swarm(v: &Value) -> Option<SwarmSpec> {
@@ -334,6 +341,9 @@ fn parse_swarm(v: &Value) -> Option<SwarmSpec> {
         color: rgb(v, "color", [0.85, 0.97, 1.0]),
         glow: num(v, "glow", 0.0, 8.0, 1.0),
         shock: if shock.len() >= 2 { [shock[0], shock[1]] } else { [0.5, 0.5] },
+        hold: num(v, "hold", 0.0, 1.0, 0.0),
+        damping: num(v, "damping", 0.0, 40.0, 0.55),
+        preformed: v.get("preformed").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -370,7 +380,11 @@ pub(crate) fn swarm_points(alpha: &Mask, words: &Mask, spec: &Spec, n: usize, se
         // A loose band behind the line: the grains come forward and gather.
         let b = rng.ball();
         let from = [x * 0.7 + b[0] * cloud * 0.45, y + b[1] * cloud * 0.3, -1.6 + b[2] * cloud * 0.6];
-        init.pos.push([from[0], from[1], from[2], 0.0]);
+        // A grain has a real size (a zero size smears into sub-pixel fuzz); a
+        // preformed line is born on its letters.
+        let size = spec.swarm.as_ref().map_or(0.0026, |s| s.size);
+        let born = if spec.swarm.as_ref().is_some_and(|s| s.preformed) { [x, y, z] } else { from };
+        init.pos.push([born[0], born[1], born[2], size]);
         init.home.push([from[0], from[1], from[2], order]);
         init.home_b.push([x, y, z, spark]);
     }
