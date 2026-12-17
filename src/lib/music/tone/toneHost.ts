@@ -5,7 +5,7 @@
  * studio keeps playing its built-in sounds.
  */
 
-import type { DrumKit, DrumTweak, TonePatch, ToneMessage } from './toneTypes';
+import type { DrumKit, DrumTweak, TonePatch, ToneMessage, ToneWorkletMessage } from './toneTypes';
 
 /** `machine` is the drum machine's own kit, beside the set's kit, into the same drum channel. */
 export type ToneSlot = 'synth' | 'keys' | 'drums' | 'machine';
@@ -15,8 +15,12 @@ export class ToneHost {
   private loading: Promise<boolean> | null = null;
   private loaded = false;
   private nodes = new Map<ToneSlot, AudioWorkletNode>();
-  /** Engines for clips' own tones, by tone and the channel they play into. */
+  /** Engines for clips' own tones, by tone and the channel they play into. An engine gone to sleep is let go. */
   private clipNodes = new Map<string, AudioWorkletNode>();
+  /** Clip engines that have been let go (a note-off for one has nothing left to stop). */
+  private clipKeys = new Set<string>();
+  /** Messages posted to each engine, to tell a current asleep report from a stale one. */
+  private sent = new WeakMap<AudioWorkletNode, number>();
   private outputs: Record<ToneSlot, AudioNode>;
   private patches = new Map<ToneSlot, TonePatch | DrumKit>();
   private bpm = 120;
@@ -69,8 +73,27 @@ export class ToneHost {
       processorOptions: { kind },
     });
     node.connect(out);
-    node.port.postMessage({ t: 'tempo', bpm: this.bpm });
+    this.post(node, { t: 'tempo', bpm: this.bpm });
     return node;
+  }
+
+  private post(node: AudioWorkletNode, msg: ToneMessage): void {
+    node.port.postMessage(msg);
+    this.sent.set(node, (this.sent.get(node) ?? 0) + 1);
+  }
+
+  /** A clip engine asleep with nothing sent since is let go: it ends and is disconnected. */
+  private retireClip(key: string, node: AudioWorkletNode, report: ToneWorkletMessage): void {
+    if (report?.t !== 'asleep' || report.seen !== this.sent.get(node) || this.clipNodes.get(key) !== node) return;
+    this.clipNodes.delete(key);
+    node.port.onmessage = null;
+    node.port.postMessage({ t: 'dispose' } satisfies ToneMessage);
+    try { node.disconnect(); } catch { /* gone */ }
+  }
+
+  /** How many clip engines are alive (tests, diagnostics). */
+  get clipEngines(): number {
+    return this.clipNodes.size;
   }
 
   /**
@@ -85,18 +108,23 @@ export class ToneHost {
     const key = `${tone}@${channel}`;
     let node = this.clipNodes.get(key);
     // A note-off for a note this engine never started (it began before the worklet was ready) is not ours.
-    if (!node && msg.t === 'off') return false;
+    // One for an engine let go is: it slept with nothing held, so there is nothing to stop.
+    if (!node && msg.t === 'off') return this.clipKeys.has(key);
     if (!node) {
-      node = this.create('tone', out);
-      node.port.postMessage({ t: 'patch', patch });
-      this.clipNodes.set(key, node);
+      const made = this.create('tone', out);
+      made.port.onmessage = (e: MessageEvent<ToneWorkletMessage>) => this.retireClip(key, made, e.data);
+      this.post(made, { t: 'patch', patch });
+      this.clipNodes.set(key, made);
+      this.clipKeys.add(key);
+      node = made;
     }
-    node.port.postMessage(msg);
+    this.post(node, msg);
     return true;
   }
 
   private send(slot: ToneSlot, msg: ToneMessage): void {
-    this.node(slot)?.port.postMessage(msg);
+    const node = this.node(slot);
+    if (node) this.post(node, msg);
   }
 
   setPatch(slot: 'synth' | 'keys', patch: TonePatch): void {
@@ -162,23 +190,25 @@ export class ToneHost {
   setTempo(bpm: number): void {
     if (Math.abs(bpm - this.bpm) < 0.01) return;
     this.bpm = bpm;
-    for (const node of this.all()) node.port.postMessage({ t: 'tempo', bpm });
+    for (const node of this.all()) this.post(node, { t: 'tempo', bpm });
   }
 
   /** Silence one part's engine, or all of them. `flush` (Kill, all engines) also empties their own echoes. */
   panic(slot?: ToneSlot, flush = false): void {
     const msg: ToneMessage = flush && !slot ? { t: 'panic', flush: true } : { t: 'panic' };
-    for (const [s, node] of this.nodes) if (!slot || s === slot) node.port.postMessage(msg);
-    if (!slot) for (const node of [...this.clipNodes.values(), ...this.padNodes.values()]) node.port.postMessage(msg);
+    for (const [s, node] of this.nodes) if (!slot || s === slot) this.post(node, msg);
+    if (!slot) for (const node of [...this.clipNodes.values(), ...this.padNodes.values()]) this.post(node, msg);
   }
 
   /** Let go of everything the tones playing into `channel` hold, a latched arpeggio included. */
   releaseChannel(channel: string): void {
-    for (const [key, node] of this.clipNodes) if (key.endsWith(`@${channel}`)) node.port.postMessage({ t: 'release' });
+    for (const [key, node] of this.clipNodes) if (key.endsWith(`@${channel}`)) this.post(node, { t: 'release' });
   }
 
   dispose(): void {
     for (const node of this.all()) {
+      node.port.onmessage = null;
+      node.port.postMessage({ t: 'dispose' } satisfies ToneMessage);
       try { node.disconnect(); } catch { /* gone */ }
     }
     this.nodes.clear();

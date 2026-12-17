@@ -176,4 +176,9 @@ export type ToneMessage =
   /** Silence now; `flush` also empties the engine's own echo and chorus (Kill). */
   | { t: 'panic'; flush?: boolean }
   /** Let go of everything held, a latched arpeggio included; tails ring out. */
-  | { t: 'release' };
+  | { t: 'release' }
+  /** The host is done with this engine: its processor ends. */
+  | { t: 'dispose' };
+
+/** From an engine's processor to the host: asleep, having taken in `seen` messages. */
+export type ToneWorkletMessage = { t: 'asleep'; seen: number };
