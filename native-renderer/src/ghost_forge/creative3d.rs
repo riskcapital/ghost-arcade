@@ -198,6 +198,14 @@ impl Look {
     }
 }
 
+/// A colour on a surface that does not glow with it (a tinted metal, a
+/// coloured glass): what glows already takes its colour.
+pub(crate) fn tint_material(m: &mut Material, look: Look, color: Vec3) {
+    if matches!(look, Look::Neon | Look::Emissive | Look::FrostedNeon | Look::Laser) { return; }
+    m.albedo = [m.albedo[0] * color[0], m.albedo[1] * color[1], m.albedo[2] * color[2]];
+    if m.finish.sss > 0.0 { m.finish.sss_color = [m.finish.sss_color[0] * color[0], m.finish.sss_color[1] * color[1], m.finish.sss_color[2] * color[2]]; }
+}
+
 /// A line on the surface (uv 0..1, y down) as a playing pattern leaves it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Line {
@@ -245,6 +253,9 @@ pub(crate) struct Piece {
     pub(crate) turn: [f32; 3],
     /// Scale (0: not drawn).
     pub(crate) size: f32,
+    /// Across and up, on top of `size` (a text animation's stretch): depth
+    /// keeps `size` alone.
+    pub(crate) stretch: [f32; 2],
     /// How brightly what glows glows (0: dark), against the producer's glow.
     pub(crate) glow: f32,
     pub(crate) color: Option<Vec3>,
@@ -292,6 +303,15 @@ pub(crate) struct Spec {
     pub(crate) spill: f32,
     /// Lines and paint: the emission source's rows run bottom up (a Lines graph's do).
     pub(crate) flip_y: bool,
+    /// Pieces: their colour tints the metals and glass too, not only what glows
+    /// (a Text layer's fill colour).
+    pub(crate) tint: bool,
+    /// Pieces: a colour of their own for the bevel (a text's outline) and the
+    /// sides (its extrusion colour), instead of the piece's.
+    pub(crate) bevel_color: Option<Vec3>,
+    pub(crate) side_color: Option<Vec3>,
+    /// Slabs: the wall's own colour (a text's background) instead of its grey.
+    pub(crate) wall_color: Option<Vec3>,
 }
 
 /// A lyric line as a particle field: particles start scattered and are
@@ -410,6 +430,7 @@ fn parse_piece(p: &Value) -> Option<Piece> {
     });
     let r = floats(p, "r");
     Some(Piece {
+        stretch: [num(p, "sx", 0.0, 40.0, 1.0), num(p, "sy", 0.0, 40.0, 1.0)],
         key,
         mask,
         at: [num(p, "u", -4.0, 5.0, 0.5), num(p, "v", -4.0, 5.0, 0.5)],
@@ -494,6 +515,10 @@ impl Spec {
             fixtures: v.get("fixtures").and_then(Value::as_bool).unwrap_or(false),
             spill: num(v, "spill", 0.0, 2.0, 1.0),
             flip_y: v.get("flipY").and_then(Value::as_bool).unwrap_or(false),
+            tint: v.get("tint").and_then(Value::as_bool).unwrap_or(false),
+            bevel_color: v.get("bevelColor").map(|_| rgb(v, "bevelColor", [1.0; 3])),
+            side_color: v.get("sideColor").map(|_| rgb(v, "sideColor", [1.0; 3])),
+            wall_color: v.get("wallColor").map(|_| rgb(v, "wallColor", [0.05; 3])),
         }
     }
 
@@ -742,7 +767,7 @@ pub(crate) struct Creative3d {
     prev_model: Option<Mat4>,
     /// Pieces: their slabs by mask key (and the shape key they were built
     /// for), and each piece's last model (motion vectors).
-    piece_parts: HashMap<String, (u64, Vec<Part>)>,
+    piece_parts: HashMap<String, (u64, Vec<(usize, Part)>)>,
     piece_prev: Vec<Option<Mat4>>,
     /// Lines and paint: their light fixtures (creative_light.rs).
     light: super::creative_light::LightRig,
@@ -807,9 +832,9 @@ impl Creative3d {
                     let Some(mask) = masks.get(&p.key) else { continue };
                     let mut mask_key = key;
                     hash_bytes(&mut mask_key, &mask.alpha);
-                    let parts: Vec<Part> = slab(mask, spec).into_iter().enumerate()
+                    let parts: Vec<(usize, Part)> = slab(mask, spec).into_iter().enumerate()
                         .filter(|(_, (_, i))| !i.is_empty())
-                        .map(|(k, (v, i))| Part { mesh: GpuMesh::new(device, &v, &i), look: looks[k], color: spec.color, level: 1.0, key: mask_key })
+                        .map(|(k, (v, i))| (k, Part { mesh: GpuMesh::new(device, &v, &i), look: looks[k], color: spec.color, level: 1.0, key: mask_key }))
                         .collect();
                     self.piece_parts.insert(p.key.clone(), (key, parts));
                 }
@@ -864,7 +889,7 @@ impl Creative3d {
                 if p.size <= 1e-4 { self.piece_prev[i] = None; piece_models.push(None); continue; }
                 let [x, y] = spec.at(p.at[0], p.at[1]);
                 let turn = mul(&rotation_z(p.turn[2]), &mul(&rotation_y(p.turn[1]), &rotation_x(p.turn[0])));
-                let m = mul(&translation([x, y, p.z]), &mul(&turn, &mul(&scale([p.size, p.size, p.size * (1.0 + 0.5 * swell)]), &translation([0.0, -SURFACE_Y, 0.0]))));
+                let m = mul(&translation([x, y, p.z]), &mul(&turn, &mul(&scale([p.size * p.stretch[0], p.size * p.stretch[1], p.size * (1.0 + 0.5 * swell)]), &translation([0.0, -SURFACE_Y, 0.0]))));
                 let prev = self.piece_prev[i].unwrap_or(m);
                 self.piece_prev[i] = Some(m);
                 piece_models.push(Some((m, prev)));
@@ -886,7 +911,7 @@ impl Creative3d {
             } else {
                 out.push(MeshDraw {
                     mesh: wall, model: IDENTITY, prev_model: IDENTITY,
-                    material: Material { albedo: [a, a * 0.98, a * 0.96], roughness: 0.62, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE },
+                    material: Material { albedo: spec.wall_color.unwrap_or([a, a * 0.98, a * 0.96]), roughness: 0.62, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE },
                     casts_shadow: false, look: None, texture: None,
                 });
             }
@@ -910,9 +935,12 @@ impl Creative3d {
         if let Body::Pieces(pieces) = &spec.body {
             for (p, placed) in pieces.iter().zip(piece_models) {
                 let (Some((m, prev)), Some((_, parts))) = (placed, self.piece_parts.get(&p.key)) else { continue };
-                for part in parts {
+                for (role, part) in parts {
                     let glow = spec.glow * p.glow * if part.look.glows() { boost } else { 1.0 };
-                    let material = part.look.material(p.color.unwrap_or(part.color), glow);
+                    // This frame's colour (a mesh is kept across colour changes).
+                    let color = match role { 1 => spec.bevel_color, 2 => spec.side_color, _ => None }.or(p.color).unwrap_or(spec.color);
+                    let mut material = part.look.material(color, glow);
+                    if spec.tint { tint_material(&mut material, part.look, color); }
                     out.push(MeshDraw { mesh: &part.mesh, model: m, prev_model: prev, material, casts_shadow: part.look != Look::Laser, look: None, texture: None });
                 }
             }
@@ -977,6 +1005,30 @@ mod tests {
         assert_eq!((p[0].z, p[0].size, p[0].glow), (1.5, 2.0, 0.0));
         assert!(p[1].mask.is_none() && p[1].size == 1.0 && p[1].key == "a");
         assert!(!spec(serde_json::json!({ "mode": "pieces" })).scene_camera);
+    }
+
+    #[test]
+    fn text_pieces_stretch_and_take_their_colours() {
+        let s = spec(serde_json::json!({ "mode": "pieces", "tint": true, "bevelColor": [1.0, 0.0, 0.0], "wallColor": [0.2, 0.1, 0.0], "pieces": [
+            { "key": "a", "sx": 2.5, "sy": 0.5 }, { "key": "b" },
+        ] }));
+        let Body::Pieces(p) = &s.body else { panic!("pieces") };
+        assert_eq!((p[0].stretch, p[1].stretch), ([2.5, 0.5], [1.0, 1.0]));
+        assert!(s.tint && s.bevel_color == Some([1.0, 0.0, 0.0]) && s.side_color.is_none() && s.wall_color == Some([0.2, 0.1, 0.0]));
+        let plain = spec(serde_json::json!({ "mode": "pieces" }));
+        assert!(!plain.tint && plain.bevel_color.is_none() && plain.wall_color.is_none());
+        // A tinted metal takes the colour; what glows keeps its own path; white leaves chrome as it was.
+        let mut m = Look::Chrome.material([1.0, 0.2, 0.1], 1.0);
+        tint_material(&mut m, Look::Chrome, [1.0, 0.2, 0.1]);
+        assert!(m.albedo[0] > 0.9 && m.albedo[1] < 0.25 && m.albedo[2] < 0.15, "{:?}", m.albedo);
+        let mut w = Look::Brass.material([1.0; 3], 1.0);
+        let before = w.albedo;
+        tint_material(&mut w, Look::Brass, [1.0; 3]);
+        assert_eq!(w.albedo, before);
+        let mut n = Look::Neon.material([0.0, 1.0, 0.0], 1.0);
+        let neon = n.albedo;
+        tint_material(&mut n, Look::Neon, [0.0, 1.0, 0.0]);
+        assert_eq!(n.albedo, neon);
     }
 
     #[test]

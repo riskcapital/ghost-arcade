@@ -4,6 +4,8 @@
   import { DEFAULT_TEXT_HIGHLIGHT, type LyricLook, type TextAnimationType, type TextHighlight } from '../types';
   import { applyLyricPreset, DEFAULT_LYRIC_LOOK, LYRIC_ACTIVES, LYRIC_EXITS, LYRIC_LAYOUTS, LYRIC_PRESETS, LYRIC_REVEALS, lyricPreset } from '../text/lyricLook';
   import TextMotionControls from './TextMotionControls.svelte';
+  import { applyTextLetterLook, TEXT_LETTER_LOOKS, textLetterLook } from '../forge/text3d';
+  import { apparitionAvailable } from '../features';
   import FontSelect from './FontSelect.svelte';
   import { get } from 'svelte/store';
   import { showTimeline } from '../stores/showTimeline';
@@ -76,6 +78,16 @@
   $: tc = layer?.textContent;
   // Only fonts this computer has: a missing one draws as the default font.
   $: anim = tc?.animation;
+  // The letter look: flat, or lit slabs (Apparition). Each control drives the slabs; the few with no
+  // meaning for a slab look give way to the look's own options.
+  const engineReady = apparitionAvailable();
+  $: letterLook = tc ? textLetterLook(tc) : 'flat';
+  $: in3d = letterLook !== 'flat' && engineReady;
+  function pickLetterLook(id: string) {
+    if (!layer) return;
+    const patch = applyTextLetterLook(id, tc?.apparition3d);
+    if (patch) project.updateTextContent(layer.id, patch);
+  }
   // Lyric look: the preset picked (classic when none) and its own variation names.
   $: look = { ...DEFAULT_LYRIC_LOOK, ...(tc?.lyricLook ?? {}) } as LyricLook;
   $: lookPreset = lyricPreset(look.preset);
@@ -94,7 +106,25 @@
 {#if layer && tc}
   <div data-help-page="layers" class="text-panel">
     <h3>Text layer</h3>
-    <Creative3dControls {layer} />
+    <div class="section">
+      <label class="section-label">Look</label>
+      <div class="look-grid">
+        {#each TEXT_LETTER_LOOKS as l (l.id)}
+          {@const slab = l.engine === 'apparition'}
+          <button class="look-tile" class:active={letterLook === l.id} class:unavailable={slab && !engineReady}
+            disabled={slab && !engineReady}
+            title={slab && !engineReady ? 'Needs the Apparition engine, which this build does not include.' : slab ? 'Lit letters with real depth, shadows and reflections.' : 'Flat letters.'}
+            onclick={() => pickLetterLook(l.id)}>
+            <span class="look-sample letter-{l.id}">Aa</span>
+            <span class="look-name">{l.name}</span>
+            {#if slab}<span class="look-3d" title="Apparition">3D</span>{/if}
+          </button>
+        {/each}
+      </div>
+      {#if in3d}
+        <Creative3dControls {layer} toggle={false} />
+      {/if}
+    </div>
 
     <!-- Text Input -->
     <div class="section">
@@ -246,6 +276,9 @@
           onclick={() => project.updateTextContent(layer.id, { backgroundColor: 'transparent' })}
         >Clear</button>
       </div>
+      {#if in3d}
+        <p class="hint">With a lit letter look, the fill colours the letters, the stroke colour their bevel and the background paints the wall behind them.</p>
+      {/if}
     </div>
 
     <!-- Lyric look: Timeline text blocks with word timing -->
@@ -260,7 +293,8 @@
       <div class="look-grid">
         {#each LYRIC_PRESETS as p (p.id)}
           <button class="look-tile" class:active={look.preset === p.id || (classicLook && p.id === 'classic')}
-            title={p.blurb} onclick={() => pickLook(p.id)}>
+            class:unavailable={!!p.apparition && !engineReady} disabled={!!p.apparition && !engineReady}
+            title={p.apparition && !engineReady ? 'Needs the Apparition engine, which this build does not include.' : p.blurb} onclick={() => pickLook(p.id)}>
             <span class="look-sample" style:font-family={p.style?.fontFamily ? `'${p.style.fontFamily}'` : 'inherit'}
               style:font-weight={p.style?.fontWeight ?? 700}
               style:color={p.look.accent ?? 'var(--ga-ink-0)'}>Aa</span>
@@ -386,6 +420,10 @@
     <div class="section">
       <label class="section-label">Shadow</label>
 
+      {#if in3d}
+        <p class="hint">Lit letter looks cast real shadows from their key light.</p>
+      {:else}
+
       <div class="property-row">
         <label>Color</label>
         <input
@@ -424,6 +462,7 @@
         />
         <span class="value">{tc.shadowOffsetY}px</span>
       </div>
+      {/if}
     </div>
 
     <!-- 3D Extrusion -->
@@ -441,7 +480,11 @@
         </label>
       </div>
 
+      {#if tc.enable3D && in3d}
+        <p class="hint">Turns the whole text in space, and the light angle moves the key light. Depth and bevel are the look's own, above.</p>
+      {/if}
       {#if tc.enable3D}
+        {#if !in3d}
         <div class="property-row">
           <label>Depth</label>
           <input
@@ -460,6 +503,7 @@
             oninput={(e) => project.updateTextContent(layer.id, { extrudeColor: (e.target as HTMLInputElement).value })}
           />
         </div>
+        {/if}
 
         <div class="property-row">
           <label>Rotate X</label>
@@ -511,6 +555,7 @@
           <span class="value">{(tc.lightIntensity * 100).toFixed(0)}%</span>
         </div>
 
+        {#if !in3d}
         <div class="property-row">
           <label>Bevel</label>
           <input
@@ -520,6 +565,7 @@
           />
           <span class="value">{tc.bevelSize}px</span>
         </div>
+        {/if}
       {/if}
     </div>
 
@@ -828,6 +874,12 @@
   }
 
   .look-tile.active .look-name { color: var(--ga-ink-0); }
+  .look-tile.unavailable { opacity: 0.4; cursor: not-allowed; }
+  .letter-flat { color: var(--ga-ink-0); }
+  .letter-chrome { color: #dfe6ee; text-shadow: 0 1px 0 #6f7984; }
+  .letter-brass { color: #e2b464; text-shadow: 0 1px 0 #7a5420; }
+  .letter-frosted-glass { color: #cfe3f5; opacity: 0.8; }
+  .letter-neon { color: #ff5aa8; text-shadow: 0 0 6px #ff5aa8; }
   .look-tile { position: relative; }
   .look-3d {
     position: absolute;
