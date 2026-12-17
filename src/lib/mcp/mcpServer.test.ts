@@ -81,6 +81,11 @@ describe('MCP handshake', () => {
       'get_state', 'list_controls', 'set_control', 'read_control', 'get_output_frame',
       // Agent tools (src/lib/mcp/agentTools.ts)
       'list_surfaces', 'list_content', 'set_layer', 'cast_content', 'set_led', 'get_signals', 'ensure_feed', 'play_audio_lab',
+      // Discovery, layers, Apparition, custom code (src/lib/mcp/tools/)
+      'get_schema', 'get_preview_frame', 'history_action', 'list_media_library',
+      'create_layer', 'delete_layer', 'reorder_layers', 'update_layer', 'set_layer_source', 'manage_layer_effects', 'bind_signal',
+      'get_apparition_graph', 'write_apparition_graph', 'save_apparition_specter',
+      'check_custom_code', 'install_custom_code',
       // Stage Presenter (src/lib/presenter/deckMcp.ts)
       'get_deck_format', 'list_decks', 'get_deck', 'create_deck', 'write_deck', 'update_deck_element', 'show_deck_slide',
       'list_deck_templates', 'get_background_shader_rules', 'check_background_shader', 'set_deck_background', 'add_deck_chart',

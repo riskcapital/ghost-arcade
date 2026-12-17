@@ -11,7 +11,7 @@ function register(ctx) {
   const { aiKeyStore, autoInterfaceScale, codeUpdates, collectLinuxGpuSetup, _flushLogBuffer,
     installMode, _logDir, _logFile, mcpPending, PRODUCT_NAME, quitGuard, remotePairingInfo,
     resetRemotePairing, setInterfaceZoom, showStartup, sketchPageOwners, sketchPages,
-    startMcpServer, stopMcpServer, watchInterfaceScale, wledRoute } = ctx;
+    startMcpServer, setMcpOffer, stopMcpServer, watchInterfaceScale, wledRoute } = ctx;
   // Live state, read and set through main.js: ctx.codeUpdateProgressAt ctx.codeUpdateRelaunch
   // ctx.interfaceScaleAuto ctx.mainWindow ctx.mcpPort ctx.mcpServer ctx.mcpToken
 
@@ -116,7 +116,8 @@ function register(ctx) {
   ipcMain.handle('remote_pairing_reset', (event) => event.sender === ctx.mainWindow?.webContents ? resetRemotePairing() : null);
 
   // --- MCP ---
-  ipcMain.handle('mcp_start', async (_, { port, presenter } = {}) => startMcpServer(ctx.mainWindow, port, presenter === true));
+  ipcMain.handle('mcp_start', async (_, { port, presenter, groups } = {}) => startMcpServer(ctx.mainWindow, port, presenter === true, groups));
+  ipcMain.handle('mcp_set_offer', (_, { presenter, groups } = {}) => setMcpOffer({ presenter, groups }));
   ipcMain.handle('mcp_stop', () => { stopMcpServer(); return { ok: true }; });
   ipcMain.handle('mcp_status', () => ({
     running: ctx.mcpServer !== null,
