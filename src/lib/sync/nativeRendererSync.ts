@@ -75,6 +75,9 @@ import { noteVideoSessionBackends, videoDecodeHealth } from '$lib/video/videoDec
 import { getVisualAudioSnapshot, silentVisualAudio, visualAudio, type VisualAudioState } from '$lib/audio/visualAudio';
 import { showAudioMotion } from '$lib/audio/audioMotion';
 import { mediaPipeSource } from '$lib/mediapipe/mediaPipeSource';
+import { apparitionFxKind, setApparitionFxHandSource } from '$lib/forge/apparitionFxLayer';
+
+setApparitionFxHandSource(() => ({ frame: mediaPipeSource.getLastFrame(), mirror: mediaPipeSource.isMirrored() }));
 import { ghostAudioCommandFieldsFromVisualAudio } from '$lib/audio/ghostAudioUniform';
 import { createIsfAudioRowEncoder } from '$lib/audio/isfAudioRows';
 import { createAudioVisualPacker, type AudioVisualPacker } from '$lib/audio/audioVisualData';
@@ -2165,6 +2168,10 @@ export class NativeRendererSync {
     // by the core's Forge (interactiveStage.ts); without it (Compatibility
     // Mode, or the world set to Classic) the Studio's own graph draws it.
     if (pluginKind === 'performer-world' && usesInteractiveStage(layer.source?.effectSource?.interactiveScene) && this.supportsNativeGraphRoute('forge')) {
+      return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+    }
+    // A GhostFX or HandFX look drawn by Apparition (apparitionFx.ts).
+    if ((pluginKind === 'ghostfx' || pluginKind === 'handfx') && apparitionFxKind(layer.source?.effectSource) && this.supportsNativeGraphRoute('forge')) {
       return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
     }
     if (pluginKind) {
@@ -5683,6 +5690,12 @@ export class NativeRendererSync {
         ? (layer.gpuLayerContent?.params?.source as any)
         : null;
       if (nativeGraphRoute?.kind === 'handfx' && nativeGraphScaledParams?.handfxInput !== 'demo') activeCameraDeviceIds.add('');
+      // A HandFX look drawn by Apparition still needs the camera and the trackers.
+      if (nativeGraphRoute?.kind === 'forge' && apparitionFxKind(layer.source?.effectSource) === 'handfx') {
+        const effect = layer.source!.effectSource as unknown as Record<string, any>;
+        if (effect.handfxInput !== 'demo') activeCameraDeviceIds.add('');
+        ensureHandFxTracking(effect);
+      }
       if (cameraParam?.type === 'camera') {
         activeCameraDeviceIds.add(String(cameraParam.deviceId ?? ''));
       }

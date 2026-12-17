@@ -41,7 +41,7 @@ export function handFxFieldModeIndex(mode: unknown): number {
 /** Which trackers the selected mode needs. Each one costs camera frame rate. */
 export function handFxTrackingNeeds(params: Record<string, any> | null | undefined): { trackBody: boolean; trackFace: boolean } {
   const mode = String(params?.handfxMode ?? '');
-  return { trackBody: HAND_FX_BODY_MODES.includes(mode), trackFace: HAND_FX_FACE_MODES.includes(mode) };
+  return { trackBody: HAND_FX_BODY_MODES.includes(mode) || mode === 'phantombody', trackFace: HAND_FX_FACE_MODES.includes(mode) };
 }
 
 const COMMON_WGSL = /* wgsl */ `
