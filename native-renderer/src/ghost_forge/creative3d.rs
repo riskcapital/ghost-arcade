@@ -286,6 +286,12 @@ pub(crate) struct Spec {
     /// A lyric line as particles (the Swarm look): built once per line from
     /// its mask, then moved by `morph`, `seek` and the music each frame.
     pub(crate) swarm: Option<SwarmSpec>,
+    /// Lines and paint: housings and rails stay when their light is dark.
+    pub(crate) fixtures: bool,
+    /// Lines and paint: how much of their light falls on the wall (0..2).
+    pub(crate) spill: f32,
+    /// Lines and paint: the emission source's rows run bottom up (a Lines graph's do).
+    pub(crate) flip_y: bool,
 }
 
 /// A lyric line as a particle field: particles start scattered and are
@@ -471,11 +477,14 @@ impl Spec {
             bands: [0.0; 2],
             scene_camera: v.get("camera").and_then(Value::as_str) == Some("scene"),
             swarm: v.get("swarm").and_then(parse_swarm),
+            fixtures: v.get("fixtures").and_then(Value::as_bool).unwrap_or(false),
+            spill: num(v, "spill", 0.0, 2.0, 1.0),
+            flip_y: v.get("flipY").and_then(Value::as_bool).unwrap_or(false),
         }
     }
 
     /// A surface point (uv, y down) in metres on the z = 0 plane.
-    fn at(&self, u: f32, v: f32) -> [f32; 2] {
+    pub(super) fn at(&self, u: f32, v: f32) -> [f32; 2] {
         [(u - 0.5) * self.aspect * SURFACE_H, SURFACE_Y + (0.5 - v) * SURFACE_H]
     }
 }
@@ -492,7 +501,7 @@ pub(crate) fn surface_camera(aspect: f32) -> (Vec3, Vec3, f32) {
 
 /// A closed section around a centre, `sides` points: offset (x across,
 /// y out of the wall) and its outward normal, both in units of the radius.
-fn section(look: Look, sides: usize) -> Vec<([f32; 2], [f32; 2])> {
+pub(super) fn section(look: Look, sides: usize) -> Vec<([f32; 2], [f32; 2])> {
     match look {
         // Cathedral Loom's chamfered rail, every bevel's ends doubled for
         // hard normals (32 points).
@@ -527,28 +536,10 @@ fn section(look: Look, sides: usize) -> Vec<([f32; 2], [f32; 2])> {
     }
 }
 
-fn section_sides(look: Look) -> usize {
-    match look {
-        Look::Brass => 32,
-        Look::FlutedChrome => 60,
-        Look::Laser => 10,
-        _ => 20,
-    }
-}
-
-/// A tube's radius as a share of the line's half width.
-fn tube_scale(look: Look) -> f32 {
-    match look {
-        Look::Laser => 0.35,
-        Look::Brass => 0.9,
-        _ => 1.0,
-    }
-}
-
 // ---------------------------------------------------------------- polylines
 
 /// Arc-length table of a polyline in metres.
-fn arc(points: &[[f32; 2]]) -> Vec<f32> {
+pub(super) fn arc(points: &[[f32; 2]]) -> Vec<f32> {
     let mut s = Vec::with_capacity(points.len());
     let mut total = 0.0;
     for (i, p) in points.iter().enumerate() {
@@ -561,7 +552,7 @@ fn arc(points: &[[f32; 2]]) -> Vec<f32> {
     s
 }
 
-fn point_at(points: &[[f32; 2]], s: &[f32], at: f32) -> [f32; 2] {
+pub(super) fn point_at(points: &[[f32; 2]], s: &[f32], at: f32) -> [f32; 2] {
     let i = s.partition_point(|&x| x < at).clamp(1, points.len() - 1);
     let (a, b) = (points[i - 1], points[i]);
     let span = (s[i] - s[i - 1]).max(1e-9);
@@ -569,67 +560,7 @@ fn point_at(points: &[[f32; 2]], s: &[f32], at: f32) -> [f32; 2] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 }
 
-/// Rings a tube of this length and radius carries (fixed per line, so its
-/// trimmed states keep one topology).
-fn ring_count(length: f32, radius: f32) -> usize {
-    ((length / (radius * 0.9).max(1e-4)).ceil() as usize).clamp(8, 720)
-}
-
-const CAP_RINGS: usize = 5;
-
-/// One tube: indices (fixed for its ring and side count) and its vertices
-/// for the trim [from, to] of `points` (metres), `radius` tapering with
-/// `feather` at both ends, standing `lift` out of the wall.
-fn tube(points: &[[f32; 2]], rings: usize, ring: &[([f32; 2], [f32; 2])], radius: f32, from: f32, to: f32, feather: f32, lift: f32, out: &mut Vec<Vertex>) {
-    let s = arc(points);
-    let length = *s.last().unwrap_or(&0.0);
-    let (a, b) = (from.min(to) * length, from.max(to) * length);
-    let span = (b - a).max(1e-6);
-    let centre = |i: usize| point_at(points, &s, a + span * i as f32 / (rings - 1) as f32);
-    let taper = |i: usize| {
-        if feather <= 0.0 { return 1.0; }
-        let u = i as f32 / (rings - 1) as f32;
-        let edge = u.min(1.0 - u) * span / (feather * length * 0.5).max(1e-6);
-        let x = edge.clamp(0.0, 1.0);
-        x * x * (3.0 - 2.0 * x)
-    };
-    let mut push_ring = |c: [f32; 2], t: [f32; 2], r: f32, axial: f32| {
-        let side = [t[1], -t[0]];
-        let cs = (1.0 - axial * axial).max(0.0).sqrt();
-        for &(o, n) in ring {
-            let v = [n[0] * side[0] * cs + t[0] * axial, n[0] * side[1] * cs + t[1] * axial, n[1] * cs];
-            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
-            let normal = v.map(|x| x / l);
-            out.push(Vertex::new([c[0] + side[0] * o[0] * r, c[1] + side[1] * o[0] * r, lift + o[1] * r], normal));
-        }
-    };
-    let tangent = |i: usize| {
-        let (p, q) = (centre(i.saturating_sub(1)), centre((i + 1).min(rings - 1)));
-        let d = [q[0] - p[0], q[1] - p[1]];
-        let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
-        if l < 1e-9 { [1.0, 0.0] } else { [d[0] / l, d[1] / l] }
-    };
-    // Start cap (a rounded end), the body, the end cap.
-    let (t0, c0, r0) = (tangent(0), centre(0), radius * taper(0));
-    for k in 0..CAP_RINGS {
-        let th = (1.0 - k as f32 / CAP_RINGS as f32) * std::f32::consts::FRAC_PI_2;
-        let rr = r0.max(radius * 0.02) * th.cos();
-        let back = r0.max(radius * 0.02) * th.sin();
-        push_ring([c0[0] - t0[0] * back, c0[1] - t0[1] * back], t0, rr.max(1e-5), -th.sin());
-    }
-    for i in 0..rings {
-        push_ring(centre(i), tangent(i), (radius * taper(i)).max(1e-5), 0.0);
-    }
-    let (t1, c1, r1) = (tangent(rings - 1), centre(rings - 1), radius * taper(rings - 1));
-    for k in 1..=CAP_RINGS {
-        let th = k as f32 / CAP_RINGS as f32 * std::f32::consts::FRAC_PI_2;
-        let rr = r1.max(radius * 0.02) * th.cos();
-        let fwd = r1.max(radius * 0.02) * th.sin();
-        push_ring([c1[0] + t1[0] * fwd, c1[1] + t1[1] * fwd], t1, rr.max(1e-5), th.sin());
-    }
-}
-
-fn strip_indices(rows: usize, lanes: usize, closed: bool, out: &mut Vec<u32>, base: u32) {
+pub(super) fn strip_indices(rows: usize, lanes: usize, closed: bool, out: &mut Vec<u32>, base: u32) {
     let cols = if closed { lanes } else { lanes - 1 };
     for i in 0..rows.saturating_sub(1) {
         for j in 0..cols {
@@ -637,124 +568,6 @@ fn strip_indices(rows: usize, lanes: usize, closed: bool, out: &mut Vec<u32>, ba
             let (c, d) = (a + lanes as u32, b + lanes as u32);
             out.extend_from_slice(&[a, c, b, b, c, d]);
         }
-    }
-}
-
-// ---------------------------------------------------------------- ribbons
-
-fn smooth_stroke(points: &[[f32; 5]], spec: &Spec) -> Vec<([f32; 2], [f32; 3])> {
-    // Metres, then Catmull-Rom to about one sample per 4 mm.
-    let p: Vec<([f32; 2], [f32; 3])> = points.iter().map(|c| (spec.at(c[0], c[1]), [c[2], c[3], c[4]])).collect();
-    if p.len() < 2 { return p; }
-    let mut out = Vec::new();
-    for i in 0..p.len() - 1 {
-        let (a, b, c, d) = (p[i.saturating_sub(1)], p[i], p[i + 1], p[(i + 2).min(p.len() - 1)]);
-        let len = ((c.0[0] - b.0[0]).powi(2) + (c.0[1] - b.0[1]).powi(2)).sqrt();
-        let steps = ((len / 0.004).ceil() as usize).clamp(1, 32);
-        for k in 0..steps {
-            let t = k as f32 / steps as f32;
-            let cr = |a: f32, b: f32, c: f32, d: f32| 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t);
-            let pos = [cr(a.0[0], b.0[0], c.0[0], d.0[0]), cr(a.0[1], b.0[1], c.0[1], d.0[1])];
-            let attr = std::array::from_fn(|j| b.1[j] + (c.1[j] - b.1[j]) * t);
-            out.push((pos, attr));
-        }
-    }
-    out.push(*p.last().unwrap());
-    out
-}
-
-/// Molting Mill's foil: nine lanes, rolled lips and twin flutes, analytic
-/// normals; `edges` also gets its two lips' paths (for a filament's glow).
-fn ribbon(stroke: &Stroke, spec: &Spec, verts: &mut Vec<Vertex>, idx: &mut Vec<u32>, edges: &mut Vec<Vec<([f32; 3], f32)>>) {
-    let path = smooth_stroke(&stroke.points, spec);
-    if path.len() < 2 { return; }
-    let half = 0.5 * stroke.width * SURFACE_H * spec.thickness;
-    let total: f32 = path.windows(2).map(|w| ((w[1].0[0] - w[0].0[0]).powi(2) + (w[1].0[1] - w[0].0[1]).powi(2)).sqrt()).sum();
-    let base = verts.len() as u32;
-    let mut walked = 0.0;
-    let (mut lip_a, mut lip_b) = (Vec::new(), Vec::new());
-    for i in 0..path.len() {
-        if i > 0 { walked += ((path[i].0[0] - path[i - 1].0[0]).powi(2) + (path[i].0[1] - path[i - 1].0[1]).powi(2)).sqrt(); }
-        let (p, q) = (path[i.saturating_sub(1)].0, path[(i + 1).min(path.len() - 1)].0);
-        let mut t = [q[0] - p[0], q[1] - p[1]];
-        let l = (t[0] * t[0] + t[1] * t[1]).sqrt().max(1e-9);
-        t = [t[0] / l, t[1] / l];
-        let [pressure, tilt, speed] = path[i].1;
-        let u = if total > 0.0 { walked / total } else { 0.0 };
-        // Ends taper in; faster strokes run thinner.
-        let ends = (u.min(1.0 - u) * total / (half * 4.0).max(1e-4)).clamp(0.0, 1.0).sqrt();
-        let w = half * (0.3 + 0.7 * pressure) * (1.0 - 0.55 * speed) * ends.max(0.08);
-        let twist = tilt * 1.15 + 0.35 * (u * 9.0).sin() * (1.0 - tilt.abs());
-        let side = [t[1], -t[0], 0.0];
-        let across = [side[0] * twist.cos(), side[1] * twist.cos(), twist.sin().abs()];
-        // n = tangent x across, facing the camera.
-        let tt = [t[0], t[1], 0.0];
-        let mut n = [tt[1] * across[2] - tt[2] * across[1], tt[2] * across[0] - tt[0] * across[2], tt[0] * across[1] - tt[1] * across[0]];
-        if n[2] < 0.0 { n = n.map(|x| -x); }
-        let lift = w * twist.sin().abs() + w * 0.3;
-        let centre = [path[i].0[0], path[i].0[1], lift];
-        for j in 0..9 {
-            let x = j as f32 * 0.25 - 1.0;
-            let rim = x.abs();
-            let fold = 0.23 * x * x + 0.044 * (x * std::f32::consts::TAU).cos() + 0.12 * rim.powi(8);
-            let slope = 0.46 * x - 0.276 * (x * std::f32::consts::TAU).sin() + 0.96 * rim.powi(7) * x.signum();
-            let pos = std::array::from_fn(|k| centre[k] + w * (x * across[k] + fold * n[k]));
-            let nn = { let v: [f32; 3] = std::array::from_fn(|k| n[k] - across[k] * slope); let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6); v.map(|c| c / l) };
-            verts.push(Vertex::new(pos, nn));
-            if j == 0 { lip_a.push((pos, w)); }
-            if j == 8 { lip_b.push((pos, w)); }
-        }
-    }
-    strip_indices(path.len(), 9, false, idx, base);
-    edges.push(lip_a);
-    edges.push(lip_b);
-}
-
-/// A round tube along a 3D path (`(point, scale)`), for filament lips.
-fn tube3(path: &[([f32; 3], f32)], radius: f32, verts: &mut Vec<Vertex>, idx: &mut Vec<u32>) {
-    if path.len() < 2 { return; }
-    let base = verts.len() as u32;
-    let sides = 8;
-    for i in 0..path.len() {
-        let (p, q) = (path[i.saturating_sub(1)].0, path[(i + 1).min(path.len() - 1)].0);
-        let t = { let v: [f32; 3] = std::array::from_fn(|k| q[k] - p[k]); let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9); v.map(|c| c / l) };
-        let up = if t[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
-        let s = { let v = [t[1] * up[2] - t[2] * up[1], t[2] * up[0] - t[0] * up[2], t[0] * up[1] - t[1] * up[0]]; let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9); v.map(|c| c / l) };
-        let b = [t[1] * s[2] - t[2] * s[1], t[2] * s[0] - t[0] * s[2], t[0] * s[1] - t[1] * s[0]];
-        let r = radius * (path[i].1 / path.iter().map(|x| x.1).fold(1e-6, f32::max)).sqrt();
-        for j in 0..sides {
-            let a = j as f32 / sides as f32 * std::f32::consts::TAU;
-            let n: [f32; 3] = std::array::from_fn(|k| s[k] * a.cos() + b[k] * a.sin());
-            verts.push(Vertex::new(std::array::from_fn(|k| path[i].0[k] + n[k] * r), n));
-        }
-    }
-    strip_indices(path.len(), sides, true, idx, base);
-}
-
-/// Glass beads strung along a stroke: radius from its width there.
-fn beads(stroke: &Stroke, spec: &Spec, verts: &mut Vec<Vertex>, idx: &mut Vec<u32>) {
-    let path = smooth_stroke(&stroke.points, spec);
-    if path.is_empty() { return; }
-    let half = 0.5 * stroke.width * SURFACE_H * spec.thickness;
-    let mut since = f32::MAX;
-    let (rows, cols) = (10usize, 16usize);
-    for i in 0..path.len() {
-        if i > 0 { since += ((path[i].0[0] - path[i - 1].0[0]).powi(2) + (path[i].0[1] - path[i - 1].0[1]).powi(2)).sqrt(); }
-        let [pressure, _, speed] = path[i].1;
-        let r = half * (0.35 + 0.65 * pressure) * (1.0 - 0.5 * speed);
-        if since < r * 2.05 || r < 1e-4 { continue; }
-        since = 0.0;
-        let c = [path[i].0[0], path[i].0[1], r];
-        let base = verts.len() as u32;
-        for y in 0..=rows {
-            let th = y as f32 / rows as f32 * std::f32::consts::PI;
-            for x in 0..cols {
-                let ph = x as f32 / cols as f32 * std::f32::consts::TAU;
-                let n = [th.sin() * ph.cos(), th.sin() * ph.sin(), th.cos()];
-                verts.push(Vertex::new(std::array::from_fn(|k| c[k] + n[k] * r), n));
-            }
-        }
-        strip_indices(rows + 1, cols, true, idx, base);
     }
 }
 
@@ -917,16 +730,18 @@ pub(crate) struct Creative3d {
     /// for), and each piece's last model (motion vectors).
     piece_parts: HashMap<String, (u64, Vec<Part>)>,
     piece_prev: Vec<Option<Mat4>>,
+    /// Lines and paint: their light fixtures (creative_light.rs).
+    light: super::creative_light::LightRig,
 }
 
-fn hash_bytes(h: &mut u64, bytes: &[u8]) {
+pub(super) fn hash_bytes(h: &mut u64, bytes: &[u8]) {
     for &b in bytes {
         *h ^= b as u64;
         *h = h.wrapping_mul(0x100_0000_01b3);
     }
 }
 
-fn hash_f32s(h: &mut u64, xs: &[f32]) {
+pub(super) fn hash_f32s(h: &mut u64, xs: &[f32]) {
     for x in xs { hash_bytes(h, &x.to_bits().to_le_bytes()); }
 }
 
@@ -942,7 +757,7 @@ fn wall_mesh(device: &wgpu::Device, aspect: f32) -> GpuMesh {
 
 impl Creative3d {
     /// Build what changed; ease the music.
-    pub(crate) fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, spec: &Spec, time: f32) {
+    pub(crate) fn update(&mut self, device: &wgpu::Device, _queue: &wgpu::Queue, spec: &Spec, time: f32) {
         let dt = self.last.map_or(0.0, |l| (time - l).clamp(0.0, 0.25));
         self.last = Some(time);
         let target = if spec.motion.active { spec.motion.bands() } else { spec.bands };
@@ -959,82 +774,11 @@ impl Creative3d {
         hash_f32s(&mut key, &[spec.aspect, spec.depth, spec.bevel, spec.thickness]);
         hash_bytes(&mut key, format!("{:?}{:?}{:?}", spec.look, spec.bevel_look, spec.side_look).as_bytes());
         match &spec.body {
-            Body::Lines(lines) => {
+            Body::Lines(_) | Body::Paint(_) => {
+                self.lines.clear();
                 self.parts.clear();
                 self.key = 0;
-                let ring = section(spec.look, section_sides(spec.look));
-                self.lines.retain(|i, _| *i < lines.len());
-                for (i, line) in lines.iter().enumerate() {
-                    let pts: Vec<[f32; 2]> = {
-                        let mut p: Vec<[f32; 2]> = line.points.iter().map(|q| spec.at(q[0], q[1])).collect();
-                        if line.closed && p.len() > 2 { p.push(p[0]); }
-                        p
-                    };
-                    if pts.len() < 2 || line.opacity <= 0.004 || (line.to - line.from).abs() <= 1e-4 {
-                        self.lines.remove(&i);
-                        continue;
-                    }
-                    let radius = 0.5 * line.width * SURFACE_H * spec.thickness * tube_scale(spec.look);
-                    let rings = ring_count(*arc(&pts).last().unwrap(), radius);
-                    // Shape key (topology) and state key (vertices).
-                    let mut shape = key;
-                    hash_f32s(&mut shape, &[radius, rings as f32, pts.len() as f32]);
-                    let mut state = shape;
-                    for p in &pts { hash_f32s(&mut state, p); }
-                    let metal = !spec.look.glows();
-                    // A metal tube grows in with its pattern's fade; a glowing one dims.
-                    let r = if metal { radius * (0.35 + 0.65 * line.opacity) } else { radius };
-                    hash_f32s(&mut state, &[line.from, line.to, line.feather, r]);
-                    let total = (rings + 2 * CAP_RINGS) * ring.len();
-                    let fits = self.lines.get(&i).is_some_and(|p| p.mesh.index_count > 0 && p.mesh.vertices.size() == (total * 32) as u64);
-                    if self.lines.get(&i).is_some_and(|p| p.key == state) {
-                        let p = self.lines.get_mut(&i).unwrap();
-                        p.level = line.opacity;
-                        p.color = line.color;
-                        continue;
-                    }
-                    let mut verts = Vec::with_capacity(total);
-                    tube(&pts, rings, &ring, r, line.from, line.to, line.feather, radius * 1.02, &mut verts);
-                    if fits {
-                        let p = self.lines.get_mut(&i).unwrap();
-                        queue.write_buffer(&p.mesh.vertices, 0, bytemuck::cast_slice(&verts));
-                        p.key = state;
-                        p.level = line.opacity;
-                        p.color = line.color;
-                    } else {
-                        let mut idx = Vec::new();
-                        strip_indices(rings + 2 * CAP_RINGS, ring.len(), true, &mut idx, 0);
-                        let mesh = GpuMesh::new_writable(device, &verts, &idx);
-                        self.lines.insert(i, Part { mesh, look: spec.look, color: line.color, level: line.opacity, key: state });
-                    }
-                }
-            }
-            Body::Paint(strokes) => {
-                self.lines.clear();
-                for s in strokes {
-                    hash_f32s(&mut key, &[s.width]);
-                    for p in &s.points { hash_f32s(&mut key, p); }
-                    hash_f32s(&mut key, &s.color);
-                }
-                if key == self.key { return; }
-                self.key = key;
-                self.parts.clear();
-                let (mut v, mut i) = (Vec::new(), Vec::new());
-                let (mut lv, mut li) = (Vec::new(), Vec::new());
-                let mut edges = Vec::new();
-                for s in strokes {
-                    match spec.look {
-                        Look::GlassBeads => beads(s, spec, &mut v, &mut i),
-                        _ => ribbon(s, spec, &mut v, &mut i, &mut edges),
-                    }
-                    if spec.look == Look::NeonFilament {
-                        for e in edges.drain(..) { tube3(&e, 0.012 * s.width * SURFACE_H * spec.thickness, &mut lv, &mut li); }
-                    }
-                    edges.clear();
-                }
-                let colour = strokes.first().map_or(spec.color, |s| s.color);
-                if !i.is_empty() { self.parts.push(Part { mesh: GpuMesh::new(device, &v, &i), look: spec.look, color: colour, level: 1.0, key }); }
-                if !li.is_empty() { self.parts.push(Part { mesh: GpuMesh::new(device, &lv, &li), look: Look::Emissive, color: colour, level: 1.0, key }); }
+                self.light.update(device, spec);
             }
             Body::Pieces(pieces) => {
                 self.lines.clear();
@@ -1085,7 +829,7 @@ impl Creative3d {
 
     /// This frame's draws: depth swells with the music (the geometry stays
     /// on its surface), a slab breathes, and what glows brightens on hits.
-    pub(crate) fn draws<'a>(&'a mut self, spec: &Spec) -> Vec<MeshDraw<'a>> {
+    pub(crate) fn draws<'a>(&'a mut self, spec: &Spec, emission: Option<&'a wgpu::TextureView>) -> Vec<MeshDraw<'a>> {
         let [swell, hit] = self.eased.map(|x| x * spec.music);
         let mut model = scale([1.0, 1.0, 1.0 + 0.6 * swell]);
         if let Body::Extrude(m) = &spec.body {
@@ -1112,13 +856,34 @@ impl Creative3d {
                 piece_models.push(Some((m, prev)));
             }
         }
+        let light = matches!(spec.body, Body::Lines(_) | Body::Paint(_));
         if let Some(wall) = &self.wall {
             let a = spec.wall;
-            out.push(MeshDraw {
-                mesh: wall, model: IDENTITY, prev_model: IDENTITY,
-                material: Material { albedo: [a, a * 0.98, a * 0.96], roughness: 0.62, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE },
-                casts_shadow: false, look: None, texture: None,
-            });
+            if light {
+                // Black lacquer: it reflects the fixtures and takes their spill.
+                // A Light Painting frame carries its own wide glow: less spill on top.
+                let base = if matches!(spec.body, Body::Paint(_)) { 0.2 } else { 0.55 };
+                let spill = emission.map(|_| super::creative_light::spill_look(spec, base * spec.spill * spec.glow * boost));
+                out.push(MeshDraw {
+                    mesh: wall, model: IDENTITY, prev_model: IDENTITY,
+                    material: Material { albedo: [a, a * 0.98, a * 0.96], roughness: 0.16, metallic: 0.0, emissive: [0.0; 3], clearcoat: 1.0, fade: 0.0, finish: Finish::NONE },
+                    casts_shadow: false, look: spill, texture: spill.and(emission),
+                });
+            } else {
+                out.push(MeshDraw {
+                    mesh: wall, model: IDENTITY, prev_model: IDENTITY,
+                    material: Material { albedo: [a, a * 0.98, a * 0.96], roughness: 0.62, metallic: 0.0, emissive: [0.0; 3], clearcoat: 0.0, fade: 0.0, finish: Finish::NONE },
+                    casts_shadow: false, look: None, texture: None,
+                });
+            }
+        }
+        if light {
+            for f in &self.light.parts {
+                let (material, look) = super::creative_light::fixture_draw(f, spec, boost, emission.is_some(), spec.color);
+                // Shadow maps draw the whole fixture, lit or not: only housings that stay cast them.
+                let casts_shadow = spec.fixtures && f.role == super::creative_light::Role::Body;
+                out.push(MeshDraw { mesh: &f.mesh, model, prev_model, material, casts_shadow, look, texture: look.and(emission) });
+            }
         }
         let mut lines: Vec<&Part> = self.lines.values().collect();
         lines.sort_by_key(|p| p.key);
@@ -1179,42 +944,6 @@ mod tests {
         }
         // The front is flat at full depth, facing out.
         assert!(parts[0].0.iter().all(|p| (p.position[2] - 0.1).abs() < 1e-4 && p.normal[2] > 0.99));
-    }
-
-    #[test]
-    fn tubes_trim_without_leaving_the_line() {
-        let s = spec(serde_json::json!({ "mode": "lines", "aspect": 1.0, "lines": [{ "p": [0.1, 0.5, 0.9, 0.5], "w": 0.02, "from": 0.25, "to": 0.75 }] }));
-        let Body::Lines(lines) = &s.body else { unreachable!() };
-        let pts: Vec<[f32; 2]> = lines[0].points.iter().map(|q| s.at(q[0], q[1])).collect();
-        let ring = section(Look::FlutedChrome, 60);
-        let mut v = Vec::new();
-        tube(&pts, 40, &ring, 0.02, 0.25, 0.75, 0.0, 0.02, &mut v);
-        assert_eq!(v.len(), (40 + 2 * CAP_RINGS) * 60);
-        // x from -0.8 + 0.4 to 0.8 - 0.4 (plus caps), all on y = 1.6 +- r.
-        for p in &v {
-            assert!(p.position[0] > -0.43 && p.position[0] < 0.43, "{:?}", p.position);
-            assert!((p.position[1] - SURFACE_Y).abs() <= 0.021 && p.position[2] >= -1e-4);
-        }
-    }
-
-    #[test]
-    fn ribbon_width_follows_pressure_and_twist_follows_tilt() {
-        let flat = spec(serde_json::json!({ "mode": "paint", "aspect": 1.0, "strokes": [{ "p": [0.2, 0.5, 1.0, 0.0, 0.0, 0.8, 0.5, 1.0, 0.0, 0.0], "w": 0.05 }] }));
-        let light = spec(serde_json::json!({ "mode": "paint", "aspect": 1.0, "strokes": [{ "p": [0.2, 0.5, 0.2, 0.0, 0.0, 0.8, 0.5, 0.2, 0.0, 0.0], "w": 0.05 }] }));
-        let spread = |s: &Spec| {
-            let Body::Paint(st) = &s.body else { unreachable!() };
-            let (mut v, mut i, mut e) = (Vec::new(), Vec::new(), Vec::new());
-            ribbon(&st[0], s, &mut v, &mut i, &mut e);
-            let mid = v.len() / 9 / 2 * 9;
-            (v[mid + 8].position[1] - v[mid].position[1]).abs()
-        };
-        assert!(spread(&flat) > 2.0 * spread(&light));
-        let tilted = spec(serde_json::json!({ "mode": "paint", "aspect": 1.0, "strokes": [{ "p": [0.2, 0.5, 1.0, 1.0, 0.0, 0.8, 0.5, 1.0, 1.0, 0.0], "w": 0.05 }] }));
-        let Body::Paint(st) = &tilted.body else { unreachable!() };
-        let (mut v, mut i, mut e) = (Vec::new(), Vec::new(), Vec::new());
-        ribbon(&st[0], &tilted, &mut v, &mut i, &mut e);
-        let mid = v.len() / 9 / 2 * 9;
-        assert!((v[mid + 8].position[2] - v[mid].position[2]).abs() > 0.02, "tilt should twist the ribbon out of the wall");
     }
 
     #[test]

@@ -77,6 +77,7 @@ mod mercurial_links;
 mod radiance_wgsl;
 pub(crate) mod sdf_volume;
 pub(crate) mod creative3d;
+pub(crate) mod creative_light;
 pub(crate) mod volumetrics;
 
 #[cfg(test)]

@@ -1,11 +1,7 @@
-// The live inputs a creative layer's Apparition 3D scene reads each frame:
-// a Lines layer's playing pattern, or its Timeline cue, exactly as the 2D
-// lines take them (nativeRendererSync's lines route).
+// A creative layer's Apparition 3D scene: a lyric look's pieces, or the
+// layer's own (creative3d.ts). Lines and Light Painting read no animation
+// state here: their 2D graph renders it into their emission source.
 import type { Layer } from '../types';
-import { livePatternStates } from '../patterns/patternPlayback';
-import { timelinePatternStates } from '../patterns/patternTimeline';
-import { showCopyPieceId } from '../show/tracks/showTrackScene';
-import { launchClockPosition } from '../stores/launchClock';
 import { creative3dForgeParams, creative3dSettings } from './creative3d';
 import { lyric3dForgeParams } from './lyric3d';
 
@@ -16,10 +12,6 @@ export function creative3dLayerParams(layer: Layer): Record<string, unknown> {
     const lyric = settings ? lyric3dForgeParams(layer, settings) : null;
     if (lyric) return lyric;
   }
-  if (layer.type !== 'lines' || !layer.linesContent) return creative3dForgeParams(layer);
-  const content = layer.linesContent;
-  const beat = launchClockPosition(performance.now()).beat;
-  const states = livePatternStates(showCopyPieceId(layer.id) ?? layer.id, content, content.elements ?? [], beat)
-    ?? timelinePatternStates(layer, content.elements ?? []);
-  return creative3dForgeParams(layer, states);
+  // Lines and Light Painting: the shapes; their own 2D frame lights them.
+  return creative3dForgeParams(layer);
 }
