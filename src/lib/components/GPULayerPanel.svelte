@@ -572,6 +572,7 @@
             />
           {:else if p.kind === 'toggle'}
             <label class="toggle-row">
+              <span class="row-label">{p.label}</span>
               <input type="checkbox" checked={paramValue(p)}
                 onchange={(e) => setParam(p.key, (e.target as HTMLInputElement).checked)}
                 data-midi-path={`map:gpu:${p.key}`}
@@ -580,7 +581,6 @@
                 data-midi-max={1}
                 data-midi-step={1}
                 data-midi-mode="toggle" />
-              {p.label}
             </label>
           {:else if p.kind === 'select'}
             {@const _optValues = p.options.map(o => String(o.value))}
@@ -869,18 +869,24 @@
   .sec-label { text-transform: uppercase; font-size: var(--ga-text-eyebrow); font-weight: 700; letter-spacing: var(--ga-eyebrow-tracking); color: var(--ga-ink-2); margin: 16px 0 8px; display: flex; align-items: center; gap: 6px; }
   .gpu-panel > .sec-label:first-child { margin-top: 0; }
   .sec-label.sub { margin-top: 16px; }
-  .slider-col { display: flex; flex-direction: column; gap: 8px; }
-  .toggle-row { display: flex; align-items: center; gap: 8px; min-height: var(--ga-control-h-sm); font-size: var(--ga-text-control); color: var(--ga-ink-1); cursor: pointer; }
-  .toggle-row input { accent-color: var(--ga-selection-line); }
-  .select-row { display: flex; flex-direction: column; gap: 4px; }
-  .select-row label { font-size: var(--ga-text-control); color: var(--ga-ink-1); }
+  /* One rhythm for every row in a section: sliders (EffectParamRow) and
+     the rows below share its 6px padding and hairline divider, and the
+     menus, switches and swatches sit in one right-hand column. */
+  .slider-col { display: flex; flex-direction: column; gap: 0; }
+  .slider-col > .toggle-row, .slider-col > .select-row, .slider-col > .color-row { padding: 6px 0; border-bottom: 1px solid var(--ga-line-1); }
+  .slider-col > :last-child { border-bottom: none; }
+  .toggle-row { display: grid; grid-template-columns: minmax(70px, 1fr) auto; align-items: center; column-gap: 8px; min-height: var(--ga-control-h-sm); font-size: var(--ga-text-control); color: var(--ga-ink-1); cursor: pointer; }
+  .toggle-row .row-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toggle-row input { accent-color: var(--ga-selection-line); margin: 0; justify-self: end; width: 14px; height: 14px; }
+  .select-row { display: grid; grid-template-columns: minmax(70px, 1fr) minmax(0, 1.35fr); align-items: center; column-gap: 8px; }
+  .select-row label { font-size: var(--ga-text-control); color: var(--ga-ink-1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .select-row select {
-    height: var(--ga-control-h); background: var(--ga-slot); border: 1px solid var(--ga-line-2); color: var(--ga-ink-0);
+    width: 100%; min-width: 0; height: var(--ga-control-h); background: var(--ga-slot); border: 1px solid var(--ga-line-2); color: var(--ga-ink-0);
     padding: 0 8px; border-radius: var(--ga-r-hard); font-size: var(--ga-text-control); cursor: pointer;
   }
   .select-row select:focus { outline: none; border-color: var(--ga-focus); }
-  .color-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--ga-control-h); }
-  .color-row label { font-size: var(--ga-text-control); color: var(--ga-ink-1); }
+  .color-row { display: grid; grid-template-columns: minmax(70px, 1fr) auto; align-items: center; column-gap: 8px; min-height: var(--ga-control-h); }
+  .color-row label { font-size: var(--ga-text-control); color: var(--ga-ink-1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .color-row input[type="color"] {
     width: 36px; height: var(--ga-control-h-sm); padding: 0; border: 1px solid var(--ga-line-2); border-radius: var(--ga-r-hard); cursor: pointer; background: transparent;
   }
