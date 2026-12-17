@@ -86,6 +86,7 @@ pub const CORE_RPC_METHODS: &[&str] = &[
     "set_projection_sim_overlay",
     "projection_sim_view_snapshot",
     "apparition_sim_frame",
+    "apparition_sim_close",
     "update_data_texture",
     "readiness",
     "get_readiness_report",
