@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { interactiveStageDescription, interactiveStageForgeParams, usesInteractiveStage } from './interactiveStage';
+import { interactiveStageBlockers, interactiveStageDescription, interactiveStageForgeParams, usesInteractiveStage } from './interactiveStage';
+import { makeEffect } from '$lib/mobile/studio/interactiveEffects';
 import { mappedFacade } from './interactiveStageFixture';
 import { defaultInteractive } from '$lib/mobile/studio/interactive';
 import { defaultReliefWorld, validateReliefWorld } from '$lib/scene3d/worldModel';
@@ -8,9 +9,27 @@ import { defaultReliefWorld, validateReliefWorld } from '$lib/scene3d/worldModel
 describe('Apparition Interactive Stage', () => {
   it('draws a scene with a 3D world on the stage unless it is set to Classic or has no world', () => {
     expect(usesInteractiveStage(mappedFacade())).toBe(true);
-    expect(usesInteractiveStage({ ...defaultInteractive(), world: defaultReliefWorld() })).toBe(true);
+    expect(usesInteractiveStage({ ...defaultInteractive(), effects: [], world: defaultReliefWorld() })).toBe(true);
     expect(usesInteractiveStage(defaultInteractive())).toBe(false);
     expect(usesInteractiveStage(mappedFacade({ engine: 'classic' }))).toBe(false);
+  });
+
+  it('leaves a scene with anything only Classic draws to Classic', () => {
+    // A scene saved before effects plays its flat style: Classic.
+    const legacy = { ...defaultInteractive(), world: defaultReliefWorld() };
+    expect(interactiveStageBlockers(legacy)).toEqual(['Living Architecture']);
+    expect(usesInteractiveStage(legacy)).toBe(false);
+    // Bouncing Balls plus a flat style, or a second Bouncing Balls.
+    const facade = mappedFacade();
+    for (const kind of ['smoke', 'drips', 'balls3d'] as const) {
+      const scene = { ...facade, effects: [...facade.effects!, makeEffect(kind)] };
+      expect(usesInteractiveStage(scene)).toBe(false);
+      expect(interactiveStageBlockers(scene)).toHaveLength(1);
+    }
+    // A switched-off effect does not count; tracking does.
+    expect(usesInteractiveStage({ ...facade, effects: [...facade.effects!, { ...makeEffect('fire'), enabled: false }] })).toBe(true);
+    expect(usesInteractiveStage({ ...facade, input: { tracking: 'hands', force: 'attract', strength: 0.8 } })).toBe(false);
+    expect(usesInteractiveStage({ ...facade, input: { tracking: 'off', force: 'attract', strength: 0.8 } })).toBe(true);
   });
 
   it('loads a world saved before the stage, and rejects an unknown preset', () => {
