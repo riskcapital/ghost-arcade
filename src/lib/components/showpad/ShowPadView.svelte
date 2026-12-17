@@ -8,10 +8,10 @@
   import { onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import {
-    addPadItem, createShowPad, deleteShowPad, pressPadItem, removePadItem, renameShowPad, setPadValue, setPadXY,
+    addPadItem, createShowPad, deleteShowPad, pressPadItem, releaseHeldPadItems, removePadItem, renameShowPad, setPadValue, setPadXY,
     showPadEditing, showPadOpen, showPads, updatePadItem,
   } from '../../showpad/showPadStore';
-  import { SHOW_PAD_COLORS, valueAlong, type ShowPadColor, type ShowPadItem, type ShowPadKind } from '../../showpad/showPad';
+  import { SHOW_PAD_COLORS, clampToPad, valueAlong, type ShowPadColor, type ShowPadItem, type ShowPadKind } from '../../showpad/showPad';
   import { studioControl, studioControls, studioControlsVersion } from '../../music/studioControls';
   import { controlPathExamples } from '../../control/controlPaths';
   import { signalProvider, signalProviders, sourceReader, splitSourceId } from '../../control/signalBus';
@@ -49,16 +49,22 @@
           if (v !== null && Math.abs((values[it.id] ?? -1) - v) > 0.002) values[it.id] = v;
         }
       }
-      meters = nextMeters;
+      // Only a meter that moved visibly updates the page.
+      if (Object.keys(nextMeters).length !== Object.keys(meters).length || Object.entries(nextMeters).some(([k, v]) => Math.abs((meters[k] ?? -1) - v) > 0.002)) meters = nextMeters;
     }
-    raf = requestAnimationFrame(frame);
+    raf = pad ? requestAnimationFrame(frame) : 0;
   }
 
   onMount(() => {
     installSignalSources();
+  });
+  // Meters and knobs are read only while a pad is open: nothing runs at the display rate otherwise.
+  $effect(() => {
+    if (!pad || raf) return;
     raf = requestAnimationFrame(frame);
   });
   onDestroy(() => {
+    releaseHeldPadItems();
     cancelAnimationFrame(raf);
     for (const r of releases.splice(0)) r();
   });
@@ -138,7 +144,8 @@
     const c = cellSize();
     const dx = Math.round((e.clientX - moving.startX) / c.w);
     const dy = Math.round((e.clientY - moving.startY) / c.h);
-    ghost = { id: moving.id, x: moving.x + dx, y: moving.y + dy };
+    const it = pad.items.find((i) => i.id === moving!.id);
+    ghost = { id: moving.id, ...clampToPad(moving.x + dx, moving.y + dy, it?.w ?? 1, it?.h ?? 1, pad.columns, pad.rows) };
   }
   function endMove() {
     if (moving && ghost && pad && (ghost.x !== moving.x || ghost.y !== moving.y)) updatePadItem(pad.id, moving.id, { x: ghost.x, y: ghost.y });
@@ -186,6 +193,7 @@
   const song = $derived($musicStudio.songs.find((x) => x.id === $musicStudio.currentSongId) ?? null);
 
   function close() {
+    releaseHeldPadItems();
     showPadOpen.set(null);
     showPadEditing.set(false);
   }
@@ -212,7 +220,7 @@
           <button class="btn" onclick={() => add(k as ShowPadKind)}>{label}</button>
         {/each}
       {/if}
-      <button class="btn" class:on={editing} aria-pressed={editing} onclick={() => { showPadEditing.set(!editing); selected = null; }}>{editing ? 'Done' : 'Edit'}</button>
+      <button class="btn" class:on={editing} aria-pressed={editing} onclick={() => { releaseHeldPadItems(); dragging = null; showPadEditing.set(!editing); selected = null; }}>{editing ? 'Done' : 'Edit'}</button>
       <button class="btn" onclick={() => showPadOpen.set(createShowPad())} title="A new pad, laid out as a gig cockpit to start from">New</button>
       <button class="btn close" onclick={close} aria-label="Close the Show Pad">✕</button>
     </header>

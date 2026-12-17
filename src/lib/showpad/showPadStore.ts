@@ -72,8 +72,10 @@ export function addPadItem(padId: string, raw: Partial<ShowPadItem> & { kind: Sh
   if (!pad) return { id: null, problems: ['No such Show Pad'] };
   const w = Math.max(1, Math.round(Number(raw.w) || 1));
   const h = Math.max(1, Math.round(Number(raw.h) || 1));
-  const wanted = { x: Number(raw.x) || 0, y: Number(raw.y) || 0, w, h };
-  const spot = raw.x !== undefined && !pad.items.some((it) => overlaps(it, wanted)) ? wanted : freeSpot(pad, w, h);
+  const wanted = { x: Math.round(Number(raw.x) || 0), y: Math.round(Number(raw.y) || 0), w, h };
+  // The asked-for place only if it is on the pad and free (off the edge it would be pulled in onto another item).
+  const fits = wanted.x >= 0 && wanted.y >= 0 && wanted.x + w <= pad.columns && wanted.y + h <= pad.rows;
+  const spot = raw.x !== undefined && fits && !pad.items.some((it) => overlaps(it, wanted)) ? wanted : freeSpot(pad, w, h);
   if (!spot) return { id: null, problems: ['The pad is full'] };
   const item = normalizePadItem({ ...raw, ...spot, w, h, id: newPadId('item') }, pad.columns, pad.rows);
   if (!item) return { id: null, problems: ['That item has no valid binding'] };
@@ -105,8 +107,20 @@ export function padForSong(songId: string | null): ShowPadLayout | null {
 // ── Playing it ────────────────────────────────────────────────────────
 
 /** A button or pad pressed (1) or let go (0). A button fires on the press; a pad holds while down. */
+/** Pads held down now (a pad sends its release when let go). */
+const held = new Map<string, ShowPadItem>();
+
+/** Let go of every held pad: Escape, Edit, closing the pad. */
+export function releaseHeldPadItems(): void {
+  for (const item of [...held.values()]) pressPadItem(item, false);
+}
+
 export function pressPadItem(item: ShowPadItem, down: boolean): void {
   if (item.kind !== 'button' && item.kind !== 'pad') return;
+  if (item.kind === 'pad') {
+    if (down) held.set(item.id, item);
+    else if (!held.delete(item.id)) return;
+  }
   if (item.kind === 'button' && !down) {
     midiRouter.dispatchPath(item.path, 0, { inputId: `showpad:${item.id}` });
     return;
