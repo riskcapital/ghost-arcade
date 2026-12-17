@@ -1,4 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// The show's audio as it is playing: a glide under way.
+vi.mock('./visualAudio', async (original) => ({
+  ...(await original<typeof import('./visualAudio')>()),
+  getVisualAudioSnapshot: () => ({ isActive: true, flow: 12.5, swell: 0.8, surge: 0.5, morph: 3.2, glide: 0.4, musicRate: 1.6, musicLevel: 1.2 }),
+}));
 import {
   audioMotionFromDriven,
   audioMotionPayload,
@@ -53,6 +59,7 @@ describe('audio motion', () => {
   it('a Particle Specter keeps its glide setting whatever the id’s case', () => {
     const lower = specterAudioMotion({ shaderId: 'forge-pulse-foundry', musicMotion: { on: true, amount: 0.5 } })!;
     const upper = specterAudioMotion({ shaderId: 'Forge-Pulse-Foundry', musicMotion: { on: true, amount: 0.5 } })!;
+    expect(lower.glide).toBeGreaterThan(0);
     expect(upper.glide).toBeCloseTo(lower.glide, 6);
   });
 
