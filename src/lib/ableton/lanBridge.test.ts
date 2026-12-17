@@ -160,3 +160,33 @@ describe('a busy port', () => {
     bridge.stop();
   }, 15000);
 });
+
+describe('Export LAN Remote Script', () => {
+  it('writes the script with a config.json the script reads back: this address, the ports and the key', async () => {
+    const { mkdtempSync, readFileSync, existsSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const userData = mkdtempSync(join(tmpdir(), 'ga-lan-'));
+    const dest = mkdtempSync(join(tmpdir(), 'ga-lan-out-'));
+    const app = { getPath: () => userData, isPackaged: false };
+    expect(bridge.exportLanScript(app, ROOT, dest, '192.168.1.42').ok).toBe(false); // not turned on yet
+    const on = bridge.setLan(app, { enabled: true });
+    expect(on.pairingCode).toMatch(/^[A-Z2-9]{6}$/);
+    bridge.configureLan({ enabled: false, key: null });
+    expect(bridge.exportLanScript(app, ROOT, dest, 'bad host;rm').ok).toBe(false);
+    const r = bridge.exportLanScript(app, ROOT, dest, '192.168.1.42');
+    expect(r.ok).toBe(true);
+    expect(r.pairingCode).toBe(on.pairingCode);
+    for (const f of ['__init__.py', 'GhostArcade.py', 'lan.py', 'config.json']) expect(existsSync(join(r.path, f)), f).toBe(true);
+    const config = JSON.parse(readFileSync(join(r.path, 'config.json'), 'utf8'));
+    expect(config).toMatchObject({ app_host: '192.168.1.42', app_port: APP_PORT, script_port: SCRIPT_PORT, bind_host: '0.0.0.0' });
+    expect(auth.validKey(config.key)).toBe(true);
+    if (hasPython) {
+      const { execFileSync } = await import('node:child_process');
+      const read = execFileSync('python3', ['-c', 'import sys, json; sys.path.insert(0, sys.argv[1]); import lan; print(json.dumps(lan.load_config(sys.argv[1])))', r.path]).toString();
+      expect(JSON.parse(read)).toMatchObject({ app_host: '192.168.1.42', app_port: APP_PORT, key: config.key });
+    }
+    // A new key: the exported script no longer pairs.
+    expect(bridge.setLan(app, { enabled: true, newKey: true }).pairingCode).not.toBe(on.pairingCode);
+    bridge.stop();
+  });
+});
