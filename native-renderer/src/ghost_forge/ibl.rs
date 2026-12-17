@@ -523,6 +523,14 @@ impl Environment {
         };
         let dummy_src = dummy(FORMAT);
         let dummy_hdri = dummy(wgpu::TextureFormat::Rgba32Float);
+        // Each entry point compiled once per bake (not once per mip it runs).
+        let source_entry = match source {
+            Source::Studio(_) => "studio",
+            Source::Preset(_) => "preset",
+            Source::Hdri { .. } => "resample",
+        };
+        let pipelines: std::collections::HashMap<&str, wgpu::ComputePipeline> =
+            [source_entry, "downsample", "prefilter", "irradiance"].into_iter().map(|entry| (entry, pipeline(entry))).collect();
         let mut encoder = device.create_command_encoder(&Default::default());
         let mut run = |entry: &str, params: [f32; 16], src: &wgpu::TextureView, hdri: &wgpu::TextureView, dst: &wgpu::TextureView, size: (u32, u32)| {
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -541,9 +549,8 @@ impl Environment {
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(hdri) },
                 ],
             });
-            let pipeline = pipeline(entry);
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some(entry), timestamp_writes: None });
-            pass.set_pipeline(&pipeline);
+            pass.set_pipeline(&pipelines[entry]);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(size.0.div_ceil(8), size.1.div_ceil(8), 1);
         };

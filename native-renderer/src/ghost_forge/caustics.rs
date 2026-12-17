@@ -376,17 +376,13 @@ impl Caustics {
                     contents: bytemuck::bytes_of(&uniforms),
                     usage: wgpu::BufferUsages::UNIFORM,
                 });
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: None,
-                    layout: &self.splat_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 1, resource: buffer.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.receivers.1) },
-                        wgpu::BindGroupEntry { binding: 3, resource: self.counts.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.layers[spot.layer.min(self.layers.len() - 1)]) },
-                    ],
-                })
+                crate::gpu_object_cache::bind_group(device, None, &self.splat_layout, &[
+                    wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: buffer.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.receivers.1) },
+                    wgpu::BindGroupEntry { binding: 3, resource: self.counts.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.layers[spot.layer.min(self.layers.len() - 1)]) },
+                ])
             })
             .collect();
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Caustics"), timestamp_writes: crate::pass_timing::compute_writes(&timing) });
@@ -408,15 +404,11 @@ impl Caustics {
 
     /// Next frame's receivers: this frame's depth with glass made clear.
     pub(crate) fn encode_receivers(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, depth: &wgpu::TextureView, norm_rough: &wgpu::TextureView) {
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.receivers_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(norm_rough) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.receivers.1) },
-            ],
-        });
+        let group = crate::gpu_object_cache::bind_group(device, None, &self.receivers_layout, &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(norm_rough) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.receivers.1) },
+        ]);
         let size = self.receivers.0.size();
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Caustic Receivers"), timestamp_writes: None });
         pass.set_pipeline(&self.receivers_pipeline);
