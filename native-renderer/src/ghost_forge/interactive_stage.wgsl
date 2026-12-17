@@ -217,8 +217,12 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
             // Not on the invisible front pane, nor on the wall and faces seen
             // square on (a dark disc behind every orb that grazes them).
             let on_pane = P.bounds.w > 0.5 && abs(n.z) > 0.7;
-            if (!on_pane && (hit > 0.9 || (slip > 0.2 && rnd(seed) < 0.05))) {
-                stamp(p - n * r, n, r * select(0.8, 1.1 + 0.6 * min(hit / 3.0, 1.0), hit > 0.9));
+            // Only where wet would pool: on what faces up (block tops, ledges,
+            // the floor). A disc on a side or across an edge reads as a black
+            // hole or a shard, never as wet.
+            let facing_up = dot(n, -normalize(P.down.xyz)) > 0.8;
+            if (!on_pane && facing_up && (hit > 0.9 || (slip > 0.2 && rnd(seed) < 0.05))) {
+                stamp(p - n * r, n, r * select(0.5, 0.7 + 0.3 * min(hit / 3.0, 1.0), hit > 0.9));
             }
         }
     }
@@ -287,7 +291,10 @@ fn skin_band(@builtin(global_invocation_id) gid: vec3u) {
     var o: OutVertex;
     o.n = m * tn.xyz;
     o.uv = 0u;
-    o.color = pack_unorm(vec4f(b.info.x, b.extra.x, 0.0, 1.0));
+    // The forge tints a glow by its vertex colour (gbuffer.rs): grey, so the
+    // band keeps its own hue, a little brighter per orb and flaring on impact.
+    let lum = mix(0.72, 1.0, max(b.info.x, min(b.extra.x, 1.0)));
+    o.color = pack_unorm(vec4f(lum, lum, lum, 1.0));
     if (!alive(b)) { o.p = vec3f(0.0, -100.0, 0.0); band_out[k] = o; return; }
     o.p = b.pos.xyz + (m * tp.xyz) * shown_radius(b) + vec3f(0.0, P.look.x, 0.0);
     band_out[k] = o;
