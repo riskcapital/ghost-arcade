@@ -73,25 +73,25 @@ interface DemoDef {
 /** Keep the visual identities paired with the cuts, independently of set order. */
 const DEMOS: DemoDef[] = [
   {
-    // Warm house: cloth, slats and light on water, in rose gold.
+    // Liquid drum and bass after rain: ripples, glass and porcelain, arctic blue at night.
     cut: 'velvet',
-    palette: 'rose-gold', grade: 'tungsten', finish: [0.6, 0.3, 0.25], turn: 2,
+    palette: 'arctic', grade: 'night', finish: [0.6, 0.35, 0.2], turn: 2,
 
     looks: {
       calm: { layers: [{ v: 'Silk', drift: 0.3 }, { v: 'Breath', clear: true }], fx: [['halation']] },
       rest: { layers: [{ v: 'Horizon', follow: 'pad', drift: 0.3 }, { v: 'Fireflies', clear: true }] },
-      groove: { layers: [{ v: 'Louvers' }, { v: 'GlassSpheres', follow: 'hats', clear: true }] },
+      groove: { layers: [{ v: 'RippleTank' }, { v: 'GlassSpheres', follow: 'hats', clear: true }] },
       bass: { layers: [{ v: 'Caustics', opacity: 0.7, drift: 0.3 }, { v: 'LiquidLight', clear: true }] },
-      lift: { layers: [{ v: 'KineticLights', follow: 'all' }], fx: [['zoomBlur', { amount: 0.3 }]] },
-      peak: { layers: [{ v: 'InfinityRoom' }, { v: 'PulseBars', follow: 'snare', blend: 'add', opacity: 0.55 }], fx: [['mirror']] },
+      lift: { layers: [{ v: 'Waterfall', follow: 'all' }], fx: [['zoomBlur', { amount: 0.25 }]] },
+      peak: { layers: [{ v: 'LiquidGlass' }, { v: 'Starburst', follow: 'snare', blend: 'add', opacity: 0.5 }] },
       drive: { layers: [{ v: 'Riverlight', opacity: 0.7, drift: 0.3 }, { v: 'SoapFilm', clear: true }] },
-      hook: { layers: [{ v: 'Contour', follow: 'all', opacity: 0.55, drift: 0.3 }, { v: 'BrokenMirror', clear: true }], fx: [['halation']] },
+      hook: { layers: [{ v: 'Contour', follow: 'all', opacity: 0.55, drift: 0.3 }, { v: 'Bismuth', clear: true }], fx: [['halation']] },
     },
   },
   {
-    // French touch: chrome, op art and mirrors, cobalt and steel.
+    // Rolling drum and bass with chrome teeth: molten metal, tunnels and mirrors, cobalt and steel.
     cut: 'chrome',
-    palette: 'cobalt-chrome', grade: 'steel', finish: [0.5, 0.2, 0.15], turn: 1,
+    palette: 'cobalt-chrome', grade: 'steel', finish: [0.5, 0.2, 0.15], turn: 2,
 
     looks: {
       calm: { layers: [{ v: 'MoltenChrome', drift: 0.3 }], fx: [['anamorphicStreak']] },
@@ -105,25 +105,25 @@ const DEMOS: DemoDef[] = [
     },
   },
   {
-    // Jam band lift: sky, horizon and stars, arctic blue at night.
+    // Pocket funk on a high wire: ridgelines, slats and curves, rose gold under tungsten.
     cut: 'aurora',
-    palette: 'arctic', grade: 'night', finish: [0.65, 0.45, 0.2], turn: 4,
+    palette: 'rose-gold', grade: 'tungsten', finish: [0.55, 0.3, 0.3], turn: 2,
 
     looks: {
-      calm: { layers: [{ v: 'Aurora', drift: 0.3 }, { v: 'Starfield', follow: 'hats', blend: 'add', opacity: 0.7 }] },
-      rest: { layers: [{ v: 'Ridgelines', drift: 0.3 }], fx: [['godRays']] },
-      groove: { layers: [{ v: 'LightLines' }, { v: 'Armillary', follow: 'snare', clear: true }] },
-      bass: { layers: [{ v: 'Waterfall' }] },
-      lift: { layers: [{ v: 'Starburst', follow: 'all' }] },
-      peak: { layers: [{ v: 'SpiralGalaxy', drift: 0.2 }, { v: 'MeteorShower', follow: 'snare', clear: true }] },
-      drive: { layers: [{ v: 'Pulsar', opacity: 0.7 }, { v: 'RingedPlanet', clear: true }] },
-      hook: { layers: [{ v: 'PointCloud', follow: 'all', opacity: 0.6, drift: 0.3 }, { v: 'Loom', clear: true }], fx: [['halation']] },
+      calm: { layers: [{ v: 'Ridgelines', drift: 0.3 }], fx: [['godRays']] },
+      rest: { layers: [{ v: 'Aurora', drift: 0.3 }, { v: 'Starfield', follow: 'hats', blend: 'add', opacity: 0.6 }] },
+      groove: { layers: [{ v: 'Louvers' }, { v: 'PulseBars', follow: 'snare', blend: 'add', opacity: 0.55 }] },
+      bass: { layers: [{ v: 'RoseCurves' }] },
+      lift: { layers: [{ v: 'KineticLights', follow: 'all' }], fx: [['zoomBlur', { amount: 0.3 }]] },
+      peak: { layers: [{ v: 'InfinityRoom' }, { v: 'Armillary', follow: 'snare', clear: true }], fx: [['mirror']] },
+      drive: { layers: [{ v: 'Moire', opacity: 0.8 }, { v: 'BrokenMirror', clear: true }] },
+      hook: { layers: [{ v: 'Loom', follow: 'all', opacity: 0.55, drift: 0.3 }, { v: 'Knotwork', clear: true }], fx: [['halation']] },
     },
   },
   {
-    // Industrial: stone, beams and scopes, black and white with one red.
+    // Techstep: concrete, beams and scopes, black and white with one red.
     cut: 'blacksteel',
-    palette: 'mono-accent', grade: 'neutral', finish: [0.35, 0.2, 0.55], turn: 1,
+    palette: 'mono-accent', grade: 'neutral', finish: [0.35, 0.2, 0.55], turn: 2,
 
     looks: {
       calm: { layers: [{ v: 'HazeBeams', drift: 0.3 }, { v: 'Monolith', clear: true }] },
@@ -137,41 +137,9 @@ const DEMOS: DemoDef[] = [
     },
   },
   {
-    // Dubstep: LED slabs, shock fronts and tearing signal, in neon.
+    // Ragga jungle: cut-up bar codes, data and sorted pixels, blood orange under sodium light.
     cut: 'magnet',
-    palette: 'neon-fault', grade: 'neutral', finish: [0.7, 0.25, 0.3], turn: 1,
-
-    looks: {
-      calm: { layers: [{ v: 'NeonFault' }] },
-      rest: { layers: [{ v: 'LiquidGlass', opacity: 0.6, drift: 0.3 }, { v: 'EventHorizon', clear: true }] },
-      groove: { layers: [{ v: 'LedMonolith' }] },
-      bass: { layers: [{ v: 'Maelstrom', drift: 0.2 }], fx: [['twirl', { amount: 0.25 }]] },
-      lift: { layers: [{ v: 'SignalTear', follow: 'all' }], fx: [['glitch', { glitchIntensity: 0.3 }]] },
-      peak: { layers: [{ v: 'Shockwave' }, { v: 'RadialTear', follow: 'snare', blend: 'add', opacity: 0.6 }], fx: [['rgbShift', { rgbShiftAmount: 0.01 }]] },
-      drive: { layers: [{ v: 'WireCorrupt' }, { v: 'BeamBurn', blend: 'add', opacity: 0.6 }] },
-      hook: { layers: [{ v: 'VideoSynth', follow: 'all', opacity: 0.5, drift: 0.3 }, { v: 'DitherStorm', clear: true }] },
-    },
-  },
-  {
-    // Chiptune: pixels, counters and memory, in lavender.
-    cut: 'cobalt',
-    palette: 'lavender-lab', grade: 'neutral', finish: [0.4, 0.1, 0.1], turn: 1,
-
-    looks: {
-      calm: { layers: [{ v: 'Bitplanes', drift: 0.3 }] },
-      rest: { layers: [{ v: 'Circuit', drift: 0.25 }] },
-      groove: { layers: [{ v: 'LedWall' }] },
-      bass: { layers: [{ v: 'Stairs' }, { v: 'BitCounter', blend: 'add', opacity: 0.6 }] },
-      lift: { layers: [{ v: 'BadSectors', follow: 'all' }] },
-      peak: { layers: [{ v: 'TileWall' }, { v: 'PixelBurst', follow: 'snare', clear: true }] },
-      drive: { layers: [{ v: 'PixelDrip' }] },
-      hook: { layers: [{ v: 'TileFlip', follow: 'all', opacity: 0.6 }, { v: 'HexDump', clear: true }] },
-    },
-  },
-  {
-    // Jungle: bar codes, data and sorted pixels, blood orange under sodium light.
-    cut: 'oxide',
-    palette: 'blood-orange', grade: 'sodium', finish: [0.5, 0.3, 0.4], turn: 1,
+    palette: 'blood-orange', grade: 'sodium', finish: [0.5, 0.3, 0.4], turn: 2,
 
     looks: {
       calm: { layers: [{ v: 'Colorizer', drift: 0.3 }] },
@@ -182,6 +150,38 @@ const DEMOS: DemoDef[] = [
       peak: { layers: [{ v: 'GlitchCollage' }, { v: 'WrongStride', follow: 'snare', blend: 'add', opacity: 0.6 }] },
       drive: { layers: [{ v: 'Databend' }] },
       hook: { layers: [{ v: 'Spectra', follow: 'all', opacity: 0.6 }, { v: 'DataPlot', clear: true }] },
+    },
+  },
+  {
+    // Electro funk on the night bus: holograms, LED grids and phasing scopes, in neon.
+    cut: 'cobalt',
+    palette: 'neon-fault', grade: 'night', finish: [0.65, 0.3, 0.25], turn: 2,
+
+    looks: {
+      calm: { layers: [{ v: 'Hologram', drift: 0.3 }] },
+      rest: { layers: [{ v: 'NeonFault', opacity: 0.6, drift: 0.3 }, { v: 'EventHorizon', clear: true }] },
+      groove: { layers: [{ v: 'LedGrid' }, { v: 'ScopeGrid', follow: 'snare', blend: 'add', opacity: 0.5 }] },
+      bass: { layers: [{ v: 'Wobbulator' }] },
+      lift: { layers: [{ v: 'VideoSynth', follow: 'all' }], fx: [['glitch', { glitchIntensity: 0.25 }]] },
+      peak: { layers: [{ v: 'LedMonolith' }, { v: 'Shockwave', follow: 'snare', blend: 'add', opacity: 0.5 }], fx: [['rgbShift', { rgbShiftAmount: 0.006 }]] },
+      drive: { layers: [{ v: 'Panels' }, { v: 'BeamBurn', blend: 'add', opacity: 0.6 }] },
+      hook: { layers: [{ v: 'Scope', follow: 'all', opacity: 0.6, drift: 0.3 }, { v: 'DitherStorm', clear: true }] },
+    },
+  },
+  {
+    // Steppers dub at a red light: tape echo, frame-store throws and slow pressure, tungsten under sodium.
+    cut: 'oxide',
+    palette: 'tungsten', grade: 'sodium', finish: [0.5, 0.45, 0.4], turn: 2,
+
+    looks: {
+      calm: { layers: [{ v: 'Lightwell', drift: 0.3 }] },
+      rest: { layers: [{ v: 'TapeLoop', drift: 0.3 }] },
+      groove: { layers: [{ v: 'Slabs' }, { v: 'Pulsar', blend: 'add', opacity: 0.5 }] },
+      bass: { layers: [{ v: 'Maelstrom', drift: 0.2 }], fx: [['twirl', { amount: 0.2 }]] },
+      lift: { layers: [{ v: 'FrameStore', follow: 'all' }] },
+      peak: { layers: [{ v: 'Inkwell' }, { v: 'ShardBreak', follow: 'snare', clear: true }] },
+      drive: { layers: [{ v: 'PointCloud', opacity: 0.7, drift: 0.2 }, { v: 'RingedPlanet', clear: true }] },
+      hook: { layers: [{ v: 'Scanner', follow: 'all', opacity: 0.55, drift: 0.3 }, { v: 'Glyphs', clear: true }] },
     },
   },
   {
