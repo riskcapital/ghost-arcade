@@ -12,7 +12,9 @@
   import { makeEffect } from '../../mobile/studio/interactiveEffects';
   import {
     defaultApparitionStage,
+    defaultStageBeams,
     STAGE_LOOK_DEFAULTS,
+    type StageBeams,
     type ApparitionStage,
     type OrbFinish,
     type ReliefWorld,
@@ -20,7 +22,7 @@
     type WallSurface,
   } from '../../scene3d/worldModel';
 
-  type Section = 'materials' | 'lighting' | 'picture' | 'orbs' | 'input' | 'music';
+  type Section = 'materials' | 'lighting' | 'picture' | 'orbs' | 'beams' | 'input' | 'music';
   interface Props {
     scene: InteractiveScene;
     /** `step`: a single change (a menu, a switch) and its own undo step. */
@@ -31,7 +33,7 @@
     /** Phone or tablet: no camera tracking here. */
     handheld?: boolean;
   }
-  let { scene, onscene, onstart, sections = ['materials', 'lighting', 'picture', 'orbs', 'input', 'music'], handheld = false }: Props = $props();
+  let { scene, onscene, onstart, sections = ['materials', 'lighting', 'picture', 'orbs', 'beams', 'input', 'music'], handheld = false }: Props = $props();
 
   const SURFACES: { value: StageSurface; label: string }[] = [
     { value: 'obsidian', label: 'Obsidian' },
@@ -106,6 +108,11 @@
     if (!world) return;
     const apparition = { ...(world.apparition ?? defaultApparitionStage()), wallSurface: value };
     onscene({ ...scene, world: { ...world, wall: { ...world.wall, catcher: value === 'catcher' }, apparition } }, true);
+  }
+  const beams = $derived<StageBeams>(stage.beams ?? { ...defaultStageBeams(), count: 0 });
+  function setBeams(patch: Partial<StageBeams>, step = false) {
+    const base = stage.beams ?? { ...defaultStageBeams(), count: 0 };
+    setStage({ beams: { ...base, ...patch } }, step);
   }
   const ball = (key: string, fallback: number) => balls?.params?.[key] ?? fallback;
   function setInput(patch: Partial<typeof input>, step = true) {
@@ -243,6 +250,34 @@
       </label>
     {/if}
 
+    {#if has('beams')}
+      <div class="section">Light beams</div>
+      <label class="row"><span>Beams</span>
+        <input type="range" min="0" max="4" step="1" value={beams.count} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setBeams({ count: +e.currentTarget.value })} />
+        <output>{beams.count || 'Off'}</output>
+      </label>
+      {#if beams.count > 0}
+        <label class="row"><span>Beam color</span>
+          <input type="color" value={beams.color} onfocus={onstart} oninput={(e) => setBeams({ color: e.currentTarget.value })} /><i></i>
+        </label>
+        <label class="row"><span>Brightness</span>
+          <input type="range" min="0" max="4" step="0.05" value={beams.power} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setBeams({ power: +e.currentTarget.value })} />
+          <output>{Math.round(beams.power * 100)}%</output>
+        </label>
+        <label class="row"><span>Width</span>
+          <input type="range" min="1" max="30" step="0.5" value={beams.spread} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setBeams({ spread: +e.currentTarget.value })} />
+          <output>{beams.spread.toFixed(1)}°</output>
+        </label>
+        <label class="row"><span>Sweep</span>
+          <input type="range" min="0" max="2" step="0.01" value={beams.speed} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setBeams({ speed: +e.currentTarget.value })} />
+          <output>{beams.speed ? beams.speed.toFixed(2) : 'Still'}</output>
+        </label>
+        <label class="row"><span>Follow touches</span>
+          <input type="checkbox" checked={beams.follow} onchange={(e) => setBeams({ follow: e.currentTarget.checked }, true)} /><i></i>
+        </label>
+      {/if}
+    {/if}
+
     {#if has('input') && !handheld}
       <div class="section">Input</div>
       <label class="row"><span>Source</span>
@@ -314,6 +349,10 @@
   }
   .row i {
     display: none;
+  }
+  .row input[type='checkbox'] {
+    justify-self: start;
+    margin: 0;
   }
   .row input[type='color'] {
     width: 40px;

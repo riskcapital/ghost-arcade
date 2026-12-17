@@ -83,7 +83,11 @@ export type ApparitionStage = {
   music?: StageMusic;
   /** Keep the stage's blocks on the corner-mapped layers' outlines as they are moved. */
   follow?: boolean;
+  /** Moving light beams through the haze (an element of the stage, with the orbs). */
+  beams?: StageBeams;
 };
+export type StageBeams = { count: number; color: string; power: number; spread: number; speed: number; follow: boolean };
+export const defaultStageBeams = (): StageBeams => ({ count: 3, color: '#ffd29a', power: 1, spread: 6, speed: 0.25, follow: true });
 export const defaultApparitionStage = (): ApparitionStage => ({ engine: 'apparition', surface: 'obsidian', orbs: 'mercury' });
 /**
  * What the core plays for an unset field (interactive_stage.rs), so the
@@ -263,6 +267,18 @@ export function validateApparitionStage(raw: unknown): ApparitionStage {
   opt('gobo', 0, 1, 'gobo');
   opt('haze', 0, 1, 'haze');
   opt('wet', 0, 30, 'wet marks');
+  if (a.beams !== undefined) {
+    const b = obj(a.beams, 'beams');
+    const d0 = defaultStageBeams();
+    out.beams = {
+      count: Math.round(num(b.count, 'beam count', d0.count, 0, 4)),
+      color: color(b.color, 'beam color', d0.color),
+      power: num(b.power, 'beam brightness', d0.power, 0, 4),
+      spread: num(b.spread, 'beam width', d0.spread, 1, 30),
+      speed: num(b.speed, 'beam sweep', d0.speed, 0, 2),
+      follow: bool(b.follow, 'beams follow', d0.follow),
+    };
+  }
   if (a.follow !== undefined) out.follow = bool(a.follow, 'follow mapped layers', false);
   if (a.music !== undefined) {
     const m = obj(a.music, 'music');
