@@ -265,10 +265,19 @@ export interface SourceContext {
 }
 
 /** Every source a note belongs to. */
-export function sourcesForEvent(event: Pick<NoteEvent, 'instrument' | 'note' | 'drum'>, ctx: SourceContext): VoiceSourceId[] {
+export function sourcesForEvent(event: Pick<NoteEvent, 'instrument' | 'note' | 'drum' | 'loopRole'>, ctx: SourceContext): VoiceSourceId[] {
   const out = new Set<VoiceSourceId>(['all']);
   if (event.instrument === 'drums') {
     if (event.drum) out.add(DRUM_SOURCE[event.drum]);
+    return [...out];
+  }
+  if (event.loopRole) {
+    // A sequenced part knows its identity. Keep dedicated instrument taps,
+    // but leave the live player's accent free even on a shared synth.
+    out.add(ROLE_SOURCE[event.loopRole]);
+    for (const source of FIXED_SOURCES[event.instrument] ?? []) {
+      if (source === event.instrument || source === 'fx') out.add(source);
+    }
     return [...out];
   }
   // The echo shots and the drop send their notes on the Shots instrument, above its pads.

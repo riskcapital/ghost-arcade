@@ -7,6 +7,8 @@
  * stores them. Nothing listens to an input device directly.
  */
 
+import type { LoopRole } from './loops';
+
 export type InstrumentId =
   | 'synth' | 'keys' | 'drums' | 'drone' | 'bowls' | 'acid' | 'xy'
   | 'dubbass' | 'siren' | 'shots' | 'analog' | 'scan';
@@ -81,6 +83,8 @@ export interface NoteEvent {
   pad?: number;
   /** Played by a live-looper track (0-5): visuals following that track see it. */
   loopTrack?: number;
+  /** Part that sent a clip note, even when two parts use the same keyboard. */
+  loopRole?: LoopRole;
   /** The synth's or keys' built-in patch to play it on, over the instrument's current one (a loop track's own sound). */
   patch?: string;
   /** An insert-effects channel ("loop:N") it plays through before its instrument's channel. */

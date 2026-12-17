@@ -10,7 +10,7 @@
 
   interface Props {
     index: number;
-    voice: StudioVoice;
+    voice: Pick<StudioVoice, 'bind'>;
     set: StudioSet;
     onchange: (bind: SpecterBindings | undefined) => void;
   }
