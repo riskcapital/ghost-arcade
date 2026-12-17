@@ -353,6 +353,9 @@ export type RendererCommand =
        * core already has.
        */
       render_quality?: number | null;
+      /** Background opacity, 0..1: below 1 the compositor keys out the
+       *  picture's dark background. Absent leaves it; null is 1. */
+      background_opacity?: number | null;
       /** Deck confidence monitor tag — bank the core re-renders this layer
        *  into ('a'/'b'), at deck_monitor_opacity (true pre-crossfader level). */
       deck_monitor_bank?: 'a' | 'b' | null;

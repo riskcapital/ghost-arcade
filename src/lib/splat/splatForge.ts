@@ -423,10 +423,19 @@ export function splatForgeParams(content: SplatContent, path: string, live?: Liv
       camera: { position: eye, target: CAMERA_TARGET, focalLength, fovY: fov, shift: cam.shift, roll: cam.roll, sensorWidth, fStop: v('forgeAperture'), focusDistance: distance * v('forgeFocus') },
       lights,
       fog: { density: v('forgeHaze'), anisotropy: 0.45 },
-      optics: { exposure: v('forgeExposure'), bloom: 0.07 },
+      optics: { exposure: v('forgeExposure'), bloom: 0.07, background: splatForgeBackground(content) },
       producers,
     },
   };
+}
+
+/** Background and BG colour on the Apparition stage, as on the point graph:
+ *  the cloud stays opaque, empty space shows the colour at Background
+ *  opacity (0: see-through), glow fades by its brightness (optics.rs `keyed`). */
+export function splatForgeBackground(content: Partial<SplatContent>): { fill: number; color: number[]; glow: number } {
+  const hex = /^#?([0-9a-f]{6})$/i.exec(String(content.backgroundColor ?? '#000000'))?.[1] ?? '000000';
+  const color = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  return { fill: Math.min(1, Math.max(0, num(content.backgroundOpacity, 0))), color, glow: 2.5 };
 }
 
 /** The splat producer's effect keys (splat_fx.rs `SplatFx::parse`). */

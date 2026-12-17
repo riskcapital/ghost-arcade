@@ -117,6 +117,32 @@ describe('native plugin graphs', () => {
     expect(pass.blend).toBe('alpha');
   });
 
+  it.each(['spheres', 'drift', 'liquid'])('starts the %s picture on black at Background opacity', scene => {
+    for (const bg of [0, 0.4, 1]) {
+      const result = buildNativePluginGraph({
+        kind: 'ghostfx', sourceId: 'bg-test', width: 320, height: 180,
+        time: 1, frameDelta: 1 / 60, frameIndex: 60, audio,
+        params: { ghostfxScenePreset: scene, ghostfxBgAlpha: bg },
+      });
+      const passes = (result.config as any).render_passes as Array<Record<string, any>>;
+      const clears = passes.filter((pass) => pass.clear === true);
+      expect(clears.length).toBeGreaterThan(0);
+      for (const pass of clears) expect(pass.clear_color).toEqual([0, 0, 0, bg]);
+      // Nothing replaces the backdrop wholesale before the post passes.
+      const scenePass = passes[0];
+      expect(scenePass.blend).not.toBe('replace');
+    }
+  });
+
+  it('starts a Hand FX picture see-through by default', () => {
+    const result = buildNativePluginGraph({
+      kind: 'handfx', sourceId: 'hand-bg-test', width: 320, height: 180,
+      time: 1, frameDelta: 1 / 60, frameIndex: 60, audio, params: {},
+    });
+    const passes = (result.config as any).render_passes as Array<Record<string, any>>;
+    for (const pass of passes.filter((p) => p.clear === true)) expect(pass.clear_color).toEqual([0, 0, 0, 0]);
+  });
+
   it.each(['hyperdrive', 'tidal', 'mandala', 'corona'])('keeps %s uniforms bounded and frame slots shared', scene => {
     const result = buildNativePluginGraph({
       kind: 'ghostfx', sourceId: 'voyage-test', width: 1280, height: 720,
