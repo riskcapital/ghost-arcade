@@ -1,10 +1,10 @@
+import { applyRealObjectPreset } from '../interactive/realObjectPresets';
 import { hasShaderContent } from '$lib/types';
 import { layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
 import {sanitizeStoredInteractive, validateScene, type InteractiveScene} from '../mobile/studio/interactive';
 import { safetyList } from '../community/blocklist';
 import { dropRetiredLayerSource, isRetiredEffectClip } from '../plugins/retiredEffects';
 import { addonUsable, checkAddons } from '../addons/addonAccess';
-import {introScene} from '../mobile/studio/interactiveLibrary';
 import { buildWorld, WORLDS, type StageShape, type WorldId } from '../scene3d/worlds';
 import { interactiveFromScene3D, reliefStarterScene } from '../scene3d/reliefStarter';
 import { checkScene3D, type Scene3D } from '../scene3d/sceneModel';
@@ -816,8 +816,8 @@ void main() {
         );
         const newLayer = createLayer(id, type==='interactive'?(name||'Interactive Studio'):layerName, type);
         if(type==='interactive'){
-          // The opening scene: a torch-lit monolith and a vortex drawing in a stream of points.
-          const scene=introScene();
+          // The opening scene: a painting on fire, its outline a starting point to move onto a real one.
+          const scene=applyRealObjectPreset(undefined,'painting-fire');
           newLayer.source={id:generateUUID(),type:'effect',src:'plugin://performer-world',name:'Interactive Studio',effectSource:{effectType:'performer-world',interactiveScene:scene}};
           // A finish from the start: the glow that makes light read as light.
           newLayer.effects=[{id:generateUUID(),type:'bloom',enabled:true,params:{amount:.45,amount2:.55,threshold:.45}}];

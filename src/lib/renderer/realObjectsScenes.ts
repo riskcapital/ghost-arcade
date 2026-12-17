@@ -7,7 +7,8 @@
  */
 import { defaultInteractive, type InteractiveScene, type InteractiveSurface } from '../mobile/studio/interactive';
 import { makeEffect, type EffectKind, type InteractiveEffect } from '../mobile/studio/interactiveEffects';
-import { defaultReliefWorld, type ReliefWorld } from '../scene3d/worldModel';
+import type { ReliefWorld } from '../scene3d/worldModel';
+import { realObjectsWorld } from '../interactive/realObjectPresets';
 
 export type TracedObject = { name: string; role: string; points: { x: number; y: number }[]; height?: number };
 export type TracedWall = { width: number; height: number; objects: Record<string, TracedObject> };
@@ -25,22 +26,6 @@ export function tracedSurfaces(wall: TracedWall): InteractiveSurface[] {
   }));
 }
 
-/** Effects only, on black: the objects are catchers, nothing flat is thrown, no floor ledge in view. */
-export function realObjectsWorld(patch: Partial<ReliefWorld> = {}): ReliefWorld {
-  const d = defaultReliefWorld();
-  return {
-    ...d,
-    look: 'effects',
-    wall: { ...d.wall, color: '#000000', catcher: true },
-    flat: 'off',
-    floor: false,
-    lens: 0.3,
-    fill: { color: '#000000', power: 0 },
-    sun: { ...d.sun, sway: 0 },
-    ...patch,
-  };
-}
-
 export function effect(kind: EffectKind, target: string, params: Record<string, number>): InteractiveEffect {
   const e = makeEffect(kind, target, false);
   e.params = { ...e.params, ...params };
@@ -48,5 +33,5 @@ export function effect(kind: EffectKind, target: string, params: Record<string, 
 }
 
 export function realObjectsScene(wall: TracedWall, effects: InteractiveEffect[], world: Partial<ReliefWorld> = {}): InteractiveScene {
-  return { ...defaultInteractive(), surfaces: tracedSurfaces(wall), effects, world: realObjectsWorld(world) };
+  return { ...defaultInteractive(), surfaces: tracedSurfaces(wall), effects, world: realObjectsWorld(undefined, { lens: 0.3, ...world }) };
 }

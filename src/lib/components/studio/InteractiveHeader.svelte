@@ -39,6 +39,7 @@
     <h2>Interactive Studio <span class="engine-badge">{engineLabel}</span></h2>
     <slot name="pages" />
   </div>
+  <slot name="steps" />
   <div class="header-actions">
     {#if ontimeline}<button onclick={ontimeline}>◇ Keyframes</button>{/if}
     <button class:live={outputActive} onclick={onoutput}>{outputButton}</button>
