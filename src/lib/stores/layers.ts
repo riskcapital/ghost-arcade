@@ -1,4 +1,5 @@
 import { hasShaderContent } from '$lib/types';
+import { migrateSplatForgeMode } from '../splat/splatForge';
 import { layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
 import {sanitizeStoredInteractive} from '../mobile/studio/interactive';
 import { safetyList } from '../community/blocklist';
@@ -6726,7 +6727,8 @@ void main() {
         lightPaintingContent: layer.lightPaintingContent || null,
         advLightPaintingContent: layer.advLightPaintingContent || null,
         textContent: layer.textContent || null,
-        splatContent: layer.splatContent || null,
+        // The retired Apparition switch becomes the 3D options it stood for.
+        splatContent: layer.splatContent ? migrateSplatForgeMode(layer.splatContent) : null,
         model3dContent: layer.model3dContent || null,
         pixelFXContent: layer.pixelFXContent || null,
         gpuLayerContent: layer.gpuLayerContent || null,

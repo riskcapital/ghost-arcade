@@ -1,5 +1,6 @@
 import { writable } from 'svelte/store';
 import { setNativeGraphParamDefsFromManifest, setNativeCloudLoadStates } from '../renderer/manifestParams';
+import { setForgeSplatLoads } from '../splat/forgeSplatLoads';
 import type {
   NativeRendererCapabilities,
   RendererReadinessCheck,
@@ -731,6 +732,7 @@ export function updateNativeRendererRuntimeFromStatus(
 ) {
   const measuredFps = measureOutputFps(status);
   setNativeCloudLoadStates((status as any)?.audio_visual_cloud_loads);
+  setForgeSplatLoads((status as any)?.forge_splat_loads);
   nativeRendererRuntime.update((current) => {
     const next = deriveNativeRendererRuntimeState(
       status,

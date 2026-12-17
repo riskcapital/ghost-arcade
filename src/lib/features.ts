@@ -28,3 +28,13 @@ export function presenterFeatureEnabled(): boolean {
   if (env.VITE_FLAVOR === 'drostic') return true;
   return ['1', 'on', 'true'].includes(String(env.VITE_PRESENTER ?? '').toLowerCase());
 }
+
+/**
+ * Apparition, the real-time 3D system: on by default; VITE_APPARITION=0 (or
+ * off/false) turns it off, as a future Studio build may. Off, the looks and
+ * options that use it fade out and the classic renderers draw the layers.
+ */
+export function apparitionAvailable(): boolean {
+  const env = import.meta.env ?? {};
+  return !['0', 'off', 'false'].includes(String(env.VITE_APPARITION ?? '').toLowerCase());
+}

@@ -2429,7 +2429,10 @@ describe('Apparition projects saved under the Forge ids', () => {
       expect(nativeGraphParamsForLayer(layer, 'forge', undefined, loaded)).toHaveProperty('forge');
     }
     const scan = loaded.find((l) => l.id === 'legacy-splat')!;
-    expect(scan.splatContent?.forgeMode).toBe(true);
+    // The retired switch becomes the 3D options it stood for: same picture.
+    expect(scan.splatContent?.forgeMode).toBeUndefined();
     expect(scan.splatContent?.forgeRelight).toBe(0.4);
+    expect((scan.splatContent as any)?.forgeStage).toBe(true);
+    expect((scan.splatContent as any)?.forgeHaze).toBeCloseTo(0.028);
   });
 });
