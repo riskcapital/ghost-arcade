@@ -10,9 +10,9 @@
 // - Flip Letters, Drum Roll and Perspective 3D turn for real instead of
 //   squashing;
 // - the fill colour tints the slab (metals and glass too), the outline
-//   colour the bevel, the extrusion colour the sides, the background the
-//   wall; the 3D section's turns rotate the whole block in space and its
-//   light angle moves the key light.
+//   colour the bevel, the background the wall; the 3D section's turns
+//   rotate the whole block in space and its light angle moves the key light
+//   (its depth, bevel and extrusion colour are the Apparition panel's).
 import type { Layer, TextContent } from '../types';
 import {
   layoutTextGlyphs, parseCssColor, resolveTextReader, resolveTextReaderAt, textFrameDraws,
@@ -480,7 +480,6 @@ export function text3dForgeParams(layer: Layer, settings: Creative3dSettings): R
   });
   const color = cssLinearOrNull(shown.color) ?? [1, 1, 1];
   const outline = num(shown.strokeWidth, 0) > 0 ? cssLinearOrNull(shown.strokeColor) : null;
-  const sides = shown.enable3D ? cssLinearOrNull(shown.extrudeColor) : null;
   const wallColor = cssLinearOrNull(shown.backgroundColor);
   const producer: Record<string, unknown> = {
     kind: 'creative',
@@ -493,7 +492,6 @@ export function text3dForgeParams(layer: Layer, settings: Creative3dSettings): R
     color,
     tint: true,
     ...(outline ? { bevelColor: outline } : {}),
-    ...(sides ? { sideColor: sides } : {}),
     ...(wallColor ? { wallColor } : {}),
     glow: settings.glow,
     thickness: 1,
