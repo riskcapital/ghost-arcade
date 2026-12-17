@@ -17,6 +17,9 @@
   import { audioStore, audioInputDevices, audioInputType, audioPreferredInputDeviceId, audioLinkAudioChannel } from '../stores/audio';
   import { linkAudio } from '../sync/linkAudio';
   import { channelLabel } from '../sync/linkAudioCore';
+  import { onsetSource, onsetSourceFromKey, onsetSourceKey, setOnsetSource } from '../audio/stemOnsetRuntime';
+  import { musicStudio } from '../music/musicStudioStore';
+  import { liveInputLabel } from '../music/mixer';
   import { isMac } from '../bridge';
   import AudioWaveformIndicator from './AudioWaveformIndicator.svelte';
 
@@ -206,6 +209,14 @@
             <div class="aip-popover-empty">No channels shared in the session yet</div>
           {/if}
         {/if}
+        <div class="aip-popover-label">Stem onsets hear</div>
+        <select class="aip-onset" aria-label="What the stem onsets hear" title="Kick, snare and hat hits and the bass and vocal levels any parameter can follow, from this sound"
+          value={onsetSourceKey($onsetSource)} onchange={(e) => setOnsetSource(onsetSourceFromKey(e.currentTarget.value))}>
+          <option value="input">This audio input</option>
+          <option value="master">Audio Lab’s mix</option>
+          {#each $musicStudio.liveInputs as input, i (i)}<option value="band:{i}">Band input · {liveInputLabel(input, i)}</option>{/each}
+          {#if $linkAudio.enabled}{#each $linkAudio.channels as channel (channel.id)}<option value="link:{channel.id}" translate="no">{channelLabel(channel)}</option>{/each}{/if}
+        </select>
         <div class="aip-popover-hint">
           {#if $linkAudio.enabled}Live 12.1 and later: share a track over Link Audio and pick it above, no virtual device needed.{:else}Route DAW → virtual device (BlackHole / Loopback) → pick it here. Live 12.1 and later: turn on Link Audio in Settings instead.{/if}
         </div>
@@ -377,6 +388,7 @@
     color: var(--ga-ink-2, #5e6571);
     font-style: italic;
   }
+  .aip-onset { margin: 2px 8px 4px; min-width: 0; }
   .aip-popover-hint {
     margin-top: 4px;
     padding: 6px 8px;
