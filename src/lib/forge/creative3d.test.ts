@@ -50,6 +50,19 @@ describe('creative layers in Apparition 3D', () => {
     expect(Object.keys(a).sort()).toEqual(['closed', 'p', 'w']);
   });
 
+  it('places a line where the 2D layer draws it: left stays left, top stays top', () => {
+    // Lines points are y up: (0.1, 0.85) is near the top-left corner on screen.
+    const content = lines([line('a', [{ x: 0.1, y: 0.85 }, { x: 0.3, y: 0.85 }])]);
+    const producer = linesCreative3dProducer(content, normalizeCreative3d('lines', {})) as { lines: { p: number[] }[]; flipY?: boolean };
+    const [x0, v0, x1, v1] = producer.lines[0].p;
+    expect(x0).toBeLessThan(0.5);
+    expect(x1).toBeLessThan(0.5);
+    // Surface uv runs y down: near the top is a small v.
+    expect(v0).toBeCloseTo(0.15, 4);
+    expect(v1).toBeCloseTo(0.15, 4);
+    expect(producer.flipY).toBeUndefined();
+  });
+
   it('lights Lines and Light Painting from their own 2D frame, with params that hold still while it animates', () => {
     const content = lines([line('a', [{ x: 0, y: 0 }, { x: 1, y: 1 }])], { render: 'apparition3d', material: 'frosted-neon' });
     const layer = { id: 'L', type: 'lines', linesContent: content };

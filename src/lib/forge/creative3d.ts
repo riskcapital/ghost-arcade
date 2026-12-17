@@ -192,13 +192,14 @@ export function linesCreative3dProducer(content: LinesContent, settings: Creativ
       const pts = lineShapeRenderPoints(e, REFERENCE_H * 16 / 9, REFERENCE_H);
       const stroke = e.stroke as { width?: number };
       return {
-        p: pts.flatMap((p) => [round4(p.x), round4(p.y)]),
+        // Line points are y up (the 2D layer draws y = 0 at the bottom);
+        // the surface's uv runs y down.
+        p: pts.flatMap((p) => [round4(p.x), round4(1 - p.y)]),
         closed: e.shape.type === 'pointClick' && !!e.shape.closed,
         w: round4(clamp(stroke.width, 0.5, 200, 3) / REFERENCE_H),
       };
     });
-  // The Lines graph's source frame holds its rows bottom up.
-  return { kind: 'creative', mode: 'lines', material: settings.material, lines, flipY: true, ...common(settings) };
+  return { kind: 'creative', mode: 'lines', material: settings.material, lines, ...common(settings) };
 }
 
 /** A Light Painting layer's ribbons: per point x, y, pressure, tilt and
