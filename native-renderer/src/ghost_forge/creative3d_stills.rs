@@ -329,9 +329,9 @@ fn emission_frame(gpu: &TestGpu, paths: &[Drawn]) -> (wgpu::Texture, wgpu::Textu
         }
     }
     let to8 = |v: f32| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
-    // Rows bottom up, as the core's graph source frames hold them.
+    // Rows top down, as the app's Lines and Light Painting graphs leave them.
     let mut level: Vec<[u8; 4]> = (0..w * h).map(|i| {
-        let p = px[((h - 1 - i / w) * w + i % w) as usize];
+        let p = px[i as usize];
         [to8(p[0]), to8(p[1]), to8(p[2]), (p[3].clamp(0.0, 1.0) * 255.0) as u8]
     }).collect();
     let mips = 1 + w.max(h).ilog2();
@@ -441,10 +441,10 @@ fn creative_light_stills() {
     let (_pt, paint_view) = emission_frame(&gpu, &drawn);
     let mut cases: Vec<(String, Value, f32)> = Vec::new();
     for (m, haze) in [("frosted-neon", 0.5), ("fluted-chrome", 0.3), ("brass", 0.3), ("laser", 1.0)] {
-        cases.push((format!("al3d-1-light-lines-{m}"), json!({ "kind": "creative", "mode": "lines", "material": m, "lines": lines_json, "wall": 0.02, "glow": 1.0, "flipY": true }), haze));
+        cases.push((format!("al3d-1-light-lines-{m}"), json!({ "kind": "creative", "mode": "lines", "material": m, "lines": lines_json, "wall": 0.02, "glow": 1.0 }), haze));
     }
     for (m, haze) in [("neon-filament", 0.5), ("liquid-chrome", 0.3), ("glass-beads", 0.3), ("gold-leaf", 0.3)] {
-        cases.push((format!("al3d-2-light-paint-{m}"), json!({ "kind": "creative", "mode": "paint", "material": m, "strokes": strokes_json, "wall": 0.02, "glow": 1.0, "flipY": true }), haze));
+        cases.push((format!("al3d-2-light-paint-{m}"), json!({ "kind": "creative", "mode": "paint", "material": m, "strokes": strokes_json, "wall": 0.02, "glow": 1.0 }), haze));
     }
     // The live app's test layer: a frame and a zig-zag, 6 px lines.
     let repro = [
@@ -452,7 +452,7 @@ fn creative_light_stills() {
         Drawn { pts: vec![[0.15, 0.7], [0.3, 0.3], [0.45, 0.7], [0.6, 0.3], [0.75, 0.7], [0.85, 0.3]], width_px: 6.0, a: [0.1, 0.6, 1.0], b: [0.1, 0.6, 1.0], from: 0.0, to: 1.0, dash: None },
     ];
     let (_rt, repro_view) = emission_frame(&gpu, &repro);
-    cases.push(("al3d-9-repro-zigzag".into(), json!({ "kind": "creative", "mode": "lines", "material": "frosted-neon", "wall": 0.05, "glow": 1.0, "flipY": true,
+    cases.push(("al3d-9-repro-zigzag".into(), json!({ "kind": "creative", "mode": "lines", "material": "frosted-neon", "wall": 0.05, "glow": 1.0,
         "lines": [{ "p": [0.08, 0.12, 0.92, 0.12, 0.92, 0.88, 0.08, 0.88], "closed": true, "w": 0.0056 }, { "p": [0.15, 0.7, 0.3, 0.3, 0.45, 0.7, 0.6, 0.3, 0.75, 0.7, 0.85, 0.3], "w": 0.0056 }] }), 0.3));
     for (name, producer, haze) in cases {
         if !only.is_empty() && !name.contains(only.as_str()) { continue; }
@@ -486,7 +486,7 @@ fn creative_light_offline_matches_scrub_and_draws_only_what_is_lit() {
     // One line across the middle, its 2D frame lit on the left half only.
     let drawn = [Drawn { pts: vec![[0.1, 0.5], [0.9, 0.5]], width_px: 8.0, a: [1.0, 0.3, 0.1], b: [1.0, 0.3, 0.1], from: 0.0, to: 0.5, dash: None }];
     let (_t, emission) = emission_frame(&gpu, &drawn);
-    let producer = json!({ "kind": "creative", "mode": "lines", "material": "frosted-neon", "wall": 0.0, "music": 0.0, "flipY": true,
+    let producer = json!({ "kind": "creative", "mode": "lines", "material": "frosted-neon", "wall": 0.0, "music": 0.0,
         "lines": [{ "p": [0.1, 0.5, 0.9, 0.5], "w": 0.03 }] });
     let mut d = light_scene(producer, 0.0);
     d.optics.taa = false;
@@ -510,4 +510,47 @@ fn creative_light_offline_matches_scrub_and_draws_only_what_is_lit() {
     let at = |img: &[f32], x: f32| img[(0.5 * h as f32) as usize * w as usize + (x * w as f32) as usize];
     assert!(at(&a, 0.3) > 0.5, "the lit half glows: {}", at(&a, 0.3));
     assert!(at(&a, 0.75) < 0.1 * at(&a, 0.3), "the unlit half is not drawn: {}", at(&a, 0.75));
+}
+
+/// A line drawn on the left of the 2D frame lights on the left in 3D, and
+/// one near the top stays near the top: the 3D path matches 2D, unmirrored.
+#[test]
+fn creative_light_lands_where_2d_drew_it() {
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let (w, h) = (480u32, 270u32);
+    // An L in the upper-left quadrant (surface uv, y down), as the app sends it.
+    let drawn = [Drawn { pts: vec![[0.1, 0.15], [0.1, 0.4], [0.35, 0.4]], width_px: 8.0, a: [0.1, 1.0, 0.5], b: [0.1, 1.0, 0.5], from: 0.0, to: 1.0, dash: None }];
+    let (_t, emission) = emission_frame(&gpu, &drawn);
+    for material in ["frosted-neon", "fluted-chrome", "laser"] {
+        let producer = json!({ "kind": "creative", "mode": "lines", "material": material, "wall": 0.0, "music": 0.0,
+            "lines": [{ "p": [0.1, 0.15, 0.1, 0.4, 0.35, 0.4], "w": 0.03 }] });
+        let mut d = light_scene(producer, 0.0);
+        d.optics.taa = false;
+        let (_out, view) = output(&gpu, w, h);
+        let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, w, h, super::optics::OUTPUT_FORMAT);
+        layer.creative_emission = Some(emission.clone());
+        for f in 0..3 { frame(&gpu, &mut layer, &d, 1.0 + f as f32 / 60.0, &view); }
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let targets = layer.targets();
+        let hdr: Vec<f32> = read_texture(&gpu, &targets.hdr_color.0, 8).chunks(8)
+            .map(|c| (0..3).map(|k| half_to_f32(u16::from_le_bytes([c[k * 2], c[k * 2 + 1]]))).sum::<f32>()).collect();
+        let (mut quad, mut total) = ([0f32; 4], 0f32);
+        for y in 0..h {
+            for x in 0..w {
+                let v = hdr[(y * w + x) as usize];
+                quad[(if y < h / 2 { 0 } else { 2 }) + if x < w / 2 { 0 } else { 1 }] += v;
+                total += v;
+            }
+        }
+        // Top-left holds the light; its mirror images (top-right, bottom-left) stay dark.
+        assert!(total > 1.0, "{material}: nothing drawn");
+        assert!(quad[0] > 0.8 * total, "{material}: light not in the top-left: {quad:?}");
+        assert!(quad[1] < 0.05 * total && quad[2] < 0.1 * total, "{material}: mirrored: {quad:?}");
+        // Its vertical stroke is at the left edge of the quadrant (x ~ 0.1).
+        let col = |x: f32| (0..h / 2).map(|y| hdr[(y * w + (x * w as f32) as u32) as usize]).sum::<f32>();
+        assert!(col(0.1) > 4.0 * col(0.4), "{material}: the vertical stroke is not on the left");
+    }
 }

@@ -592,10 +592,8 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
             // fixture lit by the layer's own 2D frame at the surface uv of
             // its line (y down), drawn only where that line is lit now, in
             // its colour. p: gain, lit threshold (< 0: always drawn), mip,
-            // facing (below); look2.z: the frame's rows run bottom up (a
-            // Lines graph's do).
-            let fy = select(in.uv.y, 1.0 - in.uv.y, draw.look2.z > 0.5);
-            let s = textureSampleLevel(base_tex, base_smp, clamp(vec2f(in.uv.x, fy), vec2f(0.0), vec2f(1.0)), p.z);
+            // facing (below).
+            let s = textureSampleLevel(base_tex, base_smp, clamp(in.uv, vec2f(0.0), vec2f(1.0)), p.z);
             let lit = max(s.a * 0.25, max(s.r, max(s.g, s.b)));
             if (lit < p.y) { discard; }
             // p.w >= 0: a glass tube, darker at its grazing rim; < 0: metal
@@ -607,8 +605,8 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
             // Creative spill: the 2D frame's blurred light across the wall
             // behind it, falling off with distance (three mip levels).
             // p: surface width, height, centre height, gain; look2: first mip,
-            // step, rows bottom up.
-            let suv = vec2f(in.world.x / p.x + 0.5, 0.5 + select(-1.0, 1.0, draw.look2.z > 0.5) * (in.world.y - p.z) / p.y);
+            // step.
+            let suv = vec2f(in.world.x / p.x + 0.5, 0.5 - (in.world.y - p.z) / p.y);
             var spill = vec3f(0.0);
             for (var k = 0; k < 3; k++) {
                 let level = draw.look2.x + f32(k) * draw.look2.y;

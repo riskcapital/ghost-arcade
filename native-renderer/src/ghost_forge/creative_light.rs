@@ -396,13 +396,13 @@ pub(crate) fn fixture_draw(f: &Fixture, spec: &Spec, boost: f32, framed: bool, f
     // p: gain, the lit level below which it is not drawn (fixtures stay
     // when the layer asks for them), mip, facing.
     let threshold = if spec.fixtures && f.role == Role::Body { -1.0 } else { 0.05 };
-    (material, Some(ModelLook { mode: MODE_LIGHT, p: [gain, threshold, 1.0, facing], rim: [0.0, 0.0, if spec.flip_y { 1.0 } else { 0.0 }, 0.0], aux: [0.0; 4] }))
+    (material, Some(ModelLook { mode: MODE_LIGHT, p: [gain, threshold, 1.0, facing], rim: [0.0; 4], aux: [0.0; 4] }))
 }
 
 /// The spill wall's look: the frame's blurred light across the lacquer.
 /// rim: first mip, mip step.
 pub(crate) fn spill_look(spec: &Spec, gain: f32) -> ModelLook {
-    ModelLook { mode: MODE_SPILL, p: [spec.aspect * SURFACE_H, SURFACE_H, SURFACE_Y, gain], rim: [3.0, 1.7, if spec.flip_y { 1.0 } else { 0.0 }, 0.0], aux: [0.0; 4] }
+    ModelLook { mode: MODE_SPILL, p: [spec.aspect * SURFACE_H, SURFACE_H, SURFACE_Y, gain], rim: [3.0, 1.7, 0.0, 0.0], aux: [0.0; 4] }
 }
 
 #[cfg(test)]

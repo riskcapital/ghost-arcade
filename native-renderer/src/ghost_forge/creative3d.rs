@@ -290,8 +290,6 @@ pub(crate) struct Spec {
     pub(crate) fixtures: bool,
     /// Lines and paint: how much of their light falls on the wall (0..2).
     pub(crate) spill: f32,
-    /// Lines and paint: the emission source's rows run bottom up (a Lines graph's do).
-    pub(crate) flip_y: bool,
 }
 
 /// A lyric line as a particle field: particles start scattered and are
@@ -493,7 +491,6 @@ impl Spec {
             swarm: v.get("swarm").and_then(parse_swarm),
             fixtures: v.get("fixtures").and_then(Value::as_bool).unwrap_or(false),
             spill: num(v, "spill", 0.0, 2.0, 1.0),
-            flip_y: v.get("flipY").and_then(Value::as_bool).unwrap_or(false),
         }
     }
 
