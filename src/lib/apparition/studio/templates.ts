@@ -132,7 +132,7 @@ function gooGraph(id: string, label: string, look: Record<string, ParamValue>, s
   ], [['goo', 'out.goo'], ['core', 'out.surfaces'], ['floor', 'out.surfaces'], ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera']]);
 }
 
-/** Goo Specters after the Houdini / Notch references: each a full scene. */
+/** Goo Specters: each a full scene. */
 const GOO_SPECTERS: GraphTemplate[] = [
   {
     id: 'goo-reliquary', label: 'Rose Gold Reliquary',
