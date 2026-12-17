@@ -310,9 +310,10 @@ impl DrawUniforms {
             emissive_metal: [m.emissive[0], m.emissive[1], m.emissive[2], m.metallic],
             params: [m.clearcoat, m.fade, m.finish.sheen, m.finish.attenuation],
             // x: mode + 1 (0: no model look), y: has a texture.
+            // z: a catcher (real object), lit by the effects' lights only.
             look0: match draw.look {
-                Some(l) => [l.mode as f32 + 1.0, if draw.texture.is_some() { 1.0 } else { 0.0 }, 0.0, 0.0],
-                None => [0.0; 4],
+                Some(l) => [l.mode as f32 + 1.0, if draw.texture.is_some() { 1.0 } else { 0.0 }, if m.finish.catcher { 1.0 } else { 0.0 }, 0.0],
+                None => [0.0, 0.0, if m.finish.catcher { 1.0 } else { 0.0 }, 0.0],
             },
             look1: draw.look.map_or([0.0; 4], |l| l.p),
             look2: draw.look.map_or([0.0; 4], |l| l.rim),
@@ -737,6 +738,8 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     while (lmask != 0u) {
         let i = countTrailingZeros(lmask);
         lmask &= lmask - 1u;
+        // A real object takes no rig light (bias < 0): only the effects' own.
+        if (draw.look0.z > 0.5 && lights[i].params.w < 0.0) { continue; }
         let l = normalize(lights[i].pos.xyz - in.world);
         let raw_n_l = dot(n, l);
         // Light through a translucent surface: from behind, attenuated by
@@ -800,7 +803,9 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     let emissive_bounce = frame.plume_width.yzw;
     let spec_env = env_brdf(f0, rough, n_v);
     let bounce_dir = 0.35 + 0.65 * clamp(0.5 - 0.5 * n.y, 0.0, 1.0);
-    color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * (env_diffuse(n) + emissive_bounce * bounce_dir) * occlusion;
+    // A real object (catcher) takes no studio environment: only the glow of the effects round it.
+    let env_on = select(1.0, 0.0, draw.look0.z > 0.5);
+    color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * (env_diffuse(n) * env_on + emissive_bounce * bounce_dir) * occlusion;
     // Glossy metal and lacquer reflect what is really around them (last
     // frame's picture) where the screen-space trace finds it, with a smooth
     // emissive-tinted horizon fallback when rays leave the frame.
@@ -849,7 +854,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         reflection*=.24+.76*keyVisibility;
         reflection+=pigment*charge*(.007+.68*pow(fres_raw,5.));
     }
-    color += reflection * occlusion;
+    color += reflection * occlusion * env_on;
     // Non-model draws (data room caps) tint their glow by the vertex colour
     // (0 = untinted); a model's vertex colour is its albedo, above.
     let tint = select(select(vec3f(1.),vec3f(0.),mode==45), in.color.rgb, mode < 0 && any(in.color != vec4f(0.0)));

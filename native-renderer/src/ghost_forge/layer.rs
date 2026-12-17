@@ -249,6 +249,7 @@ pub(crate) fn finish(m: &Value, fallback: MaterialFinish) -> MaterialFinish {
         micro: m.get("microPattern").and_then(Value::as_str).map_or(fallback.micro, MicroPattern::parse),
         micro_scale: f(m, "microScale", 1.0, 400.0, fallback.micro_scale),
         micro_strength: f(m, "microStrength", 0.0, 1.0, fallback.micro_strength),
+        catcher: fallback.catcher,
     }
 }
 
