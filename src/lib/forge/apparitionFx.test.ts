@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   GHOSTFX_APPARITION_SCENES,
@@ -122,6 +123,43 @@ describe('HandFX in Apparition', () => {
       return last;
     };
     expect(run(0)).toBeGreaterThan(run(1));
+  });
+
+  it('keeps the singularity disc when the hands leave, unseen, at the chosen quality', () => {
+    const state = createApparitionFxState('singularity');
+    const params = { handfxMode: 'singularity', handfxQuality: 'low' };
+    for (let f = 0; f < 30; f += 1) handFxApparitionParams(params, input(f / 60), state);
+    const seen = producers(handFxApparitionParams(params, input(0.5), state));
+    expect(seen).toHaveLength(2);
+    expect(seen[0].count).toBe(98_304);
+    expect(seen[0].look2[0]).toBeGreaterThan(0);
+    let gone = seen;
+    for (let f = 31; f < 200; f += 1) gone = producers(handFxApparitionParams(params, input(f / 60, []), state));
+    expect(gone).toHaveLength(2);
+    expect(gone.map((p) => p.count)).toEqual(seen.map((p) => p.count));
+    expect(gone.every((p) => p.look2[0] === 0 && p.look[1] === 0)).toBe(true);
+  });
+
+  it('passes the moving hands as settings, never in what the core rebuilds on', () => {
+    // particle_field_scene.rs `structure()`: count, start (shape for a tracked
+    // field), target mode, seed, and the picture plane only for a picture field.
+    const structure = (p: Producer) => JSON.stringify([p.count, p.start?.shape, p.start?.size, p.seed, p.target?.[0], p.target?.[0] === 3 ? [p.layer, p.layer2?.[0]] : null]);
+    const frames: { look: string; producers: Producer[] }[] = [];
+    for (const look of HANDFX_APPARITION_LOOKS) {
+      const state = createApparitionFxState(look.value);
+      const keys = new Set<string>();
+      for (let f = 0; f < 240; f += 1) {
+        // Hands in, moving; out; back in.
+        const hands = f > 120 && f < 160 ? [] : handFxDemoHands(f / 60);
+        const ps = producers(handFxApparitionParams({ handfxMode: look.value }, input(f / 60, hands), state));
+        frames.push({ look: look.value, producers: ps });
+        keys.add(ps.filter((p) => p.kind === 'particleField').map(structure).join('/'));
+      }
+      expect(keys.size, look.value).toBe(1);
+    }
+    // For the core's own check (handfx_frames_keep_one_structure).
+    const out = process.env.GA_FX_FRAMES_OUT;
+    if (out) writeFileSync(out, JSON.stringify(frames));
   });
 
   it('keeps tracking per layer and rehearses without a camera', () => {
