@@ -196,6 +196,76 @@ const GOO_TEMPLATES: GraphTemplate[] = [
     make: () => gooGraph('glow-goo', 'Glow Goo', { finish: 'glow', glow: 3, splash: 5, react: 1.2 }, { albedo: [8, 8, 10], metallic: 0.6, roughness: 0.2 }) },
 ];
 
+/**
+ * Block Passages: endless corridors of blocks flowing toward the camera, with
+ * a seam of light running through them. Every key setting is a layer control
+ * (shape, motion, colour, material, light), and the Sky & Optics node adds the
+ * mirror room, so the finish, reflections and background are on the layer too.
+ */
+interface PassageLook {
+  pattern: 'suture' | 'faultChoir' | 'vesper';
+  rings: number;
+  variety: number;
+  glow: [number, number, number];
+  albedo: [number, number, number];
+  metallic: number;
+  camHeight: number;
+  /** Where the mirror room's floor and ceiling sit when they are turned on. */
+  room: [number, number];
+}
+
+function passageGraph(id: string, label: string, description: string, look: PassageLook): ApparitionGraph {
+  const g = buildGraph(id, label, [
+    ['blocks', 'expose', { name: 'Blocks', group: 'Shape', min: 0.05, max: 1, default: 1 }],
+    ['size', 'expose', { name: 'Block size', group: 'Shape', min: 0.25, max: 2, default: 1 }],
+    ['variety', 'expose', { name: 'Size variety', group: 'Shape', min: 0, max: 1, default: look.variety }],
+    ['spacing', 'expose', { name: 'Spacing', group: 'Shape', min: 0.6, max: 2.5, default: 1 }],
+    ['travel', 'expose', { name: 'Travel speed', group: 'Motion', min: 0, max: 4, default: 1.32 }],
+    ['speed', 'expose', { name: 'Motion speed', group: 'Motion', min: 0, max: 3, default: 1 }],
+    ['fold', 'expose', { name: 'Fold', group: 'Motion', min: 0, max: 1.65, default: 0.92 }],
+    ['pulse', 'expose', { name: 'Beat response', group: 'Motion', min: 0, max: 2, default: 1 }],
+    ['surface', 'colorControl', { name: 'Surface color', group: 'Color', default: look.albedo }],
+    ['seam', 'colorControl', { name: 'Glow color', group: 'Color', default: look.glow }],
+    ['glow', 'expose', { name: 'Glow', group: 'Color', min: 0, max: 3, default: 1 }],
+    ['rough', 'expose', { name: 'Roughness', group: 'Material', min: 0.02, max: 1, default: 0.27 }],
+    ['metal', 'expose', { name: 'Metallic', group: 'Material', min: 0, max: 1, default: look.metallic }],
+    ['coat', 'expose', { name: 'Clear coat', group: 'Material', min: 0, max: 1, default: 0.3 }],
+    ['keyPower', 'expose', { name: 'Key light', group: 'Lighting', min: 0, max: 4000, default: 1250 }],
+    ['rimPower', 'expose', { name: 'Rim light', group: 'Lighting', min: 0, max: 6000, default: 2250 }],
+    ['passage', 'blockPassage', { pattern: look.pattern, rings: look.rings, variety: look.variety, glowColor: look.glow }],
+    ['stone', 'pbrMetal', { albedo: look.albedo, metallic: look.metallic, roughness: 0.27, clearcoat: 0.3, glow: 3 }],
+    ['key', 'spotlight', { x: -1, y: 4, z: 3, color: [235, 245, 255], intensity: 1250, angle: 1.2, softness: 1.4 }],
+    ['rim', 'spotlight', { x: 1.6, y: 1.8, z: -5, color: look.glow, intensity: 2250, angle: 1.3, softness: 1.4 }],
+    ['cam', 'camera', { orbit: 0, distance: 3, height: look.camHeight, targetY: 1, lens: 24, focus: 5, fStop: 5, bloom: 0.12, exposure: 1, orbitSpeed: 0 }],
+    ['fog', 'smoke', { haze: 0.04 }],
+    // The default studio, plus the mirror room (off until it is turned on).
+    ['sky', 'environment', { kind: 'studio', azimuth: 1.12, elevation: 0.35, sunIntensity: 40, strips: 6, ssr: 0, taa: false, caustics: 'off',
+      streak: 0.002, dispersion: 0.001, vignette: 0.32, shutter: 0, mirrorRoom: true, mirrorFloor: 'off', mirrorCeiling: false, mirrorLow: look.room[0], mirrorHigh: look.room[1] }],
+    ['out', 'output'],
+  ], [
+    ['blocks', 'passage.blocks'], ['size', 'passage.size'], ['variety', 'passage.variety'], ['spacing', 'passage.spacing'],
+    ['travel', 'passage.travel'], ['speed', 'passage.speed'], ['fold', 'passage.fold'], ['pulse', 'passage.pulse'],
+    ['seam', 'passage.glowColor'], ['glow', 'passage.glow'],
+    ['surface', 'stone.albedo'], ['rough', 'stone.roughness'], ['metal', 'stone.metallic'], ['coat', 'stone.clearcoat'],
+    ['keyPower', 'key.intensity'], ['rimPower', 'rim.intensity'],
+    ['passage', 'out.meshA'], ['stone', 'out.materialA'], ['key', 'out.lights'], ['rim', 'out.lights'],
+    ['cam', 'out.camera'], ['fog', 'out.smoke'], ['sky', 'out.environment'],
+  ], description);
+  return g;
+}
+
+const PASSAGE_SPECTERS: GraphTemplate[] = [
+  { id: 'geo-suture', label: 'Suture', description: 'A ring of stone blocks flows toward you, a narrow seam of red light running through the masonry.',
+    make: () => passageGraph('geo-suture', 'Suture', 'A ring of stone blocks flows toward you, a narrow seam of red light running through the masonry.',
+      { pattern: 'suture', rings: 64, variety: 0.33, glow: [255, 48, 12], albedo: [215, 225, 230], metallic: 0.31, camHeight: 0, room: [-0.4, 3.6] }) },
+  { id: 'geo-fault-choir', label: 'Fault Choir', description: 'Terraced columns rise on either side of a moving fault lit in sea green.',
+    make: () => passageGraph('geo-fault-choir', 'Fault Choir', 'Terraced columns rise on either side of a moving fault lit in sea green.',
+      { pattern: 'faultChoir', rings: 60, variety: 0.15, glow: [22, 255, 203], albedo: [155, 186, 214], metallic: 0.31, camHeight: 1.22, room: [-1.5, 3.5] }) },
+  { id: 'geo-vesper', label: 'Vesper', description: 'Two banks of bronze fins hinge open into amber light as the corridor flows past.',
+    make: () => passageGraph('geo-vesper', 'Vesper', 'Two banks of bronze fins hinge open into amber light as the corridor flows past.',
+      { pattern: 'vesper', rings: 64, variety: 0, glow: [255, 118, 20], albedo: [238, 195, 150], metallic: 0.8, camHeight: 0, room: [-0.5, 3.6] }) },
+];
+
 /** Key, label and description of each look ("Start from", Random). */
 export const PARTICLE_LABELS: Array<[string, string, string]> = [
   ['pigment', 'Pigment', 'Two million grains of marbled dye folded by a slow flow, shadowing themselves like matter.'],
@@ -363,6 +433,7 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
     ], 'Molten liquid gold over glass framed by a torus-knot vortex, brutalist monolith ring, and velvet GPU cloth.'),
   },
   ...GOO_SPECTERS,
+  ...PASSAGE_SPECTERS,
   ...GOO_TEMPLATES,
   // The particle looks: built only when chosen (particleTemplates.ts).
   ...PARTICLE_LABELS.map(([key, label, description]) => ({
@@ -371,4 +442,4 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
 ];
 
 /** The featured Specters (featured.ts): template ids, in the order they install into the library. */
-export const FEATURED_SPECTERS = ['goo-milk', 'goo-chrome', 'goo-reliquary', 'goo-paint-splash', 'goo-pastel-vortex', 'attractor-loom'] as const;
+export const FEATURED_SPECTERS = ['goo-milk', 'goo-chrome', 'goo-reliquary', 'goo-paint-splash', 'goo-pastel-vortex', 'attractor-loom', 'geo-suture', 'geo-fault-choir', 'geo-vesper'] as const;
