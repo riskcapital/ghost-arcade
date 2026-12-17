@@ -212,6 +212,6 @@ export function specterAudioMotion(content: SpecterMotionSource | null | undefin
   const mm = layerMusicMotion(content);
   if (!mm?.on) return null;
   const motion = showAudioMotion(getVisualAudioSnapshot(), mm.amount);
-  if (typeof content.shaderId === 'string' && isReel(content.shaderId)) motion.glide *= unit(mm.amount);
+  if (typeof content.shaderId === 'string' && isReel(content.shaderId.toLowerCase())) motion.glide *= unit(mm.amount);
   return motion;
 }

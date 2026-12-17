@@ -50,6 +50,12 @@ describe('audio motion', () => {
     expect(specterAudioMotion({ shaderId: 'forge-mill', audioMotion: voice })).toBe(voice);
   });
 
+  it('a Particle Specter keeps its glide setting whatever the id’s case', () => {
+    const lower = specterAudioMotion({ shaderId: 'forge-pulse-foundry', musicMotion: { on: true, amount: 0.5 } })!;
+    const upper = specterAudioMotion({ shaderId: 'Forge-Pulse-Foundry', musicMotion: { on: true, amount: 0.5 } })!;
+    expect(upper.glide).toBeCloseTo(lower.glide, 6);
+  });
+
   it('puts the payload on the producers that read it, and nowhere else', () => {
     const params = { forge: { camera: {}, producers: [{ kind: 'primitive' }, { kind: 'loom', speed: 1 }, { kind: 'blocks', speed: 0.5 }, { kind: 'particleField', count: 1000 }] } };
     const out = withAudioMotion(params, showAudioMotion(visual, 1));
