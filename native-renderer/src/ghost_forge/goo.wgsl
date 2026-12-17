@@ -60,6 +60,10 @@ struct Blob { pos: vec4f, vel: vec4f, home: vec4f, bound: vec4f, trail: array<ve
 
 @group(1) @binding(0) var<uniform> G: Goo;
 @group(1) @binding(1) var<storage, read_write> blobs: array<Blob>;
+// The step reads last frame's blobs here and writes this frame's into
+// `blobs` (goo.rs swaps the pair each frame), so no thread reads a
+// neighbour another thread is rewriting. Only the step binds it.
+@group(1) @binding(7) var<storage, read> blobs_in: array<Blob>;
 
 fn hash(n: u32) -> f32 {
     var x = n * 747796405u + 2891336453u;
@@ -74,6 +78,14 @@ fn potential(p: vec3f, t: f32) -> vec3f {
         sin(p.z * 1.1 + t * 0.53) + 0.6 * sin(p.x * 1.3 + t * 0.71),
         sin(p.x * 0.9 - t * 0.47) + 0.6 * sin(p.y * 1.9 + t * 0.37));
 }
+// A unit vector square to `a`, built against `axis`; a second axis when
+// `a` runs along the first (the plain cross product is zero there).
+fn across(a: vec3f, axis: vec3f) -> vec3f {
+    var c = cross(a, axis);
+    if (dot(c, c) < 1e-4 * dot(a, a) * dot(axis, axis)) { c = cross(a, vec3f(axis.y, -axis.x, axis.z)); }
+    return c * inverseSqrt(max(dot(c, c), 1e-12));
+}
+
 fn curl(p: vec3f, t: f32) -> vec3f {
     let e = 0.05;
     let dx = (potential(p + vec3f(e, 0.0, 0.0), t) - potential(p - vec3f(e, 0.0, 0.0), t)) / (2.0 * e);
@@ -88,7 +100,7 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
     let count = u32(G.shape.x);
     if (i >= count) { return; }
     let seed = u32(G.size.z) * 131u + i * 7u;
-    var b = blobs[i];
+    var b = blobs_in[i];
     if (G.splash.w > 0.5 || b.pos.w <= 0.0) {
         // Seed a clump around home: mostly small blobs, a few large ones.
         let u = vec3f(hash(seed), hash(seed + 1u), hash(seed + 2u)) * 2.0 - 1.0;
@@ -138,7 +150,7 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
         let along = (f32(i / spokes) + 0.5) / f32(max(1u, count / spokes));
         let sseed = u32(G.size.z) * 977u + spoke * 31u;
         let dir = normalize(vec3f(hash(sseed), hash(sseed + 1u), hash(sseed + 2u)) * 2.0 - 1.0 + vec3f(1e-4));
-        let side = normalize(cross(dir, vec3f(0.2, 1.0, 0.1)));
+        let side = across(dir, vec3f(0.2, 1.0, 0.1));
         let up = cross(side, dir);
         let breathe = 0.55 + 0.45 * sin(t * 0.8 + hash(sseed + 3u) * 6.2831853);
         let reach = G.center.w * breathe * along;
@@ -151,7 +163,7 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
     let neighbours = select(count, 0u, mode == 2u);
     for (var j = 0u; j < neighbours; j++) {
         if (j == i) { continue; }
-        let o = blobs[j].pos;
+        let o = blobs_in[j].pos;
         let d = o.xyz - p;
         let dist = length(d) + 1e-5;
         let touch = (r + o.w) * 0.9;
@@ -218,6 +230,9 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
 @group(1) @binding(6) var<storage, read> tiles: array<u32>;
 
 const MAX_NEAR: u32 = 64u;
+// How far shading looks from a hit: the segments kept for it, and so the
+// self-shadow march's length (past this it would find nothing kept).
+const SHADE_REACH: f32 = 0.28;
 var<private> near: array<u32, 64>;
 var<private> near_t: array<f32, 64>;
 var<private> near_x: array<f32, 64>;
@@ -264,7 +279,7 @@ fn cap_distance(b: Blob, c: Cap, p: vec3f) -> f32 {
     var kk = 1.0;
     if (sheet > 0.0 && l2 > 1e-8) {
         // Sheets: flattened across the segment's run, into ribbons.
-        let n = normalize(cross(ba, vec3f(0.31, 0.93, 0.19)));
+        let n = across(ba, vec3f(0.31, 0.93, 0.19));
         kk = 1.0 / max(1.0 - 0.8 * sheet, 0.2);
         q += n * dot(q, n) * (kk - 1.0);
     }
@@ -383,8 +398,10 @@ fn fs_goo(in: FullOut) -> GooOut {
     let far_h = frame.inv_view_proj * ndc;
     let ro = frame.cam_pos.xyz;
     let rd = normalize(far_h.xyz / far_h.w - ro);
-    // What the scene already put here: the goo goes no further.
-    let sd = textureLoad(depth_copy, vec2i(px), 0);
+    // What the scene already put here: the goo goes no further. On an odd
+    // width or height the last half pixel's centre lands one past the edge.
+    let pxi = min(vec2i(px), vec2i(dims) - 1);
+    let sd = textureLoad(depth_copy, pxi, 0);
     let sw = frame.inv_view_proj * vec4f(ndc.xy, sd, 1.0);
     let t_scene = select(1e5, length(sw.xyz / sw.w - ro), sd < 1.0);
 
@@ -393,7 +410,7 @@ fn fs_goo(in: FullOut) -> GooOut {
     var t0 = 1e5;
     var t1 = 0.0;
     // Only the blobs binned into this pixel's screen tile.
-    let tile = (u32(px.y / TILE) * u32(G.screen.z) + u32(px.x / TILE)) * TILE_SLOTS;
+    let tile = (u32(pxi.y) / u32(TILE) * u32(G.screen.z) + u32(pxi.x) / u32(TILE)) * TILE_SLOTS;
     let listed = tiles[tile];
     for (var j = 0u; j < listed; j++) {
         let e = tiles[tile + 1u + j];
@@ -470,7 +487,7 @@ fn fs_goo(in: FullOut) -> GooOut {
         } else {
             bb = cap_bound(capsule(blobs[i], e % 8u));
         }
-        if (length(p - bb.xyz) - bb.w < 0.28) {
+        if (length(p - bb.xyz) - bb.w < SHADE_REACH) {
             near[kept] = e;
             kept += 1u;
         }
@@ -514,30 +531,35 @@ fn fs_goo(in: FullOut) -> GooOut {
     var back = vec3f(0.0);
     for (var i = 0u; i < light_count(); i++) {
         let l = normalize(lights[i].pos.xyz - p);
-        var rad = spot_radiance(i, p, n, 1);
-        // The key light: a soft shadow from the goo onto itself.
-        if (i == 0u) {
-            var shade = 1.0;
+        let rad = spot_radiance(i, p, n, 1);
+        // The key light: a soft shadow from the goo onto itself. Only the
+        // lit face takes it: a face turned away would march straight into
+        // its own body, and the wrap and the light through thin goo are
+        // light soaking round and through, not falling on the surface.
+        var shade = 1.0;
+        if (i == 0u && dot(n, l) > 0.0) {
             var ts = 0.02;
             for (var k2 = 0; k2 < 6; k2++) {
                 let dh = goo(p + n * 0.006 + l * ts).x;
                 shade = min(shade, 8.0 * dh / ts);
                 ts += clamp(dh, 0.03, 0.2);
-                if (shade < 0.02 || ts > 1.0) { break; }
+                if (shade < 0.02 || ts > SHADE_REACH) { break; }
             }
-            rad *= clamp(shade, 0.0, 1.0);
+            shade = clamp(shade, 0.0, 1.0);
         }
         back += rad * pow(max(dot(-n, l) * 0.6 + 0.4, 0.0), 2.0) * 0.3183;
         let nl = max(dot(n, l), 0.0);
         let wrap = max(dot(n, l) * 0.6 + 0.4, 0.0);
+        // Full shadow on the face, easing out toward the terminator.
+        let shaded = mix(1.0, shade, smoothstep(0.0, 0.25, dot(n, l)));
         let h = normalize(l + v);
         let a2 = max(rough * rough, 2e-4);
         let nh = max(dot(n, h), 0.0);
         let dd = nh * nh * (a2 - 1.0) + 1.0;
         // GGX with Smith visibility (Kelemen-style), Schlick Fresnel.
         let vis = 0.25 / max(nl * nv + 0.05, 0.05);
-        lit += rad * wrap * 0.3183;
-        spec += rad * nl * a2 / (PI * dd * dd) * vis * fresnel(dot(h, v), 0.04);
+        lit += rad * wrap * 0.3183 * shaded;
+        spec += rad * shade * nl * a2 / (PI * dd * dd) * vis * fresnel(dot(h, v), 0.04);
     }
     lit *= ao;
     if (bead_hit) {
