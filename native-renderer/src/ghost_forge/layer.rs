@@ -1936,7 +1936,7 @@ impl ForgeLayer {
                 let spec = super::creative3d::Spec { aspect, ..spec };
                 let alpha = super::creative3d::cached_mask(&sw.key, sw.mask.as_ref());
                 let words = super::creative3d::cached_mask(&format!("{}:w", sw.key), sw.words.as_ref());
-                let build = format!("{}#{}", sw.key, sw.count);
+                let build = format!("{}#{}#{}#{}", sw.key, sw.count, sw.size, sw.preformed);
                 if self.lyric_field.as_ref().is_none_or(|(key, _)| *key != build) {
                     if let (Some(alpha), Some(words)) = (alpha, words) {
                         let init = super::creative3d::swarm_points(&alpha, &words, &spec, sw.count as usize, sw.key.len() as u64 * 0x9e37_79b9 + 7);
@@ -1954,7 +1954,7 @@ impl ForgeLayer {
                                 curl: [0.35, 0.9, 0.12, 0.35],
                                 drift: [0.0, 0.05, 0.0, 1.2],
                                 target: [1.0, sw.seek, sw.morph, sw.spread],
-                                target2: [0.55, 0.0, 0.0, 0.0],
+                                target2: [sw.damping, 0.0, 0.0, 0.0],
                                 phys: [0.0, -10.0, 0.0, 0.08],
                                 palette: [[0.5, 0.5, 0.5, 0.0], [0.0; 4], [0.0, 0.0, 0.0, 1.0], [0.0; 4]],
                                 look: [0.08, 0.6, 1.0, 0.4],
@@ -1968,11 +1968,16 @@ impl ForgeLayer {
                 }
                 if let Some((_, field)) = self.lyric_field.as_mut() {
                     field.spec.target = [1.0, sw.seek, sw.morph, sw.spread];
+                    // Held to be read: the flow stills and the springs settle without ringing.
+                    field.spec.target2[0] = sw.damping;
+                    field.spec.curl[0] = 0.35 * (1.0 - sw.hold);
+                    field.spec.drift[3] = 1.2 * (1.0 - sw.hold);
                     field.spec.look3[2] = sw.glow;
                     // The grains' colour from the palette (flat: a), not the one baked in at build.
                     field.spec.palette[0] = [sw.color[0], sw.color[1], sw.color[2], 0.0];
                     field.spec.palette[2][3] = 0.0;
-                    field.spec.motion = spec.motion;
+                    // The music moves the grains only while they are free, never while the line is read.
+                    field.spec.motion = if sw.hold > 0.5 { Default::default() } else { spec.motion };
                     let [sx, sy] = [(sw.shock[0] - 0.5) * aspect * super::creative3d::SURFACE_H, super::creative3d::SURFACE_Y + (0.5 - sw.shock[1]) * super::creative3d::SURFACE_H];
                     field.spec.shock_origin = [sx, sy, 0.0];
                     field.update(queue, frame_dt.clamp(0.0, 0.1));

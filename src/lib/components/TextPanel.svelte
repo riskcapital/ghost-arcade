@@ -250,7 +250,13 @@
 
     <!-- Lyric look: Timeline text blocks with word timing -->
     <div class="section">
-      <label class="section-label">Lyric look</label>
+      <div class="lg-head">
+        <label class="section-label">Lyric look</label>
+        <button class="btn-small" disabled={findingLyrics} onclick={() => findLyricsForLayer()}
+          title="Look up timed lyrics for the song on the Timeline (lrclib.net) and put them on this layer's row">
+          {findingLyrics ? 'Looking…' : 'Find lyrics'}
+        </button>
+      </div>
       <div class="look-grid">
         {#each LYRIC_PRESETS as p (p.id)}
           <button class="look-tile" class:active={look.preset === p.id || (classicLook && p.id === 'classic')}
@@ -263,113 +269,117 @@
           </button>
         {/each}
       </div>
+      <p class="lg-blurb">
+        {classicLook
+          ? 'The whole line shows; the highlight marks the words as they are sung.'
+          : `${lookPreset?.blurb ?? 'Your own look.'} It replaces the text's animation while a timed block plays.`}
+      </p>
+
       {#if classicLook}
-        <div class="property-row">
-          <label>Highlight</label>
-          <select value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).mode}
+        <div class="lg">
+          <span class="lg-label">Highlight</span>
+          <select class="lg-span" value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).mode}
             onchange={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), mode: (e.target as HTMLSelectElement).value as TextHighlight['mode'] } })}>
             <option value="karaoke">Karaoke sweep</option>
             <option value="pop">Word pop</option>
             <option value="off">Off</option>
           </select>
-        </div>
-        <div class="property-row">
-          <label>Colour</label>
-          <input type="color" value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).color}
-            oninput={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), color: (e.target as HTMLInputElement).value } })} />
-        </div>
-        <div class="property-row">
-          <label>Words to come</label>
-          <input type="range" min="0" max="1" step="0.05" value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).dim}
+          <span class="lg-label">Colour</span>
+          <div class="lg-span lg-swatches">
+            <input type="color" value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).color}
+              oninput={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), color: (e.target as HTMLInputElement).value } })} />
+          </div>
+          <span class="lg-label">Words to come</span>
+          <input class="lg-span2" type="range" min="0" max="1" step="0.05" value={(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).dim}
             oninput={(e) => project.updateTextContent(layer.id, { highlight: { ...(tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT), dim: parseFloat((e.target as HTMLInputElement).value) } })} />
-          <span class="value">{Math.round((tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).dim * 100)}%</span>
+          <span class="lg-value">{Math.round((tc.highlight ?? DEFAULT_TEXT_HIGHLIGHT).dim * 100)}%</span>
         </div>
       {:else}
-        <p class="anim-description">{lookPreset?.blurb ?? 'Your own look.'} It replaces the text's animation while a timed lyric block plays.</p>
-        <div class="property-row">
-          <label>In</label>
+        <h4 class="lg-group">Stages</h4>
+        <div class="lg">
+          <span class="lg-label">In</span>
           <select value={look.reveal} onchange={(e) => setLook({ reveal: (e.target as HTMLSelectElement).value as LyricLook['reveal'] })}>
             {#each LYRIC_REVEALS as r (r.id)}<option value={r.id}>{r.label}</option>{/each}
           </select>
-          <input class="len" type="range" min="0.08" max="1.2" step="0.02" value={look.revealLength} title="How long each word takes to come in"
+          <input type="range" min="0.08" max="1.2" step="0.02" value={look.revealLength} title="How long each word takes to come in"
             oninput={(e) => setLook({ revealLength: parseFloat((e.target as HTMLInputElement).value) })} />
-          <span class="value">{look.revealLength.toFixed(2)}s</span>
-        </div>
-        <div class="property-row">
-          <label>Active</label>
+          <span class="lg-value">{look.revealLength.toFixed(2)}s</span>
+
+          <span class="lg-label">Sung</span>
           <select value={look.active} onchange={(e) => setLook({ active: (e.target as HTMLSelectElement).value as LyricLook['active'] })}>
             {#each LYRIC_ACTIVES as r (r.id)}<option value={r.id}>{r.label}</option>{/each}
           </select>
-          <input class="len" type="range" min="0" max="1" step="0.05" value={look.activeAmount} title="How strongly the word being sung stands out"
+          <input type="range" min="0" max="1" step="0.05" value={look.activeAmount} title="How strongly the word being sung stands out"
             oninput={(e) => setLook({ activeAmount: parseFloat((e.target as HTMLInputElement).value) })} />
-          <span class="value">{pct(look.activeAmount)}</span>
-        </div>
-        <div class="property-row">
-          <label>Out</label>
+          <span class="lg-value">{pct(look.activeAmount)}</span>
+
+          <span class="lg-label">Out</span>
           <select value={look.exit} onchange={(e) => setLook({ exit: (e.target as HTMLSelectElement).value as LyricLook['exit'] })}>
             {#each LYRIC_EXITS as r (r.id)}<option value={r.id}>{r.label}</option>{/each}
           </select>
-          <input class="len" type="range" min="0.08" max="1.5" step="0.02" value={look.exitLength} title="How long the words take to leave, ending with the block"
+          <input type="range" min="0.08" max="1.5" step="0.02" value={look.exitLength} title="How long the words take to leave, ending with the block"
             oninput={(e) => setLook({ exitLength: parseFloat((e.target as HTMLInputElement).value) })} />
-          <span class="value">{look.exitLength.toFixed(2)}s</span>
+          <span class="lg-value">{look.exitLength.toFixed(2)}s</span>
         </div>
-        <div class="property-row">
-          <label>Layout</label>
-          <div class="button-group">
-            {#each LYRIC_LAYOUTS as l (l.id)}
-              <button class:active={(look.layout ?? 'centre') === l.id} title={l.hint} onclick={() => setLook({ layout: l.id })}>{l.label}</button>
-            {/each}
-          </div>
-        </div>
-        <div class="property-row">
-          <label>Unit</label>
-          <div class="button-group">
+
+        <h4 class="lg-group">Layout</h4>
+        <div class="lg">
+          <span class="lg-label">Layout</span>
+          <select class="lg-span" value={look.layout ?? 'centre'} title={LYRIC_LAYOUTS.find((l) => l.id === (look.layout ?? 'centre'))?.hint}
+            onchange={(e) => setLook({ layout: (e.target as HTMLSelectElement).value as LyricLook['layout'] })}>
+            {#each LYRIC_LAYOUTS as l (l.id)}<option value={l.id}>{l.label}</option>{/each}
+          </select>
+          <span class="lg-label">Unit</span>
+          <div class="button-group lg-span">
             {#each [['letter', 'Letter'], ['word', 'Word'], ['line', 'Line']] as [id, label] (id)}
               <button class:active={look.unit === id} onclick={() => setLook({ unit: id as LyricLook['unit'] })}>{label}</button>
             {/each}
           </div>
         </div>
-        <div class="property-row">
-          <label>Colours</label>
-          <input type="color" value={look.accent} title="The word being sung" oninput={(e) => setLook({ accent: (e.target as HTMLInputElement).value })} />
-          <input type="color" value={look.edge} title="Light at the edge of the mask" oninput={(e) => setLook({ edge: (e.target as HTMLInputElement).value })} />
+
+        <h4 class="lg-group">Colour</h4>
+        <div class="lg">
+          <span class="lg-label">Sung word</span>
+          <div class="lg-span lg-swatches">
+            <input type="color" value={look.accent} title="The word being sung" oninput={(e) => setLook({ accent: (e.target as HTMLInputElement).value })} />
+          </div>
+          <span class="lg-label">Edge light</span>
+          <div class="lg-span lg-swatches">
+            <input type="color" value={look.edge} title="Light at the edge of a mask, a pen tip, an ember" oninput={(e) => setLook({ edge: (e.target as HTMLInputElement).value })} />
+          </div>
           {#if look.reveal === 'spot'}
-            <label class="inline">Sung</label>
-            <input type="range" min="0" max="1" step="0.05" value={look.dim} title="Brightness of words already sung"
+            <span class="lg-label">Already sung</span>
+            <input class="lg-span2" type="range" min="0" max="1" step="0.05" value={look.dim} title="Brightness of words already sung"
               oninput={(e) => setLook({ dim: parseFloat((e.target as HTMLInputElement).value) })} />
+            <span class="lg-value">{pct(look.dim)}</span>
           {/if}
         </div>
-        {#if lookPreset?.varLabels}
-          {#each [['varA', lookPreset.varLabels[0]], ['varB', lookPreset.varLabels[1]]] as [key, label] (key)}
-            <div class="property-row">
-              <label>{label}</label>
-              <input type="range" min="0" max="1" step="0.02" value={look[key as 'varA' | 'varB']}
+
+        <h4 class="lg-group">{lookPreset && lookPreset.id !== 'classic' ? lookPreset.name : 'Variation'}</h4>
+        <div class="lg">
+          {#if lookPreset?.varLabels}
+            {#each [['varA', lookPreset.varLabels[0]], ['varB', lookPreset.varLabels[1]]] as [key, label] (key)}
+              <span class="lg-label">{label}</span>
+              <input class="lg-span2" type="range" min="0" max="1" step="0.02" value={look[key as 'varA' | 'varB']}
                 oninput={(e) => setLook({ [key]: parseFloat((e.target as HTMLInputElement).value) })} />
-              <span class="value">{pct(look[key as 'varA' | 'varB'])}</span>
-            </div>
-          {/each}
-        {/if}
-        <div class="property-row">
-          <button class="btn-small" title="Re-roll the tilt, placement and stagger" onclick={() => setLook({ seed: 1 + Math.floor(Math.random() * 9999) })}>Vary</button>
-          <span class="value seed">seed {look.seed}</span>
+              <span class="lg-value">{pct(look[key as 'varA' | 'varB'])}</span>
+            {/each}
+          {/if}
+          <span class="lg-label">Placement</span>
+          <button class="btn-small lg-span2" title="Re-roll the tilt, placement and stagger" onclick={() => setLook({ seed: 1 + Math.floor(Math.random() * 9999) })}>Vary</button>
+          <span class="lg-value">#{look.seed}</span>
         </div>
-        <label class="section-label sub">Audio</label>
-        {#each [['punch', 'Punch', 'The beat pushes size and spacing'], ['glow', 'Glow', 'The music swells the glow'], ['sparks', 'Sparks', 'Points of light fly off the word being sung'], ['drift', 'Drift', 'Words float slowly with the music']] as [key, label, hint] (key)}
-          <div class="property-row" title={hint}>
-            <label>{label}</label>
-            <input type="range" min="0" max="1" step="0.05" value={look[key as 'punch' | 'glow' | 'sparks' | 'drift']}
+
+        <h4 class="lg-group">Music</h4>
+        <div class="lg">
+          {#each [['punch', 'Punch', 'The beat pushes size and spacing'], ['glow', 'Glow', 'The music swells the glow'], ['sparks', 'Sparks', 'Points of light fly off the word being sung'], ['drift', 'Drift', 'Words float slowly with the music']] as [key, label, hint] (key)}
+            <span class="lg-label" title={hint}>{label}</span>
+            <input class="lg-span2" type="range" min="0" max="1" step="0.05" title={hint} value={look[key as 'punch' | 'glow' | 'sparks' | 'drift']}
               oninput={(e) => setLook({ [key]: parseFloat((e.target as HTMLInputElement).value) })} />
-            <span class="value">{pct(look[key as 'punch' | 'glow' | 'sparks' | 'drift'])}</span>
-          </div>
-        {/each}
+            <span class="lg-value">{pct(look[key as 'punch' | 'glow' | 'sparks' | 'drift'])}</span>
+          {/each}
+        </div>
       {/if}
-      <div class="property-row">
-        <button class="btn-small" disabled={findingLyrics} onclick={() => findLyricsForLayer()}
-          title="Look up timed lyrics for the song on the Timeline (lrclib.net) and put them on this layer's row">
-          {findingLyrics ? 'Looking…' : 'Find lyrics'}
-        </button>
-      </div>
-      <p class="hint">Finds timed lyrics for the song on the Timeline, or drop a .lrc, .srt or .vtt on this layer's row there: each line becomes a block and the words arrive as they are sung.</p>
     </div>
 
     <!-- Shadow -->
@@ -835,4 +845,80 @@
   .property-row > label.inline { width: auto; }
   .value.seed { color: var(--ga-ink-2); }
   .section-label.sub { margin-top: 10px; }
+
+  /* Lyric look: one grid for every row, so labels, controls and values line up down the section. */
+  .lg-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .lg-head .section-label { margin-bottom: 0; }
+  .lg-blurb {
+    margin: 0 0 4px;
+    padding: 8px 10px;
+    font-size: var(--ga-text-meta);
+    line-height: 1.45;
+    color: var(--ga-ink-1);
+    background: var(--ga-card);
+    border: 1px solid var(--ga-line-1);
+    border-radius: var(--ga-r-hard);
+  }
+  .lg-group {
+    margin: 14px 0 6px;
+    padding-top: 10px;
+    border-top: 1px solid var(--ga-line-1);
+    font-size: var(--ga-text-eyebrow);
+    font-weight: 700;
+    letter-spacing: var(--ga-eyebrow-tracking);
+    text-transform: uppercase;
+    color: var(--ga-ink-2);
+  }
+  .lg {
+    display: grid;
+    grid-template-columns: 80px minmax(0, 1fr) minmax(0, 1fr) 42px;
+    column-gap: 8px;
+    row-gap: 6px;
+    align-items: center;
+  }
+  .lg-label {
+    font-size: var(--ga-text-control);
+    color: var(--ga-ink-1);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .lg-span { grid-column: 2 / 5; }
+  .lg-span2 { grid-column: 2 / 4; }
+  .lg-value {
+    text-align: right;
+    font-size: var(--ga-text-meta);
+    color: var(--ga-ink-1);
+    font-family: var(--ga-font-mono, 'Geist Mono', ui-monospace, monospace);
+    font-variant-numeric: tabular-nums;
+  }
+  .lg select {
+    min-width: 0;
+    height: var(--ga-control-h);
+    background: var(--ga-slot);
+    border: 1px solid var(--ga-line-2);
+    color: var(--ga-ink-0);
+    padding: 0 8px;
+    font-size: var(--ga-text-control);
+    border-radius: var(--ga-r-hard);
+  }
+  .lg input[type="range"] {
+    min-width: 0;
+    width: 100%;
+    height: 4px;
+    accent-color: var(--ga-slider-fill, var(--ga-blue));
+  }
+  .lg-swatches { display: flex; gap: 6px; }
+  .lg-swatches input[type="color"] {
+    width: 36px;
+    height: var(--ga-control-h-sm);
+    padding: 0;
+    border: 1px solid var(--ga-line-2);
+    border-radius: var(--ga-r-hard);
+    background: none;
+    cursor: pointer;
+  }
+  .lg .button-group { display: flex; }
+  .lg .button-group button { flex: 1; }
+  .lg .btn-small { justify-self: start; }
 </style>
