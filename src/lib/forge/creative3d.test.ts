@@ -150,6 +150,24 @@ describe('creative layers in Apparition 3D', () => {
     expect(migrateCreative3dLayer(plain as never)).toBe(plain);
   });
 
+  it('gives SVG its lit looks in the picker, and opens an old 3D SVG as the same look', () => {
+    const svg = (extra: object) => ({ id: 'S', type: 'svg', svgContent: { svgSource: '<svg/>', ...extra } });
+    expect(creative3dOn(svg({}) as never)).toBe(false);
+    expect(creative3dOn(svg({ look3d: 'glass' }) as never)).toBe(true);
+    expect(creative3dOn(svg({ look3d: null, apparition3d: { render: 'apparition3d' } }) as never)).toBe(false);
+    // No artwork: nothing to light.
+    expect(creative3dOn({ id: 'S', type: 'svg', svgContent: { svgSource: '', look3d: 'glass' } } as never)).toBe(false);
+    const old = svg({ apparition3d: { render: 'apparition3d', material: 'brass', depth: 0.12 } });
+    const now = migrateCreative3dLayer(old as never) as unknown as { svgContent: { look3d: string; apparition3d: { render?: string; depth: number } } };
+    expect(now.svgContent.look3d).toBe('brass');
+    expect(now.svgContent.apparition3d.render).toBeUndefined();
+    expect(now.svgContent.apparition3d.depth).toBe(0.12);
+    expect(creative3dOn(now as never)).toBe(true);
+    // The picked look is the front face the core draws.
+    const params = creative3dForgeParams(now as never) as { forge: { producers: { material: string }[] } };
+    expect(params.forge.producers[0].material).toBe('brass');
+  });
+
   it('reads pen tilt only from a pen', () => {
     expect(penTilt({ pointerType: 'mouse', tiltX: 40 })).toBe(0);
     expect(penTilt({ pointerType: 'pen', tiltX: -45, tiltY: 0 })).toBe(-0.5);

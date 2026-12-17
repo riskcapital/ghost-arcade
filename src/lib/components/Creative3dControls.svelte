@@ -5,7 +5,7 @@
   // grid: labels in one column, controls in the next, values in the last.
   import { project } from '../stores/layers';
   import type { Layer } from '../types';
-  import { CREATIVE3D_MATERIALS, CREATIVE3D_PARTICLES, creative3dKindOf, creative3dLooksInUse, creative3dSettings, type Creative3dSettings } from '$lib/forge/creative3d';
+  import { CREATIVE3D_MATERIALS, CREATIVE3D_PARTICLES, creative3dKindOf, creative3dLooksInUse, creative3dSettings, svgLook3d, type Creative3dSettings } from '$lib/forge/creative3d';
 
   /** `inset`: the host panel's own side padding, so the cards line up with its content. */
   /** `toggle`: show the Render switch (a layer whose look picker chooses the engine passes false). */
@@ -17,7 +17,7 @@
   /** Lines and Light Painting: lit by their own 2D frame. */
   const lit = $derived(kind === 'lines' || kind === 'paint');
   /** Lines and Light Painting: their 3D options show while a 3D look is in use. */
-  const shown = $derived(s?.render === 'apparition3d' || (lit && creative3dLooksInUse(layer)));
+  const shown = $derived(s?.render === 'apparition3d' || (lit && creative3dLooksInUse(layer)) || (kind === 'svg' && svgLook3d(layer.svgContent) !== null));
 
   const NAMES: Record<string, string> = {
     'neon-glass': 'Neon glass',
@@ -98,7 +98,7 @@
 
       <section class="c3d-card" aria-label="Look">
         <h4 class="ga-eyebrow">Look</h4>
-        {#if !lit}
+        {#if !lit && !(kind === 'svg' && !toggle)}
           <label class="c3d-row" for="c3d-material-{layer.id}">
             <span class="c3d-label">{slab ? 'Front' : 'Look'}</span>
             <select id="c3d-material-{layer.id}" value={s.material} onchange={(e) => set({ material: (e.target as HTMLSelectElement).value })}>
