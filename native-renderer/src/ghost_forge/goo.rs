@@ -135,6 +135,67 @@ pub(crate) struct Settings {
     pub(crate) backdrop_low: [f32; 3],
     /// A strand's tip thickness, as a share of its blob's radius (thin drips .. blunt arms).
     pub(crate) tip: f32,
+    /// How wide the vortex turns (a share of the spread).
+    pub(crate) vortex_width: f32,
+    /// A bead's size (a share of its blob's radius) and how much beads differ.
+    pub(crate) bead_size: f32,
+    pub(crate) bead_variety: f32,
+    pub(crate) hero: Hero,
+}
+
+/// The centre object: traced exactly at full resolution before the goo,
+/// which flows round it. It spins, and pulses on the kick.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Hero {
+    /// 0 none, 1 mirror ball, 2 blob, 3 crystal, 4 knot, 5 gyroid orb, 6 atom, 7 shape cycle, 8 star, 9 sphere.
+    pub(crate) kind: u32,
+    pub(crate) radius: f32,
+    pub(crate) position: Option<[f32; 3]>,
+    /// Turns a second (radians), faster on the beat.
+    pub(crate) spin: f32,
+    /// 0 as designed, 1 mirror, 2 gold, 3 lacquer, 4 pearl, 5 glass, 6 iridescent, 7 the goo's colours.
+    pub(crate) finish: u32,
+    pub(crate) color: [f32; 3],
+    pub(crate) glow: f32,
+    /// How much the kick swells, spins and lights it.
+    pub(crate) react: f32,
+}
+
+impl Hero {
+    fn parse(v: &Value) -> Self {
+        let kind = match v.get("centre").and_then(Value::as_str).unwrap_or("none") {
+            "mirrorBall" => 1,
+            "blob" => 2,
+            "crystal" => 3,
+            "knot" => 4,
+            "gyroid" => 5,
+            "atom" => 6,
+            "cycle" => 7,
+            "star" => 8,
+            "sphere" => 9,
+            _ => 0,
+        };
+        let finish = match v.get("centreFinish").and_then(Value::as_str).unwrap_or("auto") {
+            "mirror" => 1,
+            "gold" => 2,
+            "lacquer" => 3,
+            "pearl" => 4,
+            "glass" => 5,
+            "iridescent" => 6,
+            "goo" => 7,
+            _ => 0,
+        };
+        Self {
+            kind,
+            radius: num(v, "centreSize", 0.05, 3., 0.55),
+            position: v.get("centrePos").map(|_| vec3(v, "centrePos", 20., [0., 1.2, 0.])),
+            spin: num(v, "centreSpin", -6., 6., 0.3),
+            finish,
+            color: vec3(v, "centreColor", 4., [1.; 3]),
+            glow: num(v, "centreGlow", 0., 8., 0.),
+            react: num(v, "centreReact", 0., 2., 0.8),
+        }
+    }
 }
 
 fn num(v: &Value, key: &str, min: f32, max: f32, default: f32) -> f32 {
@@ -199,6 +260,10 @@ impl Settings {
             backdrop_top: vec3(v, "backdropTop", 4., [0.55, 0.62, 0.72]),
             backdrop_low: vec3(v, "backdropLow", 4., [0.2, 0.23, 0.3]),
             tip: num(v, "tip", 0.02, 1., 0.12),
+            vortex_width: num(v, "vortexWidth", 0.2, 3., 1.),
+            bead_size: num(v, "beadSize", 0.2, 5., 1.3),
+            bead_variety: num(v, "beadVariety", 0., 1., 0.),
+            hero: Hero::parse(v),
         }
     }
 }
@@ -224,6 +289,12 @@ struct Uniform {
     view_proj: [[f32; 4]; 4],
     screen: [f32; 4],
     strand: [f32; 4],
+    tune: [f32; 4],
+    hero: [f32; 4],
+    hero_pos: [f32; 4],
+    hero_col: [f32; 4],
+    hero_more: [f32; 4],
+    eye: [f32; 4],
 }
 
 pub(crate) struct Engine {
@@ -242,6 +313,13 @@ pub(crate) struct Engine {
     bin: wgpu::ComputePipeline,
     composite: wgpu::RenderPipeline,
     composite_layout: wgpu::BindGroupLayout,
+    /// Full resolution, before the goo: the sweep, then the centre object.
+    backdrop: wgpu::RenderPipeline,
+    hero: wgpu::RenderPipeline,
+    /// Light the object gives off round itself (an atom's orbits), added.
+    hero_glow: wgpu::RenderPipeline,
+    /// The centre object's kick envelope, spin angle and animation phase.
+    hero_state: [f32; 3],
     /// The half-resolution goo: (width, height, colour + coverage, depth).
     half: Option<(u32, u32, wgpu::TextureView, wgpu::TextureView)>,
     bin_layout: wgpu::BindGroupLayout,
@@ -386,6 +464,28 @@ impl Engine {
             multiview_mask: None,
             cache: None,
         });
+        let stage_pipeline = |label: &str, entry: &str, blend: Option<wgpu::BlendState>, write: bool| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(lit_layout), Some(&draw_layout)], immediate_size: 0 })),
+            vertex: wgpu::VertexState { module: &draw_module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT, depth_write_enabled: Some(write), depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(), bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &draw_module, entry_point: Some(entry), compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let backdrop = stage_pipeline("Goo Backdrop", "fs_backdrop", None, true);
+        let hero = stage_pipeline("Goo Centre Object", "fs_hero", Some(wgpu::BlendState::ALPHA_BLENDING), true);
+        let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+        let keep = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+        let hero_glow = stage_pipeline("Goo Centre Glow", "fs_hero_glow", Some(wgpu::BlendState { color: add, alpha: keep }), false);
         let composite_module = module("Goo Composite", COMPOSITE.to_string());
         let composite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Goo Composite"),
@@ -415,6 +515,7 @@ impl Engine {
         }).create_view(&Default::default());
         Self {
             blobs, current: 0, bounds, uniform, step, step_groups, draw, draw_layout, bin, bin_layout, tiles: None, composite, composite_layout, half: None,
+            backdrop, hero, hero_glow, hero_state: [0.0; 3],
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
                 address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat, ..Default::default()
@@ -445,6 +546,14 @@ impl Engine {
         let level = s.impulse.max(s.beat * s.react).min(1.0);
         let kick = if level > self.last_impulse + 0.08 && level > 0.25 { level } else { 0.0 };
         self.last_impulse = level;
+        // The centre object: its kick envelope, spin and phase run on, faster on the beat.
+        let hero = &s.hero;
+        let hero_at = hero.position.unwrap_or(s.center);
+        let pulse = (s.beat * hero.react).min(1.0).max(self.hero_state[0] * (-dt * 5.0).exp());
+        self.hero_state[0] = pulse;
+        self.hero_state[1] = (self.hero_state[1] + dt * hero.spin * (1.0 + 2.0 * pulse * hero.react)) % std::f32::consts::TAU;
+        self.hero_state[2] = (self.hero_state[2] + dt * s.speed.max(0.05) * (1.0 + 2.5 * pulse * hero.react)) % 7000.0;
+        // (The step keeps the goo off the center object itself.)
         let mut colliders = [[0.0; 4]; 4];
         for (slot, c) in colliders.iter_mut().zip(&s.colliders) {
             *slot = *c;
@@ -468,6 +577,12 @@ impl Engine {
             view_proj: self.frame.view_proj,
             screen: self.frame.screen,
             strand: [s.tip, self.frame.strand[1], 0.0, 0.0],
+            tune: [s.vortex_width, s.bead_size, s.bead_variety, 0.0],
+            hero: [hero.kind as f32, hero.radius, self.hero_state[1], pulse],
+            hero_pos: [hero_at[0], hero_at[1], hero_at[2], hero.finish as f32],
+            hero_col: [hero.color[0], hero.color[1], hero.color[2], hero.glow],
+            hero_more: [self.hero_state[2], hero.react, 0.0, 0.0],
+            eye: self.frame.eye,
         };
         self.reset = false;
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.frame));
@@ -480,7 +595,7 @@ impl Engine {
 
     /// Draw the goo over the lit frame (after the opaque surfaces, before the fog).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn encode(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, targets: &super::gbuffer::FrameTargets, lit_group: &wgpu::BindGroup, picture: Option<&wgpu::TextureView>, view_proj: super::camera::Mat4, focal_px: f32) {
+    pub(crate) fn encode(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, targets: &super::gbuffer::FrameTargets, lit_group: &wgpu::BindGroup, picture: Option<&wgpu::TextureView>, view_proj: super::camera::Mat4, focal_px: f32, eye: super::camera::Vec3) {
         let (w, h) = (targets.width, targets.height);
         // Bin the blobs into screen tiles: a pixel then looks only at its tile's.
         let (across, down) = (w.div_ceil(TILE), h.div_ceil(TILE));
@@ -493,6 +608,7 @@ impl Engine {
             self.tiles = Some((across, down, slots, buffer));
         }
         self.frame.view_proj = view_proj;
+        self.frame.eye = [eye[0], eye[1], eye[2], 1.0];
         self.frame.screen = [w as f32, h as f32, across as f32, focal_px];
         self.frame.strand[1] = slots as f32;
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.frame));
@@ -513,6 +629,8 @@ impl Engine {
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups((across * down).div_ceil(64), 1, 1);
         }
+        let backdrop_on = self.frame.bead[3] > 0.0;
+        let hero_on = self.frame.hero[0] > 0.0;
         if self.copies.as_ref().is_none_or(|c| c.0 != w || c.1 != h) {
             let make = |label: &str, format| {
                 let t = device.create_texture(&wgpu::TextureDescriptor {
@@ -528,9 +646,6 @@ impl Engine {
             self.copies = Some((w, h, ct, cv, dt, dv));
         }
         let Some((_, _, ct, cv, dt, dv)) = self.copies.as_ref() else { return };
-        let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
-        encoder.copy_texture_to_texture(targets.hdr_color.0.as_image_copy(), ct.as_image_copy(), size);
-        encoder.copy_texture_to_texture(targets.depth.0.as_image_copy(), dt.as_image_copy(), size);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Goo Draw"),
             layout: &self.draw_layout,
@@ -545,6 +660,43 @@ impl Engine {
                 wgpu::BindGroupEntry { binding: 8, resource: self.bounds.as_entire_binding() },
             ],
         });
+        // The sweep where the stage is empty, and the centre object over it,
+        // at full resolution; the goo's copies of the frame then include them.
+        if backdrop_on || hero_on {
+            let slot = crate::pass_timing::slot("goo-centre");
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Goo Backdrop And Centre"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &targets.hdr_color.1, resolve_target: None, depth_slice: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &targets.depth.1,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: crate::pass_timing::render_writes(&slot),
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, lit_group, &[]);
+            pass.set_bind_group(1, &group, &[]);
+            if backdrop_on {
+                pass.set_pipeline(&self.backdrop);
+                pass.draw(0..3, 0..1);
+            }
+            if hero_on {
+                pass.set_pipeline(&self.hero);
+                pass.draw(0..3, 0..1);
+                if self.frame.hero[0] as u32 == 6 {
+                    pass.set_pipeline(&self.hero_glow);
+                    pass.draw(0..3, 0..1);
+                }
+            }
+        }
+        let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+        encoder.copy_texture_to_texture(targets.hdr_color.0.as_image_copy(), ct.as_image_copy(), size);
+        encoder.copy_texture_to_texture(targets.depth.0.as_image_copy(), dt.as_image_copy(), size);
         // Trace at half resolution.
         let (hw, hh) = (w.div_ceil(2), h.div_ceil(2));
         if self.half.as_ref().is_none_or(|t| t.0 != hw || t.1 != hh) {

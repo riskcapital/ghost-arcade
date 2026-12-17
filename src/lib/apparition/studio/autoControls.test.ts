@@ -15,7 +15,7 @@ describe('layer controls for saved systems', () => {
       const groups = new Set(controls.map((c) => c.group));
       const world = !r.bundle!.manifest.meshes.length;
       const particles = !!r.bundle!.manifest.stage.field;
-      const want = r.bundle!.manifest.stage.goo ? ['Goo', 'Camera', 'Lighting'] : particles ? ['Particles', 'Camera'] : world ? ['World', 'Camera'] : ['Color', 'Shape', 'Camera', 'Lighting'];
+      const want = r.bundle!.manifest.stage.goo ? ['Goo look', 'Goo shape', 'Goo motion', 'Background', 'Center object', 'Camera', 'Lighting'] : particles ? ['Particles', 'Camera'] : world ? ['World', 'Camera'] : ['Color', 'Shape', 'Camera', 'Lighting'];
       for (const group of want) expect(groups, `${t.id}: ${group}`).toContain(group);
       if (!world) expect(controls.some((c) => c.kind === 'color')).toBe(true);
     }

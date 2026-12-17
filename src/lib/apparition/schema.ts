@@ -238,12 +238,24 @@ export interface GooDecl {
   beadColor?: Ref<[number, number, number]>;
   backdropTop?: Ref<[number, number, number]>;
   backdropLow?: Ref<[number, number, number]>;
+  /** What the goo plays on: the stage, a studio sweep, or nothing (the layers below show through). */
+  background?: 'stage' | 'sweep' | 'transparent';
+  /** The object at its centre (native, traced exactly), and that object's finish. */
+  centre?: string;
+  centreFinish?: string;
+  centreColor?: Ref<[number, number, number]>;
+  /** The Goo node's layer-control preferences: settings hidden from the layer, and renamed ones. */
+  layer?: { hide?: string[]; labels?: Record<string, string> };
 }
 export const GOO_NUMBERS = ['count', 'sizeMin', 'sizeMax', 'spread', 'flow', 'flowScale', 'speed', 'cohesion', 'merge', 'stretch',
-  'wobble', 'drag', 'splash', 'react', 'roughness', 'glow', 'ior', 'swirl', 'swirlScale', 'pictureMix', 'pictureScale', 'seed', 'gravity', 'flatten', 'beads', 'beadMetal', 'backdrop', 'tip'] as const;
-export const GOO_COLORS = ['colorA', 'colorB', 'beadColor', 'backdropTop', 'backdropLow'] as const;
+  'wobble', 'drag', 'splash', 'react', 'roughness', 'glow', 'ior', 'swirl', 'swirlScale', 'pictureMix', 'pictureScale', 'seed', 'gravity', 'flatten', 'beads', 'beadMetal', 'backdrop', 'tip',
+  'vortexWidth', 'beadSize', 'beadVariety', 'centreSize', 'centreHeight', 'centreSpin', 'centreReact', 'centreGlow'] as const;
+export const GOO_COLORS = ['colorA', 'colorB', 'beadColor', 'backdropTop', 'backdropLow', 'centreColor'] as const;
 const GOO_FINISHES = ['milk', 'chrome', 'iridescent', 'glass', 'glow', 'gloss'];
 const GOO_MOTIONS = ['cloud', 'vortex', 'tendrils'];
+const GOO_BACKGROUNDS = ['stage', 'sweep', 'transparent'];
+const GOO_CENTRES = ['none', 'sphere', 'mirrorBall', 'blob', 'crystal', 'knot', 'gyroid', 'star', 'cycle', 'atom'];
+const GOO_CENTRE_FINISHES = ['auto', 'mirror', 'gold', 'lacquer', 'pearl', 'glass', 'iridescent', 'goo'];
 
 /** Reflected HDR sky/studio environment & ambient balance. */
 export interface EnvironmentDecl {
@@ -783,6 +795,19 @@ function normalizeStage(
     if (typeof g.motion === 'string') {
       if (GOO_MOTIONS.includes(g.motion)) goo.motion = g.motion as GooDecl['motion'];
       else bad(`stage.goo.motion must be one of ${GOO_MOTIONS.join(', ')}`);
+    }
+    for (const [key, allowed] of [['background', GOO_BACKGROUNDS], ['centre', GOO_CENTRES], ['centreFinish', GOO_CENTRE_FINISHES]] as const) {
+      const v = g[key];
+      if (v === undefined) continue;
+      if (typeof v === 'string' && (allowed as readonly string[]).includes(v)) goo[key] = v as never;
+      else bad(`stage.goo.${key} must be one of ${allowed.join(', ')}`);
+    }
+    if (isObject(g.layer)) {
+      const hide = Array.isArray(g.layer.hide) ? g.layer.hide.filter((k): k is string => typeof k === 'string') : [];
+      const labels = isObject(g.layer.labels)
+        ? Object.fromEntries(Object.entries(g.layer.labels).filter(([, v]) => typeof v === 'string').map(([k, v]) => [k, String(v).slice(0, 40)]))
+        : {};
+      goo.layer = { ...(hide.length ? { hide } : {}), ...(Object.keys(labels).length ? { labels } : {}) };
     }
     out.goo = goo;
   }

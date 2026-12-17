@@ -3,20 +3,39 @@
  * into the library once, with its key settings as layer controls and its
  * own picture (public/apparition-featured/<template>.jpg, rendered by the
  * apparition_audit bench). One you delete stays deleted.
+ *
+ * When a featured Specter's design changes (FEATURED_VERSIONS), the copy in
+ * the library is brought up to date, unless it was edited and saved since.
  */
 import { compileGraph } from './compiler';
 import { installBundle, takenIds } from './actions';
-import { refreshApparitionSystems } from './registry';
+import { apparitionShaderId, getApparitionSystem, refreshApparitionSystems } from './registry';
+import { parseBundle } from './schema';
 import { autoControls } from './studio/autoControls';
-import { FEATURED_SPECTERS, GRAPH_TEMPLATES } from './studio/templates';
-const DONE_KEY = 'ga.apparition.featured.v1';
+import { FEATURED_SPECTERS, FEATURED_VERSIONS, GRAPH_TEMPLATES } from './studio/templates';
+const OLD_KEY = 'ga.apparition.featured.v1';
+const DONE_KEY = 'ga.apparition.featured.v2';
 
-function done(): Set<string> {
+/** Per template: the version installed (or passed over) and the manifest it installed. */
+type Done = Record<string, { version: number; manifest?: string }>;
+
+function done(): Done {
   try {
-    return new Set(JSON.parse(localStorage.getItem(DONE_KEY) ?? '[]') as string[]);
+    const now = JSON.parse(localStorage.getItem(DONE_KEY) ?? 'null') as Done | null;
+    if (now) return now;
+    // Before versions: each listed one was version 1.
+    const old = JSON.parse(localStorage.getItem(OLD_KEY) ?? '[]') as string[];
+    return Object.fromEntries(old.map((t) => [t, { version: 1 }]));
   } catch {
-    return new Set();
+    return {};
   }
+}
+
+function fingerprint(manifest: unknown): string {
+  const text = JSON.stringify(manifest);
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36);
 }
 
 async function picture(template: string): Promise<string | undefined> {
@@ -30,19 +49,30 @@ async function picture(template: string): Promise<string | undefined> {
   });
 }
 
-/** Install the featured Specters not yet installed. True when none is left to try. */
+/** Install the featured Specters not yet installed, and update changed ones. True when none is left to try. */
 export async function installFeaturedSpecters(): Promise<boolean> {
   await refreshApparitionSystems();
   const finished = done();
   const have = new Set(takenIds());
   let left = false;
   for (const template of FEATURED_SPECTERS) {
-    if (finished.has(template)) continue;
+    const version = FEATURED_VERSIONS[template] ?? 1;
+    const before = finished[template];
+    if (before && before.version >= version) continue;
     const make = GRAPH_TEMPLATES.find((t) => t.id === template)?.make;
     if (!make) continue;
     const graph = autoControls(make());
     if (have.has(graph.id)) {
-      finished.add(template);
+      // Installed before: update it, unless it was edited and saved since.
+      const installed = getApparitionSystem(apparitionShaderId(graph.id))?.bundle?.manifest;
+      const edited = !before || (before.manifest !== undefined && installed !== undefined && fingerprint(installed) !== before.manifest);
+      if (edited) {
+        finished[template] = { version, ...(before?.manifest ? { manifest: before.manifest } : {}) };
+        continue;
+      }
+    } else if (before) {
+      // Deleted: it stays deleted.
+      finished[template] = { version };
       continue;
     }
     const compiled = compileGraph(graph);
@@ -51,9 +81,9 @@ export async function installFeaturedSpecters(): Promise<boolean> {
     const { issues } = await installBundle({ ...compiled.files, graph: JSON.stringify(graph), ...(thumbnail ? { thumbnail } : {}) }, { test: false });
     // Without the render core running, try again later.
     if (issues.length) left = true;
-    else finished.add(template);
+    else finished[template] = { version, manifest: fingerprint(parseBundle(compiled.files).bundle?.manifest) };
   }
-  localStorage.setItem(DONE_KEY, JSON.stringify([...finished]));
+  localStorage.setItem(DONE_KEY, JSON.stringify(finished));
   return !left;
 }
 
