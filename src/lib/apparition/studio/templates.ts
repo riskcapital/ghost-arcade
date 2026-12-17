@@ -334,3 +334,6 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
   ...GOO_SPECTERS,
   ...GOO_TEMPLATES,
 ];
+
+/** The featured Specters (featured.ts): template ids, in the order they install into the library. */
+export const FEATURED_SPECTERS = ['goo-milk', 'goo-chrome', 'goo-reliquary', 'goo-paint-splash', 'goo-pastel-vortex', 'attractor-loom'] as const;

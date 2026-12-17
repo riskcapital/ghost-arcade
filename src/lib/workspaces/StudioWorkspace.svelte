@@ -12,6 +12,7 @@
   import { sketchEditorTarget } from '../sketchEditor/sketchEditorStore';
   import { generatorOpen, studioTarget } from '../apparition/actions';
   import { onApparitionReload, startApparitionSystems } from '../apparition/registry';
+  import { startFeaturedSpecters } from '../apparition/featured';
   import { getActiveNativeRendererSync } from '../sync/nativeRendererSync';
   import { project } from '../stores/layers';
   import type { Layer } from '../types';
@@ -84,6 +85,8 @@
   // Apparition systems: load the user's folder and follow changes to it. A
   // reloaded bundle sends the playing layers a frame with its new kernels.
   startApparitionSystems();
+  // The featured Specters (Goo, particles) join the library once.
+  startFeaturedSpecters();
   onApparitionReload(() => getActiveNativeRendererSync()?.requestFrame());
 
   // macOS: the window's traffic lights would sit on the Studio's bar; hide
