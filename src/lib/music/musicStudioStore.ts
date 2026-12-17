@@ -105,7 +105,7 @@ import {
   type LiveInputSettings,
   type MixerState,
 } from './mixer';
-import { normalizeLiveRoles, type LiveRoles } from './liveControl';
+import { normalizeLiveMode, normalizeLiveRoles, type LiveMode, type LiveRoles } from './liveControl';
 import {
   BOWL_COUNT,
   FX_PAD_COUNT,
@@ -193,8 +193,11 @@ export interface MusicStudioProjectState {
   mixer: MixerState;
   /** The band inputs, one to four (each one's device is kept per computer). */
   liveInputs: LiveInputSettings[];
-  /** Ableton Live is in control: the session grid fires Live, Live plays the backing, the instruments play on top. */
+  /** Ableton Live is in control: the session grid fires Live, Live plays the backing, the instruments play on top.
+   *  Always the same as `liveMode === 'follow'`. */
   liveControl: boolean;
+  /** How Audio Lab plays with Ableton Live: on its own, alongside it (its own loops and Live's scenes, one clock), or following it. */
+  liveMode: LiveMode;
   /** The visuals were hidden: starting the music does not put them on the deck. */
   visualsHidden: boolean;
   /** Live track name -> the sound it feeds the visual voices as. */
@@ -388,6 +391,7 @@ function blankProjectState(): MusicStudioProjectState {
     mixer: {},
     liveInputs: [defaultLiveInput()],
     liveControl: false,
+    liveMode: 'standalone',
     visualsHidden: false,
     liveRoles: {},
     liveStacks: {},
@@ -503,7 +507,8 @@ export function normalizeProjectState(raw: unknown): MusicStudioProjectState {
     loopStation: normalizeStationData((input as { loopStation?: unknown }).loopStation),
     mixer: normalizeMixer(input.mixer),
     liveInputs: normalizeLiveInputs(input.liveInputs, (input as { liveInput?: unknown }).liveInput),
-    liveControl: input.liveControl === true,
+    liveControl: normalizeLiveMode(input) === 'follow',
+    liveMode: normalizeLiveMode(input),
     // Hiding the visuals is gone from the panel: a project saved hidden shows them again.
     visualsHidden: false,
     liveRoles: normalizeLiveRoles(input.liveRoles),
@@ -798,7 +803,9 @@ function createMusicStudioStore() {
         return { ...s, inputDevices };
       }),
     setInputStatus: (inputOn: boolean, inputError: string | null = null) => set({ inputOn, inputError }),
-    setLiveControl: (liveControl: boolean) => set({ liveControl }),
+    setLiveControl: (liveControl: boolean) => set({ liveControl, liveMode: liveControl ? 'follow' : 'standalone' }),
+    /** Standalone, Hybrid (Live and Audio Lab side by side) or Follow Live. */
+    setLiveMode: (liveMode: LiveMode) => set({ liveMode, liveControl: liveMode === 'follow' }),
     setVisualsHidden: (visualsHidden: boolean) => set({ visualsHidden }),
     /** Put a sound on one bowl (and move it up or down octaves). */
     setBowlSlot: (index: number, patch: Partial<BowlSlot>) =>
@@ -1094,6 +1101,7 @@ function createMusicStudioStore() {
         mixer: JSON.parse(JSON.stringify(s.mixer)),
         liveInputs: s.liveInputs.map((input) => ({ ...input })),
         liveControl: s.liveControl,
+        liveMode: s.liveMode,
         visualsHidden: s.visualsHidden,
         liveRoles: { ...s.liveRoles },
         liveStacks: JSON.parse(JSON.stringify(s.liveStacks)),

@@ -20,7 +20,7 @@ import { abletonBridge } from '../ableton/abletonBridge';
 import { musicStudio } from './musicStudioStore';
 import { applyLiveScene, noteLiveScene, keepLiveSources, pushLiveNote, pushOutsideNote, setLiveFeedActive, setLiveLevel } from './musicRuntime';
 import { studioSceneForLive } from './scenes';
-import { isDrumTrack, LevelHits, liveTrackKeys, mappedTracks } from './liveControl';
+import { isDrumTrack, LevelHits, liveHosted, liveTrackKeys, mappedTracks } from './liveControl';
 import { gmDrum, liveSource, type AnySourceId, type VoiceSourceId } from './visualVoices';
 import { liveStackKey } from './clipStack';
 import { bringStack, dropStack, dropTracks } from './stackRuntime';
@@ -114,7 +114,7 @@ function sync(): void {
   // The studio claims Live as soon as it is open in Live mode, before the
   // connection is up, so a two-sided set never gets linked to the decks while
   // it connects. Closed, nothing plays (and Live stops streaming levels).
-  const hosting = studio.isOpen && studio.liveControl;
+  const hosting = studio.isOpen && liveHosted(studio.liveMode);
   const on = hosting && bridge.connected;
   // Live's tempo, for instruments played on top. Link does this exactly (tempo
   // and phase); without a Link peer, follow the tempo Live reports.
