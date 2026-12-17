@@ -194,6 +194,8 @@ export const NATIVE_EFFECT_PASS_MANIFEST: NativeEffectPassManifestEntry[] = [
   { id: 'ink-flow', code: 186, defaultAmount: 0.5, amountMin: 0, amountMax: 1 },
   { id: 'block-corrupt', code: 187, defaultAmount: 0.55, amountMin: 0, amountMax: 1 },
   { id: 'data-bend', code: 188, defaultAmount: 0.6, amountMin: 0, amountMax: 1 },
+  // An imported custom effect: its own shader (see effects/customEffectNative.ts), not a code in the shared pass.
+  { id: 'custom-fx', code: 900, defaultAmount: 1, amountMin: 0, amountMax: 1 },
 ];
 
 export const NATIVE_EFFECT_PASS_BY_ID = new Map(

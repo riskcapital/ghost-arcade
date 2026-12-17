@@ -1142,5 +1142,6 @@ pub fn native_effect_pass_manifest() -> Value {
         {"id": "ink-flow", "code": 186, "default_amount": 0.5, "amount_min": 0, "amount_max": 1},
         {"id": "block-corrupt", "code": 187, "default_amount": 0.55, "amount_min": 0, "amount_max": 1},
         {"id": "data-bend", "code": 188, "default_amount": 0.6, "amount_min": 0, "amount_max": 1},
+        {"id": "custom-fx", "code": 900, "default_amount": 1, "amount_min": 0, "amount_max": 1},
     ])
 }

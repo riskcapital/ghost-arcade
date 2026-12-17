@@ -13,7 +13,8 @@ const WGSL_SHA256 = '26d9364ad87ab6fcd559d6708882a86f14195c7cbca84c9d5e841374956
 const WGSL_BYTES = 347917;
 
 // Cube LUTs run as a graph of their own (nativeCubeLut.ts), not in the shared pass.
-const MANIFEST_IDS_WITHOUT_SHADER_BLOCK = new Set(['cube-lut']);
+// Cube LUT and imported custom effects run their own shaders.
+const MANIFEST_IDS_WITHOUT_SHADER_BLOCK = new Set(['cube-lut', 'custom-fx']);
 
 const dir = join(process.cwd(), 'src', 'lib', 'renderer', 'nativeEffects', 'wgsl');
 const filesOnDisk = readdirSync(dir).filter((name) => name.endsWith('.wgsl')).sort();

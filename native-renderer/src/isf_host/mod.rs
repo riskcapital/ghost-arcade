@@ -4,6 +4,8 @@
 mod source;
 pub(crate) use source::*;
 mod registry;
+mod custom_effect;
+pub(crate) use custom_effect::*;
 pub(crate) use registry::*;
 mod uniforms;
 pub(crate) use uniforms::*;

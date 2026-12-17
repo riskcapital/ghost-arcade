@@ -19,6 +19,7 @@ import type { EffectParamDef } from './effectParamDefs';
 import { EFFECT_PARAM_DEFS } from './effectParamDefs';
 import type { EffectCatalogEntry } from './effectCatalog';
 import type { EffectType } from '../types';
+import { CustomEffectTranslateError, translateCustomEffectShader } from './customEffectNative';
 
 // ── File format ──────────────────────────────────────────────────────────
 
@@ -310,19 +311,15 @@ export function parseDMFX(json: string): ImportResult {
     }
   }
 
-  // Cheap shader sanity checks — compile-time validation happens in Three.js.
+  // The same rewrite the native core gets: anything it can't take is refused
+  // here, with the reason, instead of loading forever on a layer. The core
+  // still has the last word on GLSL errors (it then draws the layer as is).
   const shader = d.shader as string;
-  if (!/void\s+main\s*\(/.test(shader)) {
-    return { ok: false, error: 'Shader must contain `void main() { … }`.' };
-  }
-  if (!/gl_FragColor\s*=/.test(shader)) {
-    return { ok: false, error: 'Shader must write to `gl_FragColor`.' };
-  }
-  if (!/varying\s+vec2\s+vUv/.test(shader)) {
-    return { ok: false, error: 'Shader must declare `varying vec2 vUv;` (match the standard effect vertex shader).' };
-  }
-  if (!/uniform\s+sampler2D\s+uTexture/.test(shader)) {
-    return { ok: false, error: 'Shader must declare `uniform sampler2D uTexture;` (the incoming layer).' };
+  try {
+    translateCustomEffectShader(shader);
+  } catch (e) {
+    if (e instanceof CustomEffectTranslateError) return { ok: false, error: e.message };
+    throw e;
   }
 
   const effect: CustomEffect = {
@@ -403,9 +400,9 @@ export async function importDMFXFromFile(file: File): Promise<ImportResult> {
   }
 }
 
-/** Download a JSON template the user can edit. */
-export function downloadTemplate(): void {
-  const template: DMFXFile = {
+/** The template the Template button downloads. Kept importable so tests can check it renders. */
+export function customEffectTemplate(): DMFXFile {
+  return {
     $schema: 'https://ghostarcade.live/schemas/effect-v1.json',
     version: 1,
     type: 'my-custom-effect',
@@ -436,7 +433,11 @@ export function downloadTemplate(): void {
       '',
     ].join('\n'),
   };
+}
 
+/** Download a JSON template the user can edit. */
+export function downloadTemplate(): void {
+  const template = customEffectTemplate();
   const blob = new Blob([JSON.stringify(template, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
