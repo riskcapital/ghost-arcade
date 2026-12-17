@@ -76,6 +76,8 @@
   $: tc = layer?.textContent;
   // Only fonts this computer has: a missing one draws as the default font.
   $: anim = tc?.animation;
+  // Render: Apparition 3D. Each control drives the letters' slabs; the few with no 3D meaning say so.
+  $: in3d = tc?.apparition3d?.render === 'apparition3d';
   // Lyric look: the preset picked (classic when none) and its own variation names.
   $: look = { ...DEFAULT_LYRIC_LOOK, ...(tc?.lyricLook ?? {}) } as LyricLook;
   $: lookPreset = lyricPreset(look.preset);
@@ -246,6 +248,9 @@
           onclick={() => project.updateTextContent(layer.id, { backgroundColor: 'transparent' })}
         >Clear</button>
       </div>
+      {#if in3d}
+        <p class="hint">In 3D the fill colours the letters, the stroke colour their bevel and the background paints the wall behind them.</p>
+      {/if}
     </div>
 
     <!-- Lyric look: Timeline text blocks with word timing -->
@@ -386,6 +391,10 @@
     <div class="section">
       <label class="section-label">Shadow</label>
 
+      {#if in3d}
+        <p class="hint">In 3D the key light casts real shadows onto the wall.</p>
+      {:else}
+
       <div class="property-row">
         <label>Color</label>
         <input
@@ -424,6 +433,7 @@
         />
         <span class="value">{tc.shadowOffsetY}px</span>
       </div>
+      {/if}
     </div>
 
     <!-- 3D Extrusion -->
@@ -441,7 +451,11 @@
         </label>
       </div>
 
+      {#if tc.enable3D && in3d}
+        <p class="hint">Turns the whole text in space, and the light angle moves the key light. Depth and bevel are set under Apparition 3D above.</p>
+      {/if}
       {#if tc.enable3D}
+        {#if !in3d}
         <div class="property-row">
           <label>Depth</label>
           <input
@@ -460,6 +474,7 @@
             oninput={(e) => project.updateTextContent(layer.id, { extrudeColor: (e.target as HTMLInputElement).value })}
           />
         </div>
+        {/if}
 
         <div class="property-row">
           <label>Rotate X</label>
@@ -511,6 +526,7 @@
           <span class="value">{(tc.lightIntensity * 100).toFixed(0)}%</span>
         </div>
 
+        {#if !in3d}
         <div class="property-row">
           <label>Bevel</label>
           <input
@@ -520,6 +536,7 @@
           />
           <span class="value">{tc.bevelSize}px</span>
         </div>
+        {/if}
       {/if}
     </div>
 
