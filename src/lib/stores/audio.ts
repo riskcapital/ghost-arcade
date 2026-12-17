@@ -14,7 +14,7 @@ export function getLastRawAnalysis(): AudioAnalysis | null {
 // Audio input source configuration
 /** 'clips' = no live input; the analyser follows the app's own clip audio
  *  (MIX layers, show timeline tracks, the native VJ clip mix). */
-export type AudioInputType = 'none' | 'microphone' | 'file' | 'system' | 'clips';
+export type AudioInputType = 'none' | 'microphone' | 'file' | 'system' | 'clips' | 'linkAudio';
 
 /** Minimal shape we need from MediaDeviceInfo, kept separate so the store
  *  doesn't leak the full DOM type to consumers that don't want it. */
@@ -32,6 +32,8 @@ export interface AudioState {
   // Device selection (for `microphone` input type)
   availableInputDevices: AudioInputDevice[];
   preferredInputDeviceId: string | null;  // null → system default
+  /** The Link Audio channel analysed (for `linkAudio` input type). */
+  linkAudioChannel: string | null;
 
   // Real-time analysis data (updated every frame)
   bands: AudioBands;
@@ -111,6 +113,7 @@ function createDefaultState(): AudioState {
     error: null,
     availableInputDevices: [],
     preferredInputDeviceId: loadPreferredInputDeviceId(),
+    linkAudioChannel: null,
     bands: { sub: 0, bass: 0, lowMid: 0, mid: 0, highMid: 0, treble: 0, air: 0, presence: 0, high: 0 },
     amplitude: 0,
     peak: 0,
@@ -287,6 +290,18 @@ function createAudioStore() {
         update(s => ({ ...s, isActive: true }));
       } catch (err: any) {
         update(s => ({ ...s, error: err.message || 'Failed to analyze media', isActive: false, inputType: 'none' }));
+      }
+    },
+
+    /** Analyse a Link Audio channel from the Ableton Link session (Live 12.1+). */
+    async startLinkAudio(channelId: string) {
+      try {
+        update(s => ({ ...s, error: null, inputType: 'linkAudio', linkAudioChannel: channelId }));
+        await audioAnalyzer.startLinkAudio(channelId);
+        if (audioAnalyzer.linkAudioChannel() !== channelId) return; // switched meanwhile
+        update(s => ({ ...s, isActive: true }));
+      } catch (err: any) {
+        update(s => ({ ...s, error: err?.message || 'Could not listen to that Link Audio channel', isActive: false, inputType: 'none', linkAudioChannel: null }));
       }
     },
 
@@ -549,3 +564,4 @@ export const audioManualBpm = audioPart((s) => s.manualBPM);
 export const audioBpmConfidence = audioPart((s) => s.bpmConfidence);
 export const audioInputDevices = audioPart((s) => s.availableInputDevices);
 export const audioPreferredInputDeviceId = audioPart((s) => s.preferredInputDeviceId);
+export const audioLinkAudioChannel = audioPart((s) => s.linkAudioChannel);

@@ -142,7 +142,7 @@ function click(ctx: AudioContext, at: number): void {
  */
 export async function runCalibrationPass(kind: PassKind, opts: { deviceId?: string | null; seconds?: number; signal?: AbortSignal } = {}): Promise<PassResult | null> {
   const link = get(abletonLink);
-  if (!link.enabled) throw new Error('Turn Ableton Link on first');
+  if (!link.enabled) throw new Error('Enable Ableton Link first');
   if (kind === 'live' && link.peers < 1) throw new Error('Live is not in the Link session');
   const seconds = opts.seconds ?? 6;
   const stream = await navigator.mediaDevices.getUserMedia({

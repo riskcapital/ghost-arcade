@@ -14,7 +14,9 @@
    * All three read/write through the shared `audioStore` so toggling in one
    * mode is immediately reflected in every other mode.
    */
-  import { audioStore, audioInputDevices, audioInputType, audioPreferredInputDeviceId } from '../stores/audio';
+  import { audioStore, audioInputDevices, audioInputType, audioPreferredInputDeviceId, audioLinkAudioChannel } from '../stores/audio';
+  import { linkAudio } from '../sync/linkAudio';
+  import { channelLabel } from '../sync/linkAudioCore';
   import { isMac } from '../bridge';
   import AudioWaveformIndicator from './AudioWaveformIndicator.svelte';
 
@@ -110,10 +112,17 @@
     }
   }
 
+  /** A Link Audio channel from the Ableton Link session drives the visuals. */
+  async function pickLinkChannel(channelId: string) {
+    showMicPicker = false;
+    await audioStore.startLinkAudio(channelId);
+  }
+
   async function pickMicDevice(deviceId: string | null) {
     showMicPicker = false;
     await audioStore.setPreferredInputDevice(deviceId);
     if ($audioInputType !== 'microphone') {
+      await audioStore.stop();
       await audioStore.startMicrophone();
     }
   }
@@ -134,9 +143,9 @@
   <div class="aip-mic-group">
     <button
       class="aip-btn aip-mic-main"
-      class:active={$audioInputType === 'microphone'}
+      class:active={$audioInputType === 'microphone' || $audioInputType === 'linkAudio'}
       onclick={activateMicInput}
-      title={$audioInputType === 'microphone' ? 'Disable Mic' : 'Enable Mic Input (right side = pick device)'}
+      title={$audioInputType === 'linkAudio' ? 'Listening to Link Audio. Click for the mic instead' : $audioInputType === 'microphone' ? 'Disable Mic' : 'Enable Mic Input (right side = pick device)'}
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
@@ -144,7 +153,7 @@
         <line x1="12" y1="19" x2="12" y2="23"/>
         <line x1="8" y1="23" x2="16" y2="23"/>
       </svg>
-      {#if $audioInputType === 'microphone'}
+      {#if $audioInputType === 'microphone' || $audioInputType === 'linkAudio'}
         <span class="aip-active-dot"></span>
       {/if}
     </button>
@@ -164,7 +173,7 @@
         <div class="aip-popover-label">Audio Input</div>
         <button
           class="aip-popover-item"
-          class:selected={$audioPreferredInputDeviceId === null}
+          class:selected={$audioInputType !== 'linkAudio' && $audioPreferredInputDeviceId === null}
           onclick={() => pickMicDevice(null)}
         >
           System Default
@@ -172,7 +181,7 @@
         {#each $audioInputDevices as dev (dev.deviceId)}
           <button
             class="aip-popover-item"
-            class:selected={$audioPreferredInputDeviceId === dev.deviceId}
+            class:selected={$audioInputType !== 'linkAudio' && $audioPreferredInputDeviceId === dev.deviceId}
             onclick={() => pickMicDevice(dev.deviceId)}
           >
             {dev.label}
@@ -181,8 +190,24 @@
         {#if $audioInputDevices.length === 0}
           <div class="aip-popover-empty">No input devices found</div>
         {/if}
+        {#if $linkAudio.enabled}
+          <div class="aip-popover-label">Ableton Link Audio</div>
+          {#each $linkAudio.channels as channel (channel.id)}
+            <button
+              class="aip-popover-item"
+              class:selected={$audioInputType === 'linkAudio' && $audioLinkAudioChannel === channel.id}
+              onclick={() => pickLinkChannel(channel.id)}
+              translate="no"
+            >
+              {channelLabel(channel)}
+            </button>
+          {/each}
+          {#if $linkAudio.channels.length === 0}
+            <div class="aip-popover-empty">No channels shared in the session yet</div>
+          {/if}
+        {/if}
         <div class="aip-popover-hint">
-          Route DAW → virtual device (BlackHole / Loopback) → pick it here.
+          {#if $linkAudio.enabled}Live 12.1 and later: share a track over Link Audio and pick it above, no virtual device needed.{:else}Route DAW → virtual device (BlackHole / Loopback) → pick it here. Live 12.1 and later: turn on Link Audio in Settings instead.{/if}
         </div>
       </div>
     {/if}
