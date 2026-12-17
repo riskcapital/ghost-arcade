@@ -585,6 +585,18 @@
   /** The operator said yes to a phone's scan: open the Studio on Depth setup and apply it there. */
   async function acceptDepthCapture(phone:string){
     const run=depthOffers.accept(phone);if(!run)return;
+    // One step: with the Studio closed and an Interactive layer selected, the
+    // scan lands straight on that layer's stage as a shadow catcher (one undo step).
+    const chosen=!showInteractiveStudio?get(project).layers.find(l=>l.id===get(project).selectedLayerId&&l.source?.effectSource?.interactiveScene):undefined;
+    if(chosen){
+      if(!depthOffers.applying(phone,run.token))return;
+      const p=get(project);
+      const done=sceneFromScan(chosen.source!.effectSource!.interactiveScene as InteractiveScene,run.offer.capture,(p.width||1920)/(p.height||1080));
+      const result=done.ok&&project.setInteractiveScene(chosen.id,done.scene)?{ok:true as const,message:done.message}:{ok:false as const,message:done.ok?'The scan could not be applied to the layer.':done.message};
+      depthOffers.finish(phone,run.token,result);
+      showToast(result.ok?`${chosen.name}: ${result.message}`:result.message,result.ok?'info':'warning');
+      return;
+    }
     // A layer the desktop owns: a phone's own layer would be taken from it,
     // and the phone's next scene would replace the room anyway.
     if(!showInteractiveStudio)openInteractiveStudio(undefined,true);
@@ -646,6 +658,7 @@
   import { receiveLiveInput, pencilFromStroke, onLiveInput } from './lib/control/liveInput';
   import { routeIpadStageInput } from './lib/interactive/ipadStageInput';
   import { playOnCanvas } from './lib/interactive/playOnCanvas';
+  import { sceneFromScan } from './lib/scene3d/stageFromScan';
   import { startInteractiveStageFollow } from './lib/stores/layers';
   import InteractivePlayOverlay from './lib/components/InteractivePlayOverlay.svelte';
   import { planRemoteBounce, readRemoteBounce } from './lib/sync/remoteLightBounce';
