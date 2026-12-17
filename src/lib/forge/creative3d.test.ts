@@ -33,7 +33,10 @@ describe('creative layers in Apparition 3D', () => {
     // An SVG layer with no artwork has nothing to extrude: it stays 2D.
     expect(creative3dOn({ type: 'svg', svgContent: { svgSource: '', apparition3d: { render: 'apparition3d' } } } as never)).toBe(false);
     const s = normalizeCreative3d('lines', { render: 'apparition3d', material: 'nope', haze: 9, depth: -1 });
-    expect(s.material).toBe('fluted-chrome');
+    expect(s.material).toBe('neon-glass');
+    expect(normalizeCreative3d('lines', { material: 'fluted-chrome' }).material).toBe('liquid-chrome');
+    expect(normalizeCreative3d('lines', {}).wall).toBe(0);
+    expect(normalizeCreative3d('paint', { particles: 'embers', particleAmount: 5 })).toMatchObject({ particles: 'embers', particleAmount: 2 });
     expect(s.haze).toBe(1);
     expect(s.depth).toBe(0.01);
     expect(normalizeCreative3d('text', null).bevelMaterial).toBe('chrome');

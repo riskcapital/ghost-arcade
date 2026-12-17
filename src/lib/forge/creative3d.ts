@@ -42,6 +42,10 @@ export interface Creative3dSettings {
   fixtures: boolean;
   /** Lines and paint: how much of their light falls on the wall (0-2). */
   spill: number;
+  /** Lines and paint: the particles they shed ('auto': each look's or brush's own). */
+  particles: string;
+  /** Lines and paint: how many particles (0-2). */
+  particleAmount: number;
 }
 
 /** Surface height in metres (creative3d.rs SURFACE_H, SURFACE_Y). */
@@ -52,11 +56,18 @@ const REFERENCE_H = 1080;
 const MASK_MAX = 1024;
 
 export const CREATIVE3D_MATERIALS: Record<Creative3dKind, readonly string[]> = {
-  lines: ['fluted-chrome', 'brass', 'frosted-neon', 'laser'],
-  paint: ['liquid-chrome', 'glass-beads', 'neon-filament', 'gold-leaf'],
+  lines: ['neon-glass', 'laser', 'liquid-chrome', 'plasma', 'fibre-optic', 'led-tape', 'molten-core', 'electric-arc', 'hologram', 'volumetric'],
+  // Light Painting has no material: each stroke's brush is its look in 3D.
+  paint: ['brush'],
   text: ['chrome', 'brass', 'frosted-glass', 'neon'],
   svg: ['chrome', 'brass', 'glass', 'emissive'],
 };
+
+/** What Lines and Light Painting can shed (creative_sparks.rs). */
+export const CREATIVE3D_PARTICLES = ['auto', 'none', 'embers', 'sparks', 'pollen', 'streamers', 'glitter', 'dissolve', 'fireflies', 'orbit', 'motes', 'smoke'] as const;
+
+/** Earlier Lines looks, carried to the nearest of the ten. */
+const LINES_RENAMED: Record<string, string> = { 'frosted-neon': 'neon-glass', 'fluted-chrome': 'liquid-chrome', brass: 'liquid-chrome' };
 
 export function defaultCreative3d(kind: Creative3dKind): Creative3dSettings {
   const glowing = false;
@@ -70,11 +81,14 @@ export function defaultCreative3d(kind: Creative3dKind): Creative3dSettings {
     glow: 1,
     haze: 0.3,
     focus: 0.3,
-    wall: 0.05,
+    // Light carries Lines and Light Painting on its own: no wall unless asked.
+    wall: kind === 'lines' || kind === 'paint' ? 0 : 0.05,
     backlight: glowing,
     music: 0.5,
     fixtures: false,
     spill: 1,
+    particles: 'auto',
+    particleAmount: 1,
   };
 }
 
@@ -91,7 +105,7 @@ export function normalizeCreative3d(kind: Creative3dKind, value: Partial<Creativ
   const faces = [...CREATIVE3D_MATERIALS.text, ...CREATIVE3D_MATERIALS.svg];
   return {
     render: v.render === 'apparition3d' ? 'apparition3d' : '2d',
-    material: pick(v.material, CREATIVE3D_MATERIALS[kind], d.material),
+    material: pick(kind === 'lines' && typeof v.material === 'string' ? LINES_RENAMED[v.material] ?? v.material : v.material, CREATIVE3D_MATERIALS[kind], d.material),
     ...(kind === 'text' || kind === 'svg'
       ? { bevelMaterial: pick(v.bevelMaterial, faces, d.bevelMaterial!), sideMaterial: pick(v.sideMaterial, faces, d.sideMaterial!) }
       : {}),
@@ -106,6 +120,8 @@ export function normalizeCreative3d(kind: Creative3dKind, value: Partial<Creativ
     music: clamp(v.music, 0, 1, d.music),
     fixtures: v.fixtures === true,
     spill: clamp(v.spill, 0, 2, d.spill),
+    particles: pick(v.particles, CREATIVE3D_PARTICLES, d.particles),
+    particleAmount: clamp(v.particleAmount, 0, 2, d.particleAmount),
   };
 }
 
@@ -220,13 +236,22 @@ export function paintCreative3dProducer(content: LightPaintingContent, settings:
         const pressure = s.brush.pressureSensitive === false ? 0.7 : clamp(pts[i].pressure, 0, 1, 0.5);
         p.push(round4(pts[i].x), round4(pts[i].y), round4(pressure), round4(clamp(pts[i].tilt, -1, 1, 0)), round4(speed));
       }
-      return { p, w: round4(clamp(s.brush.size, 1, 200, 12) / REFERENCE_H) };
+      return {
+        p,
+        w: round4(clamp(s.brush.size, 1, 200, 12) / REFERENCE_H),
+        // Its brush is its look in 3D; its speed paces that look.
+        b: s.brush.type,
+        sp: round4(clamp(s.brush.speed, 0.1, 5, 1)),
+      };
     });
-  return { kind: 'creative', mode: 'paint', material: settings.material, strokes, ...common(settings) };
+  return { kind: 'creative', mode: 'paint', strokes, ...common(settings) };
 }
 
 function common(settings: Creative3dSettings) {
-  return { glow: settings.glow, thickness: settings.thickness, wall: settings.wall, music: settings.music, fixtures: settings.fixtures, spill: settings.spill };
+  return {
+    glow: settings.glow, thickness: settings.thickness, wall: settings.wall, music: settings.music, fixtures: settings.fixtures, spill: settings.spill,
+    haze: settings.haze, particles: settings.particles, particleAmount: settings.particleAmount,
+  };
 }
 
 /** A pen's tilt as one signed amount (-1..1), for a ribbon's twist. */
