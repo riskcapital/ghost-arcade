@@ -16,7 +16,7 @@ import type { JSAnimationSource } from '../types';
 import type { VisualAudioState } from '../audio/visualAudio';
 import { ghostAudioCommandFieldsFromVisualAudio } from '../audio/ghostAudioUniform';
 import { nativeShaderSourceFromJavascript } from './nativeJsShaderSource';
-import { setJSAnimationParamForwarder } from './js-animation';
+import { jsAnimationWalled, setJSAnimationParamForwarder } from './js-animation';
 import { singlePlayablePage } from '../p5sketch/wrapSketch';
 import { safetyList } from '../community/blocklist';
 import { pluginParamValues } from '../community/pluginManifest';
@@ -235,9 +235,9 @@ export class NativeJsCanvasHosts {
       html: plugin ? plugin.code : singlePlayablePage(jsAnimation),
       ...(plugin
         ? { plugin: { code: plugin.code, capabilities: plugin.manifest.capabilities, params: plugin.manifest.params, reviewed: plugin.reviewed } }
-        // Reviewed community pages (and the safety placeholder) get the
-        // walled session: no network at all.
-        : { walled: jsAnimation.origin?.kind === 'community' || !!jsAnimation.removedForSafety }),
+        // Reviewed community pages, AI clients' pages and the safety
+        // placeholder get the walled session: no network at all.
+        : { walled: jsAnimationWalled(jsAnimation) }),
       width,
       height,
       fps: HOST_FPS,

@@ -519,10 +519,10 @@ export interface JSPluginInfo {
 /**
  * An imported page: a p5.js sketch from the p5.js Web Editor or dropped
  * files, or a sketch or three.js page from the Ghost Arcade community
- * (Find latest).
+ * (Find latest), or one an AI client wrote over MCP (always walled).
  */
 export interface JSAnimationOrigin {
-  kind: 'p5-editor' | 'p5-files' | 'community';
+  kind: 'p5-editor' | 'p5-files' | 'community' | 'mcp';
   sketchName: string;
   author?: string;
   /** The sketch in the p5.js Web Editor. */
@@ -530,7 +530,7 @@ export interface JSAnimationOrigin {
   sketchId?: string;
   /** The p5.js version the sketch was written for. */
   p5Version?: string;
-  importedFrom: 'account' | 'link' | 'zip' | 'files' | 'community';
+  importedFrom: 'account' | 'link' | 'zip' | 'files' | 'community' | 'mcp';
   importedAt: number;
   /** A community item: its catalog id and version (for updates and take-downs) and licence. */
   community?: { id: string; version: number; licence: 'MIT' | 'CC0' | null };

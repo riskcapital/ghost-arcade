@@ -6,7 +6,7 @@ import type { ISFInputDef, MediaSource } from '../../types';
 import { getNativeRendererStatus, submitNativeRendererCommands } from '../../api/native-renderer';
 import { saveProblem } from '../../sketchEditor/sketchSource';
 import { jsAnimationFromHtml } from '../../renderer/jsAnimationPage';
-import { trialRunJSAnimation } from '../../renderer/js-animation';
+import { mcpSketchOrigin, trialRunJSAnimation } from '../../renderer/js-animation';
 import { describeShaderInputs, type ShaderValue } from '../agentSurface';
 import type { McpToolResult } from '../mcpTools';
 import { fail, layerById, layerIds, newLayerIdSince, ok, oneStep } from './common';
@@ -162,7 +162,8 @@ async function checkSketch(kind: 'threejs' | 'p5', code: string, trial = true): 
     if (problem) out.diagnostics.push({ stage: 'syntax', line: problem.line !== null ? script.firstLine + problem.line - 1 : null, message: problem.message });
   }
   if (!out.diagnostics.length && trial) {
-    const errors = await trialRunJSAnimation(jsAnimationFromHtml(html), 1500).catch((err) => [{ message: String(err), line: null }]);
+    // Walled like a community page: no network, no permissions, a strict CSP.
+    const errors = await trialRunJSAnimation({ ...jsAnimationFromHtml(html), origin: mcpSketchOrigin('Check') }, 1500).catch((err) => [{ message: String(err), line: null }]);
     for (const e of errors) out.diagnostics.push({ stage: 'runtime', line: (e as { line?: number | null }).line ?? null, message: e.message });
   }
   // Bare code was wrapped in a page: count lines in the code that was sent.
@@ -244,7 +245,7 @@ async function installTool(input: Record<string, unknown>): Promise<McpToolResul
         shaderCode: stored, shaderInputs: inputs, shaderValues: values, shaderImageInputs: {},
       } as MediaSource;
     } else {
-      source = { id: `mcp-js-${Date.now().toString(36)}`, type: type as 'threejs', src: `library-shader:${id}`, name, jsAnimation: jsAnimationFromHtml(stored) } as unknown as MediaSource;
+      source = { id: `mcp-js-${Date.now().toString(36)}`, type: type as 'threejs', src: `library-shader:${id}`, name, jsAnimation: { ...jsAnimationFromHtml(stored), origin: mcpSketchOrigin(name) } } as unknown as MediaSource;
     }
     oneStep(() => {
       if (assign === 'new') {

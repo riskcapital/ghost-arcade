@@ -670,6 +670,20 @@ export async function captureJSAnimationPicture(
   return captureJSAnimationThumbnail(page, options);
 }
 
+/**
+ * Pages that run walled (no network, no permissions, a strict CSP): reviewed
+ * community pages, pages an AI client wrote over MCP, and the safety placeholder.
+ */
+export function jsAnimationWalled(jsAnimation: JSAnimationSource): boolean {
+  const kind = jsAnimation.origin?.kind;
+  return kind === 'community' || kind === 'mcp' || !!jsAnimation.removedForSafety;
+}
+
+/** The origin an AI client's sketch carries, so it always runs walled. */
+export function mcpSketchOrigin(name: string): NonNullable<JSAnimationSource['origin']> {
+  return { kind: 'mcp', sketchName: name.slice(0, 80), importedFrom: 'mcp', importedAt: Date.now() };
+}
+
 /** What a trial run says when the page stopped answering. */
 export const PAGE_STOPPED_RESPONDING = 'The code stopped responding while it ran: it may be stuck in a loop that never ends.';
 
@@ -719,7 +733,7 @@ async function trialRunInHost(jsAnimation: JSAnimationSource, ms: number): Promi
   } catch (err) {
     return [{ message: err instanceof Error ? err.message : String(err), file: null, line: null, count: 1 }];
   }
-  const result = await invoke<HostTrialResult>('js_source_trial', { html: document.html, ms }).catch(() => null);
+  const result = await invoke<HostTrialResult>('js_source_trial', { html: document.html, ms, walled: jsAnimationWalled(jsAnimation) }).catch(() => null);
   if (!result?.ok) return null;
   const errors: JSAnimationPageError[] = (result.errors ?? []).map((e) => {
     const place = typeof e.line === 'number' ? document.place(e.line) : null;
