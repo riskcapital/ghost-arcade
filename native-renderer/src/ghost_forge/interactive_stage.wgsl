@@ -19,6 +19,9 @@ struct Params {
     spawn_e: vec4f,  // spawn half extent, friction
     look: vec4f,     // lift (y added when drawn), shell verts, band verts, base radius
     drive: vec4f,    // pulse lift, variety, band spin, lifetime s (0 forever)
+    input: vec4f,    // touches, wet trail seconds, trail verts per stamp, stamps
+    // Touches (Studio frame): position + tool (1 push, 2 attract, 3 repel, 4 vortex), velocity + strength.
+    touch: array<vec4f, 16>,
 }
 struct Ball { pos: vec4f, vel: vec4f, info: vec4f, extra: vec4f }
 struct Block { box: vec4f, info: vec4f, o: vec4f, u: vec4f, v: vec4f, n: vec4f, pts: array<vec4f, 32> }
@@ -32,6 +35,39 @@ struct OutVertex { p: vec3f, uv: u32, n: vec3f, color: u32 }
 @group(0) @binding(5) var<storage, read> band_t: array<vec4f>;
 @group(0) @binding(6) var<storage, read_write> shell_out: array<OutVertex>;
 @group(0) @binding(7) var<storage, read_write> band_out: array<OutVertex>;
+// Wet trails: two vec4 per stamp (contact point + birth time, surface normal + radius), a ring.
+@group(0) @binding(8) var<storage, read_write> stamps: array<vec4f>;
+@group(0) @binding(9) var<storage, read_write> stamp_head: array<atomic<u32>>;
+@group(0) @binding(10) var<storage, read_write> trail_out: array<OutVertex>;
+
+fn stamp(p: vec3f, n: vec3f, radius: f32) {
+    let count = u32(P.input.w);
+    if (count == 0u) { return; }
+    let k = atomicAdd(&stamp_head[0], 1u) % count;
+    stamps[k * 2u] = vec4f(p, P.counts.w);
+    stamps[k * 2u + 1u] = vec4f(n, radius);
+}
+
+// A finger on the world: sweep, pull, push away or swirl the orbs near it.
+fn touched(p: vec3f, v: vec3f, h: f32) -> vec3f {
+    var out = v;
+    for (var i = 0u; i < u32(P.input.x); i++) {
+        let a = P.touch[i * 2u];
+        let b = P.touch[i * 2u + 1u];
+        let d = p - a.xyz;
+        let reach = 0.9;
+        let dist = length(d);
+        if (dist > reach) { continue; }
+        let w = (1.0 - smoothstep(0.0, reach, dist)) * max(b.w, 0.6);
+        let dir = d / max(dist, 1e-3);
+        let tool = u32(a.w + 0.5);
+        if (tool == 2u) { out -= dir * 22.0 * h * w; }
+        else if (tool == 3u) { out += dir * 26.0 * h * w; }
+        else if (tool == 4u) { out += (cross(dir, vec3f(0.0, 0.0, 1.0)) * 20.0 - dir * 4.0) * h * w; }
+        else { out += (b.xyz - out) * min(1.0, 10.0 * h) * w; }
+    }
+    return out;
+}
 
 fn hash(x: u32) -> u32 {
     var h = x * 747796405u + 2891336453u;
@@ -141,6 +177,7 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
     v += P.down.xyz * P.down.w * h;
     // The music lifts against gravity on a hit (smooth AudioMotion pulse).
     v -= P.down.xyz * P.drive.x * h;
+    v = touched(b.pos.xyz, v, h);
     // The others, as they were: each pair is pushed apart half each way.
     var shift = vec3f(0.0);
     var dv = vec3f(0.0);
@@ -175,6 +212,14 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
             let keep = max(0.0, 1.0 - clamp(P.spawn_e.w, 0.0, 1.0) * 0.5 * hit * (1.0 + bounce) / max(slip, 1e-4));
             v = vt * keep + n * hit * bounce;
             b.extra.x = max(b.extra.x, hit);
+            // A wet mark where it landed hard, and now and then where it rolls.
+            let seed = hash(i * 7919u + u32(P.counts.w * 600.0));
+            // Not on the invisible front pane, nor on the wall and faces seen
+            // square on (a dark disc behind every orb that grazes them).
+            let on_pane = P.bounds.w > 0.5 && abs(n.z) > 0.7;
+            if (!on_pane && (hit > 0.9 || (slip > 0.2 && rnd(seed) < 0.05))) {
+                stamp(p - n * r, n, r * select(0.8, 1.1 + 0.6 * min(hit / 3.0, 1.0), hit > 0.9));
+            }
         }
     }
     v *= 1.0 - 0.08 * h;
@@ -246,4 +291,43 @@ fn skin_band(@builtin(global_invocation_id) gid: vec3u) {
     if (!alive(b)) { o.p = vec3f(0.0, -100.0, 0.0); band_out[k] = o; return; }
     o.p = b.pos.xyz + (m * tp.xyz) * shown_radius(b) + vec3f(0.0, P.look.x, 0.0);
     band_out[k] = o;
+}
+
+// A wet mark: a disc on the surface, drying (shrinking) over its life.
+@compute @workgroup_size(64)
+fn skin_trail(@builtin(global_invocation_id) gid: vec3u) {
+    let per = u32(P.input.z);
+    let total = u32(P.input.w) * per;
+    let k = gid.x;
+    if (k >= total || per < 3u) { return; }
+    let si = k / per;
+    let j = k % per;
+    let a = stamps[si * 2u];
+    let b = stamps[si * 2u + 1u];
+    var o: OutVertex;
+    o.uv = 0u;
+    o.color = 0u;
+    o.n = b.xyz;
+    let age = P.counts.w - a.w;
+    let life = max(P.input.y, 0.1);
+    if (b.w <= 0.0 || age < 0.0 || age > life || dot(b.xyz, b.xyz) < 0.5) {
+        o.p = vec3f(0.0, -100.0, 0.0);
+        trail_out[k] = o;
+        return;
+    }
+    let radius = b.w * sqrt(1.0 - age / life);
+    let n = normalize(b.xyz);
+    var t = cross(n, vec3f(0.0, 0.0, 1.0));
+    if (dot(t, t) < 1e-3) { t = cross(n, vec3f(1.0, 0.0, 0.0)); }
+    t = normalize(t);
+    let bt = cross(n, t);
+    var q = a.xyz + n * 0.003;
+    if (j > 0u) {
+        let ang = f32(j - 1u) / f32(per - 1u) * 6.2831853;
+        // A little uneven, like a splash.
+        let wob = 1.0 + 0.18 * sin(ang * 3.0 + a.w * 17.0);
+        q += (t * cos(ang) + bt * sin(ang)) * radius * wob;
+    }
+    o.p = q + vec3f(0.0, P.look.x, 0.0);
+    trail_out[k] = o;
 }

@@ -43,6 +43,7 @@ import { forgeSculptureParams } from '$lib/forge/forgeSculpture';
 import { forgeRoomParams } from '$lib/forge/forgeRoom';
 import { mapBlocksForgeParams } from '$lib/forge/mapBlocks';
 import { interactiveStageForgeParams, usesInteractiveStage } from '$lib/forge/interactiveStage';
+import { liveWorldInput } from '$lib/interactive/interactiveLive';
 import { dataHubLayout } from '$lib/datahub/store';
 import { get } from 'svelte/store';
 import { splatForgeParams } from '$lib/splat/splatForge';
@@ -900,7 +901,7 @@ export function nativeGraphParamsForLayer(
   const interactiveScene = layer.source?.effectSource?.interactiveScene;
   if (kind === 'forge' && interactiveScene && usesInteractiveStage(interactiveScene)) {
     const visual = getVisualAudioSnapshot();
-    return interactiveStageForgeParams(interactiveScene, visual.isActive ? showAudioMotion(visual, 0.7) : null);
+    return interactiveStageForgeParams(interactiveScene, visual.isActive ? showAudioMotion(visual, 0.7) : null, liveWorldInput(layer.id));
   }
   // A Lines, Light Painting, Text or SVG layer in Apparition 3D (creative3d.ts).
   if (kind === 'forge' && creative3dOn(layer)) return withQualityTier(creative3dLayerParams(layer), quality);
