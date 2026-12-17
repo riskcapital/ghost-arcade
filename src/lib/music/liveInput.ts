@@ -192,9 +192,9 @@ export class LiveInputs {
     return [...this.devices.values()].some((device) => device.opening);
   }
 
-  /** A device is open (even if no input on it hears its channel). */
+  /** A device is open (even if no input on it hears its channel); a Link Audio channel has no stream. */
   get open(): boolean {
-    return [...this.devices.values()].some((device) => !!device.stream);
+    return [...this.devices.values()].some((device) => !!device.stream || !!device.link);
   }
 
   /** This input is coming in. */
