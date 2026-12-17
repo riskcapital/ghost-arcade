@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // The frame store's clip-source cache reaches the GPU runner and the settings store; not needed here.
 vi.mock('../../show/tracks/showClipSources', () => ({ ShowClipSources: class {} }));
 import { showTrackFrame } from '../../stores/showTrackFrame';
-import { textClipTime } from './textClipTime';
+import { setTextClipFrameClock, textClipFrameClock, textClipFrameOffline, textClipTime } from './textClipTime';
 
 /**
  * A lyric block's clock in an offline render: the render seeks the show one
@@ -32,5 +32,18 @@ describe('text block clock under an offline render', () => {
     showTrackFrame.set({ time: 2, playing: true, seekGeneration: 1, manualClock: false } as any);
     expect(textClipTime(state, { clipId: 'c', localTime: 0.2, rate: 1, paused: false }, 10)).toBeCloseTo(0.2);
     expect(textClipTime(state, { clipId: 'c', localTime: 0.2, rate: 1, paused: false }, 10.5)).toBeCloseTo(0.7);
+  });
+
+  it('the 3D lyric looks read the core frame clock, not the wall clock', () => {
+    setTextClipFrameClock(12.5);
+    const wall = vi.spyOn(performance, 'now').mockReturnValue(999_999);
+    expect(textClipFrameClock()).toBe(12.5);
+    expect(textClipFrameOffline()).toBe(false);
+    setTextClipFrameClock(3, true);
+    expect(textClipFrameOffline()).toBe(true);
+    setTextClipFrameClock(null);
+    expect(textClipFrameClock()).toBeCloseTo(999.999);
+    expect(textClipFrameOffline()).toBe(false);
+    wall.mockRestore();
   });
 });

@@ -25,3 +25,22 @@ export function textClipTime(
   const moved = playing ? graphTime - anchor.at : show !== null && anchor.show !== null ? show - anchor.show : 0;
   return Math.max(0, clip.localTime + moved * (clip.rate || 1));
 }
+
+/** The core's frame clock (seconds, as text layers read it), set by the sync
+ *  each frame. Lyric looks in Apparition 3D read it, so an offline render
+ *  steps their clips by the render's own frames, as the 2D text does. */
+let frameClockSeconds: number | null = null;
+let frameClockOffline = false;
+/** `offline`: an offline render owns the clock (frames may take seconds each). */
+export function setTextClipFrameClock(seconds: number | null, offline = false): void {
+  frameClockSeconds = seconds !== null && Number.isFinite(seconds) ? seconds : null;
+  frameClockOffline = frameClockSeconds !== null && offline;
+}
+export function textClipFrameClock(): number {
+  return frameClockSeconds ?? performance.now() / 1000;
+}
+/** Whether this frame is an offline render's: 3D lyric masks then go out on
+ *  every frame, since their wall-clock send windows can fall between frames. */
+export function textClipFrameOffline(): boolean {
+  return frameClockOffline;
+}
