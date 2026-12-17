@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OneEuro, PointTrack, smoothingCutoff } from './smoothTracking';
+import { MAX_LEAD, OneEuro, PointTrack, smoothingCutoff } from './smoothTracking';
 
 const DT = 1 / 60;
 
@@ -98,6 +98,22 @@ describe('PointTrack', () => {
       led.update([i * DT, 0, 0], DT, { predict: 0.03 });
     }
     expect(led.points[0]).toBeGreaterThan(plain.points[0] + 0.02);
+  });
+
+  it('passes the points through untouched at Smoothing 0, and still knows their speed', () => {
+    const t = new PointTrack(1);
+    t.update([0, 0, 0], DT, { smoothing: 0 });
+    for (let i = 1; i <= 5; i += 1) t.update([i * 0.1, 0, 0], DT, { smoothing: 0 });
+    expect(t.points[0]).toBeCloseTo(0.5, 6);
+    expect(t.velocity[0]).toBeGreaterThan(0);
+  });
+
+  it('never leads a jumping landmark off the screen', () => {
+    const t = new PointTrack(1);
+    for (let i = 0; i < 10; i += 1) t.update([0, 0, 0], DT, { predict: 0.04 });
+    // One frame's landmark jumps across the picture.
+    t.update([3, 0, 0], DT, { predict: 0.04, smoothing: 0 });
+    expect(t.points[0]).toBeLessThanOrEqual(3 + MAX_LEAD + 1e-6);
   });
 
   it('ignores short or broken samples as not seen', () => {
