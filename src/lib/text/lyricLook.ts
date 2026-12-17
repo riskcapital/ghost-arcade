@@ -206,14 +206,14 @@ export function activeLyricLook(content: Pick<TextContent, 'lyricLook'>): LyricL
 /**
  * What picking a look writes onto the text: the look itself, the type it
  * lands best with and, for an Apparition 3D look, its 3D settings. A flat
- * look puts a text that was in 3D back to 2D (its 3D settings kept).
+ * look leaves the Render switch as it is: a text in Apparition 3D stays in
+ * 3D (its letters still arrive, sing and leave as slabs).
  */
 export function applyLyricPreset(id: string, current?: LyricLook, current3d?: Partial<Creative3dSettings>): Partial<TextContent> {
   const preset = lyricPreset(id) ?? LYRIC_PRESETS[0];
   const look: LyricLook = { ...DEFAULT_LYRIC_LOOK, ...preset.look, preset: preset.id, seed: current?.seed ?? 1 };
   const out: Partial<TextContent> = { lyricLook: look, ...(preset.style ?? {}) };
   if (preset.apparition) out.apparition3d = { ...(current3d ?? {}), ...preset.apparition };
-  else if (current3d?.render === 'apparition3d') out.apparition3d = { ...current3d, render: '2d' };
   return out;
 }
 
