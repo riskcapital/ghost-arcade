@@ -103,6 +103,15 @@ export const PAINT_BRUSHES_3D: readonly { id: string; label: string; base: strin
   { id: 'bubbles', label: 'Glass bubbles', base: 'bubbles' },
 ];
 
+/** The lit SVG looks: entries in the SVG Render mode picker. Each sets the
+ *  front face; bevel and sides are the look's own options. */
+export const SVG_LOOKS_3D: readonly { id: string; label: string }[] = [
+  { id: 'chrome', label: 'Lit chrome' },
+  { id: 'brass', label: 'Lit brass' },
+  { id: 'glass', label: 'Lit glass' },
+  { id: 'emissive', label: 'Lit emissive' },
+];
+
 /** Earlier Lines looks, carried to the nearest of the ten. */
 const LINES_RENAMED: Record<string, string> = { 'frosted-neon': 'neon-glass', 'fluted-chrome': 'liquid-chrome', brass: 'liquid-chrome' };
 
@@ -193,12 +202,11 @@ export function creative3dSettings(layer: CreativeLayer): Creative3dSettings | n
 
 /** Whether the layer renders through Apparition 3D (else its 2D path, untouched). */
 export function creative3dOn(layer: CreativeLayer): boolean {
-  // Lines and Light Painting: on when any line or stroke has a 3D look.
+  // Lines, Light Painting and SVG: on when a 3D look is picked.
   if (layer.type === 'lines' || layer.type === 'lightpainting') return apparitionAvailable() && creative3dLooksInUse(layer);
+  if (layer.type === 'svg') return apparitionAvailable() && !!layer.svgContent?.svgSource && svgLook3d(layer.svgContent) !== null;
   const content = contentOf(layer);
-  if (content?.apparition3d?.render !== 'apparition3d') return false;
-  if (layer.type === 'svg') return !!layer.svgContent?.svgSource;
-  return true;
+  return content?.apparition3d?.render === 'apparition3d';
 }
 
 type LitContent = { apparition3d?: Partial<Creative3dSettings> };
@@ -219,6 +227,17 @@ export function strokeLook3d(brush: Pick<LightPaintingBrush, 'look3d' | 'type'>,
   if (typeof brush.look3d === 'string') return brush.look3d;
   if (brush.look3d === null) return null;
   return content?.apparition3d?.render === 'apparition3d' ? brush.type : null;
+}
+
+/** An SVG layer's lit look, or null for its 2D mode. A project saved with
+ *  the old render switch keeps the front face it showed. */
+export function svgLook3d(content: Pick<SVGContent, 'look3d' | 'apparition3d'> | null | undefined): string | null {
+  if (!content) return null;
+  if (typeof content.look3d === 'string') return SVG_LOOKS_3D.some((l) => l.id === content.look3d) ? content.look3d : 'chrome';
+  if (content.look3d === null) return null;
+  if (content.apparition3d?.render !== 'apparition3d') return null;
+  const m = String(content.apparition3d.material ?? '');
+  return SVG_LOOKS_3D.some((l) => l.id === m) ? m : 'chrome';
 }
 
 /** Whether any visible line or stroke of the layer has a 3D look. */
@@ -242,6 +261,11 @@ export function migrateCreative3dLayer<T extends CreativeLayer>(layer: T): T {
     const c = layer.linesContent;
     const { render: _render, ...rest } = c.apparition3d!;
     return { ...layer, linesContent: { ...c, apparition3d: rest, elements: (c.elements ?? []).map((e) => ({ ...e, look3d: lineLook3d(e, c) })) } };
+  }
+  if (layer.type === 'svg' && layer.svgContent?.apparition3d?.render === 'apparition3d') {
+    const c = layer.svgContent;
+    const { render: _render, ...rest } = c.apparition3d!;
+    return { ...layer, svgContent: { ...c, apparition3d: rest, look3d: svgLook3d(c) } };
   }
   if (layer.type === 'lightpainting' && layer.lightPaintingContent?.apparition3d?.render === 'apparition3d') {
     const c = layer.lightPaintingContent;
@@ -596,14 +620,16 @@ export function creative3dForgeParams(layer: CreativeLayer & Pick<Layer, 'id'>):
   const content = layer.type === 'text' ? layer.textContent : layer.svgContent;
   if (!content) return {};
   const mask = layer.type === 'text' ? textCreative3dMask(layer.textContent!) : svgCreative3dMask(layer.svgContent!);
-  const key = `${JSON.stringify(content.apparition3d ?? null)}|${mask ? mask.b64.length + ':' + mask.rect.join(',') : 'none'}`;
+  const svgFront = layer.type === 'svg' ? svgLook3d(layer.svgContent) : null;
+  const key = `${JSON.stringify(content.apparition3d ?? null)}|${svgFront}|${mask ? mask.b64.length + ':' + mask.rect.join(',') : 'none'}`;
   const memo = sceneMemo.get(content);
   if (memo && memo.key === key) return memo.params;
   const color = layer.type === 'text' ? cssLinear(layer.textContent?.color, [1, 0.4, 0.15]) : [0.3, 0.65, 1];
   const producer = {
     kind: 'creative',
     mode: 'extrude',
-    material: settings.material,
+    // An SVG's front is its lit look from the picker.
+    material: svgFront ?? settings.material,
     bevelMaterial: settings.bevelMaterial,
     sideMaterial: settings.sideMaterial,
     depth: round4(settings.depth * SURFACE_H),

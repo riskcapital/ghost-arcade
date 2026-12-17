@@ -1067,8 +1067,11 @@ export type SVGConnectionStyle = 'arc' | 'straight' | 'electric' | 'orbital' | '
 export interface SVGContent {
   // SVG source data
   svgSource: string; // The raw SVG content
-  /** Render: 2D (default) or Apparition 3D (forge/creative3d.ts). */
+  /** Lit 3D settings (forge/creative3d.ts): depth, bevel, faces, light. */
   apparition3d?: Partial<import('./forge/creative3d').Creative3dSettings>;
+  /** A lit 3D look (forge/creative3d.ts SVG_LOOKS_3D) in the Render mode
+   *  picker, drawn by the Apparition engine; null or absent: its 2D mode. */
+  look3d?: string | null;
 
   // Manual positioning and scaling (for user adjustment)
   panX: number;      // -1 to 1, horizontal offset (0 = centered)
