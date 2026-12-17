@@ -15,7 +15,7 @@
   import { STUDIO_SETS } from '../../music/studioSets';
   import { voiceSourcesFor, isVoiceDrivenInput, isLiveSource, liveSource, loopTrackOfSource, loopTrackSource, LIVE_DRUMS, type LiveSourceId, type VoiceSourceId } from '../../music/visualVoices';
   import { abletonBridge } from '../../ableton/abletonBridge';
-  import { isDrumTrack, liveMatchFor, liveTrackKeys } from '../../music/liveControl';
+  import { isDrumTrack, liveMatchFor, liveTrackKeys, liveTracksFollowable } from '../../music/liveControl';
   import { VISUAL_SCENES, VOICE_SHADERS, shaderInputs, type ShaderInput } from '../../music/visualScenes';
   import { visualPicker } from '../../music/studioUi';
   import { BLEND_MODE_ORDER, blendModeLabel, type BlendMode } from '../../types';
@@ -81,10 +81,10 @@
   const otherScenes = $derived(VISUAL_SCENES.filter((sc) => sc.set !== s.set));
 
   // ── Ableton Live ──
-  // While the studio plays with Live, each Live track (and each drum of a drum
+  // While the studio plays with Live (Hybrid or Follow Live), each Live track (and each drum of a drum
   // track) is a sound a voice can follow, and the tracks with what they play
   // now are listed here to put visuals on.
-  const liveOn = $derived(s.isOpen && s.liveControl && $abletonBridge.connected);
+  const liveOn = $derived(s.isOpen && liveTracksFollowable(s.liveMode, $abletonBridge.connected));
   const liveTracks = $derived.by(() => {
     if (!liveOn) return [];
     const keys = liveTrackKeys($abletonBridge.tracks);

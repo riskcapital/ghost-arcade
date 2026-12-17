@@ -87,6 +87,21 @@ describe('Standalone, Hybrid and Follow Live', () => {
     expect(liveHosted('follow')).toBe(true);
   });
 
+  it('offers Live’s tracks to visuals in Hybrid too (the rack and the clip editor)', async () => {
+    const { liveTracksFollowable } = await import('./liveControl');
+    expect(liveTracksFollowable('hybrid', true)).toBe(true);
+    expect(liveTracksFollowable('follow', true)).toBe(true);
+    expect(liveTracksFollowable('standalone', true)).toBe(false);
+    expect(liveTracksFollowable('hybrid', false)).toBe(false);
+    // Both pickers gate on the mode, not on liveControl (which is Follow Live only).
+    const { readFileSync } = await import('node:fs');
+    for (const f of ['VisualRack', 'ClipStackEditor']) {
+      const src = readFileSync(`src/lib/components/music/${f}.svelte`, 'utf8');
+      expect(src, f).toContain('liveTracksFollowable(s.liveMode');
+      expect(src, f).not.toMatch(/s\.liveControl && \$abletonBridge\.connected|!s\.liveControl \|\| !\$abletonBridge\.connected/);
+    }
+  });
+
   it('the store keeps liveControl as Follow Live, so Hybrid leaves Audio Lab’s own session and Start/Stop sync on', async () => {
     const { get } = await import('svelte/store');
     const { musicStudio } = await import('./musicStudioStore');

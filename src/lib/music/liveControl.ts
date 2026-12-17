@@ -175,3 +175,8 @@ export function normalizeLiveMode(input: { liveMode?: unknown; liveControl?: unk
 export function liveHosted(mode: LiveMode): boolean {
   return mode !== 'standalone';
 }
+
+/** Live's tracks are offered as sounds for visuals to follow: hosted (Hybrid or Follow Live) and connected. */
+export function liveTracksFollowable(mode: LiveMode, connected: boolean): boolean {
+  return liveHosted(mode) && connected;
+}
