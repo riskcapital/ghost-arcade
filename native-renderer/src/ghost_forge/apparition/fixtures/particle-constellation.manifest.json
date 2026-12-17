@@ -59,6 +59,15 @@
         0
       ],
       "volumeHalf": 2.4,
+      "background": {
+        "color": [
+          4,
+          4,
+          6
+        ],
+        "fill": 1
+      },
+      "music": 0,
       "modes": {
         "wires": 0.0065,
         "wireSize": [

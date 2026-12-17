@@ -64,33 +64,6 @@
         "softness": 1.6
       }
     ],
-    "surfaces": [
-      {
-        "shape": "plane",
-        "position": [
-          0,
-          0,
-          0
-        ],
-        "scale": [
-          9,
-          1,
-          9
-        ],
-        "spin": 0,
-        "material": {
-          "albedo": [
-            0.017,
-            0.017,
-            0.0189
-          ],
-          "metallic": 0,
-          "roughness": 0.5,
-          "clearcoat": 0,
-          "glow": 0
-        }
-      }
-    ],
     "field": {
       "count": 2000000,
       "seed": 1,
@@ -101,6 +74,15 @@
         0
       ],
       "volumeHalf": 1.9,
+      "background": {
+        "color": [
+          4,
+          4,
+          6
+        ],
+        "fill": 1
+      },
+      "music": 0.6,
       "modes": {
         "grains": true,
         "grainSize": 0.0016

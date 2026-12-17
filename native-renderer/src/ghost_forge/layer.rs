@@ -755,6 +755,11 @@ impl ForgeSceneDesc {
             reactive_glass: o.get("reactiveGlass").and_then(Value::as_bool).unwrap_or(false),
             render_scale: f(o, "renderScale", 0.5, 1.0, 1.0),
             cutout: o.get("cutout").and_then(Value::as_bool).unwrap_or(false),
+            // `background: { fill: 0..1, color: [r, g, b] (display), glow }`.
+            background: o.get("background").filter(|b| b.is_object()).map_or([0.0; 8], |b| {
+                let c = v3(b, "color", [0.0, 0.0, 0.0]);
+                [1.0, f(b, "glow", 0.0, 16.0, 2.5), f(b, "fill", 0.0, 1.0, 0.0), 0.0, c[0], c[1], c[2], 0.0]
+            }),
             mirrors: {
                 let floor = o.get("mirrorFloor").and_then(Value::as_str).unwrap_or("off");
                 let ceiling = o.get("mirrorCeiling").and_then(Value::as_bool).unwrap_or(false);
