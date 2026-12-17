@@ -42,6 +42,8 @@ export class StereoResampler {
       this.lastL = input[(frames - 1) * 2];
       this.lastR = input[(frames - 1) * 2 + 1];
       this.primed = true;
+      // The next chunk that is resampled (drift came back) starts on its first frame.
+      this.pos = 1;
       return input.slice(0, frames * 2);
     }
     const step = (this.fromRate / this.toRate) * this.drift;
@@ -70,6 +72,11 @@ export class StereoResampler {
   }
 }
 
+/** The most a player holds for a wait of `target` frames: 250 ms, or room for four more 20 ms underrun steps above it. */
+export function jitterLimitFor(target: number, sampleRate: number): number {
+  return Math.max(Math.round(sampleRate * 0.25), Math.round(target) + Math.round(sampleRate * 0.08));
+}
+
 /**
  * A ring that is written in chunks from the network and read in fixed
  * blocks by the audio thread. It starts playing once `target` frames wait,
@@ -85,6 +92,11 @@ export class JitterBuffer {
   dropped = 0;
   /** Frames skipped to bring the wait back down to the target (latency that had built up). */
   trimmed = 0;
+
+  /** Frames of fade-in still to apply: after a start, an underrun or a trim the audio comes in over a few ms, not with a click. */
+  private ramp = 0;
+  /** The fade-in's length in frames (about 4 ms). */
+  rampFrames = 192;
 
   constructor(private capacity: number, public target: number, public limit = capacity) {
     this.data = new Float32Array(capacity * 2);
@@ -119,13 +131,17 @@ export class JitterBuffer {
     if (over <= 0) return 0;
     this.readAt += over;
     this.trimmed += over;
+    this.ramp = this.rampFrames;
     return over;
   }
 
   /** Fill `left` and `right` (one block); returns whether real audio played. */
   read(left: Float32Array, right: Float32Array): boolean {
     const frames = left.length;
-    if (!this.playing && this.waiting >= this.target) this.playing = true;
+    if (!this.playing && this.waiting >= this.target) {
+      this.playing = true;
+      this.ramp = this.rampFrames;
+    }
     if (!this.playing || this.waiting < frames) {
       if (this.playing) {
         this.playing = false;
@@ -139,6 +155,14 @@ export class JitterBuffer {
       const at = ((this.readAt + f) % this.capacity) * 2;
       left[f] = this.data[at];
       right[f] = this.data[at + 1];
+    }
+    if (this.ramp > 0) {
+      const total = Math.max(1, this.rampFrames);
+      for (let f = 0; f < frames && this.ramp > 0; f++, this.ramp--) {
+        const g = 1 - this.ramp / total;
+        left[f] *= g;
+        right[f] *= g;
+      }
     }
     this.readAt += frames;
     return true;

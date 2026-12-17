@@ -10,7 +10,7 @@
  * the session.
  */
 
-import { JitterBuffer } from './linkAudioCore';
+import { JitterBuffer, jitterLimitFor } from './linkAudioCore';
 
 declare const sampleRate: number;
 declare const currentFrame: number;
@@ -29,7 +29,11 @@ class LinkAudioPlayer extends AudioWorkletProcessor {
     super();
     this.port.onmessage = (e: MessageEvent<{ samples?: Float32Array; target?: number; trimTo?: number; stop?: boolean }>) => {
       if (e.data?.stop) this.on = false;
-      if (typeof e.data?.target === 'number') this.buffer.target = Math.max(128, Math.round(e.data.target));
+      if (typeof e.data?.target === 'number') {
+        this.buffer.target = Math.max(128, Math.round(e.data.target));
+        // Room above a raised wait for four more underrun steps (20 ms each), so the limit never eats it.
+        this.buffer.limit = jitterLimitFor(this.buffer.target, sampleRate);
+      }
       if (typeof e.data?.trimTo === 'number') this.buffer.trimTo(e.data.trimTo);
       if (e.data?.samples instanceof Float32Array) this.buffer.write(e.data.samples);
     };
