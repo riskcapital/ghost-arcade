@@ -76,6 +76,11 @@ pub(crate) struct SceneLayer {
     pub(crate) dome: Option<[f32; 4]>,
     /// The outgoing picture, shown until the new source has one.
     pub(crate) held: Option<HeldPicture>,
+    /// Background opacity (0..1, `upsert_layer` `background_opacity`): below
+    /// 1 the picture's dark background is keyed out by its brightness, so
+    /// the layers below show through while bright content keeps its colour.
+    /// 1 leaves the picture as it is.
+    pub(crate) background_opacity: f32,
 }
 
 impl SceneLayer {
@@ -124,6 +129,16 @@ impl SceneLayer {
             tint: [1.0; 4],
             dome: None,
             held: None,
+            background_opacity: 1.0,
+        }
+    }
+
+    /// `upsert_layer`'s `background_opacity`: absent leaves it as is, null
+    /// goes back to the whole picture (1).
+    pub(crate) fn apply_background_opacity(&mut self, command: &Value) {
+        if command_has_key(command, "background_opacity") {
+            self.background_opacity = number_at(command, &["background_opacity"])
+                .map_or(1.0, |value| value.clamp(0.0, 1.0) as f32);
         }
     }
 
@@ -152,6 +167,7 @@ impl SceneLayer {
             && self.shape_meta == [0.0; 4] && self.mask_info[0] < 0.5
             && !(25.5..26.5).contains(&self.blend_code)
             && !self.has_edge_effects()
+            && self.background_opacity >= 1.0
             && tl[1] == tr[1] && bl[1] == br[1] && tl[0] == bl[0] && tr[0] == br[0]
             && (br[0] - tl[0]).abs() > 0.000001 && (br[1] - tl[1]).abs() > 0.000001;
         LayerGpu {
@@ -226,7 +242,7 @@ impl SceneLayer {
             edge_effects: self.edge.effects_gpu(),
             edge_info: self.edge.info_gpu(),
             edge_geom: self.edge.geometry,
-            edge_extra: [self.edge.seed, self.sourceless_content_alpha(), if empty_card { 1.0 } else { 0.0 }, 0.0],
+            edge_extra: [self.edge.seed, self.sourceless_content_alpha(), if empty_card { 1.0 } else { 0.0 }, 1.0 - self.background_opacity.clamp(0.0, 1.0)],
             edge_extra2: self.edge.bbox_gpu(),
             edge_bounds: self.edge.bounds,
             edge_chunks: self.edge.chunks_gpu(),
@@ -763,6 +779,24 @@ pub(crate) fn parse_layer_edge_effects(command: &Value) -> LayerEdgeEffects {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_opacity_packs_the_key_and_leaves_the_plain_fill_path() {
+        let mut layer = SceneLayer::new("bg".to_string(), 0);
+        set_scene_layer_color(&mut layer, [0.2, 0.4, 0.6, 1.0]);
+        assert_eq!(layer.gpu().edge_extra[3], 0.0, "a whole picture is not keyed");
+        layer.apply_background_opacity(&json!({ "layer_id": "bg", "opacity": 1.0 }));
+        assert_eq!(layer.background_opacity, 1.0, "absent leaves it as is");
+        layer.apply_background_opacity(&json!({ "layer_id": "bg", "background_opacity": 0.25 }));
+        let gpu = layer.gpu();
+        assert!((gpu.edge_extra[3] - 0.75).abs() < 1e-6, "the key is how much background goes");
+        assert_eq!(gpu.fast_flags[0], 0, "a keyed layer takes the full path, which keys it");
+        layer.apply_background_opacity(&json!({ "layer_id": "bg", "background_opacity": 3.0 }));
+        assert_eq!(layer.background_opacity, 1.0, "clamped to 0..1");
+        layer.apply_background_opacity(&json!({ "layer_id": "bg", "background_opacity": 0.0 }));
+        layer.apply_background_opacity(&json!({ "layer_id": "bg", "background_opacity": null }));
+        assert_eq!(layer.background_opacity, 1.0, "null is the whole picture again");
+    }
 
     #[test]
     fn layer_tint_carries_the_content_alpha_for_edge_effects() {

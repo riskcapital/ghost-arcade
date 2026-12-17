@@ -137,7 +137,7 @@
 
   <div class="section-label">Layer</div>
   <label class="range-row">
-    <span>Background</span>
+    <span>Background opacity</span>
     <input type="range" min="0" max="1" step="0.01" value={content.bgOpacity ?? 1}
       oninput={(event) => onUpdate({ bgOpacity: Number((event.target as HTMLInputElement).value) })} />
     <output>{Math.round((content.bgOpacity ?? 1) * 100)}%</output>

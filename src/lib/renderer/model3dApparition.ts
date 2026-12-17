@@ -60,6 +60,26 @@ export function model3dClassicReason(c: Partial<Model3DContent> | null | undefin
   return null;
 }
 
+/**
+ * The model's background on the Apparition stage, from the panel's
+ * Background, BG colour and BG opacity:
+ * - Transparent: see-through without the stage (as on the classic graph).
+ * - Solid colour: the colour behind the model at BG opacity; what the scene
+ *   drew stays opaque and glow over the empty background fades by its
+ *   brightness (ghost_forge/optics.rs `keyed`).
+ * - Environment: the studio room, faded the same way below full opacity.
+ */
+export function model3dApparitionBackground(c: Partial<Model3DContent>, stage: boolean): Record<string, unknown> {
+  const mode = c.backgroundMode ?? 'transparent';
+  if (mode === 'transparent') return { cutout: !stage };
+  const opacity = clamp(finite(c.backgroundOpacity, 1), 0, 1);
+  if (mode === 'color') {
+    const rgb = c.backgroundColor ?? [8, 8, 12];
+    return { background: { fill: opacity, color: [0, 1, 2].map((i) => clamp(finite(rgb[i], 0) / 255, 0, 1)), glow: 2.5 } };
+  }
+  return opacity < 1 ? { background: { fill: opacity, color: [0, 0, 0], glow: 2.5 } } : {};
+}
+
 /** Drawn by Apparition: on unless turned off, and nothing classic-only in use. */
 export function model3dUsesApparition(c: Partial<Model3DContent> | null | undefined): boolean {
   return !!c?.modelData && c.apparition !== false && model3dClassicReason(c) === null;
@@ -253,8 +273,7 @@ export function model3dApparitionParams(layer: Layer, audio: Model3DApparitionAu
         exposure: clamp(finite(c.toneMappingExposure, 1), 0.1, 3),
         bloom: clamp(finite(c.bloom, 0.06), 0, 1), vignette: clamp(finite(c.vignette, 0.2), 0, 2), streak: 0,
         taa: true, ssr: reflections, maxCoc: 24,
-        // Without the stage the background stays see-through, as on the classic graph.
-        cutout: !stage,
+        ...model3dApparitionBackground(c, stage),
       },
       producers,
     },

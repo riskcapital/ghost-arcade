@@ -240,6 +240,7 @@ import {
   zoneMiddle,
 } from './native/sensors';
 import { COMPOSITE_FX_LUT_OWNER, lightBounceBlend, liveEffectAudioParams, liveValuesForSceneLayer, LUT_TABLE_PRUNE_DEBOUNCE_MS, memoizedEffectPass, nativeEffectPassAudioKeys, nativeEffectPassDescriptorIds, nativeEffectPassesForLayer, nativeEffectPassesToRender, nativeEffectPassOutputSource, nativeEffectPassReadsAudio, type NativeEffectPassRuntime, nativeEffectPassStructureKey, nativeGpuParams, nativeHeartbeatEffectDescriptors, nativeLayerEdgeEffectsState, type NativeLayerEdgeEffectsState, nativeLutTableIds, nativeUnsupportedEffectTypes, customEffectPrecompileCommands, resetCustomEffectPrecompiles, type OverrideValues, quantizeNative, sameEdgeEffectLayerContext, SHADER_ANIMATION_STALL_MS, sharedIsfAnchors, splitInteractiveOverrides, textClipTime, withLiveCompositionValues } from './native/effects';
+import { nativeCompositorBackgroundOpacity } from './native/backgroundOpacity';
 import { noteLayerFit } from './native/effects';
 import { analogSynthGraph, AUDIO_REACTIVE_ROUTE_KINDS, graphParamsKey, missingNativeGraphRouteRequirements, NATIVE_AUDIO_VISUAL_KINDS, NATIVE_CORE_OWNED_GRAPH_KINDS, NATIVE_EXTERNALLY_QUEUED_GRAPH_KINDS, NATIVE_POINT_CLOUD_MAX_POINTS, nativeGraphBufferBase64, nativeGraphBufferPrefixesForRoute, nativeGraphBufferSafeId, nativeGraphCompositeSourceId, nativeGraphInstrumentIds, nativeGraphInstrumentSourceId, type NativeGraphLayerRoute, nativeGraphManifestById, nativeGraphOutputSource, nativeGraphParamsForLayer, nativeGraphReadyRouteKinds, nativeGraphRenderSource, type NativeGraphRouteKind, type NativeGraphRoutePair, type NativeGraphRouteState, nativePointCloudBufferBase64, nativeShaderCode, scene3dPluginGraph, setForgeLoopCamera, setForgeLoopPeriod, sourceSignature, splatForgeLayerPath, sourceValuesSignature, stableNativeGraphKey, timedNativePluginGraph } from './native/graphs';
 import {
@@ -5638,6 +5639,7 @@ export class NativeRendererSync {
         visible: effectiveVisible,
         blend: layer.type === 'mask' ? 'hierarchy-mask' : canonicalBlendMode(lightBounceBlend(layer)),
         opacity: layer.opacity,
+        bgOpacity: nativeCompositorBackgroundOpacity(layer, nativeGraphRoute?.kind),
         renderQuality: nativeLayerRenderQuality(layer),
         geometrySig: geometrySignature(layer),
         deckMonitorSig: layer._deckMonitorBank
@@ -5733,13 +5735,13 @@ export class NativeRendererSync {
       }
 
       const layerChanged = !prev || prev.z !== snap.z || prev.vjIndex !== snap.vjIndex || prev.visible !== snap.visible || prev.blend !== snap.blend || prev.renderQuality !== snap.renderQuality || prev.deckMonitorSig !== snap.deckMonitorSig || prev.geometrySig !== snap.geometrySig || prev.uvSig !== snap.uvSig || prev.shapeSig !== snap.shapeSig || prev.maskSig !== snap.maskSig;
-      if (!layerChanged && prev.opacity !== snap.opacity) {
+      if (!layerChanged && (prev.opacity !== snap.opacity || prev.bgOpacity !== snap.bgOpacity)) {
         // Only its opacity moved (a fade, a travelling window): the core keeps
         // every field an upsert leaves out, so just the opacity goes. A show
         // with a picture travelling over eighty pieces sent each whole layer
         // (corners, shape and mask points) every frame.
-        commands.push({ type: 'upsert_layer', layer_id: layer.id, z_index: index, blend_mode: layer.type === 'mask' ? 'hierarchy-mask' : canonicalBlendMode(lightBounceBlend(layer)), opacity: layer.opacity });
-      } else if (layerChanged || prev.opacity !== snap.opacity) {
+        commands.push({ type: 'upsert_layer', layer_id: layer.id, z_index: index, blend_mode: layer.type === 'mask' ? 'hierarchy-mask' : canonicalBlendMode(lightBounceBlend(layer)), opacity: layer.opacity, background_opacity: snap.bgOpacity });
+      } else if (layerChanged) {
         commands.push({
           type: 'upsert_layer',
           layer_id: layer.id,
@@ -5747,6 +5749,7 @@ export class NativeRendererSync {
           vj_layer_index: vjLayerIndex,
           blend_mode: layer.type === 'mask' ? 'hierarchy-mask' : canonicalBlendMode(lightBounceBlend(layer)),
           opacity: layer.opacity,
+          background_opacity: snap.bgOpacity,
           render_quality: nativeLayerRenderQuality(layer),
           deck_monitor_bank: layer._deckMonitorBank ?? null,
           deck_monitor_opacity: layer._deckMonitorOpacity ?? 1,

@@ -47,6 +47,7 @@ impl App {
             entry.render_quality = number_at(command, &["render_quality"])
                 .map(|value| (value as f32).clamp(0.2, 1.0));
         }
+        entry.apply_background_opacity(command);
         if let Some(blend_mode) = string_at(command, &["blend_mode"]) {
             entry.blend_code = blend_mode_code(&blend_mode);
         }

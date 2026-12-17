@@ -1056,7 +1056,9 @@ function buildGhostFxLiquidGraph(options: NativePluginGraphOptions): NativePlugi
       name: 'ghostfx-liquid-render', shader_id: 'ghostfx/liquid-render',
       vertex_entry: 'vsRender', fragment_entry: 'fsRender', target: 'source_frame',
       source_id: sceneSourceId, seq: options.frameIndex, clear: true, generate_mips: false,
-      blend: 'replace', vertex_count: 3, instance_count: 1,
+      // Over the cleared backdrop (black at Background opacity, withBackgroundClears):
+      // where the ray misses the liquid it writes nothing, so the backdrop shows.
+      blend: 'alpha', vertex_count: 3, instance_count: 1,
       bindings: [
         uniformBinding,
         readBuf(1, id(dyeIsA ? 'dye-a' : 'dye-b')),
@@ -1713,10 +1715,25 @@ function buildPerformerWorldGraph(options: NativePluginGraphOptions): NativePlug
   };
 }
 
+/**
+ * GhostFX and Hand FX at Background opacity: a pass that starts a picture
+ * starts it on black at that opacity. The core clears to opaque black unless
+ * told otherwise, which turned an opacity of 0 into a black backdrop instead
+ * of the layers below (scenes that draw their own backdrop draw it at the
+ * same opacity on top).
+ */
+export function withBackgroundClears(result: NativePluginGraphBuildResult, bgAlpha: number): NativePluginGraphBuildResult {
+  const passes = (result.config as { render_passes?: Array<Record<string, unknown>> }).render_passes;
+  for (const pass of passes ?? []) {
+    if (pass.clear === true && pass.clear_color === undefined) pass.clear_color = [0, 0, 0, bgAlpha];
+  }
+  return result;
+}
+
 export function buildNativePluginGraph(options: NativePluginGraphOptions): NativePluginGraphBuildResult {
-  if (options.kind === 'ghostfx') return buildGhostFxGraph(options);
+  if (options.kind === 'ghostfx') return withBackgroundClears(buildGhostFxGraph(options), clamp(options.params.ghostfxBgAlpha, 0, 1, GHOSTFX_DEFAULT_BG_ALPHA));
   if (options.kind === 'performer-world') return options.params.interactiveScene ? buildInteractiveGraph(options) : buildPerformerWorldGraph(options);
-  return buildHandGraph(options);
+  return withBackgroundClears(buildHandGraph(options), clamp(options.params.handfxBgAlpha, 0, 1, 0));
 }
 
 export function buildNativeHandInputUpdate(

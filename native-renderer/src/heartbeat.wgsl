@@ -4342,6 +4342,17 @@ fn layer_content(layer_index: u32, layer_uv: vec2<f32>, tl: vec2<f32>, tr: vec2<
       content_alpha = (0.62 + 0.28 * proxy_alpha) * content_mask * shape_mask;
     }
     layer_rgb = apply_native_effects(layer_rgb, layer_index, sample_uv, t);
+    // Background opacity (edge_extra.w is how much of the background to
+    // take away): the picture's dark background is keyed out by its
+    // brightness. The colour is divided by the key, so after the blend the
+    // content keeps its brightness and the layers below fill in the dark.
+    let bg_key = layers[layer_index].edge_extra.w;
+    if (bg_key > 0.0) {
+      let glow = clamp(max(layer_rgb.r, max(layer_rgb.g, layer_rgb.b)) * 2.5, 0.0, 1.0);
+      let keep = mix(1.0, glow, clamp(bg_key, 0.0, 1.0));
+      layer_rgb = select(vec3<f32>(0.0), layer_rgb / max(keep, 1e-4), keep > 1e-4);
+      content_alpha = content_alpha * keep;
+    }
     if (shape_mask <= 0.001) {
       content_alpha = 0.0;
     }
