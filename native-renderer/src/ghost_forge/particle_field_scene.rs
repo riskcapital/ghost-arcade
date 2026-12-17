@@ -379,12 +379,28 @@ impl FieldDesc {
     }
 
     /// What can't change without rebuilding the field.
+    ///
+    /// Live values must stay out of it, or a moving hand rebuilds the whole
+    /// field (and its buffers) every frame: the picture plane (`layer`,
+    /// `layer2.x`) is only laid out at the start for a picture field (target
+    /// mode 3; elsewhere `layer` carries a palm's velocity), and a field drawn
+    /// to tracked joints (mode 4) respawns onto them, never onto its start,
+    /// so where it started can follow the hands.
     pub(crate) fn structure(&self) -> String {
         let s = &self.spec;
+        let picture = (2.5..3.5).contains(&s.target[0]);
+        let tracked = (3.5..4.5).contains(&s.target[0]);
+        let plane = if picture { format!("{:?}|{:?}", s.layer, s.layer2[0]) } else { String::new() };
+        let start = if tracked {
+            let p = &self.start;
+            format!("{}|{:?}|{:?}|{}", p.kind, p.size, p.jitter, p.text)
+        } else {
+            format!("{:?}", self.start)
+        };
         format!(
-            "{}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{:?}|{:?}|{}",
-            s.count, self.modes, s.neighbours, s.volume_res, s.mesh_shape, s.wire_shape, self.start, self.morph, self.dye, self.seed,
-            s.target[0], s.conn[1], s.layer, s.layer2[0], s.cell,
+            "{}|{:?}|{}|{:?}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}|{}|{}|{}",
+            s.count, self.modes, s.neighbours, s.volume_res, s.mesh_shape, s.wire_shape, start, self.morph, self.dye, self.seed,
+            s.target[0], s.conn[1], plane, s.cell,
         )
     }
 
@@ -567,6 +583,60 @@ mod tests {
             assert!(pts.iter().all(|p| p.iter().all(|x| x.is_finite())), "{kind}");
         }
     }
+
+    #[test]
+    fn moving_hands_do_not_change_a_tracked_fields_structure() {
+        // Ink smoke: the right palm's velocity rides in `layer`.
+        let smoke = |vx: f32| FieldDesc::parse(&serde_json::json!({
+            "count": 4096, "target": [4, 0, 0.9, 1], "layer": [vx, 0.3, -0.1, 0], "layer2": [0, 0, 0.7, 2.6],
+            "start": { "shape": "ball", "size": 0.2, "center": [0, -1.4, 0] },
+        }));
+        assert_eq!(smoke(0.0).structure(), smoke(1.7).structure());
+        assert_eq!(smoke(1.7).spec.layer[0], 1.7, "still reaches the shader as a setting");
+        // Singularity: the disc starts where the palms are.
+        let disc = |x: f32| FieldDesc::parse(&serde_json::json!({
+            "count": 4096, "target": [4, 26, 1, 3], "start": { "shape": "ball", "size": 0.2, "center": [x, 1.2, 0.3] },
+        }));
+        assert_eq!(disc(-0.4).structure(), disc(0.9).structure());
+        // What a tracked field does start as still counts.
+        let sized = FieldDesc::parse(&serde_json::json!({ "count": 4096, "target": [4, 26, 1, 3], "start": { "shape": "ball", "size": 0.5, "center": [0, 1.2, 0.3] } }));
+        assert_ne!(disc(0.0).structure(), sized.structure());
+    }
+
+    #[test]
+    fn a_picture_field_still_rebuilds_for_a_new_plane_and_others_for_a_new_start() {
+        let picture = |w: f32| FieldDesc::parse(&serde_json::json!({ "count": 4096, "target": [3, 0, 0, 0], "layer": [0, 1.6, 0, w], "layer2": [1.0, 0, 0, 0] }));
+        assert_ne!(picture(1.6).structure(), picture(2.0).structure());
+        let morph = |x: f32| FieldDesc::parse(&serde_json::json!({ "count": 4096, "target": [1, 0, 0, 0], "start": { "shape": "ball", "size": 1, "center": [x, 1.6, 0] } }));
+        assert_ne!(morph(0.0).structure(), morph(0.5).structure());
+    }
+}
+
+/// Proof that the HandFX looks keep one field while the hands move: reads
+/// the frames `apparitionFx.test.ts` writes to `GA_FX_FRAMES` (each a look
+/// and its producers) and counts the distinct structures per producer.
+#[cfg(test)]
+#[test]
+#[ignore = "reads frames written by apparitionFx.test.ts; run with GA_FX_FRAMES set"]
+fn handfx_frames_keep_one_structure() {
+    let Ok(path) = std::env::var("GA_FX_FRAMES") else { return };
+    let frames: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut seen: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> = Default::default();
+    let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+    for f in &frames {
+        let look = f["look"].as_str().unwrap_or("?");
+        *counts.entry(look.to_string()).or_default() += 1;
+        for (i, p) in f["producers"].as_array().into_iter().flatten().enumerate() {
+            if p["kind"] != "particleField" { continue; }
+            seen.entry(format!("{look}#{i}")).or_default().insert(FieldDesc::parse(p).structure());
+        }
+    }
+    for (k, v) in &seen {
+        let look = k.split('#').next().unwrap();
+        println!("{k}: {} frames, {} distinct structure(s)", counts[look], v.len());
+    }
+    assert!(!seen.is_empty());
+    for (k, v) in &seen { assert_eq!(v.len(), 1, "{k} rebuilt while the hands moved"); }
 }
 
 /// Apparition Studio's particle templates, rendered through the forge

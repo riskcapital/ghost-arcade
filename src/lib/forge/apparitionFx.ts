@@ -581,6 +581,7 @@ function singularity(params: Record<string, unknown>, input: ApparitionFxInput, 
   }
   outer *= size;
   const inner = outer * 0.2;
+  const shown = outer > 0 ? 1 : 0;
   const hot = mix3(accent, [1, 1, 1], 0.75);
   // Born cool at the rim, white-hot as they fall in (colour by age).
   const palette = { a: [...mix3(key, hot, 0.5).map(round), 4], b: [...[0, 1, 2].map((i) => round((hot[i] - key[i]) / 2)), 0.25], c: [0.5, 0.5, 0.5, 0], d: [0.5, 0.5, 0.5, 0] };
@@ -592,15 +593,16 @@ function singularity(params: Record<string, unknown>, input: ApparitionFxInput, 
     target: [4, 26, round(0.6 + 0.9 * swirl), 3], target2: [round(2 * Math.sqrt(26) * 0.9), round(presence), 0, 0],
     emit: [1, life[0], life[1], 0.004], emitCenter: [0, 0, 0, 0],
     nuclei: [[...r3(centre), round(r0 * (presence > 0 ? 1 : 0))], [...axis, round(r1)]],
-    palette, look: [1, round(gain * bright), 1, 0], look2: [0.85, 0.02, 1.1, 0], look3: [0, 0, 0, 0],
+    // No hands: still there (no rebuild when they come back), just unseen.
+    palette, look: [1, round(gain * bright * shown), 1, 0], look2: [0.85 * shown, 0.02, 1.1, 0], look3: [0, 0, 0, 0],
     modes: { grainSize: 0.0013 }, seed,
   });
-  const producers: unknown[] = [];
-  if (outer > 0) {
-    // The disc, almost edge on, and its lensed image: a ring bent up round the hole.
-    producers.push(disc(Math.max(393_216, handFxParticleCount(params) * 0.75), [0, 0.97, 0.24], outer, inner, [3.5, 6], 17, 2.6));
-    producers.push(disc(131_072, [0, 0.1, 1], inner * 1.9, inner * 1.15, [1.5, 2.5], 19, 3.4));
-  }
+  // The disc, almost edge on, and its lensed image: a ring bent up round the hole.
+  // Both stay in the scene without hands, so a hand coming back doesn't rebuild them.
+  const producers: unknown[] = [
+    disc(Math.round(handFxParticleCount(params) * 0.75), [0, 0.97, 0.24], outer, inner, [3.5, 6], 17, 2.6),
+    disc(131_072, [0, 0.1, 1], inner * 1.9, inner * 1.15, [1.5, 2.5], 19, 3.4),
+  ];
   return handScene(aspect, bg, { optics: { exposure: bright, bloom: 0.28, streak: 0.12 } }, producers, 8);
 }
 
