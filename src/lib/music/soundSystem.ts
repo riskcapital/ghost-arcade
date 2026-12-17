@@ -270,17 +270,48 @@ function fast(c: Cut) {
   return ['liquid', 'roller', 'tech', 'jungle'].includes(c.feel);
 }
 
-// Each row is a playable phrase. Reprise the full hook after the contrasting
-// second strain, or let the dub mix answer it in the second half.
+// The eight launchable scenes stay in the same places on the controller.
+// Reprises share a row, so an edit to a phrase comes back later in the set.
+const runningOrders: Record<Feel, Row[]> = {
+  jungle:     ['Chorus', 'Verse', 'Drop', 'Intro', 'Break', 'Verse 2', 'Bridge', 'Drop', 'Chorus', 'Outro'],
+  'one drop': ['Verse', 'Chorus', 'Drop', 'Intro', 'Verse 2', 'Break', 'Bridge', 'Chorus', 'Outro'],
+  pocket:     ['Verse', 'Chorus', 'Bridge', 'Drop', 'Intro', 'Verse 2', 'Break', 'Verse', 'Chorus', 'Outro'],
+  liquid:     ['Verse', 'Chorus', 'Break', 'Intro', 'Bridge', 'Drop', 'Verse 2', 'Bridge', 'Chorus', 'Outro'],
+  roller:     ['Verse', 'Bridge', 'Drop', 'Chorus', 'Intro', 'Verse 2', 'Break', 'Bridge', 'Drop', 'Chorus', 'Outro'],
+  rockers:    ['Chorus', 'Drop', 'Verse', 'Bridge', 'Verse 2', 'Intro', 'Break', 'Chorus', 'Drop', 'Outro'],
+  tech:       ['Bridge', 'Drop', 'Verse', 'Chorus', 'Intro', 'Break', 'Verse 2', 'Bridge', 'Drop', 'Outro'],
+  boogie:     ['Chorus', 'Verse', 'Verse 2', 'Bridge', 'Drop', 'Intro', 'Break', 'Chorus', 'Drop', 'Outro'],
+  steppers:   ['Verse', 'Drop', 'Bridge', 'Chorus', 'Intro', 'Verse 2', 'Break', 'Drop', 'Outro'],
+  dub:        ['Intro', 'Chorus', 'Drop', 'Verse', 'Break', 'Verse 2', 'Bridge', 'Drop', 'Outro'],
+};
 export function structure(c: Cut): Row[] {
-  if (c.feel === 'jungle') return ['Chorus', 'Verse', 'Drop', 'Intro', 'Break', 'Verse 2', 'Bridge', 'Drop', 'Chorus', 'Outro'];
-  if (c.feel === 'one drop') return ['Verse', 'Chorus', 'Drop', 'Intro', 'Verse 2', 'Break', 'Bridge', 'Chorus', 'Outro'];
-  if (c.feel === 'tech') return ['Intro', 'Bridge', 'Drop', 'Verse', 'Chorus', 'Break', 'Verse 2', 'Drop', 'Outro'];
-  if (c.feel === 'dub') return ['Intro', 'Drop', 'Verse', 'Break', 'Chorus', 'Verse 2', 'Bridge', 'Drop', 'Outro'];
-  if (isDub(c)) return ['Intro', 'Verse', 'Chorus', 'Bridge', 'Drop', 'Break', 'Verse 2', 'Chorus', 'Drop', 'Outro'];
-  if (fast(c)) return ['Intro', 'Verse', 'Bridge', 'Drop', 'Chorus', 'Break', 'Verse 2', 'Bridge', 'Chorus', 'Drop', 'Outro'];
-  return ['Intro', 'Verse', 'Chorus', 'Verse 2', 'Bridge', 'Drop', 'Break', 'Chorus', 'Outro'];
+  return [...runningOrders[c.feel]];
 }
+
+// Orchestrate the printed second strain twice. In the breakdown the lead and
+// keys trade complete measures. In the reprise the missing calls leave space
+// for the bass replies. Indices are local to the eight-bar phrase.
+interface Exchange {
+  solo: string;
+  answer: string;
+  soloBars: number[];
+  reprise: number[];
+  low: string;
+}
+
+const exchanges: Record<Feel, Exchange> = {
+  jungle:     { solo: 'keys.prism-reed', answer: 'lead.reed-throw', soloBars: [0, 2, 4, 6], reprise: [0, 2, 3, 6], low: 'bass.below' },
+  'one drop': { solo: 'keys.prism-tine', answer: 'keys.sound-return', soloBars: [0, 1, 4, 5, 6], reprise: [0, 3, 4, 6], low: 'bass.flatwound' },
+  pocket:     { solo: 'lead.prism-flute', answer: 'keys.prism-clav', soloBars: [0, 1, 4, 6], reprise: [1, 2, 4, 5, 6], low: 'bass.prism-rubber' },
+  liquid:     { solo: 'keys.prism-bowl', answer: 'keys.prism-tine', soloBars: [0, 1, 2, 6, 7], reprise: [1, 2, 3, 5], low: 'bass.below' },
+  roller:     { solo: 'lead.pluck-delay', answer: 'keys.prism-bowl', soloBars: [0, 2, 3, 7], reprise: [0, 1, 4, 6], low: 'bass.reese-wide' },
+  rockers:    { solo: 'lead.prism-flute', answer: 'keys.sound-return', soloBars: [0, 2, 4, 5], reprise: [0, 2, 5, 6], low: 'bass.flatwound' },
+  tech:       { solo: 'lead.prism-foil', answer: 'keys.prism-reed', soloBars: [0, 1, 2, 4, 7], reprise: [0, 2, 4, 5], low: 'bass.growl-sub' },
+  boogie:     { solo: 'lead.prism-ribbon', answer: 'keys.prism-clav', soloBars: [1, 3, 5, 6], reprise: [0, 1, 3, 5, 6], low: 'bass.flatwound' },
+  steppers:   { solo: 'lead.reed-throw', answer: 'keys.skank-piano', soloBars: [1, 3, 4, 6], reprise: [1, 3, 5, 6], low: 'bass.sound-system' },
+  dub:        { solo: 'keys.prism-bowl', answer: 'keys.sound-return', soloBars: [0, 2, 3, 6], reprise: [0, 1, 3, 6], low: 'bass.dub-round' },
+};
+
 export function barCount(row: Row) {
   return row === 'Intro' || row === 'Bridge' || row === 'Outro' ? 4 : 8;
 }
@@ -315,16 +346,27 @@ export function breaks(c: Cut, row: Row) {
       p.tracks[v][32 * b + step * 2] = vel;
     };
     const thin = row === 'Intro' || row === 'Outro';
+    // The rhythm section steps out under particular calls of the tune.
+    if (row === 'Verse 2') {
+      if (c.feel === 'roller' && (b === 1 || b === 4)) continue;
+      if (c.feel === 'pocket' && b === 3) continue;
+      if (c.feel === 'dub' && b % 4 === 2) continue;
+    }
     const half = c.feel === 'tech' && row === 'Drop' && b >= 4;
     const cut = dub && row === 'Drop' && (b === 3 || b === 6);
     if (cut || (row === 'Outro' && last)) continue;
     const variation = (b + (row === 'Verse 2' ? 2 : row === 'Drop' ? 1 : 0)) % 4;
-    if (!thin || (!dub && b > 1)) {
+    const rimOnly = row === 'Drop' && c.feel === 'steppers' && (b === 2 || b === 5);
+    if ((!thin || (!dub && b > 1)) && !rimOnly) {
       for (const s of c.kicks[variation]) {
         if (half && s === 10) continue;
         if (row === 'Bridge' && last && s >= 8) continue;
         hit('kick', s, s % 4 === 0 ? 0.98 : s === 10 ? 0.91 : 0.74);
       }
+    }
+    if (rimOnly) {
+      hit('rim', 8, 1);
+      continue;
     }
     for (let s = 0; s < 16; s++) {
       if ((thin && s % 4 !== 2) || (half && s % 4 !== 0) || (row === 'Bridge' && last && s >= 8)) continue;
@@ -390,6 +432,11 @@ export function breaks(c: Cut, row: Row) {
         hit('kick', 12, 0.83);
       }
     }
+    if (row === 'Drop' && c.feel === 'boogie' && turn) {
+      // Leave the last beat to the bass pickup and the keys.
+      for (const track of Object.values(p.tracks)) track.fill(0, b * 32 + 24, b * 32 + 32);
+      continue;
+    }
     if (turn) {
       if (last && (row === 'Verse' || row === 'Drop')) {
         for (const track of Object.values(p.tracks)) track.fill(0, b * 32 + 26, b * 32 + 32);
@@ -425,6 +472,11 @@ function theme(bar: string) {
   return events.map((n) => ({ degree: n.degree, at: (4 * n.offset) / offset, length: (4 * n.dur) / offset }));
 }
 
+const hooks: Partial<Record<Feel, number[]>> = {
+  roller: [0, 1, 3, 5, 6], tech: [0, 2, 3, 6, 7], boogie: [0, 1, 2, 5, 6, 7],
+  rockers: [0, 1, 4, 5, 6], steppers: [1, 2, 3, 5, 7], dub: [0, 2, 4, 6],
+};
+
 export function arrange(c: Cut, row: Row) {
   const dub = isDub(c),
     dnb = fast(c),
@@ -439,12 +491,22 @@ export function arrange(c: Cut, row: Row) {
   const organ = dub && (row === 'Verse' || row === 'Verse 2');
   const echo = dub && ['Drop', 'Outro', 'Bridge'].includes(row);
   const dark = c.feel === 'tech' || c.feel === 'jungle' || c.feel === 'roller';
+  const exchange = exchanges[c.feel];
+  const chorus = hooks[c.feel] ?? (dub ? [0, 2, 3, 5, 6] : dark ? [0, 1, 4, 6] : [0, 1, 2, 4, 5, 6]);
   const tones: Record<LoopRole, string> = {
     bass: 'bass.' + (dark && row === 'Verse' ? 'sound-system' : c.bass),
     chords: 'keys.' + (echo ? 'sound-return' : c.chords),
     lead: c.lead,
     texture: organ ? 'keys.bubble-organ' : 'pad.' + c.texture,
   };
+  if (row === 'Break') {
+    tones.lead = exchange.solo;
+    tones.chords = exchange.answer;
+  }
+  if (row === 'Verse 2') tones.bass = exchange.low;
+  if (row === 'Bridge' && c.feel === 'tech') tones.chords = 'keys.prism-reed';
+  if (row === 'Drop' && c.feel === 'boogie') tones.chords = 'keys.prism-clav';
+
   for (let b = 0; b < bars; b++) {
     const start = row === 'Outro' ? score.length - 4 : second ? score.length / 2 : 0;
     const index = (b + start) % score.length;
@@ -454,31 +516,28 @@ export function arrange(c: Cut, row: Row) {
       parts[role].push({ beat, dur: Math.min(dur, 4 * (b + 1) - beat), note, velocity });
     };
     const melody = theme(score[index]);
-    // Recut the 1907 melody into calls, with whole bars left to the
-    // rhythm section. The response comes from the tune's second strain.
-    if (['Chorus', 'Verse 2', 'Bridge', 'Break'].includes(row)) {
-      const answer = row === 'Verse 2';
-      const open = row === 'Break';
-      const play =
-        row === 'Bridge'
-          ? b === 1 || b === 2
-          : open
-            ? b % 4 < 2
-            : answer
-              ? [1, 3, 4, 6].includes(b)
-              : dub
-                ? [0, 2, 3, 5, 6].includes(b)
-                : dark
-                  ? [0, 1, 4, 6].includes(b)
-                  : b % 4 !== 3;
+    if (row === 'Break') {
+      // One continuous statement of the score, including its rests. Keep
+      // attacks in their printed positions and shorten the echo returns.
+      const solo = exchange.soloBars.includes(b);
+      const gate = !solo && dub ? 0.34 : solo ? 0.91 : 0.65;
+      for (const n of melody) {
+        const voice = leadBase + pitch(n.degree);
+        const velocity = (n.at === 0 ? 0.7 : n.at % 1 ? 0.43 : 0.57) * (solo ? 1 : 0.85);
+        add(solo ? 'lead' : 'chords', n.at, n.length * gate, voice, velocity);
+      }
+    } else if (row === 'Chorus' || row === 'Verse 2' || row === 'Bridge') {
+      const play = row === 'Bridge' ? b === 1 || b === 2
+        : row === 'Verse 2' ? exchange.reprise.includes(b)
+        : chorus.includes(b);
       if (play) {
-        const cut = row === 'Bridge' ? 2 : dark && !open ? 2.5 : dub && !open ? 3 : 4;
+        const cut = row === 'Bridge' ? 2 : dark ? 2.5 : dub ? 3 : 4;
         const call = melody.filter((n) => n.at < cut);
-        const pickup = open ? 0 : dark ? (b % 2 ? 0.25 : 0.75) : dub ? 0.52 : 0.25;
+        const pickup = dark ? (b % 2 ? 0.25 : 0.75) : dub ? 0.52 : 0.25;
         for (const [i, n] of call.entries()) {
-          const at = pickup + n.at * (open ? 1 : dub ? 0.875 : 0.75);
-          const length = n.length * (open ? 0.89 : i === call.length - 1 ? 0.74 : 0.56);
-          add('lead', at, length, leadBase + pitch(n.degree), (i === 0 ? 0.82 : i % 2 ? 0.54 : 0.69) * (open ? 0.8 : 1));
+          const at = pickup + n.at * (dub ? 0.875 : 0.75);
+          const length = n.length * (i === call.length - 1 ? 0.74 : 0.56);
+          add('lead', at, length, leadBase + pitch(n.degree), i === 0 ? 0.82 : i % 2 ? 0.54 : 0.69);
         }
       }
     }
@@ -486,6 +545,8 @@ export function arrange(c: Cut, row: Row) {
       !['Intro', 'Break'].includes(row) &&
       !(row === 'Bridge' && b === 3) &&
       !(row === 'Outro' && b > 0) &&
+      !(row === 'Drop' && c.feel === 'rockers' && b === 3) &&
+      !(row === 'Drop' && c.feel === 'dub' && b >= 5) &&
       !(dub && row === 'Drop' && b === 6)
     ) {
       const line = c.line[(b + (row === 'Verse 2' ? 2 : row === 'Drop' ? 1 : 0)) % 4];
@@ -534,10 +595,10 @@ export function arrange(c: Cut, row: Row) {
     };
     if (echo) {
       if (b === 0 || b === bars - 2 || (row === 'Drop' && b === 3)) chord(b === 3 ? 2.52 : 0.52, 0.15, 0.82);
-    } else if (row === 'Break' || row === 'Intro') {
+    } else if (row === 'Intro') {
       if (!dub || b % 2 === 0) chord(dub ? 0.53 : 0, dub ? 0.13 : dark ? 0.23 : 1.6, 0.55);
       if (dub && b % 2 === 0) chord(2.52, 0.13, 0.68);
-    } else if (dub) {
+    } else if (row !== 'Break' && dub) {
       for (const s of [2, 6, 10, 14]) {
         if ((b % 4 === 3 && s >= 10) || (row === 'Verse 2' && s === 6)) continue;
         chord(s / 4 + 0.024, 0.12, s === 6 || s === 14 ? 0.77 : 0.63);
@@ -549,7 +610,7 @@ export function arrange(c: Cut, row: Row) {
           }
         }
       }
-    } else if (row !== 'Drop' || b % 4 === 3) {
+    } else if (row !== 'Break' && (row !== 'Drop' || b % 4 === 3)) {
       const placements = dark
         ? [[6], [3, 14], [], [7, 10]][b % 4]
         : dnb
@@ -564,7 +625,7 @@ export function arrange(c: Cut, row: Row) {
     }
     if (['Intro', 'Bridge', 'Chorus', 'Break', 'Outro'].includes(row)) {
       // Clear the floor for the bass and let the upper voices hang in the gaps.
-      if (row !== 'Chorus' || b % 4 === 2) {
+      if ((row !== 'Chorus' || b % 4 === 2) && (row !== 'Outro' || b < 3)) {
         for (const d of [2, 6])
           add(
             'texture',

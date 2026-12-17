@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { buildDemoSongs, demoLooks } from './demoSongs';
 import { hasVisuals } from './clipStack';
-import { voiceShaderByFile } from './visualScenes';
+import { readFileSync } from 'node:fs';
+import { kitById } from './tone/kits';
+import { toneById } from './tone/tones';
+import { specterVoiceCode } from './specterVoices';
+import { shaderInputs, voiceShaderByFile } from './visualScenes';
 import { patternBeats } from './drumPattern';
 import { TRACK_IDS, normalizeSession } from './session';
 import { normalizeSections, sectionAtBar, sectionsBars } from './songs';
@@ -21,6 +25,32 @@ describe('demo songs', () => {
       for (const section of song.sections) {
         expect(TRACK_IDS.some((t) => song.session[t][section.row])).toBe(true);
         expect(section.bars % 4).toBe(0);
+      }
+    }
+  });
+
+  it('opens with the four preview arrangements, then gives every cut its own running order and break', () => {
+    const previews = [
+      ['Feather / Splice', 'Chorus', 'Verse', 'Drop'],
+      ['Moonshine / Black River', 'Verse', 'Chorus', 'Dub'],
+      ['Mountain / High Wire', 'Verse', 'Chorus'],
+      ['Birdyzeena / After Rain', 'Verse', 'Chorus'],
+    ];
+    previews.forEach(([name, ...opening], i) => {
+      expect(songs[i].name).toBe(name);
+      expect(songs[i].sections.slice(0, opening.length).map(s => s.name)).toEqual(opening);
+    });
+    expect(new Set(songs.map(s => s.sections.map(section => section.row).join())).size).toBe(10);
+    for (const song of songs) {
+      const row = song.sections.find(s => s.name === 'Break')!.row;
+      const handoff = Array.from({ length: 8 }, (_, bar) =>
+        [song.session.lead[row], song.session.chords[row]].filter(c =>
+          c?.kind === 'notes' && c.notes.some(n => Math.floor(n.beat / 4) === bar)
+        ).length);
+      expect(handoff, song.name).toEqual(Array(8).fill(1));
+      for (const track of TRACK_IDS) for (const clip of song.session[track]) {
+        if (clip?.kind === 'notes') expect(toneById(clip.tone), clip.tone).toBeDefined();
+        if (clip?.kind === 'beat') expect(kitById(clip.kit), clip.kit).toBeDefined();
       }
     }
   });
@@ -75,6 +105,42 @@ describe("the demo set's pictures", () => {
     expect(new Set(looks).size).toBe(looks.length);
   });
 
+  it('ships every cue, with a playable accent, a visible base and at most one 3D scene per row', () => {
+    const seen = new Set<string>();
+    let scenes = 0;
+    for (const song of songs) {
+      for (let row = 0; row < 8; row++) {
+        const items = TRACK_IDS.flatMap(t => song.session[t][row]?.stack?.items ?? []);
+        expect(items.filter(i => i.voice?.auto && i.voice.follow === 'played')).toHaveLength(1);
+        expect(items.some(i => i.voice?.file.startsWith('VX-') && !i.voice.auto && !i.voice.clear)).toBe(true);
+        expect(items.length).toBeLessThanOrEqual(3);
+        expect(items.filter(i => i.voice?.bind).length).toBeLessThanOrEqual(1);
+        for (const item of items) {
+          const file = item.voice!.file;
+          seen.add(file);
+          const spec = specterVoiceCode(file);
+          const code = spec ?? readFileSync('public/ISF/' + file, 'utf8');
+          const inputs = shaderInputs(code);
+          if (spec) {
+            scenes++;
+            expect(item.voice?.bind?.hits).toBeTruthy();
+            expect(item.voice?.bind?.swell).toBeTruthy();
+            if (inputs.some(i => i.NAME === 'look')) expect(item.params.look, file).toBeGreaterThan(0);
+          }
+          for (const [key, value] of Object.entries(item.params)) {
+            const input = inputs.find(i => i.NAME === key);
+            expect(input, file + '/' + key).toBeDefined();
+            if (input?.VALUES) expect(input.VALUES).toContain(value);
+            if (input?.MIN !== undefined) expect(value).toBeGreaterThanOrEqual(input.MIN);
+            if (input?.MAX !== undefined) expect(value).toBeLessThanOrEqual(input.MAX);
+          }
+        }
+      }
+    }
+    expect(scenes).toBe(24);
+    expect(seen).toEqual(new Set(demoLooks()));
+  });
+
   it('gives every section of every song a look of its own', () => {
     for (const song of songs) {
       const seen: string[] = [];
@@ -83,8 +149,7 @@ describe("the demo set's pictures", () => {
         expect(files.length, `${song.name} row ${row + 1}`).toBeGreaterThan(0);
         seen.push(files.sort().join('+'));
       }
-      // Intro and outro share a look on purpose, and the two verses share their drum look; no other two rows match.
-      expect(new Set(seen).size, song.name).toBeGreaterThanOrEqual(7);
+      expect(new Set(seen).size, song.name).toBe(8);
     }
   });
 });

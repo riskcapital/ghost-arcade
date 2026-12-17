@@ -103,7 +103,7 @@ import { LiveInputs, type BandInputSpec } from './liveInput';
 import { InputNoteRoles, overallInputStatus, type BandInputStatus } from './bandInputs';
 import { BassFollower, droneShift } from './bassFollow';
 import type { TrackerEvent } from './inputTracker';
-import { setStudioDriver, studioHostsLive } from './studioPlugin';
+import { setStudioDriver, studioHostsLive, studioVoiceCode } from './studioPlugin';
 import { bowlSlotNotes } from './soundSlots';
 import { DUB_SHOT_NOTE, type DubShot } from './dubShots';
 import type { DubSample } from './dubShotAudio';
@@ -1292,6 +1292,12 @@ function undressTrack(track: TrackId): void {
 
 /** On the clip's start (`atMs` from now): its effects go in on its channel and its visuals fade in (stackRuntime.ts). */
 function dressTrack(track: TrackId, clip: SessionClip, atMs: number): void {
+  // Start loading the next row's shaders while its launch is queued.
+  if (typeof document !== 'undefined' && document.baseURI) {
+    for (const item of clip.stack?.items ?? []) if (item.voice) studioVoiceCode(item.voice.file);
+  }
+  const songId = get(musicStudio).currentSongId;
+  let lastStack = clip.stack;
   // Every playing clip is noted on its track, effects or not, so effects
   // added to it while it plays come in at once.
   const prev = dressingTimers.get(track);
@@ -1308,7 +1314,13 @@ function dressTrack(track: TrackId, clip: SessionClip, atMs: number): void {
       trackName: TRACKS.find((t) => t.id === track)?.label ?? track,
       clipName: clip.name,
       clipId: clip.id,
-      resolve: () => findClip(get(musicStudio).session, clip.id)?.clip.stack,
+      resolve: () => {
+        // The new grid can arrive a bar before its music. Keep the last
+        // edited picture through the outgoing clip's scheduled crossfade.
+        const studio = get(musicStudio);
+        if (studio.currentSongId === songId) lastStack = findClip(studio.session, clip.id)?.clip.stack;
+        return lastStack;
+      },
     });
   }, atMs));
 }
@@ -1537,7 +1549,7 @@ export function stopAllLoops(): void {
 /** A loop's note on the clip's own tone, when it has one. */
 function onTone(slot: LoopSlot, event: NoteEvent): NoteEvent {
   const tone = 'tone' in slot.loop ? slot.loop.tone : undefined;
-  return tone ? { ...event, tone } : event;
+  return { ...event, loopRole: slot.loop.role, ...(tone ? { tone } : {}) };
 }
 
 function endLoopSlot(slot: LoopSlot, atBeat: number): void {

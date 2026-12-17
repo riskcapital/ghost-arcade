@@ -1,6 +1,9 @@
 /** Ten stage arrangements of the 1907 Jamaican tunes in soundSystem.ts.
  * Clip visuals use the same row plan as the performance grid.
  */
+import { getShaderDef } from '../renderer/gpuShaderCatalog';
+import { specterVoiceFile } from './specterVoices';
+import type { VoiceSourceId } from './visualVoices';
 import { voiceItem, type ClipStack, type StackItem } from './clipStack';
 import { arrange, barCount, breaks, cuts, isDub, rows as ROWS, structure, type Row } from './soundSystem';
 import type { MusicKey } from './studioSets';
@@ -18,7 +21,7 @@ type FxDef = [EffectType, EffectParams?];
 interface LayerDef {
   v: string;
   /** The sound it follows; the clip's own part when left out. */
-  follow?: string;
+  follow?: VoiceSourceId;
   blend?: BlendMode;
   opacity?: number;
   /** Only its subject draws, over the layers under it. */
@@ -35,28 +38,124 @@ interface LookDef {
   fx?: FxDef[];
 }
 
-/**
- * What a look is for. calm: held chords (intro, break, outro). rest: the
- * break and the pads around it. groove: the verse drums. bass: the verse
- * bass. lift: the bridge's build. peak: the drop and chorus drums. drive: the
- * drop and chorus bass. hook: the lead, wherever it plays.
- */
+// Each row has a distinct visual phrase.
 type LookRole = 'calm' | 'rest' | 'groove' | 'bass' | 'lift' | 'peak' | 'drive' | 'hook';
 
-/** Which look each part brings in each section; a part not listed brings none. */
-const PLAN: Record<Row, Partial<Record<TrackId, LookRole>>> = {
-  Intro: { chords: 'calm', texture: 'rest' },
-  Verse: { beats: 'groove', bass: 'bass' },
-  Bridge: { beats: 'lift', bass: 'bass', lead: 'hook', texture: 'lift' },
-  Drop: { beats: 'peak', bass: 'drive', chords: 'groove' },
-  Chorus: { beats: 'peak', bass: 'drive', lead: 'hook' },
-  Break: { bass: 'rest', chords: 'calm', lead: 'hook', texture: 'rest' },
-  'Verse 2': { beats: 'groove', bass: 'bass', lead: 'hook' },
-  Outro: { chords: 'calm', bass: 'rest', texture: 'rest' },
+// Keep the stage on the rhythm track, or on the pad during the breakdown.
+// The bass brings the sculpture. The keys carry an independent live overlay.
+// These three faders can be ridden or muted individually in Visuals.
+const PLAN: Record<Row, [LookRole, 'beats' | 'texture', VoiceSourceId]> = {
+  Intro: ['calm', 'texture', 'pad'],
+  Verse: ['groove', 'beats', 'kick'],
+  Bridge: ['lift', 'beats', 'all'],
+  Drop: ['drive', 'beats', 'bass'],
+  Chorus: ['peak', 'beats', 'kick'],
+  Break: ['hook', 'texture', 'lead'],
+  'Verse 2': ['bass', 'beats', 'bass'],
+  Outro: ['rest', 'texture', 'pad'],
 };
 
-/** The sound a layer follows when its look does not say. */
-const TRACK_FOLLOW: Record<TrackId, string> = { beats: 'kick', bass: 'bass', lead: 'lead', chords: 'chords', texture: 'pad' };
+interface Sculpture {
+  id: string;
+  scenes: Partial<Record<Row, {
+    look?: string;
+    follow: VoiceSourceId;
+    swell: VoiceSourceId;
+    hits: VoiceSourceId;
+    params: Record<string, number>;
+  }>>;
+}
+
+interface Show {
+  keys: string;
+  cue: string;
+  sculpture?: Sculpture;
+}
+
+// Look names survive reordering in the Forge catalog. Only the saved clip
+// stores the numeric choice used by the ordinary voice editor.
+const SHOWS: Record<keyof typeof cuts, Show> = {
+  magnet: {
+    keys: 'WireCorrupt',
+    cue: 'Ride the bass visual to peel the steel away. Play keys to scramble the wire cage.',
+    sculpture: { id: 'forge-mill', scenes: {
+      Chorus: { look: 'mercury', follow: 'lead', swell: 'bass', hits: 'snare', params: { memory: 0.74, pressure: 0.32 } },
+      Drop: { look: 'razor', follow: 'bass', swell: 'bass', hits: 'kick', params: { sweep: 1.58, fracture: 0.82 } },
+      'Verse 2': { look: 'ecdysis', follow: 'lead', swell: 'chords', hits: 'snare', params: { regrowth: 0.38, cohesion: 0.62 } },
+    } },
+  },
+  moss: {
+    keys: 'SpiralGalaxy',
+    cue: 'The low end opens the flower. Let the rim light the petals and play keys for a spiral of stars.',
+    sculpture: { id: 'forge-bloom', scenes: {
+      Verse: { look: 'bud', follow: 'chords', swell: 'bass', hits: 'snare', params: { petals: 19, breath: 0.33 } },
+      Chorus: { look: 'abyss', follow: 'lead', swell: 'bass', hits: 'snare', params: { petals: 34, curl: 0.64, cilia: 1.45 } },
+      Drop: { look: 'spore', follow: 'bass', swell: 'bass', hits: 'snare', params: { breath: 0.71, open: 0.2 } },
+    } },
+  },
+  aurora: {
+    keys: 'LightLines',
+    cue: 'Watch the clav pluck the strings, then the flute take over. Play keys to send light down the corridor.',
+    sculpture: { id: 'forge-loom', scenes: {
+      Verse: { look: 'wire', follow: 'chords', swell: 'bass', hits: 'snare', params: { mode: 3, amplitude: 1.23 } },
+      Chorus: { look: 'hammer', follow: 'lead', swell: 'bass', hits: 'kick', params: { mode: 5, gauge: 1.8, audio: 2.4 } },
+      'Verse 2': { look: 'vespers', follow: 'chords', swell: 'lead', hits: 'snare', params: { memory: 0.76, mode: 2 } },
+    } },
+  },
+  velvet: {
+    keys: 'MeteorShower',
+    cue: 'Play keys for falling sparks over the jets. The snare turns the current in the chorus.',
+    sculpture: { id: 'fluid-riders', scenes: {
+      Verse: { follow: 'chords', swell: 'bass', hits: 'kick', params: { flowSpeed: 0.32, vorticity: 2.6, exposure: 1.04 } },
+      Chorus: { follow: 'lead', swell: 'bass', hits: 'snare', params: { circulation: -1.28, vorticity: 5.3, flowSpeed: 0.63 } },
+      Drop: { follow: 'bass', swell: 'bass', hits: 'kick', params: { circulation: 1.66, flowSpeed: 0.76, intensity: 1.28 } },
+    } },
+  },
+  chrome: {
+    keys: 'Circuit',
+    cue: 'Pull down the drums visual to isolate the liquid glass. Keys trace a circuit over the surface.',
+    sculpture: { id: 'forge-matter', scenes: {
+      Verse: { follow: 'bass', swell: 'bass', hits: 'snare', params: { deform: 0.33, twist: -0.8, drift: 0.69 } },
+      Drop: { follow: 'bass', swell: 'bass', hits: 'kick', params: { size: 1.19, detail: 3.1, deform: 0.69, twist: 2.3 } },
+      Chorus: { follow: 'lead', swell: 'bass', hits: 'snare', params: { size: 0.94, detail: 2.8, drift: 1.32, goo: 1.7 } },
+    } },
+  },
+  current: {
+    keys: 'Stairs',
+    cue: 'Cross-stick steps the clock in the chorus. The kick takes over in Dub. Keys add concentric steps.',
+    sculpture: { id: 'forge-orrery', scenes: {
+      Chorus: { look: 'hour', follow: 'lead', swell: 'bass', hits: 'snare', params: { rings: 9, metal: 0.88 } },
+      Drop: { look: 'kiln', follow: 'bass', swell: 'bass', hits: 'kick', params: { rings: 5, glaze: 0.77 } },
+      'Verse 2': { look: 'tide', follow: 'chords', swell: 'bass', hits: 'snare', params: { rings: 7, rough: 0.19 } },
+    } },
+  },
+  blacksteel: {
+    keys: 'TileFlip',
+    cue: 'Let the half-time snare open the vault. Play keys across the tiled wall as the bass returns.',
+    sculpture: { id: 'forge-tectonic', scenes: {
+      Bridge: { look: 'masonry', follow: 'chords', swell: 'bass', hits: 'kick', params: { columns: 7, rows: 3 } },
+      Drop: { look: 'vault', follow: 'bass', swell: 'bass', hits: 'snare', params: { tiles: 5, width: 1.18 } },
+      Chorus: { look: 'aftershock', follow: 'lead', swell: 'bass', hits: 'kick', params: { columns: 6, rows: 9 } },
+    } },
+  },
+  cobalt: {
+    keys: 'LedWall',
+    cue: 'Play keys to light the LED wall. Switch between the chorus tower and the split panels in Drop.',
+  },
+  oxide: {
+    keys: 'SignalTear',
+    cue: 'Ride the smoke against the bass. Play keys for horizontal tears while the rim echoes.',
+    sculpture: { id: 'smoke-riders', scenes: {
+      Verse: { follow: 'chords', swell: 'bass', hits: 'kick', params: { smokeDensity: 4.2, flowSpeed: 0.29 } },
+      Drop: { follow: 'bass', swell: 'bass', hits: 'snare', params: { smokeDensity: 6.1, vorticity: 5.7, circulation: -1.26 } },
+      Chorus: { follow: 'lead', swell: 'bass', hits: 'kick', params: { smokeGlow: 1.18, circulation: 1.5, flowSpeed: 0.58 } },
+    } },
+  },
+  tinroof: {
+    keys: 'SyncRoll',
+    cue: 'Let the picture feed back into itself in the chorus. Hold a key to roll the frame through the tape return.',
+  },
+};
 
 interface DemoDef {
   cut: keyof typeof cuts;
@@ -65,7 +164,7 @@ interface DemoDef {
   grade: StudioGrade;
   /** Glow, trails, grain (0-1). */
   finish: [number, number, number];
-  /** Bars between visual changes (the music speeds it up and slows it down). */
+  /** Change interval if the performer switches to auto-mix. */
   turn: 0.5 | 1 | 2 | 4;
   looks: Record<LookRole, LookDef>;
 }
@@ -80,11 +179,11 @@ const DEMOS: DemoDef[] = [
     looks: {
       calm: { layers: [{ v: 'Silk', drift: 0.3 }, { v: 'Breath', clear: true }], fx: [['halation']] },
       rest: { layers: [{ v: 'Horizon', follow: 'pad', drift: 0.3 }, { v: 'Fireflies', clear: true }] },
-      groove: { layers: [{ v: 'RippleTank' }, { v: 'GlassSpheres', follow: 'hats', clear: true }] },
+      groove: { layers: [{ v: 'RippleTank' }] },
       bass: { layers: [{ v: 'Caustics', opacity: 0.7, drift: 0.3 }, { v: 'LiquidLight', clear: true }] },
       lift: { layers: [{ v: 'Waterfall', follow: 'all' }], fx: [['zoomBlur', { amount: 0.25 }]] },
-      peak: { layers: [{ v: 'LiquidGlass' }, { v: 'Starburst', follow: 'snare', blend: 'add', opacity: 0.5 }] },
-      drive: { layers: [{ v: 'Riverlight', opacity: 0.7, drift: 0.3 }, { v: 'SoapFilm', clear: true }] },
+      peak: { layers: [{ v: 'LiquidGlass' }] },
+      drive: { layers: [{ v: 'Riverlight', opacity: 0.7, drift: 0.3 }] },
       hook: { layers: [{ v: 'Contour', follow: 'all', opacity: 0.55, drift: 0.3 }, { v: 'Bismuth', clear: true }], fx: [['halation']] },
     },
   },
@@ -96,11 +195,11 @@ const DEMOS: DemoDef[] = [
     looks: {
       calm: { layers: [{ v: 'MoltenChrome', drift: 0.3 }], fx: [['anamorphicStreak']] },
       rest: { layers: [{ v: 'PrismBeam', opacity: 0.7, drift: 0.3 }, { v: 'Crystal', clear: true }] },
-      groove: { layers: [{ v: 'OpBands' }], fx: [['mirror']] },
+      groove: { layers: [{ v: 'OpBands' }] },
       bass: { layers: [{ v: 'TunnelLines', opacity: 0.6 }, { v: 'Quicksilver', clear: true }] },
       lift: { layers: [{ v: 'DrosteFrames', follow: 'all' }], fx: [['zoomBlur', { amount: 0.25 }]] },
-      peak: { layers: [{ v: 'Stack' }, { v: 'OpDisc', follow: 'snare', clear: true }], fx: [['rgbShift', { rgbShiftAmount: 0.006 }]] },
-      drive: { layers: [{ v: 'Ferrofluid' }], fx: [['chromaticAberration', { amount: 0.3 }]] },
+      peak: { layers: [{ v: 'Stack' }] },
+      drive: { layers: [{ v: 'Ferrofluid' }] },
       hook: { layers: [{ v: 'GlassBlocks', follow: 'all', opacity: 0.5, drift: 0.3 }, { v: 'Kaleidobloom', clear: true }] },
     },
   },
@@ -112,10 +211,10 @@ const DEMOS: DemoDef[] = [
     looks: {
       calm: { layers: [{ v: 'Ridgelines', drift: 0.3 }], fx: [['godRays']] },
       rest: { layers: [{ v: 'Aurora', drift: 0.3 }, { v: 'Starfield', follow: 'hats', blend: 'add', opacity: 0.6 }] },
-      groove: { layers: [{ v: 'Louvers' }, { v: 'PulseBars', follow: 'snare', blend: 'add', opacity: 0.55 }] },
+      groove: { layers: [{ v: 'Louvers' }] },
       bass: { layers: [{ v: 'RoseCurves' }] },
       lift: { layers: [{ v: 'KineticLights', follow: 'all' }], fx: [['zoomBlur', { amount: 0.3 }]] },
-      peak: { layers: [{ v: 'InfinityRoom' }, { v: 'Armillary', follow: 'snare', clear: true }], fx: [['mirror']] },
+      peak: { layers: [{ v: 'InfinityRoom' }] },
       drive: { layers: [{ v: 'Moire', opacity: 0.8 }, { v: 'BrokenMirror', clear: true }] },
       hook: { layers: [{ v: 'Loom', follow: 'all', opacity: 0.55, drift: 0.3 }, { v: 'Knotwork', clear: true }], fx: [['halation']] },
     },
@@ -130,9 +229,9 @@ const DEMOS: DemoDef[] = [
       rest: { layers: [{ v: 'Remnant', drift: 0.25 }] },
       groove: { layers: [{ v: 'Pillars' }, { v: 'LaserLattice', follow: 'snare', blend: 'add', opacity: 0.6 }] },
       bass: { layers: [{ v: 'SpeakerStack' }], fx: [['scanlines', { scanlinesIntensity: 0.35 }]] },
-      lift: { layers: [{ v: 'TestPattern', follow: 'all' }], fx: [['zoomBlur', { amount: 0.35 }]] },
-      peak: { layers: [{ v: 'Megastructure' }, { v: 'ScanHead', follow: 'snare', clear: true }], fx: [['rgbShift', { rgbShiftAmount: 0.004 }]] },
-      drive: { layers: [{ v: 'Survey', drift: 0.2 }, { v: 'Oscillogram', blend: 'add', opacity: 0.8 }] },
+      lift: { layers: [{ v: 'TestPattern', follow: 'all' }] },
+      peak: { layers: [{ v: 'Megastructure' }] },
+      drive: { layers: [{ v: 'Survey', drift: 0.2 }] },
       hook: { layers: [{ v: 'Automaton', follow: 'all', opacity: 0.6 }, { v: 'Engraving', clear: true }] },
     },
   },
@@ -145,9 +244,9 @@ const DEMOS: DemoDef[] = [
       calm: { layers: [{ v: 'Colorizer', drift: 0.3 }] },
       rest: { layers: [{ v: 'ScanField', drift: 0.3 }] },
       groove: { layers: [{ v: 'Barcode' }, { v: 'BarcodeVertical', follow: 'hats', blend: 'add', opacity: 0.5 }] },
-      bass: { layers: [{ v: 'Datamosh' }, { v: 'DataStream', blend: 'add', opacity: 0.6 }] },
+      bass: { layers: [{ v: 'Datamosh' }] },
       lift: { layers: [{ v: 'Sorter', follow: 'all' }] },
-      peak: { layers: [{ v: 'GlitchCollage' }, { v: 'WrongStride', follow: 'snare', blend: 'add', opacity: 0.6 }] },
+      peak: { layers: [{ v: 'GlitchCollage' }] },
       drive: { layers: [{ v: 'Databend' }] },
       hook: { layers: [{ v: 'Spectra', follow: 'all', opacity: 0.6 }, { v: 'DataPlot', clear: true }] },
     },
@@ -163,8 +262,8 @@ const DEMOS: DemoDef[] = [
       groove: { layers: [{ v: 'LedGrid' }, { v: 'ScopeGrid', follow: 'snare', blend: 'add', opacity: 0.5 }] },
       bass: { layers: [{ v: 'Wobbulator' }] },
       lift: { layers: [{ v: 'VideoSynth', follow: 'all' }], fx: [['glitch', { glitchIntensity: 0.25 }]] },
-      peak: { layers: [{ v: 'LedMonolith' }, { v: 'Shockwave', follow: 'snare', blend: 'add', opacity: 0.5 }], fx: [['rgbShift', { rgbShiftAmount: 0.006 }]] },
-      drive: { layers: [{ v: 'Panels' }, { v: 'BeamBurn', blend: 'add', opacity: 0.6 }] },
+      peak: { layers: [{ v: 'LedMonolith', params: { diodes: 0.46, turn: 0.26, gloss: 0.85 } }, { v: 'Shockwave', follow: 'snare', blend: 'add', opacity: 0.5 }], fx: [['rgbShift', { rgbShiftAmount: 0.006 }]] },
+      drive: { layers: [{ v: 'Panels', params: { splits: 4, panels: 3, gap: 0.16, decay: 0.72 } }, { v: 'BeamBurn', blend: 'add', opacity: 0.6 }] },
       hook: { layers: [{ v: 'Scope', follow: 'all', opacity: 0.6, drift: 0.3 }, { v: 'DitherStorm', clear: true }] },
     },
   },
@@ -176,11 +275,11 @@ const DEMOS: DemoDef[] = [
     looks: {
       calm: { layers: [{ v: 'Lightwell', drift: 0.3 }] },
       rest: { layers: [{ v: 'TapeLoop', drift: 0.3 }] },
-      groove: { layers: [{ v: 'Slabs' }, { v: 'Pulsar', blend: 'add', opacity: 0.5 }] },
+      groove: { layers: [{ v: 'Slabs' }] },
       bass: { layers: [{ v: 'Maelstrom', drift: 0.2 }], fx: [['twirl', { amount: 0.2 }]] },
       lift: { layers: [{ v: 'FrameStore', follow: 'all' }] },
-      peak: { layers: [{ v: 'Inkwell' }, { v: 'ShardBreak', follow: 'snare', clear: true }] },
-      drive: { layers: [{ v: 'PointCloud', opacity: 0.7, drift: 0.2 }, { v: 'RingedPlanet', clear: true }] },
+      peak: { layers: [{ v: 'Inkwell' }] },
+      drive: { layers: [{ v: 'PointCloud', opacity: 0.7, drift: 0.2 }] },
       hook: { layers: [{ v: 'Scanner', follow: 'all', opacity: 0.55, drift: 0.3 }, { v: 'Glyphs', clear: true }] },
     },
   },
@@ -195,8 +294,8 @@ const DEMOS: DemoDef[] = [
       groove: { layers: [{ v: 'PlasmaCells', drift: 0.2 }] },
       bass: { layers: [{ v: 'Morphogen', opacity: 0.7, drift: 0.2 }, { v: 'BaitBall', clear: true }] },
       lift: { layers: [{ v: 'Hyperbolic', follow: 'all' }] },
-      peak: { layers: [{ v: 'FractalCoral' }], fx: [['kaleidoscope', { kaleidoscopeSegments: 8 }]] },
-      drive: { layers: [{ v: 'Swarm', drift: 0.2 }, { v: 'DoubleHelix', clear: true }] },
+      peak: { layers: [{ v: 'FractalCoral' }] },
+      drive: { layers: [{ v: 'Swarm', drift: 0.2 }] },
       hook: { layers: [{ v: 'Marbling', opacity: 0.45, drift: 0.3 }, { v: 'JuliaJewel', clear: true }] },
     },
   },
@@ -211,7 +310,7 @@ const DEMOS: DemoDef[] = [
       groove: { layers: [{ v: 'EchoRings' }, { v: 'SpeakerCone', clear: true }] },
       bass: { layers: [{ v: 'Undertow', drift: 0.2 }] },
       lift: { layers: [{ v: 'Spring', follow: 'all' }] },
-      peak: { layers: [{ v: 'VHSTracking' }, { v: 'Cymatics', follow: 'snare', blend: 'add', opacity: 0.5 }] },
+      peak: { layers: [{ v: 'VHSTracking' }] },
       drive: { layers: [{ v: 'Clockwork' }] },
       hook: { layers: [{ v: 'Interlace', follow: 'all', opacity: 0.5 }, { v: 'OscBank', clear: true }] },
     },
@@ -227,16 +326,23 @@ const DEMOS: DemoDef[] = [
       groove: { layers: [{ v: 'LiquidSignal' }] },
       bass: { layers: [{ v: 'Caustic', drift: 0.2 }] },
       lift: { layers: [{ v: 'Paisley', follow: 'all' }] },
-      peak: { layers: [{ v: 'Feedback' }, { v: 'Mandala', follow: 'snare', clear: true }] },
+      peak: { layers: [{ v: 'Feedback', follow: 'chords', params: { zoom: -0.21, rotate: 0.14, gain: 0.71, shift: 0.23 } }, { v: 'Mandala', follow: 'snare', clear: true }] },
       drive: { layers: [{ v: 'MeltBow' }] },
-      hook: { layers: [{ v: 'Plotter', follow: 'all', drift: 0.3 }, { v: 'TimeSlice', clear: true }] },
+      hook: { layers: [{ v: 'Plotter', follow: 'all', drift: 0.3 }, { v: 'TimeSlice', follow: 'chords', clear: true, params: { twist: 0.32, cuts: 0.64, glow: 0.39 } }] },
     },
   },
 ];
 
 /** Every look the demo set uses, as shader file names (for checking them against the library). */
 export function demoLooks(): string[] {
-  return DEMOS.flatMap((d) => Object.values(d.looks).flatMap((look) => look.layers.map((l) => `VX-${l.v}.fs`)));
+  return DEMOS.flatMap((d) => {
+    const show = SHOWS[d.cut];
+    return [
+      ...Object.values(d.looks).flatMap((look) => look.layers.map((l) => `VX-${l.v}.fs`)),
+      `VX-${show.keys}.fs`,
+      ...(show.sculpture ? [specterVoiceFile(show.sculpture.id)] : []),
+    ];
+  });
 }
 
 /** A small stable number from a string, for each layer's own drift. */
@@ -251,9 +357,9 @@ function effects(id: string, defs: FxDef[] | undefined): Effect[] {
 }
 
 /** A clip's visuals from a look, each layer following its sound. A stack lists its top layer first. */
-function stackFrom(id: string, look: LookDef, track: TrackId): ClipStack {
+function stackFrom(id: string, look: LookDef, follow: VoiceSourceId): ClipStack {
   const items = look.layers.map((layer, i): StackItem => {
-    const item = voiceItem(`${id}:${i}`, `VX-${layer.v}.fs`, layer.follow ?? TRACK_FOLLOW[track]);
+    const item = voiceItem(`${id}:${i}`, `VX-${layer.v}.fs`, layer.follow ?? follow);
     return {
       ...item,
       voice: { ...item.voice!, ...(layer.clear ? { clear: true } : {}) },
@@ -261,10 +367,37 @@ function stackFrom(id: string, look: LookDef, track: TrackId): ClipStack {
       opacity: layer.opacity ?? 1,
       params: { ...(layer.params ?? {}) },
       effects: effects(`${id}:${i}`, layer.fx),
-      ...(layer.drift ? { drift: { on: true, amount: layer.drift, speed: 0.25, seed: seedOf(`${id}:${i}`) } } : {}),
+      ...(layer.drift ? { drift: { on: true, amount: layer.drift, speed: 0.25, seed: seedOf(layer.v) } } : {}),
     };
   });
   return { items: items.reverse(), blend: 'screen', opacity: 1, effects: effects(id, look.fx) };
+}
+
+function stageRow(def: DemoDef, session: Session, row: Row, index: number) {
+  const show = SHOWS[def.cut];
+  const [look, track, follow] = PLAN[row];
+  const backdrop = session[track][index]!;
+  const stack = stackFrom(backdrop.id, def.looks[look], follow);
+  backdrop.stack = stack;
+  const sculpture = show.sculpture;
+  const scene = sculpture?.scenes[row];
+  if (sculpture && scene) {
+    const bass = session.bass[index]!;
+    const file = specterVoiceFile(sculpture.id);
+    const item = voiceItem(bass.id + ':form', file, scene.follow);
+    const looks = getShaderDef(sculpture.id)?.looks;
+    const selection = scene.look ? (looks?.findIndex((l) => l.id === scene.look) ?? -1) + 1 : 0;
+    item.params = { ...scene.params, ...(selection ? { look: selection } : {}) };
+    item.voice!.bind = { swell: scene.swell, hits: scene.hits };
+    bass.stack = { items: [item], opacity: 1, blend: 'screen', effects: [] };
+    // One quiet moving plate behind the native sculpture. Keep it visible
+    // even on a machine where the 3D renderer is unavailable.
+    stack.opacity = 0.42;
+  }
+  const keys = session.chords[index]!;
+  const live = voiceItem(keys.id + ':live', `VX-${show.keys}.fs`, 'played');
+  live.voice!.auto = true;
+  keys.stack = { items: [live], blend: 'screen', opacity: 0.64, effects: [] };
 }
 
 // ── Music ───────────────────────────────────────────────────────────────
@@ -277,7 +410,7 @@ export interface DemoSong {
   sections: SongSection[];
   /** For the performer: what the song is and how it moves. */
   notes: string;
-  /** How its visuals take turns, the palette they draw in and the finish over them. */
+  /** The mix, palette and finish of the stage. */
   look: SongLook;
 }
 
@@ -293,12 +426,10 @@ export function buildDemoSong(def: DemoDef, makeId: () => string): DemoSong {
   ROWS.forEach((row, index) => {
     const name = rowName(row);
     const bars = barCount(row);
-    const plan = PLAN[row];
     const pattern = breaks(c, row);
     if (pattern) {
       const id = makeId();
       const beat: BeatClip = { kind: 'beat', id, name: `${name} / ${TRACK_LABEL.beats}`, pattern, kit: `kit.${c.kit}` };
-      if (plan.beats) beat.stack = stackFrom(id, def.looks[plan.beats], 'beats');
       session.beats[index] = beat;
     }
     const { parts, tones } = arrange(c, row);
@@ -307,20 +438,19 @@ export function buildDemoSong(def: DemoDef, makeId: () => string): DemoSong {
       if (!notes.length) continue;
       const id = makeId();
       const clip: NotesClip = { kind: 'notes', id, name: `${name} / ${TRACK_LABEL[role]}`, beats: bars * 4, notes, key: { ...c.key }, instrument: null, tone: tones[role] };
-      const lookRole = plan[role];
-      if (lookRole) clip.stack = stackFrom(id, def.looks[lookRole], role);
       session[role][index] = clip;
     }
+    stageRow(def, session, row, index);
   });
 
   const sections: SongSection[] = structure(c).map(row => ({ name: rowName(row), row: ROWS.indexOf(row), bars: barCount(row) }));
   const finish: StudioFinish = { glow: def.finish[0], trails: def.finish[1], grade: def.grade, grain: def.finish[2] };
-  const look: SongLook = { mix: { mode: 'random', bars: def.turn, follow: true }, palette: def.palette, finish };
-  return { name: c.name, bpm: c.bpm, key: { ...c.key }, session, sections, notes: `${c.cue} Adapted from Jamaican Song and Story (Walter Jekyll, 1907), no. ${c.source}.`, look };
+  const look: SongLook = { mix: { mode: 'all', bars: def.turn, follow: false }, palette: def.palette, finish };
+  return { name: c.name, bpm: c.bpm, key: { ...c.key }, session, sections, notes: `${c.cue} ${SHOWS[def.cut].cue} Adapted from Jamaican Song and Story (Walter Jekyll, 1907), no. ${c.source}.`, look };
 }
 
 /** The demo songs, in set order. */
 export function buildDemoSongs(makeId: () => string): DemoSong[] {
-  const order: DemoDef['cut'][] = ['magnet','moss','chrome','current','aurora','blacksteel','oxide','cobalt','velvet','tinroof'];
+  const order: DemoDef['cut'][] = ['magnet', 'moss', 'aurora', 'velvet', 'chrome', 'current', 'blacksteel', 'cobalt', 'oxide', 'tinroof'];
   return order.map(id => buildDemoSong(DEMOS.find(d=>d.cut===id)!,makeId));
 }
