@@ -62,10 +62,10 @@ describe('splat Forge mode', () => {
 
   it('offers its controls to the Layer panel, keyframes and the bus only in Forge mode', () => {
     const layer = createLayer('s', 'S', 'splat');
-    // On by default on the native desktop; a project that turned it off hides them.
-    layer.splatContent = { ...layer.splatContent!, forgeMode: false };
-    expect(discoverKeyframeableParams(layer).some((p) => p.key.startsWith('splat:forge'))).toBe(false);
+    // Off by default (the point renderer); a layer with Relight on shows them.
     layer.splatContent = { ...layer.splatContent!, forgeMode: undefined as unknown as boolean };
+    expect(discoverKeyframeableParams(layer).some((p) => p.key.startsWith('splat:forge'))).toBe(false);
+    layer.splatContent = { ...layer.splatContent!, forgeMode: true };
     const forge = discoverKeyframeableParams(layer).filter((p) => p.group === 'Splat · Apparition');
     expect(forge.map((p) => p.key)).toContain('splat:forgeImpulse');
     expect(forge.find((p) => p.key === 'splat:forgeRelight')?.defaultValue).toBe(1);

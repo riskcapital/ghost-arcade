@@ -56,6 +56,7 @@ pub(crate) mod radiance_cascades;
 pub(crate) const CORE_SHADER_IDS: &[&str] = &["forge/gbuffer-v1", "forge/matter-v1", "forge/splat-4d-v1"];
 pub(crate) mod splat_4d;
 pub(crate) mod splat_frame;
+pub(crate) mod splat_fx;
 pub(crate) mod forge_models;
 pub(crate) mod model_deform;
 pub(crate) mod ssr;
@@ -125,6 +126,8 @@ mod splat_tests;
 mod particle_field_stills;
 #[cfg(test)]
 mod au_stills;
+#[cfg(test)]
+mod pc_stills;
 #[cfg(test)]
 mod loop_closure_tests;
 

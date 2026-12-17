@@ -115,7 +115,17 @@ pub(crate) enum Producer {
     /// shatters the cloud from `origin` (cloud units) and it springs back
     /// within `look.bar` seconds. `impulse_age` pins the time since the
     /// kick (scrubbing, stills) instead of watching for rises.
-    Splat { id: String, path: String, max: u32, transform: Transform, look: SplatLook, impulse: f32, impulse_age: Option<f32>, origin: Vec3, brush: Option<([f32; 3], f32, f32)>, fit_box: bool },
+    Splat {
+        id: String, path: String, max: u32, transform: Transform, look: SplatLook, impulse: f32, impulse_age: Option<f32>, origin: Vec3,
+        brush: Option<([f32; 3], f32, f32)>, fit_box: bool,
+        /// The cloud's effect and its drive (splat_fx.rs).
+        fx: super::splat_fx::SplatFx,
+        /// The point graph's uniform block this frame (its live values), so its
+        /// animations, displacement and the rest move the cloud here too.
+        classic: Option<Vec<f32>>,
+        /// Point Size as a Gaussian scale (1 = as captured).
+        point_scale: f32,
+    },
     /// A data sculpture (`data_sculpture.rs`): `rows` are DataHub history
     /// rows (one series each, < 0 = demo).
     Sculpture { count: u32, rows: Vec<i32>, params: super::data_sculpture::SculptParams },
@@ -538,6 +548,11 @@ impl Producer {
                     origin: v3(v, "origin", [0.0, 0.0, 0.0]),
                     brush: shatter_brush(v),
                     fit_box: s(v, "fit", "") == "box",
+                    fx: super::splat_fx::SplatFx::parse(v),
+                    classic: v.get("classic").and_then(Value::as_array).filter(|a| a.len() == super::splat_4d::SPLAT_CLASSIC_FLOATS).map(|a| {
+                        a.iter().map(|x| x.as_f64().map_or(0.0, |x| x as f32)).map(|x| if x.is_finite() { x } else { 0.0 }).collect()
+                    }),
+                    point_scale: f(v, "pointScale", 0.05, 8.0, 1.0),
                 }
             }
             _ => return None,
@@ -1818,7 +1833,13 @@ impl ForgeLayer {
                             self.splat_clouds.insert(key.clone(), SplatCloud::new(device, &cloud));
                         }
                         Ok(None) => {}
-                        Err(err) => self.splat_error = Some(err),
+                        Err(err) => {
+                            self.splat_error = Some(err);
+                            // Try again shortly (a path granted later, a file still being written).
+                            if load.started.elapsed() > std::time::Duration::from_secs(2) {
+                                *load = SplatLoad::start(path.clone(), *max as usize);
+                            }
+                        }
                     }
                 }
             }
@@ -1837,12 +1858,12 @@ impl ForgeLayer {
         }
         let mut splats = Vec::new();
         for producer in &desc.producers {
-            let Producer::Splat { id, path, transform, look, impulse, impulse_age, origin, brush, fit_box, .. } = producer else { continue };
+            let Producer::Splat { id, path, transform, look, impulse, impulse_age, origin, brush, fit_box, fx, classic, point_scale, .. } = producer else { continue };
             let key = if id.is_empty() { path } else { id };
             let Some(cloud) = self.splat_clouds.get(key) else { continue };
             // `fit: "box"`: the transform places the point graph's framing (splatForge.ts).
             let model = if *fit_box { mul(&transform.at(time), &cloud.box_fit) } else { transform.at(time) };
-            let state = self.splat_state.entry(key.clone()).or_insert(SplatState { edge: ImpulseEdge::default(), kick: Kick { age: 1e3, ..Default::default() }, brush: Brush::default(), model, time });
+            let state = self.splat_state.entry(key.clone()).or_insert(SplatState { fx: Default::default(), edge: ImpulseEdge::default(), kick: Kick { age: 1e3, ..Default::default() }, brush: Brush::default(), model, time });
             let dt = if time > state.time { (time - state.time).min(0.1) } else { 1.0 / 60.0 };
             state.kick.age += dt.max(0.0);
             let mut beat = false;
@@ -1855,7 +1876,9 @@ impl ForgeLayer {
             }
             state.brush.step(brush.map(|b| brush_in_cloud(&model, b)), beat, look.bar, dt);
             let prev_model = if self.prev.is_some() { state.model } else { model };
-            splats.push(SplatDraw { cloud, model, prev_model, look: *look, kick: state.kick, brush: state.brush, time, dt });
+            state.fx.step(fx, time, dt);
+            let fx_now = [fx.kind as u32 as f32, state.fx.x, state.fx.prev, fx.shape];
+            splats.push(SplatDraw { cloud, fx: fx_now, classic: classic.as_deref(), point_scale: *point_scale, model, prev_model, look: *look, kick: state.kick, brush: state.brush, time, dt });
             state.model = model;
             state.time = time;
         }
@@ -2170,6 +2193,7 @@ impl ImpulseEdge {
 /// A splat producer's beat and motion state between frames.
 #[derive(Clone, Copy, Debug)]
 struct SplatState {
+    fx: super::splat_fx::FxState,
     edge: ImpulseEdge,
     kick: Kick,
     brush: Brush,

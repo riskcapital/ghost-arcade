@@ -18,6 +18,7 @@ import { MUSIC_BAND, musicBandSignals } from '../audio/audioMotion';
 import type { SplatParamDescriptor } from './splatParamSchema';
 import { composeSplatRotationRadians } from './splatTransform';
 import { mul, rotX, rotY, rotZ, scale3, translate, type Mat4 } from '../renderer/forgeMatrix';
+import { buildSplatNativeComputeGraph } from '../renderer/splatNative';
 
 /** The Forge fields a Splat layer may carry (all optional: older projects). */
 export interface SplatForgeFields {
@@ -43,16 +44,56 @@ export interface SplatForgeFields {
   forgeBeams?: number;
   forgeHaze?: number;
   forgeExposure?: number;
+  /** The cloud's effect (splat_fx.rs): what it does, and what drives it. */
+  forgeFx?: SplatForgeFx;
+  forgeFxDrive?: SplatForgeFxDrive;
+  /** Magnetize: 0 sphere, 1 torus, 2 cube, 3 ring. Scan reveal: 0 up, 1 across, 2 depth. */
+  forgeFxShape?: number;
+  /** How far the effect goes (0..1.5). */
+  forgeFxAmount?: number;
+  /** Cycles a second (LFO, Loop), or how fast a beat settles (Beat). */
+  forgeFxRate?: number;
+  /** Focus: 1 on the scan, less nearer, more beyond (thin lens). */
+  forgeFocus?: number;
+  /** Aperture, f-number: smaller is a shallower depth of field. */
+  forgeAperture?: number;
 }
 
-type ForgeNumberKey = Exclude<keyof SplatForgeFields, 'forgeMode' | 'forgeStage'>;
+export type SplatForgeFx = 'none' | 'shatter' | 'dust' | 'explode' | 'slice' | 'melt' | 'vortex' | 'pulse' | 'magnet';
+export type SplatForgeFxDrive = 'beat' | 'lfo' | 'audio' | 'loop' | 'manual';
+
+/** The effects, in menu order. */
+export const SPLAT_FORGE_FX: ReadonlyArray<{ value: SplatForgeFx; label: string; description: string }> = [
+  { value: 'none', label: 'None', description: 'No effect: the scan holds its form' },
+  { value: 'shatter', label: 'Shatter', description: 'Breaks into shards that tumble out and spring back' },
+  { value: 'dust', label: 'Dissolve to dust', description: 'A glowing front turns the scan to drifting embers' },
+  { value: 'explode', label: 'Explode and re-form', description: 'Every grain flies out spinning, then comes home' },
+  { value: 'slice', label: 'Scan reveal', description: 'A glowing plane sweeps through and hides what is past it' },
+  { value: 'melt', label: 'Melt and drip', description: 'Droops from the top and pools at the base, with drips' },
+  { value: 'vortex', label: 'Vortex swirl', description: 'A twister through the scan, faster near its core' },
+  { value: 'pulse', label: 'Pulse scatter', description: 'Breathes outward along the form; best on the beat' },
+  { value: 'magnet', label: 'Magnetize to a shape', description: 'Pulls the scan onto a sphere, torus, cube or ring' },
+];
+
+export const SPLAT_FORGE_FX_DRIVES: ReadonlyArray<{ value: SplatForgeFxDrive; label: string; description: string }> = [
+  { value: 'beat', label: 'Beat', description: 'Each beat kicks it; Rate is how fast it settles' },
+  { value: 'lfo', label: 'LFO', description: 'A smooth sine; Rate is cycles a second' },
+  { value: 'audio', label: 'Audio', description: 'Follows the music level, eased' },
+  { value: 'loop', label: 'Loop', description: 'Out and back on its own; Rate is round trips a second' },
+  { value: 'manual', label: 'Manual', description: 'Amount sets it (route a Mod, Audio or Auto chip to Amount)' },
+];
+
+export const SPLAT_FORGE_MAGNET_SHAPES = ['Sphere', 'Torus', 'Cube', 'Ring'] as const;
+export const SPLAT_FORGE_SLICE_AXES = ['Upward', 'Across', 'Front to back'] as const;
+
+type ForgeNumberKey = Exclude<keyof SplatForgeFields, 'forgeMode' | 'forgeStage' | 'forgeFx' | 'forgeFxDrive' | 'forgeFxShape'>;
 
 /** The param group the engine's Splat controls sit under (display only: keys stay `forge*`). */
 export const SPLAT_APPARITION_GROUP = 'Apparition';
 
 /** Defaults: the look approved in the W3-5 stills. */
 export const SPLAT_FORGE_DEFAULTS: Required<SplatForgeFields> = {
-  forgeMode: true,
+  forgeMode: false,
   forgeStage: true,
   forgeImpulse: 0,
   forgeRelight: 1,
@@ -70,6 +111,13 @@ export const SPLAT_FORGE_DEFAULTS: Required<SplatForgeFields> = {
   forgeBeams: 1,
   forgeHaze: 0.028,
   forgeExposure: 1.1,
+  forgeFx: 'none',
+  forgeFxDrive: 'beat',
+  forgeFxShape: 0,
+  forgeFxAmount: 1,
+  forgeFxRate: 0.6,
+  forgeFocus: 1,
+  forgeAperture: 2.4,
 };
 
 const p = (key: ForgeNumberKey, label: string, min: number, max: number, step: number, suffix?: string): SplatParamDescriptor => ({
@@ -101,11 +149,23 @@ export const SPLAT_FORGE_PARAMS: readonly SplatParamDescriptor[] = [
   p('forgeBeams', 'Beams', 0, 2, 0.01),
   p('forgeHaze', 'Haze', 0, 0.2, 0.001),
   p('forgeExposure', 'Exposure', 0.1, 4, 0.01),
+  p('forgeFxAmount', 'Amount', 0, 1.5, 0.01, '%'),
+  p('forgeFxRate', 'Rate', 0.05, 4, 0.01),
+  p('forgeFocus', 'Focus', 0.25, 3, 0.01),
+  p('forgeAperture', 'Aperture', 0.7, 22, 0.1),
 ];
 
-/** Apparition draws this splat layer unless it was turned off (older projects saved `false`). */
+/** The panel's groups of Apparition controls, in order (keys of SPLAT_FORGE_PARAMS). */
+export const SPLAT_FORGE_GROUPS: ReadonlyArray<{ label: string; keys: readonly ForgeNumberKey[] }> = [
+  { label: 'Effect', keys: ['forgeFxAmount', 'forgeFxRate'] },
+  { label: 'Shatter', keys: ['forgeImpulse', 'forgeBar', 'forgeShardSize', 'forgeShardSpin', 'forgeCurl'] },
+  { label: 'Light', keys: ['forgeRelight', 'forgeRoughness', 'forgeSpecular', 'forgeSubsurface', 'forgeBakedGain', 'forgeKeyPower', 'forgeKeyAzimuth', 'forgeKeyElevation', 'forgeBeams'] },
+  { label: 'Camera', keys: ['forgeFocus', 'forgeAperture', 'forgeHaze', 'forgeExposure'] },
+];
+
+/** Apparition draws this splat layer when Relight is on (off by default: the point graph shows a new file at once). */
 export function splatUsesForge(content: Partial<SplatContent> | null | undefined): boolean {
-  return (content as SplatForgeFields | null | undefined)?.forgeMode !== false;
+  return (content as SplatForgeFields | null | undefined)?.forgeMode === true;
 }
 
 /** A Forge field's value on this layer, or its default. */
@@ -113,7 +173,7 @@ export function splatForgeValue<K extends keyof SplatForgeFields>(content: Parti
   const value = (content as SplatForgeFields | null | undefined)?.[key];
   const fallback = SPLAT_FORGE_DEFAULTS[key];
   if (typeof fallback === 'number') return (typeof value === 'number' && Number.isFinite(value) ? value : fallback) as Required<SplatForgeFields>[K];
-  return (typeof value === 'boolean' ? value : fallback) as Required<SplatForgeFields>[K];
+  return (typeof value === typeof fallback ? value : fallback) as Required<SplatForgeFields>[K];
 }
 
 /** Most Gaussians the core reads from the file: Point Density of the file's count. */
@@ -221,7 +281,60 @@ export function liveShatterBrush(
   return { brush: [at[0], at[1], at[2], 0.12 + 0.28 * force], brushAmount: 0.6 + 0.6 * force };
 }
 
-export function splatForgeParams(content: SplatContent, path: string, live?: LiveEmitterSet | null): Record<string, unknown> {
+/** What the point graph would move this frame (animation, displacement, audio scale, bounce, slice, mouse). */
+export function splatClassicMotionActive(c: Partial<SplatContent>): boolean {
+  const any = c as Record<string, unknown>;
+  return (!!c.animationType && c.animationType !== 'none')
+    || (!!any.displacementType && any.displacementType !== 'none')
+    || c.audioEnabled === true
+    || any.physicsEnabled === true
+    || (any.slicePlane as { enabled?: boolean } | undefined)?.enabled === true;
+}
+
+/** The clock and audio a frame of the scene is built for. */
+export interface SplatForgeFrame {
+  /** Keys the point graph's audio smoothing for this layer's Apparition copy. */
+  layerId?: string;
+  /** Show clock, seconds. */
+  time?: number;
+  audio?: { level?: number; bands?: Record<string, number | undefined>; beat?: number; beatPhase?: number };
+}
+
+/**
+ * The point graph's uniform block for this frame, from its own packer: every
+ * live value it reads (animation, displacement, wind, audio, physics, slice),
+ * so Apparition moves the cloud the same way. The transform is left out (the
+ * Forge places the cloud itself) and every point is kept (Point Density is
+ * the Forge's own point budget).
+ */
+export function splatForgeClassicUniforms(content: SplatContent, frame: SplatForgeFrame = {}): number[] {
+  const neutral: SplatContent = {
+    ...content,
+    scaleUniform: 1, rotationX: 0, rotationY: 0, rotationZ: 0, positionX: 0, positionY: 0, positionZ: 0,
+    importOrientation: 'authored', importRotationX: 0, importRotationY: 0, importRotationZ: 0,
+    autoLevelRotationX: 0, autoLevelRotationY: 0, autoLevelRotationZ: 0,
+    pointDensity: 1, autoRotate: false,
+  } as SplatContent;
+  const a = frame.audio ?? {};
+  const graph = buildSplatNativeComputeGraph({
+    sourceId: `forge:${frame.layerId ?? 'splat'}`,
+    content: neutral,
+    pointCount: 0x7fffffff,
+    pointsBufferId: 'forge-unused',
+    width: 1920,
+    height: 1080,
+    time: Math.max(0, num(frame.time, 0)),
+    frameDelta: 1 / 60,
+    frameIndex: 0,
+    audioLevel: a.level,
+    audioBands: a.bands,
+    audioBeat: a.beat,
+    audioBeatPhase: a.beatPhase,
+  }) as unknown as { config: { buffers: Array<{ initial_f32?: Float32Array }> } };
+  return Array.from(graph.config.buffers[0].initial_f32 ?? []);
+}
+
+export function splatForgeParams(content: SplatContent, path: string, live?: LiveEmitterSet | null, frame: SplatForgeFrame = {}): Record<string, unknown> {
   const spot = liveSpotlight(live);
   const v = <K extends keyof SplatForgeFields>(key: K) => splatForgeValue(content, key);
 
@@ -231,8 +344,10 @@ export function splatForgeParams(content: SplatContent, path: string, live?: Liv
   const eye = cam.eye;
   const fov = cam.fovY;
   const distance = cam.distance;
-  // A focal length that matches the FOV on the 36 mm sensor at 16:9 (depth of field); the FOV itself is sent exact.
-  const focalLength = (36 / (16 / 9) / 2) / Math.tan(deg(fov / 2));
+  // Depth of field on a large-format sensor (70 mm wide), its focal length matched
+  // to the FOV at 16:9, so the aperture reads like a cinema lens; the FOV is sent exact.
+  const sensorWidth = 70;
+  const focalLength = (sensorWidth / (16 / 9) / 2) / Math.tan(deg(fov / 2));
 
   // Key: on a sphere around the subject, azimuth 0 = from the camera side.
   const az = deg(spot?.azimuth ?? v('forgeKeyAzimuth'));
@@ -293,15 +408,40 @@ export function splatForgeParams(content: SplatContent, path: string, live?: Liv
     // Audio on the Music band: each hit's soft surge shatters it, a bloom rather than a snap.
     impulse: content.audioEnabled && content.audioBand === MUSIC_BAND ? Math.max(v('forgeImpulse'), musicBandSignals().beat) : v('forgeImpulse'),
     ...liveShatterBrush(live, eye, CAMERA_TARGET, fov),
+    // Point Size (3 is the point graph's default) as a Gaussian scale.
+    pointScale: Math.min(8, Math.max(0.05, num(content.pointSize, 3) / 3)),
+    // The cloud's effect: the core drives it on its own clock (splat_fx.rs);
+    // only the signal the chosen drive reads is sent, so a still scan sends nothing per frame.
+    ...splatForgeFxParams(content),
+    // The point graph's own motion on the same live values (splat_classic.wgsl).
+    ...(splatClassicMotionActive(content) ? { classic: splatForgeClassicUniforms(content, frame) } : {}),
   });
 
   return {
     forge: {
-      camera: { position: eye, target: CAMERA_TARGET, focalLength, fovY: fov, shift: cam.shift, roll: cam.roll, fStop: 2.4, focusDistance: distance },
+      // Thin lens: Focus 1 is on the scan; Aperture is the f-number.
+      camera: { position: eye, target: CAMERA_TARGET, focalLength, fovY: fov, shift: cam.shift, roll: cam.roll, sensorWidth, fStop: v('forgeAperture'), focusDistance: distance * v('forgeFocus') },
       lights,
       fog: { density: v('forgeHaze'), anisotropy: 0.45 },
       optics: { exposure: v('forgeExposure'), bloom: 0.07 },
       producers,
     },
+  };
+}
+
+/** The splat producer's effect keys (splat_fx.rs `SplatFx::parse`). */
+export function splatForgeFxParams(content: Partial<SplatContent>): Record<string, unknown> {
+  const fx = splatForgeValue(content, 'forgeFx');
+  if (fx === 'none') return {};
+  const drive = splatForgeValue(content, 'forgeFxDrive');
+  const music = musicBandSignals();
+  return {
+    fx,
+    fxDrive: drive,
+    fxShape: splatForgeValue(content, 'forgeFxShape'),
+    fxAmount: splatForgeValue(content, 'forgeFxAmount'),
+    fxRate: splatForgeValue(content, 'forgeFxRate'),
+    ...(drive === 'beat' ? { fxImpulse: music.beat } : {}),
+    ...(drive === 'audio' ? { fxLevel: music.level } : {}),
   };
 }

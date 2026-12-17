@@ -499,16 +499,41 @@ fn quat_from_columns(m: [[f32; 3]; 3]) -> [f32; 4] {
 pub(crate) struct SplatLoad {
     pub(crate) path: String,
     state: Mutex<Option<Result<Arc<GaussianCloud>, String>>>,
+    /// When it started (a failed read is tried again a little later).
+    pub(crate) started: std::time::Instant,
 }
+
+/// The last cloud read, kept a while: switching Relight off and on drops the
+/// layer's GPU copy, and reading a large scan again took seconds of nothing.
+static LAST_CLOUD: Mutex<Option<(String, usize, std::time::Instant, Arc<GaussianCloud>)>> = Mutex::new(None);
+const LAST_CLOUD_KEEP: std::time::Duration = std::time::Duration::from_secs(120);
 
 impl SplatLoad {
     pub(crate) fn start(path: String, max: usize) -> Arc<Self> {
-        let load = Arc::new(Self { path: path.clone(), state: Mutex::new(None) });
+        let load = Arc::new(Self { path: path.clone(), state: Mutex::new(None), started: std::time::Instant::now() });
+        if let Ok(mut last) = LAST_CLOUD.lock() {
+            match last.as_mut() {
+                Some((p, m, at, cloud)) if *p == path && *m == max && at.elapsed() < LAST_CLOUD_KEEP => {
+                    *at = std::time::Instant::now();
+                    if let Ok(mut state) = load.state.lock() {
+                        *state = Some(Ok(Arc::clone(cloud)));
+                    }
+                    return load;
+                }
+                Some((_, _, at, _)) if at.elapsed() >= LAST_CLOUD_KEEP => *last = None,
+                _ => {}
+            }
+        }
         let worker = Arc::clone(&load);
         let spawned = std::thread::Builder::new().name("forge-splat-ply".to_string()).spawn(move || {
             // App paths arrive as ghost-asset:// or file:// URIs.
             let file = crate::media_decode::local_media_path_from_uri(&path).unwrap_or_else(|| path.clone().into());
             let result = GaussianCloud::read(&file, max).map(Arc::new);
+            if let Ok(cloud) = &result
+                && let Ok(mut last) = LAST_CLOUD.lock()
+            {
+                *last = Some((path.clone(), max, std::time::Instant::now(), Arc::clone(cloud)));
+            }
             if let Ok(mut state) = worker.state.lock() {
                 *state = Some(result);
             }
@@ -667,6 +692,10 @@ struct SplatUniforms {
     sort: [f32; 4],    // log2 near, 1 / log2 range, shadow caster stride, core stride
     brush: [f32; 4],   // shatter brush origin xyz (cloud units), radius
     brush_x: [f32; 4], // shattered now, a frame ago
+    fx: [f32; 4],      // effect kind, x now, x a frame ago, shape
+    fx2: [f32; 4],     // point graph motion on, point size scale, glow gain, _
+    fit: Mat4,
+    unfit: Mat4,
 }
 
 /// One cloud's GPU buffers.
@@ -689,6 +718,8 @@ pub(crate) struct SplatCloud {
     sorted: wgpu::Buffer,
     pub(crate) args: wgpu::Buffer,
     uniforms: wgpu::Buffer,
+    /// The point graph's uniform block (its live values), for its motion.
+    classic: wgpu::Buffer,
     /// The external velocity grid (vec4 per cell); one empty cell until a
     /// simulation registers one.
     flow: wgpu::Buffer,
@@ -740,6 +771,7 @@ impl SplatCloud {
             sorted: buffer("Forge Splat Sorted", n * 4, storage),
             args: buffer("Forge Splat Draw Args", 32, storage | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC),
             uniforms: buffer("Forge Splat Uniforms", std::mem::size_of::<SplatUniforms>() as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST),
+            classic: buffer("Forge Splat Point Graph Uniforms", (SPLAT_CLASSIC_FLOATS * 4) as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST),
             flow: buffer("Forge Splat Flow", 16, storage | wgpu::BufferUsages::COPY_DST),
             flow_bounds: ([0.0; 3], [1.0; 3], 1),
         }
@@ -785,6 +817,12 @@ impl SplatCloud {
 /// One cloud drawn this frame.
 pub(crate) struct SplatDraw<'a> {
     pub(crate) cloud: &'a SplatCloud,
+    /// The effect: kind, x now, x a frame ago, shape (splat_fx.rs).
+    pub(crate) fx: [f32; 4],
+    /// The point graph's uniform block this frame (its motion), if sent.
+    pub(crate) classic: Option<&'a [f32]>,
+    /// Point Size as a Gaussian scale (1 = as captured).
+    pub(crate) point_scale: f32,
     pub(crate) model: Mat4,
     pub(crate) prev_model: Mat4,
     pub(crate) look: SplatLook,
@@ -808,6 +846,11 @@ pub(crate) struct PreparedSplat<'a> {
     shadow_instances: u32,
 }
 
+/// The point graph's per-point motion (generated from splatNative.ts).
+const SPLAT_CLASSIC_WGSL: &str = include_str!("splat_classic.wgsl");
+/// Its uniform block (`SplatParams`, 63 vec4s).
+pub(crate) const SPLAT_CLASSIC_FLOATS: usize = 63 * 4;
+
 const COMMON_WGSL: &str = r#"
 struct Splat {
     model: mat4x4f,
@@ -823,6 +866,10 @@ struct Splat {
     sort: vec4f,    // log2 near, 1 / log2 range, shadow caster stride, core stride
     brush: vec4f,   // shatter brush origin (cloud units), radius
     brush_x: vec4f, // shattered now, a frame ago
+    fx: vec4f,      // effect kind (splat_fx.rs), x now, x a frame ago, shape
+    fx2: vec4f,     // point graph motion on, point size scale, glow gain, _
+    fit: mat4x4f,   // cloud space -> the point graph's framing (splat_frame.rs)
+    unfit: mat4x4f,
 };
 
 struct Gaussian { home: vec4f, rot: vec4f, scale: vec4f, sh: array<vec4f, 7> };
@@ -904,7 +951,7 @@ fn spring(age: f32, bar: f32) -> f32 {
     return exp(-decay * age) * sin(wd * age) / peak;
 }
 
-struct Pose { pos: vec3f, rot: vec4f, scale: vec3f };
+struct Pose { pos: vec3f, rot: vec4f, scale: vec3f, alpha: f32, glow: f32 };
 
 // Shards flying from `origin`, `x` of the way out (the spring's value).
 fn shatter(pin: Pose, g: Gaussian, i: u32, time: f32, x: f32, origin: vec3f) -> Pose {
@@ -937,16 +984,125 @@ fn shatter(pin: Pose, g: Gaussian, i: u32, time: f32, x: f32, origin: vec3f) -> 
     p = pivot + quat_rotate(spin, p - pivot) + dir * dist * x;
     // Trajectories bend through the curl field while in flight.
     p += curl_field(p * freq * 1.6 + 3.0, time * 0.8) * (0.06 * abs(x));
-    return Pose(p, quat_mul(spin, pin.rot), pin.scale * (1.0 - 0.25 * clamp(abs(x), 0.0, 1.0)));
+    return Pose(p, quat_mul(spin, pin.rot), pin.scale * (1.0 - 0.25 * clamp(abs(x), 0.0, 1.0)), pin.alpha, pin.glow);
 }
 
-fn pose(g: Gaussian, i: u32, time: f32, age: f32, brush_x: f32) -> Pose {
-    var out = Pose(g.home.xyz, g.rot, g.scale.xyz);
+
+fn smooth01(e0: f32, e1: f32, x: f32) -> f32 { return smoothstep(e0, e1, x); }
+fn rotate_y(p: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(c * p.x + s * p.z, p.y, -s * p.x + c * p.z); }
+
+// The cloud's effect at `x` (0 rest .. 1 full; more overshoots). Cloud
+// space: the scan sits about the origin, ~1 across. Each look is
+// art-directed: soft fronts, per-grain variety, curl in flight, and an
+// emissive edge (`glow`) where something is happening.
+fn fx_pose(pin: Pose, g: Gaussian, i: u32, time: f32, x: f32) -> Pose {
+    var o = pin;
+    let kind = u32(splat.fx.x + 0.5);
+    let home = pin.pos;
+    let own = u32(g.scale.w * 16777216.0) ^ (i * 2654435761u);
+    let r0 = rand(own);
+    let r1 = rand(own ^ 0x68bc21u);
+    let dirc = normalize(home + vec3f(1e-4, 2e-4, -1e-4));
+    if (kind == 1u) { // shatter, driven
+        o = shatter(o, g, i, time, x, splat.origin.xyz);
+    } else if (kind == 2u) { // dissolve to dust: a ragged front climbs the form
+        let front = clamp(0.5 + home.y * 0.9 + 0.22 * curl_field(home * 3.1, 1.7).x, 0.0, 1.0);
+        let k = clamp((x * 1.35 - front * 1.0) / 0.35, 0.0, 1.0);
+        let k2 = k * k;
+        let lift = vec3f(0.0, 0.55, 0.0) + curl_field(home * 4.0 + 11.0, time * 0.7) * 0.32 + rand_unit(own ^ 5u) * 0.08;
+        o.pos = home + lift * k2 * (0.6 + 0.8 * r0);
+        o.scale = pin.scale * mix(1.0, 0.22 + 0.3 * r1, k);
+        o.alpha = pin.alpha * (1.0 - smoothstep(0.55, 1.0, k));
+        o.glow = pin.glow + 4.0 * k * (1.0 - k) * (0.4 + r0);
+    } else if (kind == 3u) { // explode and re-form: everything out, spinning, back
+        let dir = normalize(dirc + rand_unit(own ^ 9u) * 0.45);
+        // Out along the form (not at the lens): a burst you can read.
+        let dist = x * (0.16 + 0.42 * r0) * (0.55 + length(home));
+        let ax = rand_unit(own ^ 17u);
+        let half = 0.5 * x * (1.5 + 3.0 * r1);
+        let spin = vec4f(ax * sin(half), cos(half));
+        o.pos = home + dir * dist + curl_field(home * 2.0 + 3.0, time * 0.6) * 0.12 * x;
+        o.rot = quat_mul(spin, pin.rot);
+        o.scale = pin.scale * (1.0 - 0.35 * clamp(x, 0.0, 1.0));
+        o.glow = pin.glow + 0.6 * x * r1;
+    } else if (kind == 4u) { // slice / scan reveal: a glowing plane hides what is past it
+        let ax = u32(splat.fx.w + 0.5);
+        var d = home.y;
+        if (ax == 1u) { d = home.x; } else if (ax == 2u) { d = home.z; }
+        let plane = mix(0.62, -0.62, clamp(x, 0.0, 1.0));
+        let past = d - plane;
+        let band = exp(-abs(past) / 0.012);
+        o.glow = pin.glow + 5.0 * band;
+        let gone = smoothstep(0.0, 0.05, past);
+        o.alpha = pin.alpha * (1.0 - gone);
+        o.pos = home + rand_unit(own ^ 23u) * 0.04 * gone + vec3f(0.0, 0.06, 0.0) * gone * r0;
+        o.scale = pin.scale * (1.0 + 0.6 * band);
+    } else if (kind == 5u) { // melt / drip: heavy at the top, pooling at the base
+        let floor_y = -0.5;
+        let height = clamp((home.y - floor_y) / 1.0, 0.0, 1.2);
+        let n = 0.5 + 0.5 * curl_field(home * 5.0, 0.4).x;
+        var drop = x * (0.15 + 0.85 * height) * (0.55 + 0.45 * n);
+        let drip = select(1.0, 1.0 + 1.6 * r1, r0 < 0.12);
+        drop *= drip;
+        var p = home - vec3f(0.0, drop, 0.0);
+        if (p.y < floor_y) {
+            let over = floor_y - p.y;
+            let out_dir = normalize(vec3f(home.x, 0.0, home.z) + vec3f(1e-4, 0.0, 0.0));
+            p = vec3f(p.x, floor_y + 0.004 * r1, p.z) + out_dir * over * 0.8;
+        }
+        o.pos = p;
+        // Drips stretch along their fall.
+        o.scale = pin.scale * vec3f(1.0 - 0.25 * x, 1.0 + 1.8 * x * (drip - 1.0 + 0.3), 1.0 - 0.25 * x);
+        o.glow = pin.glow + 0.25 * x * (drip - 1.0);
+    } else if (kind == 6u) { // vortex: a twister, faster near the core
+        let r = length(home.xz);
+        // A spiral: the twist grows up the form and toward the axis, and turns slowly.
+        let a = x * (1.1 + 2.2 * (home.y + 0.5)) / (0.45 + r * 1.6) + time * x * 0.55;
+        var p = rotate_y(home, a);
+        let flare = 1.0 + 0.22 * x * smoothstep(-0.3, 0.5, home.y);
+        p = vec3f(p.x * flare, p.y + x * 0.05 * sin(a + r0 * 6.28), p.z * flare);
+        o.pos = p + curl_field(home * 3.0, time) * 0.03 * x;
+        o.rot = quat_mul(vec4f(0.0, sin(a * 0.5), 0.0, cos(a * 0.5)), pin.rot);
+        o.glow = pin.glow + 0.35 * x * smooth01(0.35, 0.0, r);
+    } else if (kind == 7u) { // pulse scatter: a breath outward along the form
+        let wave = 0.5 + 0.5 * sin(length(home) * 18.0 - time * 6.0);
+        o.pos = home + dirc * x * (0.02 + 0.06 * r0) * (0.5 + 0.9 * wave) + rand_unit(own ^ 31u) * 0.012 * x;
+        o.scale = pin.scale * (1.0 + 0.25 * x * wave);
+        o.glow = pin.glow + 1.2 * x * wave * r1;
+    } else if (kind == 8u) { // magnetize to a shape
+        let shape = u32(splat.fx.w + 0.5);
+        var target_p = dirc * 0.46;
+        if (shape == 1u) { // torus
+            let th = atan2(home.z, home.x);
+            let ring = vec3f(cos(th), 0.0, sin(th)) * 0.36;
+            let tube = normalize(home - ring + vec3f(0.0, 1e-4, 0.0));
+            target_p = ring + tube * 0.12;
+        } else if (shape == 2u) { // cube
+            let m = max(abs(dirc.x), max(abs(dirc.y), abs(dirc.z)));
+            target_p = dirc / m * 0.36;
+        } else if (shape == 3u) { // ring
+            let th = atan2(home.z, home.x);
+            target_p = vec3f(cos(th), (r0 - 0.5) * 0.04, sin(th)) * vec3f(0.48, 1.0, 0.48);
+        }
+        let k = smoothstep(0.0, 1.0, clamp(x, 0.0, 1.0) * (0.8 + 0.4 * r1));
+        o.pos = mix(home, target_p, k) + curl_field(home * 6.0, time * 0.8) * 0.015 * k;
+        o.scale = pin.scale * mix(1.0, 0.7, k);
+        o.glow = pin.glow + 0.8 * k * (1.0 - k) * 4.0 * r0;
+    }
+    return o;
+}
+
+fn pose(g: Gaussian, i: u32, time: f32, age: f32, brush_x: f32, home: vec3f, fx_x: f32) -> Pose {
+    var out = Pose(home, g.rot, g.scale.xyz * splat.fx2.y, 1.0, 0.0);
     let curl = splat.motion.x;
     let freq = splat.motion.y;
     // Ambient breathing.
     if (curl > 0.0) {
         out.pos += curl_field(out.pos * freq, time * 0.35) * curl;
+    }
+    // The cloud's effect (splat_fx.rs drives `fx_x`).
+    if (abs(fx_x) > 1e-5) {
+        out = fx_pose(out, g, i, time, fx_x);
     }
     let x = spring(age, splat.motion.w) * splat.time.w;
     if (abs(x) > 1e-5) {
@@ -979,9 +1135,19 @@ fn deform(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gro
     if (i >= u32(splat.origin.w)) { return; }
     let g = gaussians[i];
     let dt = splat.time.y;
-    var now = pose(g, i, splat.time.x, splat.time.z, splat.brush_x.x);
-    var before = pose(g, i, splat.time.x - dt, splat.time.z - dt, splat.brush_x.y);
-    var opacity = g.home.w;
+    // The point graph's own motion (animations, displacement, wind, audio,
+    // bounce, slice: splat_classic.wgsl) on the same live values, in its framing.
+    var home = g.home.xyz;
+    var alive = 1.0;
+    if (splat.fx2.x > 0.5) {
+        let pb = (splat.fit * vec4f(home, 1.0)).xyz;
+        let w = splat_world(i, sp.screen.z, vec4f(pb, 1.0));
+        home = (splat.unfit * vec4f(w.pos, 1.0)).xyz;
+        alive = 1.0 - w.kill;
+    }
+    var now = pose(g, i, splat.time.x, splat.time.z, splat.brush_x.x, home, splat.fx.y);
+    var before = pose(g, i, splat.time.x - dt, splat.time.z - dt, splat.brush_x.y, home, splat.fx.z);
+    var opacity = g.home.w * alive * now.alpha;
     if splat.brush_x.z >= 0. {
         // Only the built-in spore stream has a passage. Restore a common
         // ellipsoid at zero and vary along a stable per-spore seed.
@@ -1000,7 +1166,7 @@ fn deform(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gro
         d = vec4f(d.xyz + (sample_flow(now.pos + d.xyz) * splat.extra.z - d.xyz * 1.5) * dt, 0.0);
         drift[i] = d;
     }
-    live[i] = Live(vec4f(now.pos + d.xyz, opacity), now.rot, vec4f(now.scale, g.scale.w), vec4f(before.pos + prev_d, 0.0));
+    live[i] = Live(vec4f(now.pos + d.xyz, opacity), now.rot, vec4f(now.scale, g.scale.w), vec4f(before.pos + prev_d, now.glow));
 }
 "#;
 
@@ -1167,7 +1333,12 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
     let r_dir = reflect(-v, n);
     lit += albedo * env_diffuse(n) + env_specular(r_dir, rough) * env_brdf(vec3f(0.04), rough, n_v) * splat.look.z;
     lit += max(sheen, vec3f(0.0)) * 0.15 * dot(lit, vec3f(0.33));
-    let color = mix(baked * splat.look.w, lit, splat.look.x);
+    var color = mix(baked * splat.look.w, lit, splat.look.x);
+    // An effect's edge (dust embers, the scan line): emissive, HDR.
+    if (l.prev.w > 1e-4) {
+        let tint = select(vec3f(1.0, 0.52, 0.22), vec3f(0.35, 0.82, 1.0), u32(splat.fx.x + 0.5) == 4u);
+        color += tint * l.prev.w * splat.fx2.z;
+    }
 
     let prev_world = splat.prev_model * vec4f(l.prev.xyz, 1.0);
     let prev_clip = frame.prev_view_proj * prev_world;
@@ -1435,7 +1606,7 @@ impl SplatPass {
     pub(crate) fn new(device: &wgpu::Device, lit_layout: &wgpu::BindGroupLayout, shadow_frame_layout: &wgpu::BindGroupLayout) -> Self {
         use Slot::*;
         let compute = wgpu::ShaderStages::COMPUTE;
-        let deform_layout = group_layout(device, "Forge Splat Deform", compute, &[Uniform, Read, Write, Write, Read]);
+        let deform_layout = group_layout(device, "Forge Splat Deform", compute, &[Uniform, Read, Write, Write, Read, Uniform]);
         let shade_layout = group_layout(device, "Forge Splat Shade", compute, &[Uniform, Read, Read, Write, Write, Write]);
         let scan_layout = group_layout(device, "Forge Splat Scan", compute, &[Uniform, Read, Write, Write]);
         let scatter_layout = group_layout(device, "Forge Splat Scatter", compute, &[Uniform, Read, Write, Write]);
@@ -1466,7 +1637,7 @@ impl SplatPass {
                 cache: None,
             })
         };
-        let deform = compute_pipeline("Forge Splat Deform", DEFORM_WGSL, "deform", &deform_layout);
+        let deform = compute_pipeline("Forge Splat Deform", &format!("{SPLAT_CLASSIC_WGSL}{DEFORM_WGSL}"), "deform", &deform_layout);
         let shade = compute_pipeline("Forge Splat Shade", SHADE_WGSL, "shade", &shade_layout);
         let scan = compute_pipeline("Forge Splat Scan", SCAN_WGSL, "scan", &scan_layout);
         let scatter = compute_pipeline("Forge Splat Scatter", SCATTER_WGSL, "scatter", &scatter_layout);
@@ -1587,8 +1758,10 @@ impl SplatPass {
         let scale = (0..3)
             .map(|c| (draw.model[c][0].powi(2) + draw.model[c][1].powi(2) + draw.model[c][2].powi(2)).sqrt())
             .fold(0.0f32, f32::max);
-        let reach = (cloud.radius * 1.1 + look.curl * 2.0 + draw.kick.amount.max(0.0) * 1.6 * (1.0 - (draw.kick.age / look.bar.max(0.1)).clamp(0.0, 1.0)))
-            * scale;
+        let reach = (cloud.radius * 1.1 + look.curl * 2.0 + draw.kick.amount.max(0.0) * 1.6 * (1.0 - (draw.kick.age / look.bar.max(0.1)).clamp(0.0, 1.0))
+            // An effect throws the cloud out; the point graph's motion (explode, swarm) further.
+            + draw.fx[1].abs().max(draw.fx[2].abs()) * 1.4)
+            * scale * if draw.classic.is_some() { 2.5 } else { 1.0 };
         let forward = super::camera::normalize(super::camera::sub(camera.target, camera.position));
         let depth = super::camera::dot(super::camera::sub(center, camera.position), forward);
         let near = (depth - reach).max(camera.near.max(0.02));
@@ -1621,12 +1794,19 @@ impl SplatPass {
             sort: [near.log2(), 1.0 / (far / near).log2().max(1e-4), stride as f32, core_stride as f32],
             brush: [draw.brush.origin[0], draw.brush.origin[1], draw.brush.origin[2], draw.brush.radius.max(1e-3)],
             brush_x: [draw.brush.x, draw.brush.prev, cloud.passage.map_or(-1., |p| p[0]), cloud.passage.map_or(0., |p| p[1])],
+            fx: draw.fx,
+            fx2: [if draw.classic.is_some() { 1.0 } else { 0.0 }, draw.point_scale.max(0.01), 3.0, 0.0],
+            fit: cloud.box_fit,
+            unfit: inverse(&cloud.box_fit),
         };
+        if let Some(classic) = draw.classic.filter(|c| c.len() >= SPLAT_CLASSIC_FLOATS) {
+            queue.write_buffer(&cloud.classic, 0, bytemuck::cast_slice(&classic[..SPLAT_CLASSIC_FLOATS]));
+        }
         queue.write_buffer(&cloud.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let c = cloud;
         PreparedSplat {
             draw,
-            deform: bind(device, &self.deform_layout, &[&c.uniforms, &c.gaussians, &c.live, &c.drift, &c.flow]),
+            deform: bind(device, &self.deform_layout, &[&c.uniforms, &c.gaussians, &c.live, &c.drift, &c.flow, &c.classic]),
             shade: bind(device, &self.shade_layout, &[&c.uniforms, &c.gaussians, &c.live, &c.projected, &c.keys, &c.histogram]),
             scan: bind(device, &self.scan_layout, &[&c.uniforms, &c.histogram, &c.offsets, &c.args]),
             scatter: bind(device, &self.scatter_layout, &[&c.uniforms, &c.keys, &c.offsets, &c.sorted]),

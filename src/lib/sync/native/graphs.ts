@@ -920,7 +920,19 @@ export function nativeGraphParamsForLayer(
   // A Splat layer in Forge mode: its scene description (splatForge.ts).
   if (kind === 'forge') {
     const path = layer.splatContent ? splatForgeLayerPath(layer.splatContent) : null;
-    return layer.splatContent && path ? splatForgeParams(layer.splatContent, path, liveEmittersFor(layer.id)) : {};
+    if (!layer.splatContent || !path) return {};
+    // The point graph's live values ride along (splatForge.ts `splatForgeClassicUniforms`).
+    const audio = getVisualAudioSnapshot();
+    return splatForgeParams(layer.splatContent, path, liveEmittersFor(layer.id), {
+      layerId: layer.id,
+      time: engineNowMs() / 1000,
+      audio: {
+        level: audio.level ?? Math.max(audio.bass, audio.treble),
+        bands: { sub: audio.sub, bass: audio.bass, lowMid: audio.lowMid, mid: audio.mid, highMid: audio.highMid, high: audio.high },
+        beat: audio.beat,
+        beatPhase: audio.beatPhase,
+      },
+    });
   }
   const isEffectGraphKind = kind === 'ghostfx'
     || kind === 'handfx'
