@@ -165,6 +165,9 @@ async function checkSketch(kind: 'threejs' | 'p5', code: string, trial = true): 
     const errors = await trialRunJSAnimation(jsAnimationFromHtml(html), 1500).catch((err) => [{ message: String(err), line: null }]);
     for (const e of errors) out.diagnostics.push({ stage: 'runtime', line: (e as { line?: number | null }).line ?? null, message: e.message });
   }
+  // Bare code was wrapped in a page: count lines in the code that was sent.
+  const offset = html === code ? 0 : html.slice(0, html.indexOf(code)).split('\n').length - 1;
+  if (offset) for (const d of out.diagnostics) if (typeof d.line === 'number') d.line = Math.max(1, d.line - offset);
   out.ok = out.diagnostics.length === 0;
   return out;
 }
