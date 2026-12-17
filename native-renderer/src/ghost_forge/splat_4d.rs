@@ -714,6 +714,51 @@ pub(crate) struct SplatLook {
     pub(crate) core_alpha: f32,
     /// Gain on the external velocity grid (MPM), 0 = off.
     pub(crate) flow: f32,
+    /// How each point is drawn (the layer's point style).
+    pub(crate) style: SplatStyle,
+}
+
+/// A Splat layer's point style, as the point graph has it (splatNative.ts
+/// `RENDER_MODES`), drawn in 3D: Points are crisp round dots, Gaussian the
+/// capture's own soft splats as one surface, Spheres shaded balls lit by every
+/// light (per pixel, through the shadows), Billboards flat squares, Cubes
+/// little shaded cubes. All but Gaussian are sized like the point graph's
+/// sprites (Point Size in pixels, smaller with distance when attenuated).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SplatStyle {
+    /// 0 points, 1 gaussian, 2 spheres, 3 billboards, 4 cubes.
+    pub(crate) kind: u32,
+    /// The point graph's sprite width in pixels (Point Size x 3).
+    pub(crate) point_px: f32,
+    pub(crate) attenuate: bool,
+    /// Point graph units per metre of the scene (splatForge.ts `SPLAT_FORGE_STAGE_SCALE`).
+    pub(crate) graph_scale: f32,
+}
+
+impl Default for SplatStyle {
+    fn default() -> Self {
+        Self { kind: 1, point_px: 9.0, attenuate: true, graph_scale: 1.0 }
+    }
+}
+
+impl SplatStyle {
+    pub(crate) fn parse(v: &serde_json::Value) -> Self {
+        let d = Self::default();
+        let num = |k: &str, lo: f32, hi: f32, def: f32| v.get(k).and_then(serde_json::Value::as_f64).map_or(def, |x| (x as f32).clamp(lo, hi));
+        let kind = match v.get("style").and_then(serde_json::Value::as_str) {
+            Some("points") | Some("wireframe") => 0,
+            Some("spheres") => 2,
+            Some("billboards") => 3,
+            Some("cubes") => 4,
+            _ => 1,
+        };
+        Self {
+            kind,
+            point_px: num("pointPx", 0.3, 400.0, d.point_px),
+            attenuate: v.get("attenuate").and_then(serde_json::Value::as_bool).unwrap_or(d.attenuate),
+            graph_scale: num("graphScale", 1e-4, 1e4, d.graph_scale),
+        }
+    }
 }
 
 impl Default for SplatLook {
@@ -731,6 +776,7 @@ impl Default for SplatLook {
             spin: 2.4,
             core_alpha: 0.5,
             flow: 0.0,
+            style: SplatStyle::default(),
         }
     }
 }
@@ -827,6 +873,7 @@ struct SplatUniforms {
     brush_x: [f32; 4], // shattered now, a frame ago
     fx: [f32; 4],      // effect kind, x now, x a frame ago, shape
     fx2: [f32; 4],     // point graph motion on, point size scale, glow gain, surfels (a point cloud)
+    pstyle: [f32; 4],  // point style, sprite px (scaled to this render), attenuated, graph units per metre
     fit: Mat4,
     unfit: Mat4,
 }
@@ -959,6 +1006,8 @@ pub(crate) struct SplatDraw<'a> {
     pub(crate) classic: Option<&'a [f32]>,
     /// Point Size as a Gaussian scale (1 = as captured).
     pub(crate) point_scale: f32,
+    /// This render's pixels per output pixel (supersampling).
+    pub(crate) px_scale: f32,
     pub(crate) model: Mat4,
     pub(crate) prev_model: Mat4,
     pub(crate) look: SplatLook,
@@ -1006,6 +1055,7 @@ struct Splat {
     brush_x: vec4f, // shattered now, a frame ago
     fx: vec4f,      // effect kind (splat_fx.rs), x now, x a frame ago, shape
     fx2: vec4f,     // point graph motion on, point size scale, glow gain, surfels (a point cloud)
+    pstyle: vec4f,  // point style (0 points, 1 gaussian, 2 spheres, 3 billboards, 4 cubes), sprite px, attenuated, graph units per metre
     fit: mat4x4f,   // cloud space -> the point graph's framing (splat_frame.rs)
     unfit: mat4x4f,
 };
@@ -1453,8 +1503,13 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
     let rough = clamp(splat.look.y, 0.04, 1.0);
     let alpha_r = rough * rough;
     let n_v = max(dot(n, v), 1e-3);
+    let style = u32(splat.pstyle.x + 0.5);
     var lit = vec3f(0.0);
-    for (var li = 0u; li < light_count(); li++) {
+    // Spheres and cubes are lit per pixel in the raster (their own shape's
+    // normals): here only each light's reach for them (below). Points and
+    // billboards take the surface's light, as the Gaussians do.
+    let per_pixel = style == 2u || style == 4u;
+    for (var li = 0u; li < select(light_count(), 0u, per_pixel); li++) {
         let to_l = normalize(lights[li].pos.xyz - world);
         let raw = dot(n, to_l);
         // Rounder Gaussians take light from more directions.
@@ -1476,9 +1531,11 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
     lit += max(sheen, vec3f(0.0)) * 0.15 * dot(lit, vec3f(0.33));
     var color = mix(baked * splat.look.w, lit, splat.look.x);
     // An effect's edge (dust embers, the scan line): emissive, HDR.
+    var glow = vec3f(0.0);
     if (l.prev.w > 1e-4) {
         let tint = select(vec3f(1.0, 0.52, 0.22), vec3f(0.35, 0.82, 1.0), u32(splat.fx.x + 0.5) == 4u);
-        color += tint * l.prev.w * splat.fx2.z;
+        glow = tint * l.prev.w * splat.fx2.z;
+        color += glow;
     }
 
     let prev_world = splat.prev_model * vec4f(l.prev.xyz, 1.0);
@@ -1497,6 +1554,35 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
     // Where alpha falls below the core threshold, relative to the extent.
     let core_k = sqrt(2.0 * log(max(opacity / max(splat.extra.y, 1e-3), 1.0001)));
     out.prev = vec4f(prev_clip.xy / prev_clip.w, back_clip.z / back_clip.w, select(core_k / k, 0.0, opacity < splat.extra.y));
+    if (style != 1u) {
+        // A sprite the point graph's size: Point Size pixels, smaller with
+        // distance when attenuated (its 6-unit reference, in its units).
+        var px = splat.pstyle.y * 0.5;
+        if (splat.pstyle.z > 0.5) { px *= clamp(6.0 / max(0.1, tz * splat.pstyle.w), 0.1, 20.0); }
+        // Points are crisp dots with a little air between them.
+        if (style == 0u) { px *= 0.7; }
+        px = clamp(px, 0.5, 450.0);
+        out.axes = vec4f(px, 0.0, 0.0, px);
+        // Each light's reach here (cone, shadow, gobo), 0..255, three to a
+        // float (exact as integers): the raster lights the shape with it.
+        var packed = vec2f(0.0);
+        for (var li = 0u; li < select(0u, min(light_count(), 6u), per_pixel); li++) {
+            let to = lights[li].pos.xyz - world;
+            let full = dot(lights[li].color.rgb, vec3f(1.0)) / max(dot(to, to), 1e-4);
+            let reach = dot(splat_spot(li, world, normalize(to), l.scale.w * 6.2831853), vec3f(1.0)) / max(full, 1e-12);
+            let byte = round(clamp(reach, 0.0, 1.0) * 255.0) * pow(256.0, f32(li % 3u));
+            if (li < 3u) { packed.x += byte; } else { packed.y += byte; }
+        }
+        out.conic = vec4f(albedo, packed.y);
+        if (per_pixel) {
+            out.color = vec4f(max(baked * splat.look.w, vec3f(0.0)), packed.x);
+            out.normal = vec4f(glow, rough);
+        }
+        // Solid: the core is the whole shape, pushed back by its radius.
+        let r_world = px * tz / max(frame.proj[0][0] * frame.cam_params.y * 0.5, 1e-3);
+        let sprite_back = frame.proj * vec4f(t.xy, t.z - (1.2 * r_world + 0.002 * tz), 1.0);
+        out.prev = vec4f(out.prev.xy, sprite_back.z / sprite_back.w, select(1.0, 0.0, opacity < splat.extra.y));
+    }
     projected[i] = out;
 
     // Far first: log depth over the cloud's own range, 16 bits.
@@ -1581,6 +1667,9 @@ struct VsOut {
     @location(4) @interpolate(flat) velocity: vec2f,
     // The quad's own coordinates, -1..1 (the core's ellipse is inside them).
     @location(5) corner: vec2f,
+    // A point style's: its centre (NDC) and the lights' reach (packed).
+    @location(6) @interpolate(flat) center: vec3f,
+    @location(7) @interpolate(flat) reach: vec2f,
 };
 
 fn splat_vertex(v: u32, instance: u32, core: bool) -> VsOut {
@@ -1609,6 +1698,8 @@ fn splat_vertex(v: u32, instance: u32, core: bool) -> VsOut {
     if (core && s.prev.w <= 0.0) { out.clip = vec4f(2.0, 2.0, 2.0, 1.0); }
     out.offset = offset;
     out.corner = corner;
+    out.center = s.center.xyz;
+    out.reach = vec2f(s.color.w, s.conic.w);
     out.conic = s.conic.xyz;
     out.color = vec4f(s.color.rgb, s.center.w);
     out.normal = s.normal;
@@ -1633,8 +1724,91 @@ fn gaussian_alpha(in: VsOut) -> f32 {
     return min(0.99, in.color.w * exp(power));
 }
 
+// A point style's shape at quad coordinates `c`: coverage (antialiased),
+// then its view-space normal.
+fn sprite(c: vec2f, style: u32) -> vec4f {
+    if (style == 3u) {
+        let d = max(abs(c.x), abs(c.y));
+        let aa = max(fwidth(d), 1e-3);
+        return vec4f(1.0 - smoothstep(0.9 - aa, 0.9, d), 0.0, 0.0, 1.0);
+    }
+    if (style == 4u) {
+        // An iso cube: a hexagon of three faces, the top one up.
+        let a = abs(c);
+        let d = max(a.x / 0.866, a.y + 0.577 * a.x);
+        let aa = max(fwidth(d), 1e-3);
+        var n = vec3f(0.0, 0.76, 0.65);
+        if (c.y < 0.577 * a.x) { n = select(vec3f(0.66, -0.38, 0.65), vec3f(-0.66, -0.38, 0.65), c.x < 0.0); }
+        return vec4f(1.0 - smoothstep(1.0 - aa, 1.0, d), normalize(n));
+    }
+    let r = length(c);
+    let aa = max(fwidth(r), 1e-3);
+    let cover = 1.0 - smoothstep(1.0 - aa, 1.0, r);
+    if (style == 2u) { return vec4f(cover, c, sqrt(max(1.0 - r * r, 0.0))); }
+    // Points: crisp, with the faintest dome.
+    return vec4f(cover, normalize(vec3f(c * 0.35, 1.0)));
+}
+
+fn reach_of(packed: vec2f, li: u32) -> f32 {
+    let word = select(packed.y, packed.x, li < 3u);
+    return floor(word / pow(256.0, f32(li % 3u))) % 256.0 / 255.0;
+}
+
+// A point style's colour at this pixel: the capture's colour with the point
+// graph's own simple shading, and relit by every light at the shape's normal.
+fn sprite_color(in: VsOut, n_view: vec3f, style: u32) -> vec3f {
+    var flat_shade = 1.0;
+    if (style == 2u || style == 4u) { flat_shade = 0.3 + 0.7 * max(dot(n_view, normalize(vec3f(0.5, 0.5, 1.0))), 0.0); }
+    let baked = in.color.rgb * flat_shade;
+    if (splat.look.x <= 0.0) { return baked + in.normal.xyz; }
+    let p = frame.inv_view_proj * vec4f(in.center, 1.0);
+    let world = p.xyz / p.w;
+    let w3 = mat3x3f(frame.view[0].xyz, frame.view[1].xyz, frame.view[2].xyz);
+    let n = normalize(transpose(w3) * n_view);
+    let v = normalize(frame.cam_pos.xyz - world);
+    let albedo = in.conic;
+    let rough = clamp(splat.look.y, 0.04, 1.0);
+    let alpha_r = rough * rough;
+    let n_v = max(dot(n, v), 1e-3);
+    var lit = vec3f(0.0);
+    for (var li = 0u; li < min(light_count(), 6u); li++) {
+        let reach = reach_of(in.reach, li);
+        if (reach <= 0.0) { continue; }
+        let to = lights[li].pos.xyz - world;
+        let l = normalize(to);
+        let n_l = max(dot(n, l), 0.0);
+        if (n_l <= 0.0) { continue; }
+        let radiance = lights[li].color.rgb * reach / max(dot(to, to), 1e-4);
+        let h = normalize(l + v);
+        let f = 0.04 + 0.96 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+        let spec = f * d_ggx(max(dot(n, h), 0.0), alpha_r) * 0.25 / (n_v * (1.0 - alpha_r * 0.5) + alpha_r * 0.5) * splat.look.z;
+        lit += radiance * n_l * (albedo / PI * (1.0 - f) + vec3f(spec));
+    }
+    lit += albedo * env_diffuse(n) + env_specular(reflect(-v, n), rough) * env_brdf(vec3f(0.04), rough, n_v) * splat.look.z;
+    return mix(baked, lit, splat.look.x) + in.normal.xyz;
+}
+
+fn d_ggx(n_h: f32, a: f32) -> f32 {
+    let a2 = a * a;
+    let d = n_h * n_h * (a2 - 1.0) + 1.0;
+    return a2 / (PI * d * d);
+}
+
 @fragment
 fn fs_splat(in: VsOut) -> @location(0) vec4f {
+    let style = u32(splat.pstyle.x + 0.5);
+    if (style != 1u) {
+        let shape = sprite(in.corner, style);
+        let a = shape.x * min(in.color.w * 1.03, 1.0);
+        // Points and billboards carry the surface's light (shade); spheres
+        // and cubes are lit here at their own normals.
+        var color = in.color.rgb;
+        if (style == 2u || style == 4u) { color = sprite_color(in, shape.yzw, style); }
+        // A soft rim on dots and a fine edge on cards, so each reads as its own.
+        if (style == 0u) { color *= mix(0.72, 1.0, 1.0 - pow(min(dot(in.corner, in.corner), 1.0), 3.0)); }
+        if (style == 3u) { color *= mix(0.8, 1.0, 1.0 - smoothstep(0.72, 0.9, max(abs(in.corner.x), abs(in.corner.y)))); }
+        return vec4f(color * a, a) * step(1.0 / 255.0, a);
+    }
     // No discard: a zero premultiplied fragment blends to nothing, and the
     // pipeline keeps its early depth test against the cores.
     let a = gaussian_alpha(in);
@@ -1652,9 +1826,19 @@ fn fs_core(in: VsOut) -> CoreOut {
     // The core is the ellipse inside its quad (the Gaussian's own shape), not
     // the square: corners past a thin strand or an edge cut dark notches
     // into what is behind it.
-    if (dot(in.corner, in.corner) > 1.0) { discard; }
+    let style = u32(splat.pstyle.x + 0.5);
     var out: CoreOut;
     out.color = vec4f(0.0);
+    if (style != 1u) {
+        let shape = sprite(in.corner, style);
+        if (shape.x < 0.5) { discard; }
+        let w3 = mat3x3f(frame.view[0].xyz, frame.view[1].xyz, frame.view[2].xyz);
+        out.norm_rough = vec4f(normalize(transpose(w3) * shape.yzw), in.normal.w);
+        if (style == 0u || style == 3u) { out.norm_rough = in.normal; }
+        out.velocity = in.velocity;
+        return out;
+    }
+    if (dot(in.corner, in.corner) > 1.0) { discard; }
     out.norm_rough = in.normal;
     out.velocity = in.velocity;
     return out;
@@ -1953,6 +2137,7 @@ impl SplatPass {
             brush_x: [draw.brush.x, draw.brush.prev, cloud.passage.map_or(-1., |p| p[0]), cloud.passage.map_or(0., |p| p[1])],
             fx: draw.fx,
             fx2: [if draw.classic.is_some() { 1.0 } else { 0.0 }, draw.point_scale.max(0.01), 3.0, if cloud.surfels { 1.0 } else { 0.0 }],
+            pstyle: [look.style.kind as f32, look.style.point_px * draw.px_scale, if look.style.attenuate { 1.0 } else { 0.0 }, look.style.graph_scale],
             fit: cloud.box_fit,
             unfit: inverse(&cloud.box_fit),
         };

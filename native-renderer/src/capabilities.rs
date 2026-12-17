@@ -177,6 +177,7 @@ pub const CORE_COMMAND_TYPES: &[&str] = &[
     "set_native_graph_layer",
     "update_native_graph_buffer",
     "upload_forge_model",
+    "forge_splat_preload",
     "remove_native_graph_layer",
     "queue_compute_graph",
     "clear_composite_graph",

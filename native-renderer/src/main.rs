@@ -808,6 +808,9 @@ struct App {
     source_frame_slots: HashMap<String, usize>,
     captured_graph_holds: HashSet<String>,
     forge_layers: HashMap<String, ghost_forge::layer::ForgeLayer>,
+    /// Splat files read ahead for layers about to switch to Apparition
+    /// (`forge_splat_preload`), by layer id.
+    forge_splat_preloads: HashMap<String, Arc<ghost_forge::splat_4d::SplatLoad>>,
     source_frame_signatures: HashMap<String, String>,
     image_decode_queue: VecDeque<(String, String, PathBuf)>,
     image_decode_active: usize,
@@ -1096,6 +1099,7 @@ impl App {
             source_frame_slots: HashMap::from([(EMPTY_SOURCE_FRAME_ID.to_string(), 0)]),
             captured_graph_holds: HashSet::new(),
             forge_layers: HashMap::new(),
+            forge_splat_preloads: HashMap::new(),
             source_frame_signatures: HashMap::new(),
             image_decode_queue: VecDeque::new(),
             image_decode_active: 0,

@@ -126,6 +126,9 @@ pub(crate) struct CoreStatus {
     pub(crate) audio_visual_seq: u64,
     /// Cloud instruments' scan files by layer: loading, ready:<points>, failed:<reason>.
     pub(crate) audio_visual_cloud_loads: std::collections::BTreeMap<String, String>,
+    /// Apparition's reads of Splat layers' files by layer:
+    /// `{ path, state: loading|ready|failed, stage, progress, points, reason }`.
+    pub(crate) forge_splat_loads: std::collections::BTreeMap<String, Value>,
     pub(crate) isf_audio_fft_bins: u32,
     pub(crate) isf_audio_waveform_samples: u32,
     pub(crate) native_shader_layers: u32,
@@ -570,6 +573,9 @@ impl App {
             "native_forge_graph": true,
             "native_forge_matter": true,
             "native_forge_splat_4d": true,
+            // forge_splat_preload and the status's forge_splat_loads: a Splat
+            // layer hands over to Apparition once its file is read.
+            "forge_splat_preload": true,
             "native_model3d_graph": true,
             "native_3d_smoke_graph": true,
             "native_particle_field_graph": true,
@@ -1073,6 +1079,7 @@ impl App {
             isf_audio_spectrum_seq: self.isf_audio_spectrum.seq,
             audio_visual_seq: self.audio_visual.seq,
             audio_visual_cloud_loads: self.audio_visual_cloud_loads(),
+            forge_splat_loads: self.forge_splat_loads(),
             isf_audio_fft_bins: self.isf_audio_spectrum.fft.len() as u32,
             isf_audio_waveform_samples: self.isf_audio_spectrum.waveform.len() as u32,
             native_shader_layers: self
