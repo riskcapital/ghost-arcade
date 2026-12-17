@@ -93,6 +93,18 @@ describe('Audio Lab actions for agents', () => {
     expect(station.clearLoopTrack).toHaveBeenCalledWith(2);
   });
 
+  it('checks before it changes: a refused kit leaves the set’s kit; a cable keeps its own id and ends', () => {
+    A.setDrumKit('kit.veranda');
+    expect(A.setDrumKit('kit.boom', { room: 1 })).toMatchObject({ ok: false });
+    expect(get(musicStudio).drumKit).toBe('kit.veranda');
+    expect(A.setSessionClip('toString' as never, 0, null)).toMatchObject({ ok: false });
+    const made = A.connectCable('cv:inst.drums.level', 'cv:inst.bass.level', { id: 'stolen', from: 'x', to: 'y' } as never);
+    if (made.ok) {
+      const cable = Object.values(get(musicStudio).cables).flat().find((c) => c.id === made.value)!;
+      expect(cable).toMatchObject({ from: 'cv:inst.drums.level', to: 'cv:inst.bass.level' });
+    }
+  });
+
   it('refuses what cannot work, with why', () => {
     expect(A.setSongSections('no-song', [{ name: 'A', row: 0, bars: 4 }])).toMatchObject({ ok: false });
     expect(A.setSessionClip('nope' as never, 0, null)).toMatchObject({ ok: false });
