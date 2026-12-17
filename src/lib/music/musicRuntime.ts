@@ -581,6 +581,19 @@ export function onKill(listener: () => void): () => void {
  * set's effects tails ring out (audioEngine.setRouting).
  */
 /** A song that brings up another set starts fresh: what was playing stops and nothing is left held. */
+/**
+ * A new song comes in on `atBeat` (now when left out): the echoes the tone
+ * engines hold from the song before fade out there instead of ringing into it
+ * (old chords at the new tempo). What the new song plays echoes as usual.
+ */
+export function fadeEchoTails(atBeat?: number): void {
+  const now = audio.peekNow();
+  if (now === null) return;
+  const { beat, beatMs } = launchClockPosition();
+  const lead = linkLeadSeconds(audio.context());
+  audio.fadeToneTails(Math.max(now, now + (((atBeat ?? beat) - beat) * beatMs) / 1000 - lead));
+}
+
 export function freshStart(): void {
   cancelQueuedScene();
   stopAllLoops();
@@ -1226,9 +1239,13 @@ export function launchRow(row: number, atBeat?: number): void {
   const beat = launchClockPosition().beat;
   const busy = !!sequencer || !!replay || loopSlots.size > 0 || audioParts.size > 0;
   const at = atBeat ?? (busy ? nextBar(beat) : Math.floor(beat / 4) * 4);
+  // From idle the row joins the bar it is in from this moment on: the bar
+  // line just gone is only its grid, so nothing that fell before the press
+  // piles up at once. A bar line handed in (a session start) still catches up.
+  const fromNow = atBeat === undefined && !busy;
   for (const track of TRACK_IDS) {
     const clip = s.session[track][row];
-    if (clip) startClip(track, clip, false, at);
+    if (clip) startClip(track, clip, false, at, fromNow);
     else if (at > beat && track === 'beats' && sequencer) {
       pendingBeat = { at, clip: null };
       musicTransport.update(t => ({ ...t, queuedBeat: null }));
@@ -1392,15 +1409,16 @@ function followAudioTempo(): void {
   sessionAudio.setTempo(tempo);
 }
 
-function startClip(track: TrackId, clip: SessionClip, now: boolean, atBeat?: number): void {
+/** `fromNow`: `atBeat` is a bar line just gone that the clip joins from this moment, with no catch-up. */
+function startClip(track: TrackId, clip: SessionClip, now: boolean, atBeat?: number, fromNow = false): void {
   dressTrack(track, clip, msToClipStart(now, atBeat));
   const s = get(musicStudio);
-  if (clip.kind === 'beat') launchBeatLoop(clip.pattern, clip.id, now, clip.kit, atBeat);
+  if (clip.kind === 'beat') launchBeatLoop(clip.pattern, clip.id, now, clip.kit, atBeat, fromNow);
   else if (clip.kind === 'audio') {
     if (track !== 'beats') startAudioClip(track, clip, now, atBeat);
   } else if (track !== 'beats') {
     const loop = clipLoop(clip, track, s.set, s.key);
-    startMelodic(loop, loop.instrument, now, atBeat);
+    startMelodic(loop, loop.instrument, now, atBeat, fromNow);
   }
 }
 
@@ -1411,12 +1429,12 @@ function startClip(track: TrackId, clip: SessionClip, now: boolean, atBeat?: num
  * so it still sits on the same bar lines as the beat. With `atBeat` (a bar
  * line) it starts there: one just gone plays its first notes at once.
  */
-function startMelodic(loop: MelodicLoop | RecordedLoop, instrument: InstrumentId, now: boolean, atBeat?: number): void {
+function startMelodic(loop: MelodicLoop | RecordedLoop, instrument: InstrumentId, now: boolean, atBeat?: number, fromNow = false): void {
   const s = get(musicStudio);
   const { beat } = launchClockPosition();
   const busy = !!sequencer || !!replay || loopSlots.size > 0;
   const startBeat = atBeat !== undefined ? atBeat : busy && !now ? nextBar(beat) : Math.floor(beat / 4 + 1e-6) * 4;
-  const from = atBeat !== undefined ? Math.max(startBeat, Math.min(beat, beat - START_CATCH_UP_BEATS)) : Math.max(startBeat, beat);
+  const from = atBeat !== undefined && !fromNow ? Math.max(startBeat, Math.min(beat, beat - START_CATCH_UP_BEATS)) : Math.max(startBeat, beat);
   stopAudioPart(loop.role);
   const old = loopSlots.get(loop.role);
   if (old) {
@@ -1474,7 +1492,7 @@ function activateBeat(clip: BeatLaunch): void {
   musicTransport.update(t => ({ ...t, beatLoop: clip.id }));
 }
 
-function launchBeatLoop(pattern: DrumPattern, id: string, now: boolean, kit?: string, atBeat?: number): void {
+function launchBeatLoop(pattern: DrumPattern, id: string, now: boolean, kit?: string, atBeat?: number, fromNow = false): void {
   const clip = { pattern, id, kit };
   const beat = launchClockPosition().beat;
   const origin = atBeat ?? (sequencer && !now ? nextBar(beat) : Math.floor(beat / 4) * 4);
@@ -1485,7 +1503,7 @@ function launchBeatLoop(pattern: DrumPattern, id: string, now: boolean, kit?: st
   }
   pendingBeat = null;
   activateBeat(clip);
-  if (!sequencer) startSequencer(atBeat, origin);
+  if (!sequencer) startSequencer(fromNow ? undefined : atBeat, origin);
   else sequencer.origin = origin;
 }
 

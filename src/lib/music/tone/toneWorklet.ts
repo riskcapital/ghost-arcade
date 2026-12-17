@@ -4,7 +4,7 @@
  */
 
 import { DrumEngine, ToneEngine, kneeClip } from './toneDsp';
-import type { ToneMessage } from './toneTypes';
+import type { ToneMessage, ToneWorkletMessage } from './toneTypes';
 
 declare const sampleRate: number;
 declare const currentTime: number;
@@ -16,21 +16,38 @@ declare class AudioWorkletProcessor {
 
 class GhostToneProcessor extends AudioWorkletProcessor {
   private engine: ToneEngine | DrumEngine;
+  /** Messages taken in, so the host knows an asleep report is not stale. */
+  private received = 0;
+  private reported = -1;
+  private disposed = false;
 
   constructor(options?: { processorOptions?: { kind?: string } }) {
     super(options);
     this.engine = options?.processorOptions?.kind === 'drums' ? new DrumEngine(sampleRate) : new ToneEngine(sampleRate);
     this.port.onmessage = (e: MessageEvent<ToneMessage | ToneMessage[]>) => {
+      this.received++;
       const list = Array.isArray(e.data) ? e.data : [e.data];
-      for (const msg of list) this.engine.message(msg, currentTime);
+      for (const msg of list) {
+        // Let go by the host: the processor ends and the node can be collected.
+        if (msg.t === 'dispose') this.disposed = true;
+        else this.engine.message(msg, currentTime);
+      }
     };
   }
 
   process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
+    if (this.disposed) return false;
     const out = outputs[0];
     const L = out[0];
     const R = out[1] ?? out[0];
     this.engine.process(L, R, L.length, currentTime);
+    // Asleep (nothing playing, tails gone): tell the host, once per change in what it has sent.
+    if (this.engine.asleep && this.reported !== this.received) {
+      this.reported = this.received;
+      const msg: ToneWorkletMessage = { t: 'asleep', seen: this.received };
+      this.port.postMessage(msg);
+    }
+    if (this.engine.asleep) return true;
     // A last soft ceiling, so a stack of resonant voices can never hard-clip the bus. A value
     // that is not a number would stick in the bus compressor and silence the whole studio,
     // so a block that has one is dropped and the engine starts clean.

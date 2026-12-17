@@ -12,7 +12,7 @@
 
 import { get, writable, type Readable } from 'svelte/store';
 import { isStudioPlaying, musicStudio, type MusicStudioState } from './musicStudioStore';
-import { ensureMusicRuntime, freshStart, launchRow, launchScene, onKill, playAll, registerHostSongHooks, stopAll, studioTransportPlaying } from './musicRuntime';
+import { ensureMusicRuntime, fadeEchoTails, freshStart, launchRow, launchScene, onKill, playAll, registerHostSongHooks, stopAll, studioTransportPlaying } from './musicRuntime';
 import { nextBar } from './loops';
 import {
   MAX_SONG_BPM,
@@ -38,7 +38,9 @@ import { noteAutomatedRecall, project } from '../stores/layers';
 import type { RecallSection } from '../stores/projectDirty';
 import { globalStagePresets } from '../stores/globalPresets';
 import { audioStore } from '../stores/audio';
-import { launchClockFollowsExternal, launchClockFollowsLink, launchClockPosition, launchClockTempo, nextLaunchBoundary } from '../stores/launchClock';
+import { launchClockFollowsLink, launchClockPosition, launchClockTempo, nextLaunchBoundary, resyncLaunchClock } from '../stores/launchClock';
+import { engineNowMs } from '../recording/renderClock';
+import { stationBusy } from './loopStation';
 import { recordDiscreteAction, runAsLiveControl } from '../stores/historyHooks';
 import { generateUUID } from '../utils/uuid';
 import type { StagePreset } from '../types';
@@ -231,7 +233,12 @@ function applySong(song: Song, cursor: number, history: boolean): void {
   const another = before.currentSongId !== song.id;
   const wasPlaying = isStudioPlaying(before);
   const wasPlayingThrough = get(playback) !== null;
-  if (another) keepGrid();
+  if (another) {
+    keepGrid();
+    // The old song's echoes fade out where the new one comes in: on the next
+    // bar with music playing, now otherwise.
+    fadeEchoTails(wasPlaying ? nextBar(launchClockPosition().beat) : undefined);
+  }
   runAsLiveControl(() => {
     // A song is a new song: when it brings up another set, what was playing
     // stops and nothing is left held. (The set buttons alone keep the music
@@ -417,9 +424,14 @@ function beginSection(songId: string, index: number, busy: boolean): boolean {
   if (!section) return false;
   if (playTimer) clearTimeout(playTimer);
   const { beat } = launchClockPosition();
-  // Starting an idle local song mid-bar must not skip its first attacks.
-  // For a show or Link session stay on the externally owned bar grid.
-  const startBeat = busy || launchClockFollowsExternal() ? nextBar(beat) : beat;
+  // An idle local song starts now with its first attacks, and on a bar line
+  // of the shared clock: now becomes the downbeat (as the looper's first
+  // note does), so clips, the drum machine, the looper, the visuals' bar
+  // turns and the next song's handoff all keep its bars. With music playing,
+  // or a show or Link owning the phase, it waits for the next bar line.
+  const startBeat = !busy && !stationBusy() && resyncLaunchClock(engineNowMs())
+    ? Math.round(launchClockPosition().beat / 4) * 4 + 0
+    : nextBar(beat);
   launchRow(section.row, startBeat);
   playback.set({ songId, index, startBeat });
   playTimer = setTimeout(watchSection, 50);
