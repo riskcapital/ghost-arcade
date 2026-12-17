@@ -65,7 +65,19 @@ export function isStructuralCall(name: string, input: Record<string, unknown>): 
   switch (name) {
     case 'create_layer': case 'delete_layer': case 'reorder_layers':
     case 'write_deck': case 'create_deck': case 'set_deck_stage':
+    // Replaces what a layer shows, or what a deck on the output shows.
+    case 'cast_content':
+    case 'set_deck_background': case 'add_deck_chart': case 'update_deck_element':
+    // A new signal source the show can follow.
+    case 'ensure_feed':
+    // Loading a song changes what plays; making, changing or deleting one rewrites the set.
+    case 'author_audio_lab_song':
       return true;
+    case 'edit_audio_lab_track':
+      // A mixer move is a fade; clips, patterns, tones, kits and swing change the music.
+      return Object.keys(input).some((k) => k !== 'mixer');
+    case 'manage_link_audio':
+      return input.action === 'enable' || input.action === 'disable' || input.action === 'route_input';
     case 'update_layer':
       return STRUCTURAL_LAYER_FIELDS.some((k) => input[k] !== undefined);
     case 'set_layer_source':
@@ -73,15 +85,13 @@ export function isStructuralCall(name: string, input: Record<string, unknown>): 
     case 'manage_layer_effects':
       return input.action === 'add' || input.action === 'remove' || input.action === 'reorder';
     case 'bind_signal':
-      return input.action === 'set' || input.action === 'remove';
+      return input.action === 'set' || input.action === 'remove' || input.action === 'set_auto' || input.action === 'clear_auto';
     case 'history_action':
       return input.action === 'undo' || input.action === 'redo' || input.action === 'undo_agent_batch';
     case 'write_apparition_graph':
-      return input.target === 'layer' || Array.isArray(input.stageInstances);
+      return input.target === 'layer' || Array.isArray(input.stageInstances) || input.openInStudio === true;
     case 'control_ableton_live':
       return input.action === 'setup_set' || input.action === 'set_locators';
-    case 'author_audio_lab_song':
-      return input.action === 'delete';
     case 'patch_audio_lab_cables':
       return input.action === 'add' || input.action === 'remove';
     case 'link_ableton_visuals':

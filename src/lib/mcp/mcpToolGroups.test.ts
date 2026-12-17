@@ -46,6 +46,25 @@ describe('MCP permission groups', () => {
     expect(normalizeGroups(['author', 'nonsense'])).toEqual(['observe', 'author']);
   });
 
+  it('locks every call that swaps what the output shows while live', () => {
+    const locked: Array<[string, Record<string, unknown>]> = [
+      ['cast_content', { layerId: 'a', ref: 'GA2-Eclipse.fs' }],
+      ['bind_signal', { action: 'set_auto' }], ['bind_signal', { action: 'clear_auto' }],
+      ['set_deck_background', {}], ['add_deck_chart', {}], ['update_deck_element', { id: 'e1', patch: { text: 'x' } }],
+      ['edit_audio_lab_track', { track: 'beats', row: 0, clip: {} }], ['edit_audio_lab_track', { swing: 0.2 }],
+      ['author_audio_lab_song', { action: 'load', songId: 's' }], ['author_audio_lab_song', { action: 'create' }], ['author_audio_lab_song', { action: 'patch' }],
+      ['manage_link_audio', { action: 'enable' }], ['manage_link_audio', { action: 'disable' }], ['manage_link_audio', { action: 'route_input' }],
+      ['ensure_feed', { id: 'agents' }],
+      ['write_apparition_graph', { target: 'studio', openInStudio: true }],
+    ];
+    for (const [name, input] of locked) expect(isStructuralCall(name, input), `${name} ${JSON.stringify(input)}`).toBe(true);
+    const free: Array<[string, Record<string, unknown>]> = [
+      ['bind_signal', { action: 'list' }], ['edit_audio_lab_track', { mixer: { channel: 'beats', level: 0.5 } }],
+      ['manage_link_audio', { action: 'list_channels' }], ['write_apparition_graph', { target: 'studio' }],
+    ];
+    for (const [name, input] of free) expect(isStructuralCall(name, input), `${name} ${JSON.stringify(input)}`).toBe(false);
+  });
+
   it('marks remapping, rebuilding and undo as structural, and fading and reading as not', () => {
     expect(isStructuralCall('create_layer', {})).toBe(true);
     expect(isStructuralCall('update_layer', { layerId: 'a', corners: {} })).toBe(true);

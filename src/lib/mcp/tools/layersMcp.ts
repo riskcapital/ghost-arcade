@@ -556,7 +556,11 @@ async function setLayerSource(input: Record<string, unknown>): Promise<McpToolRe
         oneStep(() => project.updateGPULayerParams(layer.id, check.applied));
         return ok({ layerId: layer.id, applied: check.applied });
       }
-      if (layer.type === 'map-blocks' || layer.type === 'color') return setLayerSource({ ...input, kind: layer.type });
+      if (layer.type === 'map-blocks' || layer.type === 'color') {
+        // Values only: a ref here would swap the look (structural) under a params call.
+        const { ref: _ref, ...values } = input;
+        return setLayerSource({ ...values, kind: layer.type });
+      }
       return fail(`This ${layer.type} layer has no parameters this tool can set yet.`);
     }
 
