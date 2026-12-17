@@ -49,7 +49,7 @@ describe('loading and clearing the demo set', () => {
       expect(song.recall).toEqual({ sound: false, band: false, visuals: true });
       // No studio voices of their own: the pictures are all on the clips.
       expect(song.visuals.voices).toEqual([]);
-      expect(song.visuals.look?.mix.mode).toBe('random');
+      expect(song.visuals.look?.mix).toMatchObject({ mode: 'all', follow: false });
       expect(song.notes.length).toBeGreaterThan(0);
       // Survives a save and load with its look.
       expect(normalizeSong(JSON.parse(JSON.stringify(song)), normalizeSongSetup)?.visuals.look).toEqual(song.visuals.look);

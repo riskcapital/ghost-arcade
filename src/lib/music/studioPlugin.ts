@@ -33,7 +33,7 @@ import { readableClipUri, staticClipSource } from '../show/tracks/showClipSource
 import { applyDrift, driftEasing, driftRanges, driftSeconds, normalizeDrift, type DriftRange, type VisualDrift } from './visualDrift';
 import { hasLiveValues, liveValuesForLayer } from '../audio/liveParams';
 import { engineVoiceCode, engineVoiceLayer, isEngineVoiceFile, normalizeEngineScan, type EngineScan } from './engineVoices';
-import { boundDriven, isSpecterVoiceFile, normalizeSpecterBindings, specterVoiceCode, specterVoiceLayer, type SpecterBindings } from './specterVoices';
+import { SPECTER_SUSPEND_OPACITY, boundDriven, isSpecterVoiceFile, normalizeSpecterBindings, specterVoiceCode, specterVoiceLayer, type SpecterBindings } from './specterVoices';
 import { nativeGraphParamDefs } from '../renderer/manifestParams';
 
 export const STUDIO_PLUGIN_ID = 'musicstudio';
@@ -282,7 +282,11 @@ export function expandStudioLayers(layers: Layer[], inputs: StudioRenderInputs, 
     const clock = driven.find((d) => Number.isFinite(d.vxBars)) ?? [inputs.driven('all', false)].find((d) => Number.isFinite(d.vxBars));
     const barPos = clock ? (clock.vxBars ?? 0) + (clock.vxBar ?? 0) : 0;
     // The playing clips' visual stacks, and the one list they share with the voices.
-    const playing = currentStacks();
+    // A silent live accent should neither cost a full-screen pass nor get
+    // a turn to itself in auto-mix. Keep native voices resident for wake-up.
+    const playing = currentStacks().filter(({ stack }) => stack.items.some(({ voice, hidden }) =>
+      !hidden && (!voice?.auto || !voice.file.startsWith('VX-') || stackSignals(voice, inputs).presence > SPECTER_SUSPEND_OPACITY)
+    ));
     const off = new Set(studio.musicStackOff);
     const order = visualOrder(studio.musicVoices.length, playing.map(({ entry }) => entry), studio.musicStackPlace);
     // Auto-mix takes turns among the voices and the clips (each track's stack one visual).
@@ -299,7 +303,15 @@ export function expandStudioLayers(layers: Layer[], inputs: StudioRenderInputs, 
     const solo = auditionSolo();
     const t = inputs.seconds?.() ?? driftSeconds();
     // Specters showing in this instance (not muted): with more than one, each holds Balanced quality.
-    const specterCount = studio.musicVoices.filter((v, i) => isSpecterVoiceFile(v.file) && v.level > 0 && voiceMix(i).gain > 0).length;
+    const rackCount = solo ? 0 : studio.musicVoices.filter((v, i) =>
+      isSpecterVoiceFile(v.file) && v.level * (voiceMods.get(i) ?? 1) * voiceMix(i).gain *
+        (v.auto ? driven[i].vxPresence ?? 1 : 1) > SPECTER_SUSPEND_OPACITY
+    ).length;
+    // Outgoing and incoming rows overlap during a crossfade. Count them in
+    // the same budget as the rack, taking the outer mix into account.
+    const gains = playing.map(({ entry, stack, level }) =>
+      off.has(entry.track) ? 0 : stack.opacity * level * trackMix(entry.track).gain);
+    const specterCount = playing.reduce((count, { stack }, i) => count + stackSpecters(stack, gains[i], inputs), rackCount);
     studio.musicVoices.forEach((voice, index) => {
       if (solo) return;
       const code = inputs.code(voice.file);
@@ -346,13 +358,13 @@ export function expandStudioLayers(layers: Layer[], inputs: StudioRenderInputs, 
     });
     // Each playing stack: its own mix, blended in as one row, whole, when auto-mix gives its clip a turn.
     const stackRows = new Map<number, MixRow>();
-    playing.forEach(({ entry, stack, level }, i) => {
+    playing.forEach(({ entry, stack }, i) => {
       if (off.has(entry.track)) return;
-      const stackLayers = expandStack(`${layer.id}:stack:${entry.uid}`, stack, studio.musicSet, inputs, palette, key, t);
+      const stackLayers = expandStack(`${layer.id}:stack:${entry.uid}`, stack, studio.musicSet, inputs, palette, key, t, gains[i], specterCount > 1);
       if (!stackLayers) return;
       out.push(...stackLayers.layers);
       const m = trackMix(entry.track);
-      stackRows.set(i, { layerId: stackLayers.id, opacity: stack.opacity * level * m.gain, blendMode: m.blend ?? stack.blend });
+      stackRows.set(i, { layerId: stackLayers.id, opacity: gains[i], blendMode: m.blend ?? stack.blend });
     });
     // One list, the top of it drawing on top: voices and stacks in the order
     // set in the Visuals panel. The mix stacks its rows from the first up.
@@ -397,12 +409,34 @@ function stackMediaSource(item: StackItem, id: string): MediaSource | null {
   return source;
 }
 
+function stackSignals(voice: NonNullable<StackItem['voice']>, inputs: StudioRenderInputs) {
+  const follow = voice.follow;
+  const live = isLiveSource(follow) ? (follow as LiveSourceId) : undefined;
+  const sourceId = (live ? 'all' : VOICE_SOURCES.some((v) => v.id === follow) ? follow : 'all') as VoiceSourceId;
+  const driven = inputs.driven(sourceId, !!voice.auto, live);
+  return { sourceId, live, driven, presence: voice.auto ? Math.min(1, driven.vxPresence ?? 1) : 1 };
+}
+
+function stackSpecters(stack: ClipStack, gain: number, inputs: StudioRenderInputs): number {
+  if (gain <= SPECTER_SUSPEND_OPACITY) return 0;
+  return stack.items.filter(({ voice, hidden, opacity }) => {
+    if (hidden || !voice || !isSpecterVoiceFile(voice.file)) return false;
+    const presence = voice.auto ? stackSignals(voice, inputs).presence : 1;
+    return opacity * gain * presence > SPECTER_SUSPEND_OPACITY;
+  }).length;
+}
+
 /**
  * A playing stack as layers: each of its layers rendered hidden (with its own
  * effects), and a mix of them (with the stack's effects and mood finish) the
  * studio's mix takes as one row. Null when nothing in it can draw yet.
  */
-export function expandStack(id: string, stack: ClipStack, set: StudioSet, inputs: StudioRenderInputs, studioPalette: { id: string; slots: PaletteSlots }, key: MusicKey, t = inputs.seconds?.() ?? driftSeconds()): { id: string; layers: Layer[] } | null {
+export function expandStack(
+  id: string, stack: ClipStack, set: StudioSet, inputs: StudioRenderInputs,
+  studioPalette: { id: string; slots: PaletteSlots }, key: MusicKey,
+  t = inputs.seconds?.() ?? driftSeconds(), gain = stack.opacity,
+  crowded = stackSpecters(stack, gain, inputs) > 1,
+): { id: string; layers: Layer[] } | null {
   const layers: Layer[] = [];
   const rows: Array<{ layerId: string; opacity: number; blendMode: string }> = [];
   const palette = stack.mood?.palette ? { id: stack.mood.palette, slots: resolvePalette(stack.mood.palette, set, key) } : studioPalette;
@@ -414,26 +448,25 @@ export function expandStack(id: string, stack: ClipStack, set: StudioSet, inputs
     if (item.voice) {
       const code = inputs.code(item.voice.file);
       if (!code) continue;
-      const follow = item.voice.follow;
-      const live = isLiveSource(follow) ? (follow as LiveSourceId) : undefined;
-      const sourceId = (live ? 'all' : VOICE_SOURCES.some((v) => v.id === follow) ? follow : 'all') as VoiceSourceId;
+      const { sourceId, live, driven, presence } = stackSignals(item.voice, inputs);
       const shaderSourceId = `${itemId}:${item.voice.file}`;
       const params = driftedParams(itemId, itemId, shaderSourceId, item.params, driftRanges(code), item.drift, t);
       if (isSpecterVoiceFile(item.voice.file)) {
-        const crowded = stack.items.filter((i) => !i.hidden && isSpecterVoiceFile(i.voice?.file)).length > 1;
-        layers.push({ ...specterVoiceLayer(itemId, item.voice.file, params, inputs.driven(sourceId, false, live), { colors: voiceColors(palette.id, palette.slots, sourceId), shown: item.opacity, crowded }), effects: item.effects } as Layer);
-        rows.push({ layerId: itemId, opacity: item.opacity, blendMode: item.blend });
+        const motion = boundDriven(driven, item.voice.bind, (source) => inputs.driven(source, false));
+        const options = { colors: voiceColors(palette.id, palette.slots, sourceId), shown: item.opacity * presence * gain, crowded };
+        layers.push({ ...specterVoiceLayer(itemId, item.voice.file, params, motion, options), effects: item.effects } as Layer);
+        rows.push({ layerId: itemId, opacity: item.opacity * presence, blendMode: item.blend });
         continue;
       }
       if (isEngineVoiceFile(item.voice.file)) {
         layers.push({ ...engineVoiceLayer(itemId, item.voice.file, params, live ?? sourceId, item.voice.scan), effects: item.effects } as Layer);
-        rows.push({ layerId: itemId, opacity: item.opacity, blendMode: item.blend });
+        rows.push({ layerId: itemId, opacity: item.opacity * presence, blendMode: item.blend });
         continue;
       }
-      const voice: StudioVoice = { file: item.voice.file, source: sourceId, ...(live ? { live } : {}), auto: false, level: 1, params, clear: item.voice.clear };
+      const voice: StudioVoice = { file: item.voice.file, source: sourceId, ...(live ? { live } : {}), auto: !!item.voice.auto, level: 1, params, clear: item.voice.clear };
       source = {
         id: shaderSourceId, type: 'shader', name: item.voice.file, src: `ISF/${item.voice.file}`, shaderCode: code,
-        shaderValues: studioVoiceValues(voice, set, inputs.driven(sourceId, false, live), palette),
+        shaderValues: studioVoiceValues(voice, set, driven, palette),
       } as MediaSource;
     } else if (item.media) {
       const media = item.media;

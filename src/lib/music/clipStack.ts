@@ -21,7 +21,7 @@ import type { ClipVisual } from './session';
 import { currentVoiceFile } from './retiredVoices';
 import { normalizeDrift, type VisualDrift } from './visualDrift';
 import { engineInstrumentOf, isEngineVoiceFile, normalizeEngineScan, type EngineScan } from './engineVoices';
-import { isSpecterVoiceFile, specterOf } from './specterVoices';
+import { isSpecterVoiceFile, normalizeSpecterBindings, specterOf, type SpecterBindings } from './specterVoices';
 
 /** A voice's name: an engine instrument's, or the VX file's without its wrapping. */
 const voiceName = (file: string) => engineInstrumentOf(file)?.name ?? specterOf(file)?.name ?? file.replace(/^VX-|\.fs$/g, '');
@@ -39,6 +39,10 @@ export interface StackVoice {
   follow: string;
   /** Only its subject draws (transparent background). */
   clear?: boolean;
+  /** Follow source presence. Absent on older clips, which stay visible. */
+  auto?: boolean;
+  /** A Specter's independent swell and transient inputs. */
+  bind?: SpecterBindings;
   /** A cloud engine voice's own .ply scan; none draws the default scan. */
   scan?: EngineScan;
 }
@@ -118,7 +122,16 @@ export function normalizeStackItem(raw: unknown): StackItem | null {
   let media: ShowClipMedia | undefined;
   const v = r.voice as Record<string, unknown> | undefined;
   if (v && typeof v.file === 'string' && (VOICE_FILE.test(v.file) || isEngineVoiceFile(v.file) || isSpecterVoiceFile(v.file))) {
-    voice = { file: currentVoiceFile(v.file), follow: typeof v.follow === 'string' && v.follow ? v.follow : 'all', ...(v.clear === true ? { clear: true } : {}), ...(normalizeEngineScan(v.scan) ? { scan: normalizeEngineScan(v.scan) } : {}) };
+    const bind = isSpecterVoiceFile(v.file) ? normalizeSpecterBindings(v.bind) : undefined;
+    const scan = normalizeEngineScan(v.scan);
+    voice = {
+      file: currentVoiceFile(v.file),
+      follow: typeof v.follow === 'string' && v.follow ? v.follow : 'all',
+      ...(v.clear === true ? { clear: true } : {}),
+      ...(v.auto === true ? { auto: true } : {}),
+      ...(bind ? { bind } : {}),
+      ...(scan ? { scan } : {}),
+    };
   } else {
     const m = normalizeClipMedia(r.media);
     if (!m || m.kind === 'layer') return null;
