@@ -9,7 +9,7 @@ import { issueText, type BundleIssue } from '../../apparition/schema';
 import { autoControls } from '../../apparition/studio/autoControls';
 import { creationId, ensureWireIds } from '../../apparition/studio/document';
 import { GRAPH_TEMPLATES, layoutGraph } from '../../apparition/studio/templates';
-import { renderAndJudge } from '../../apparition/studio/judgeRender';
+import { invoke } from '../../bridge';
 import { NODE_BY_TYPE, defaultValues, inputPins } from '../../apparition/studio/nodes';
 import type { ApparitionGraph, GraphNode, GraphWire, ParamValue } from '../../apparition/studio/graph';
 import { instancesOf, stageLayer, stageable, commitInstances } from '../../apparition/stageEdit';
@@ -359,14 +359,46 @@ async function writeStage(input: Record<string, unknown>): Promise<McpToolResult
 
 // ── save_apparition_specter ─────────────────────────────────────────────
 
-async function thumbnail(result: CompileResult): Promise<string | null> {
-  if (!result.bundle || typeof document === 'undefined') return null;
-  const v = await renderAndJudge(apparitionParams(result.bundle), () => false, { settle: 1200, gap: 250, limit: 15000 }).catch(() => null);
-  return v ? 'data:image/jpeg;base64,' + v.jpeg : null;
+/**
+ * One frame of a scene from a private Studio preview session (never program
+ * output), after it has settled. The reason comes back when there is none.
+ */
+export async function previewJpeg(scene: unknown, { settle = 1200, limit = 15000 } = {}): Promise<{ jpeg?: string; reason?: string }> {
+  const session = 'mcp-' + Math.random().toString(36).slice(2);
+  const ask = (data: Record<string, unknown>) =>
+    invoke<{ accepted?: boolean; restart?: boolean; jpeg?: string; error?: string } | null>('native_renderer_apparition_validate', { studioPreview: { session, ...data } });
+  const start = performance.now();
+  let sent = false;
+  let last: string | undefined;
+  let replies = 0;
+  try {
+    while (performance.now() - start < limit) {
+      const reply = await ask({ revision: 1, ...(sent ? {} : { scene }) }).catch(() => null);
+      if (reply) replies += 1;
+      if (reply?.accepted) sent = true;
+      if (reply?.restart) sent = false;
+      if (reply?.error) return { reason: reply.error };
+      if (reply?.jpeg) {
+        last = reply.jpeg;
+        if (performance.now() - start > settle) return { jpeg: last };
+      }
+      await new Promise((r) => setTimeout(r, 35));
+    }
+  } finally {
+    await ask({ close: true }).catch(() => {});
+  }
+  if (last) return { jpeg: last };
+  return { reason: replies ? 'the render core drew no frame in time' : 'the render core is not answering' };
+}
+
+async function thumbnail(result: CompileResult): Promise<{ dataUrl?: string; reason?: string }> {
+  if (!result.bundle) return { reason: 'no bundle' };
+  const shot = await previewJpeg(apparitionParams(result.bundle));
+  return shot.jpeg ? { dataUrl: 'data:image/jpeg;base64,' + shot.jpeg } : { reason: shot.reason };
 }
 
 /** The Studio's Save: layer controls picked automatically, a new id, a core check with a test render, a thumbnail. */
-async function saveGraph(graph: ApparitionGraph, meta: { name: string; description?: string }): Promise<{ id: string; thumbnail: boolean } | { error: string; details?: unknown }> {
+async function saveGraph(graph: ApparitionGraph, meta: { name: string; description?: string }): Promise<{ id: string; thumbnail: boolean; thumbnailNote?: string } | { error: string; details?: unknown }> {
   const label = meta.name.trim().slice(0, 60) || graph.label;
   const id = creationId(label, takenIds());
   let draftToSave: ApparitionGraph = autoControls({ ...clone(graph), label, ...(meta.description ? { description: meta.description.slice(0, 400) } : {}) });
@@ -378,9 +410,9 @@ async function saveGraph(graph: ApparitionGraph, meta: { name: string; descripti
   }
   if (!compiled.files || !compiled.bundle) return { error: 'The graph does not compile; nothing was saved.', details: compileProblems(compiled) };
   const thumb = await thumbnail(compiled);
-  const saved = await installBundle({ ...compiled.files, graph: JSON.stringify(draftToSave), ...(thumb ? { thumbnail: thumb } : {}) }, { exclusive: true });
+  const saved = await installBundle({ ...compiled.files, graph: JSON.stringify(draftToSave), ...(thumb.dataUrl ? { thumbnail: thumb.dataUrl } : {}) }, { exclusive: true });
   if (!saved.id) return { error: 'The render core rejected it; nothing was saved.', details: saved.issues.map(issueText) };
-  return { id: saved.id, thumbnail: !!thumb };
+  return { id: saved.id, thumbnail: !!thumb.dataUrl, ...(thumb.reason ? { thumbnailNote: `No thumbnail: ${thumb.reason}.` } : {}) };
 }
 
 async function saveSpecter(input: Record<string, unknown>): Promise<McpToolResult> {
@@ -416,7 +448,7 @@ async function saveSpecter(input: Record<string, unknown>): Promise<McpToolResul
     });
     if (!layerId) return ok({ id: saved.id, saved: true, assigned: false, note: 'Saved, but the layer could not be made (the layer limit may be reached).' });
   }
-  return ok({ id: saved.id, shaderId: apparitionShaderId(saved.id), thumbnail: saved.thumbnail, ...(layerId ? { layerId } : {}) });
+  return ok({ id: saved.id, shaderId: apparitionShaderId(saved.id), thumbnail: saved.thumbnail, ...(saved.thumbnailNote ? { note: saved.thumbnailNote } : {}), ...(layerId ? { layerId } : {}) });
 }
 
 export function isApparitionTool(name: string): boolean {
