@@ -133,19 +133,20 @@ export function disconnectCable(id: string): ActionResult {
 
 // ── Loop Station ──────────────────────────────────────────────────────
 
-export type LoopStationAction = 'press' | 'stop' | 'clear' | 'start-all' | 'stop-all';
+export const LOOP_STATION_ACTIONS = ['press', 'stop', 'clear', 'start-all', 'stop-all'] as const;
+export type LoopStationAction = (typeof LOOP_STATION_ACTIONS)[number];
 
 /** Press a Loop Station track (record, then play, then overdub), stop or clear it, or start/stop them all. Tracks from 0. */
 export async function loopStation(action: LoopStationAction, track = 0): Promise<ActionResult> {
+  // Checked first: an unknown action must never fall through to clearing a live loop.
+  if (!LOOP_STATION_ACTIONS.includes(action)) return fail(`Unknown action; one of ${LOOP_STATION_ACTIONS.join(', ')}`);
+  if (action !== 'start-all' && action !== 'stop-all' && (!Number.isInteger(track) || track < 0 || track > 5)) return fail('Track 0-5');
   const station = await import('./loopStation');
   if (action === 'start-all') station.startAllLoopTracks();
   else if (action === 'stop-all') station.stopAllLoopTracks();
-  else {
-    if (!Number.isInteger(track) || track < 0 || track > 5) return fail('Track 0-5');
-    if (action === 'press') station.pressLoopTrack(track);
-    else if (action === 'stop') station.stopLoopTrack(track);
-    else station.clearLoopTrack(track);
-  }
+  else if (action === 'press') station.pressLoopTrack(track);
+  else if (action === 'stop') station.stopLoopTrack(track);
+  else if (action === 'clear') station.clearLoopTrack(track);
   return ok();
 }
 

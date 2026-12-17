@@ -6,6 +6,8 @@ vi.mock('../sync/linkAudio', async (original) => ({
   ...(await original<typeof import('../sync/linkAudio')>()),
   linkAudio: writable({ enabled: true, channels: [{ id: 'ch-1', name: 'Main', peer: 'Live' }], listening: null, level: 0, underruns: 0, error: null }),
 }));
+const station = vi.hoisted(() => ({ clearLoopTrack: vi.fn(), pressLoopTrack: vi.fn(), stopLoopTrack: vi.fn(), startAllLoopTracks: vi.fn(), stopAllLoopTracks: vi.fn() }));
+vi.mock('./loopStation', () => station);
 vi.mock('./musicRuntime', async (original) => ({
   ...(await original<typeof import('./musicRuntime')>()),
   startLiveInput: vi.fn(async () => {}),
@@ -81,6 +83,14 @@ describe('Audio Lab actions for agents', () => {
     expect(await A.routeLinkAudioChannel('ch-1', { bandInput: 0 })).toEqual({ ok: true, value: undefined });
     expect(get(musicStudio).inputDevices[0]).toBe('link-audio:ch-1');
     expect(get(musicStudio).liveInputs[0].monitor).toBe(false);
+  });
+
+  it('never clears a loop on an action it does not know', async () => {
+    expect(await A.loopStation('erase' as never, 0)).toMatchObject({ ok: false });
+    expect(await A.loopStation('press', 9)).toMatchObject({ ok: false });
+    expect(station.clearLoopTrack).not.toHaveBeenCalled();
+    expect(await A.loopStation('clear', 2)).toEqual({ ok: true, value: undefined });
+    expect(station.clearLoopTrack).toHaveBeenCalledWith(2);
   });
 
   it('refuses what cannot work, with why', () => {
