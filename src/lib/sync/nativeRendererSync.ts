@@ -6270,6 +6270,13 @@ export class NativeRendererSync {
         });
         this.forgetNativeGraphUploads(layer.id);
       }
+      // Re-routed to another graph (a splat's Relight on or off swaps the
+      // point graph and the Forge): the core freed the old graph's buffers,
+      // so the next install must send the points, mesh or raster again.
+      // Without this the second switch back drew an empty point graph.
+      if (nativeGraphRoute && prev && prev.sourceSig !== snap.sourceSig) {
+        this.forgetNativeGraphUploads(layer.id);
+      }
       // Live input moved and the graph was not rebuilt: send the few value
       // buffers it changed (touches, the Orbit camera, throws, fire lights).
       if (nativeGraphRoute?.kind === 'performer-world' && !graphBuiltThisFrame && interactiveLiveAsValues) {
