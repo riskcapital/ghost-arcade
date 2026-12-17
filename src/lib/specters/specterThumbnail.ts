@@ -1,3 +1,5 @@
+import { isElectron } from '../bridge';
+import { getNativeRendererFrameSnapshot } from '../api/native-renderer';
 // A picture of one layer as the render core draws it right now, for a
 // saved Specter preset. The first layer id the core answers for wins (a VJ
 // row is `vj-layer-<n>-<deck>` with the crossfader on, `vj-layer-<n>` off).
@@ -5,15 +7,14 @@ const MAX_DIM = 480;
 const BUDGET_MS = 4000;
 
 async function snapshot(layerId: string): Promise<{ width: number; height: number; rgba_b64: string; format?: string } | null> {
-  const api = (window as any).electronAPI;
-  if (!api?.invoke) return null;
+  if (!isElectron) return null;
   // The core may answer a layer read on a later frame: ask again, but give
   // up after a few seconds (a busy core must not hold a save open).
   const deadline = performance.now() + BUDGET_MS;
   while (performance.now() < deadline) {
     const left = deadline - performance.now();
     const s = await Promise.race([
-      api.invoke('native_renderer_get_frame_snapshot', { include_pixels: true, max_dim: MAX_DIM, layer_id: layerId }).catch(() => null),
+      getNativeRendererFrameSnapshot(true, { max_dim: MAX_DIM, layer_id: layerId }).catch(() => null) as Promise<any>,
       new Promise<null>((r) => setTimeout(() => r(null), left)),
     ]);
     if (s?.rgba_b64 && s.width > 0 && s.height > 0) return s;
