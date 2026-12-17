@@ -353,6 +353,7 @@ struct VsOut {
     @location(3) prev: vec4f,
     @location(4) uv: vec2f,
     @location(5) color: vec4f,
+    @location(6) @interpolate(flat) reflected: vec3f,
 };
 
 // Mode 61 (sim.rs crowd): figures moving to the beat. Per vertex, colour r
@@ -394,7 +395,7 @@ fn crowd_move(p_in: vec3f, color: vec4f, beat: f32, uv: u32) -> vec3f {
 }
 
 @vertex
-fn vs_mesh(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: u32, @location(3) color: vec4f, @location(4) previous: vec3f) -> VsOut {
+fn vs_mesh(@builtin(instance_index) copy_id: u32, @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: u32, @location(3) color: vec4f, @location(4) previous: vec3f) -> VsOut {
     var out: VsOut;
     out.uv = unpack2x16float(uv);
     out.color = color;
@@ -404,9 +405,27 @@ fn vs_mesh(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2
     let world = draw.model * vec4f(local, 1.0);
     out.world = world.xyz;
     out.normal = normalize((draw.model * vec4f(normal, 0.0)).xyz);
-    out.clip = frame.view_proj * world;
+    // The same transform applies to both pose buffers. Shade in the original
+    // room with the inverse-transformed eye so direct light and shadows stay registered.
+    var pose = world;
+    var old = draw.prev_model * vec4f(local_prev, 1.0);
+    out.reflected = vec3f(1., 0., 0.);
+    if (copy_id > 0u) {
+        let m = frame.mirrors;
+        let upper = m.z == 2. || copy_id % 2u == 0u;
+        let order = (copy_id + 1u) / 2u;
+        let odd = order % 2u == 1u;
+        let sign_y = select(1., -1., odd);
+        let plane = select(m.x, m.y, upper);
+        let dy = select(-1., 1., upper) * (m.y-m.x);
+        let offset = select(f32(order)*dy, 2.*plane+f32(order-1u)*dy, odd);
+        pose.y = sign_y * pose.y + offset;
+        old.y = sign_y * old.y + offset;
+        out.reflected = vec3f(sign_y, offset, f32(order));
+    }
+    out.clip = frame.view_proj * pose;
     out.cur = out.clip;
-    out.prev = frame.prev_view_proj * (draw.prev_model * vec4f(local_prev, 1.0));
+    out.prev = frame.prev_view_proj * old;
     return out;
 }
 
@@ -442,7 +461,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     let duv1 = dpdx(in.uv);
     let duv2 = dpdy(in.uv);
     var n = normalize(in.normal);
-    if (!front) { n = -n; }
+    if (front == (in.reflected.x < 0.)) { n = -n; }
     // Bound the direct specular footprint on subpixel curves. Flat
     // surfaces keep their authored sharpness, including planar mirrors.
     let nx = dpdx(n);
@@ -473,7 +492,11 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         tangent = normalize(tangent - n * dot(n, tangent));
         bitangent = cross(n, tangent);
     }
-    let v = normalize(frame.cam_pos.xyz - in.world);
+    let room = frame.mirrors;
+    if (room.z > 0. && ((room.z != 2. && in.world.y < room.x) || (room.z >= 2. && in.world.y > room.y))) { discard; }
+    var eye = frame.cam_pos.xyz;
+    eye.y = (eye.y - in.reflected.y) * in.reflected.x;
+    let v = normalize(eye - in.world);
     var albedo = draw.albedo_rough.rgb;
     var rough = clamp(draw.albedo_rough.w, 0.03, 1.0);
     var metal = draw.emissive_metal.w;
@@ -794,6 +817,10 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     }
 
     var out: GOut;
+    if (in.reflected.z > 0.) {
+        color *= exp2(-.28 * in.reflected.z);
+        n.y *= in.reflected.x;
+    }
     out.color = vec4f(color, coverage);
     out.norm_rough = vec4f(n, rough);
     let cur = in.cur.xy / in.cur.w;
@@ -1578,12 +1605,12 @@ impl GeometryPasses {
         swarm: Option<(&wgpu::BindGroup, &wgpu::Buffer, bool)>,
     ) {
         let mut pass = targets.begin_pass(encoder, true);
-        self.draw_meshes(&mut pass, frame_group, draws);
+        self.draw_meshes(&mut pass, frame_group, draws, 1);
         self.draw_particles(&mut pass, frame_group, particles, swarm);
     }
 
     /// The opaque meshes into an open G-buffer pass.
-    pub(crate) fn draw_meshes(&self, pass: &mut wgpu::RenderPass, frame_group: &wgpu::BindGroup, draws: &[(&MeshDraw, wgpu::BindGroup)]) {
+    pub(crate) fn draw_meshes(&self, pass: &mut wgpu::RenderPass, frame_group: &wgpu::BindGroup, draws: &[(&MeshDraw, wgpu::BindGroup)], copies: u32) {
         pass.set_bind_group(0, frame_group, &[]);
         pass.set_pipeline(&self.mesh);
         for (draw, group) in draws {
@@ -1592,7 +1619,7 @@ impl GeometryPasses {
             pass.set_vertex_buffer(1, previous.slice(..));
             pass.set_vertex_buffer(0, draw.mesh.vertices.slice(..));
             pass.set_index_buffer(draw.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..draw.mesh.index_count, 0, 0..1);
+            pass.draw_indexed(0..draw.mesh.index_count, 0, 0..copies);
         }
     }
 

@@ -4,12 +4,26 @@
  * producer, like Molting Mill's) and the `apparition` producer carrying the
  * kernels and their packed params.
  */
-import { apparitionFinish } from '../forge/apparitionLook';
+import { apparitionControls, apparitionFinish } from '../forge/apparitionLook';
 import { mercurialParams, SPECIES_OPTIONS } from '../forge/mercurial';
 import { plankton, thermocline } from '../forge/pelagic';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { PARAM_SLOTS, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
+
+const roomControls: ParamControl[] = [
+  { kind: 'select', key: 'mirrorFloor', group: 'Reflections', label: 'Floor', default: 'water',
+    options: [{ value: 'off', label: 'Off' }, { value: 'mirror', label: 'Flat mirror' }, { value: 'water', label: 'Water' }] },
+  { kind: 'slider', key: 'mirrorLow', group: 'Reflections', label: 'Floor height', min: -5, max: 0, step: 0.01, default: -0.65, showWhen: { mirrorFloor: ['water', 'mirror'] } },
+  { kind: 'slider', key: 'mirrorWaves', group: 'Reflections', label: 'Ripple strength', min: 0, max: 2, step: 0.01, default: 0.85, showWhen: { mirrorFloor: ['water'] } },
+  { kind: 'toggle', key: 'mirrorCeiling', group: 'Reflections', label: 'Ceiling mirror', default: true },
+  { kind: 'slider', key: 'mirrorHigh', group: 'Reflections', label: 'Ceiling height', min: 3.5, max: 12, step: 0.01, default: 4.35 },
+  { kind: 'slider', key: 'mirrorOrders', group: 'Reflections', label: 'Reflections per side', min: 1, max: 4, step: 1, default: 2 },
+];
+
+function hasMirrorRoom(m: ApparitionManifest) {
+  return m.stage.optics?.mirrorRoom && !m.controls.some(c => roomControls.some(r => r.key === c.key));
+}
 
 /** The stage controls every Apparition system gets after its own. */
 export function stageControls(manifest: ApparitionManifest): ParamControl[] {
@@ -30,6 +44,14 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
     { kind: 'slider', group, key: 'bloom', label: 'Bloom', min: 0, max: 0.6, step: 0.01, default: manifest.stage.optics?.bloom ?? 0.03 },
     { kind: 'slider', group, key: 'exposure', label: 'Exposure', min: 0.1, max: 3, step: 0.01, default: manifest.stage.optics?.exposure ?? 1 },
   ];
+  if (hasMirrorRoom(manifest)) controls.push(...roomControls);
+  const menu = apparitionControls.find(c => c.key === 'finish');
+  if (menu?.kind === 'select') manifest.meshes.forEach((mesh, i) => {
+    const key = 'meshFinish' + i;
+    if (!mesh.material.finish || manifest.controls.some(c => c.key === key)) return;
+    controls.push({ ...menu, key, label: 'Finish ' + String.fromCharCode(65 + i), default: 'authored',
+      options: [{ value: 'authored', label: 'As designed' }, { value: 'mirror', label: 'Mirror' }, ...menu.options] });
+  });
   return flight ? controls.filter(c => c.key !== 'orbit') : controls;
 }
 
@@ -188,7 +210,9 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     id: manifest.id,
     mesh: bundle.mesh,
     field: bundle.field,
-    meshes: manifest.meshes.map((m) => {
+    meshes: manifest.meshes.map((m, i) => {
+      const key = 'meshFinish' + i;
+      const finish = manifest.controls.some(c => c.key === key) ? undefined : value(key);
       let count = m.maxStrips;
       if (typeof m.count === 'number') count = m.count;
       else if (typeof m.count === 'string') {
@@ -203,7 +227,8 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
           albedo: resolve<unknown>(m.material.albedo, [0.7, 0.72, 0.75]),
           metallic: num(m.material.metallic, 1), roughness: num(m.material.roughness, 0.12),
           clearcoat: num(m.material.clearcoat, 0.25), glow: num(m.material.glow, 4),
-          ...finishOf(m.material),
+          ...(finish === 'mirror' ? { metallic: 1, roughness: 0.025, albedo: [0.95, 0.97, 1] }
+            : finishOf(typeof finish === 'string' && finish !== 'authored' ? { ...m.material, finish } : m.material)),
         },
       };
     }),
@@ -370,6 +395,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       streak: opt?.streak ?? 0.002,
       dispersion: opt?.dispersion ?? 0.001,
       vignette: opt?.vignette ?? 0.32,
+      ...(hasMirrorRoom(manifest) ? Object.fromEntries(roomControls.map(c => [c.key, value(c.key)])) : {}),
       ...(opt?.taa !== undefined ? { taa: opt.taa } : {}),
       ...(opt?.ssr !== undefined ? { ssr: opt.ssr } : {}),
       ...(opt?.shutter !== undefined ? { shutter: opt.shutter } : {}),

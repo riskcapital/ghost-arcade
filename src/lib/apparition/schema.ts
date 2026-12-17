@@ -187,6 +187,7 @@ export interface StageDecl {
     exposure?: number;
     taa?: boolean;
     ssr?: number;
+    mirrorRoom?: boolean;
     streak?: number;
     dispersion?: number;
     vignette?: number;
@@ -477,6 +478,7 @@ function normalizeStage(
       bloom: isNum(o.bloom) ? o.bloom : undefined,
       exposure: isNum(o.exposure) ? o.exposure : undefined,
       ...(typeof o.taa === 'boolean' ? { taa: o.taa } : {}),
+      ...(o.mirrorRoom === true ? { mirrorRoom: true } : {}),
       ...(isNum(o.ssr) ? { ssr: o.ssr } : {}),
       ...(isNum(o.streak) ? { streak: o.streak } : {}),
       ...(isNum(o.dispersion) ? { dispersion: o.dispersion } : {}),
