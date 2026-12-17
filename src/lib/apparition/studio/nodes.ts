@@ -547,7 +547,7 @@ const forms: NodeDef[] = [
     params: [
       select('finish', 'Finish', [['milk', 'Milk'], ['gloss', 'Gloss paint'], ['chrome', 'Chrome'], ['iridescent', 'Iridescent'], ['glass', 'Glass'], ['glow', 'Glow']], 'milk'),
       select('motion', 'Motion', [['cloud', 'Drifting cloud'], ['vortex', 'Vortex'], ['tendrils', 'Tendrils']], 'cloud'),
-      num('flatten', 'Sheets', 0, 1, 0),
+      num('flatten', 'Sheets', 0, 1, 0), num('tip', 'Strand tip', 0.02, 1, 0.12),
       color('colorA', 'Color A', [245, 92, 172]), color('colorB', 'Color B', [72, 150, 255]),
       num('swirl', 'Swirl', 0, 3, 0.6), num('swirlScale', 'Swirl scale', 0.1, 8, 1.6),
       int('count', 'Blobs', 4, 256, 72), num('sizeMin', 'Smallest (m)', 0.01, 0.5, 0.05, 0.005), num('sizeMax', 'Largest (m)', 0.02, 1, 0.22, 0.01),
@@ -572,7 +572,7 @@ const forms: NodeDef[] = [
       floor: !!c.v('floor'),
       ...Object.fromEntries(['swirl', 'swirlScale', 'count', 'sizeMin', 'sizeMax', 'spread', 'flow', 'flowScale', 'speed', 'cohesion',
         'merge', 'stretch', 'wobble', 'gravity', 'drag', 'splash', 'react', 'roughness', 'glow', 'ior', 'pictureMix', 'pictureScale', 'seed',
-        'flatten', 'beads', 'beadMetal', 'backdrop']
+        'flatten', 'beads', 'beadMetal', 'backdrop', 'tip']
         .map((k) => [k, c.m(k)])),
     }),
   },

@@ -206,7 +206,7 @@ export interface GooDecl {
   backdropLow?: Ref<[number, number, number]>;
 }
 export const GOO_NUMBERS = ['count', 'sizeMin', 'sizeMax', 'spread', 'flow', 'flowScale', 'speed', 'cohesion', 'merge', 'stretch',
-  'wobble', 'drag', 'splash', 'react', 'roughness', 'glow', 'ior', 'swirl', 'swirlScale', 'pictureMix', 'pictureScale', 'seed', 'gravity', 'flatten', 'beads', 'beadMetal', 'backdrop'] as const;
+  'wobble', 'drag', 'splash', 'react', 'roughness', 'glow', 'ior', 'swirl', 'swirlScale', 'pictureMix', 'pictureScale', 'seed', 'gravity', 'flatten', 'beads', 'beadMetal', 'backdrop', 'tip'] as const;
 export const GOO_COLORS = ['colorA', 'colorB', 'beadColor', 'backdropTop', 'backdropLow'] as const;
 const GOO_FINISHES = ['milk', 'chrome', 'iridescent', 'glass', 'glow', 'gloss'];
 const GOO_MOTIONS = ['cloud', 'vortex', 'tendrils'];

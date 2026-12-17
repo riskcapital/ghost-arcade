@@ -4,9 +4,11 @@
 // burst apart on a beat and splash onto the floor and onto collider spheres.
 //
 // The surface is traced exactly for every pixel (never a voxel grid), so it
-// stays smooth at any size. Each blob is a capsule stretched back along its
-// velocity and tapered at the tail, so fast goo strings out and drips. The
-// capsules join with a smooth minimum. Colour rides on the blobs: each
+// stays smooth at any size. Each blob drags a strand: seven points that
+// follow its recent path like a rope (none moves until the one ahead pulls
+// it past a segment's length) and slowly draw in when it rests. The strand
+// is drawn as tapering segments, so goo curls, ribbons and drips. Blobs
+// join with a smooth minimum. Colour rides on the blobs: each
 // carries a phase, and where blobs merge their phases blend, so the colours
 // swirl as they mix. A picture (any layer's frame) can ride the flow as well.
 
@@ -28,24 +30,33 @@ struct Goo {
     back_low: vec4f, // backdrop rgb at the bottom
     view_proj: mat4x4f, // this frame's camera (for binning blobs into screen tiles)
     screen: vec4f,   // width, height, tiles across, focal length (px)
+    strand: vec4f,   // tip thickness (share of the blob's radius), _
 }
 const TILE: f32 = 32.0;
-const TILE_SLOTS: u32 = 49u; // a count, then up to 48 blob indices
-// A blob's capsule: from its centre back along its motion, tapering.
-fn tail(b: Blob) -> vec3f {
-    let s = b.vel.xyz * G.shape.y;
-    let len = length(s);
-    // A string reaches at most 0.6 m behind its blob.
-    return s * min(1.0, 0.6 / max(len, 1e-4));
+// A tile lists strand segments, not blobs: an entry is blob * 8 + segment
+// (0..6), or blob * 8 + 7 for a bead. A count, then up to 192 entries.
+const TILE_SLOTS: u32 = 193u;
+const CAPS: u32 = 7u;
+struct Cap { a: vec4f, b: vec4f }
+// Segment j of a blob's strand: from the blob (j = 0) or the point before,
+// to strand point j, its radius tapering toward the tip.
+fn capsule(b: Blob, j: u32) -> Cap {
+    let start = select(b.trail[max(j, 1u) - 1u].xyz, b.pos.xyz, j == 0u);
+    let tip = G.strand.x;
+    let ra = b.pos.w * mix(1.0, tip, pow(f32(j) / f32(CAPS), 1.25));
+    let rb = b.pos.w * mix(1.0, tip, pow(f32(j + 1u) / f32(CAPS), 1.25));
+    return Cap(vec4f(start, ra), vec4f(b.trail[j].xyz, rb));
 }
-
-// How far a blob's capsule (and the blend round it) can reach.
-fn bound(b: Blob) -> vec4f {
-    let tl = tail(b);
-    return vec4f(b.pos.xyz - tl * 0.5, b.pos.w * (1.0 + G.size.w * 0.08) * (1.0 + 0.25 * G.extra.y) + length(tl) * 0.5 + G.shape.z);
+// How far a segment (and the blend and wobble round it) reaches.
+fn cap_bound(c: Cap) -> vec4f {
+    let grow = (1.0 + 0.25 * G.extra.y) * (1.0 + G.size.w * 0.08);
+    return vec4f((c.a.xyz + c.b.xyz) * 0.5, length(c.b.xyz - c.a.xyz) * 0.5 + max(c.a.w, c.b.w) * grow + G.shape.z);
 }
+const TRAIL: u32 = 7u;
+// How far a blob and its strand (and the blend round them) reach: set by the step.
+fn bound(b: Blob) -> vec4f { return b.bound; }
 fn is_bead(i: u32) -> bool { return hash(u32(G.size.z) * 131u + i * 7u + 13u) < G.extra.z; }
-struct Blob { pos: vec4f, vel: vec4f, home: vec4f }
+struct Blob { pos: vec4f, vel: vec4f, home: vec4f, bound: vec4f, trail: array<vec4f, 7> }
 
 @group(1) @binding(0) var<uniform> G: Goo;
 @group(1) @binding(1) var<storage, read_write> blobs: array<Blob>;
@@ -85,6 +96,8 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
         b.pos = vec4f(G.center.xyz + u * G.center.w * 0.6, r);
         b.vel = vec4f(0.0, 0.0, 0.0, hash(seed + 4u));
         b.home = vec4f(u * G.center.w * 0.5, hash(seed + 5u));
+        for (var k = 0u; k < TRAIL; k++) { b.trail[k] = vec4f(b.pos.xyz, 0.0); }
+        b.bound = vec4f(b.pos.xyz, r * 1.2 + G.shape.z);
         blobs[i] = b;
         return;
     }
@@ -92,7 +105,8 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
     let t = G.motion.y * G.tex.w;
     var p = b.pos.xyz;
     var v = b.vel.xyz;
-    let r = b.pos.w;
+    var r = b.pos.w;
+    var snap = false;
     // The current, the pull home (soft inside the spread, firm outside) and any gravity.
     let flow = curl(p * G.motion.w + vec3f(b.home.w * 3.0), t) * G.motion.z;
     let to_home = G.center.xyz + b.home.xyz - p;
@@ -100,16 +114,21 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
     var acc = flow + to_home * G.shape.w + normalize(G.center.xyz - p + vec3f(1e-5)) * far * 4.0 + G.force.xyz;
     let mode = u32(G.extra.x);
     if (mode == 1u) {
-        // Vortex: round a vertical axis, held to a radius that breathes with
-        // height, rising up the twister and falling back down its core.
-        let rel = p - G.center.xyz;
-        let rad = length(rel.xz) + 1e-4;
-        let around = vec3f(-rel.z, 0.0, rel.x) / rad;
-        let want = G.center.w * (0.45 + 0.3 * sin(rel.y * 2.2 + t * 0.6));
-        // Up the outside, down the core: a rolling, twisting column.
-        let lift = select(-0.9, 1.1, rad > want * 0.85) - rel.y * 1.2 / max(G.center.w, 0.2);
-        acc = flow * 0.4 + around * G.motion.z * 2.4 + vec3f(rel.x, 0.0, rel.z) / rad * (want - rad) * 6.0
-            + vec3f(0.0, lift, 0.0) + G.force.xyz;
+        // Vortex: each blob spirals up a twisting column, swelling in from
+        // nothing at the foot and thinning away at the crown; its strand
+        // draws the spiral, so the column reads as ribbons, not dots.
+        let rise = 0.06 * G.motion.z;
+        let h = fract(b.home.w + t * rise);
+        let was = fract(b.home.w + (t - dt * G.tex.w) * rise);
+        let y = (h - 0.5) * 2.4 * G.center.w;
+        let ang = hash(seed + 21u) * 6.2831853 + t * (0.8 + 0.5 * hash(seed + 22u)) * G.motion.z;
+        let rad = G.center.w * (0.2 + 0.3 * (0.5 + 0.5 * sin(y * 2.6 + t * 0.5))) * (0.55 + 0.45 * h)
+            + hash(seed + 23u) * 0.12 * G.center.w;
+        let goal = G.center.xyz + vec3f(cos(ang) * rad, y, sin(ang) * rad);
+        acc = (goal - p) * 12.0 - v * 2.5 + flow * 0.25 + G.force.xyz;
+        r = mix(G.size.x, G.size.y, pow(hash(seed + 3u), 2.2)) * (0.15 + 0.85 * sin(3.14159265 * h));
+        // Back to the foot: start there, strand and all, rather than fly down through the column.
+        if (h < was) { p = goal; v = vec3f(0.0); snap = true; }
     } else if (mode == 2u) {
         // Tendrils: blobs chain along shared spokes (about a dozen each), so
         // they merge into continuous strands that bend away from the core,
@@ -167,6 +186,24 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
             if (vn < 0.0) { v = (v - n * vn) * 0.85 - n * vn * 0.12; }
         }
     }
+    // The strand follows like a rope: each point moves only when the one
+    // ahead pulls it past a segment; at rest it slowly draws in.
+    let seg = G.shape.y * 0.18;
+    var prev = p;
+    var lo = p - vec3f(r);
+    var hi = p + vec3f(r);
+    for (var k = 0u; k < TRAIL; k++) {
+        var d = select(b.trail[k].xyz - prev, vec3f(0.0), snap);
+        let len = length(d);
+        if (len > seg) { d *= seg / len; }
+        d *= exp(-dt * 0.8);
+        let q = prev + d;
+        b.trail[k] = vec4f(q, 0.0);
+        lo = min(lo, q - vec3f(r));
+        hi = max(hi, q + vec3f(r));
+        prev = q;
+    }
+    b.bound = vec4f((lo + hi) * 0.5, length(hi - lo) * 0.5 * (1.0 + 0.25 * G.extra.y) + r * G.size.w * 0.08 + G.shape.z);
     b.pos = vec4f(p, r);
     b.vel = vec4f(v, fract(b.vel.w + dt * 0.03 * (hash(seed + 6u) - 0.5)));
     blobs[i] = b;
@@ -180,8 +217,8 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
 @group(1) @binding(5) var picture: texture_2d<f32>;
 @group(1) @binding(6) var<storage, read> tiles: array<u32>;
 
-const MAX_NEAR: u32 = 48u;
-var<private> near: array<u32, 48>;
+const MAX_NEAR: u32 = 64u;
+var<private> near: array<u32, 64>;
 var<private> near_count: u32;
 
 struct FullOut { @builtin(position) pos: vec4f };
@@ -208,24 +245,23 @@ fn smin(a: f32, b: f32, k: f32) -> vec2f {
     return vec2f(min(a, b) - m, w);
 }
 
-fn blob_distance(b: Blob, p: vec3f) -> f32 {
-    let a = b.pos.xyz;
-    let e = a - tail(b);
-    let ba = e - a;
-    let h = clamp(dot(p - a, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
-    if (G.extra.y > 0.0) {
-        // Sheets: the cross-section flattens across the motion, so fast goo
-        // reads as ribbons and splashes rather than tubes.
-        var q = p - a - ba * h;
-        let along = normalize(b.vel.xyz + vec3f(1e-4, 2e-4, 3e-4));
-        let n = normalize(cross(along, vec3f(0.31, 0.93, 0.19)));
-        let k = 1.0 / max(1.0 - 0.8 * G.extra.y, 0.2);
-        q += n * dot(q, n) * (k - 1.0);
-        return (length(q) - b.pos.w * mix(1.0, 0.18, h * h) * (1.0 + 0.25 * G.extra.y)) / k;
-    }
+fn cap_distance(b: Blob, c: Cap, p: vec3f) -> f32 {
     // Slow, broad undulation: the skin breathes rather than bristles.
-    let wob = 1.0 + G.size.w * 0.07 * sin(dot(p - a, vec3f(3.4, 2.7, 3.1)) / max(b.pos.w * 4.0, 0.3) + G.motion.y * 1.6 + b.home.w * 6.0);
-    return length(p - a - ba * h) - b.pos.w * mix(1.0, 0.18, h * h) * wob;
+    let wob = 1.0 + G.size.w * 0.07 * sin(dot(p - b.pos.xyz, vec3f(3.4, 2.7, 3.1)) / max(b.pos.w * 4.0, 0.3) + G.motion.y * 1.6 + b.home.w * 6.0);
+    let sheet = G.extra.y;
+    let ba = c.b.xyz - c.a.xyz;
+    let l2 = dot(ba, ba);
+    var h = 0.0;
+    if (l2 > 1e-8) { h = clamp(dot(p - c.a.xyz, ba) / l2, 0.0, 1.0); }
+    var q = p - c.a.xyz - ba * h;
+    var kk = 1.0;
+    if (sheet > 0.0 && l2 > 1e-8) {
+        // Sheets: flattened across the segment's run, into ribbons.
+        let n = normalize(cross(ba, vec3f(0.31, 0.93, 0.19)));
+        kk = 1.0 / max(1.0 - 0.8 * sheet, 0.2);
+        q += n * dot(q, n) * (kk - 1.0);
+    }
+    return (length(q) - mix(c.a.w, c.b.w, h) * wob * (1.0 + 0.25 * sheet)) / kk;
 }
 
 // The surface: (distance, colour phase).
@@ -237,15 +273,22 @@ fn goo(p: vec3f) -> vec2f {
     let k = G.shape.z;
     var first = true;
     for (var n = 0u; n < near_count; n++) {
-        let i = near[n];
-        let b = blobs[i];
-        if (is_bead(i)) {
+        let e = near[n];
+        let i = e / 8u;
+        let j = e % 8u;
+        if (j == 7u) {
             // Beads ride the flow as hard spheres; they never melt into it.
-            let db = length(p - b.pos.xyz) - b.pos.w * 0.7;
+            let bp = blobs[i].pos;
+            let db = length(p - bp.xyz) - bp.w * 1.3;
             if (db < bead) { bead = db; bead_id = i; }
             continue;
         }
-        let di = blob_distance(b, p);
+        let b = blobs[i];
+        let c = capsule(b, j);
+        // A segment whose whole reach is beyond the blend cannot change the result.
+        let cb = cap_bound(c);
+        if (length(p - cb.xyz) - cb.w > d + k) { continue; }
+        let di = cap_distance(b, c, p);
         let s = smin(d, di, k);
         // Blend the phases on the circle so 0.99 and 0.01 meet, not cross.
         let a = b.vel.w;
@@ -339,9 +382,15 @@ fn fs_goo(in: FullOut) -> GooOut {
     let tile = (u32(px.y / TILE) * u32(G.screen.z) + u32(px.x / TILE)) * TILE_SLOTS;
     let listed = tiles[tile];
     for (var j = 0u; j < listed; j++) {
-        let i = tiles[tile + 1u + j];
-        let b = blobs[i];
-        let bb4 = bound(b);
+        let e = tiles[tile + 1u + j];
+        let i = e / 8u;
+        var bb4: vec4f;
+        if (e % 8u == 7u) {
+            let bp = blobs[i].pos;
+            bb4 = vec4f(bp.xyz, bp.w * 1.3 + 0.01);
+        } else {
+            bb4 = cap_bound(capsule(blobs[i], e % 8u));
+        }
         let c = bb4.xyz;
         let rad = bb4.w;
         let oc = ro - c;
@@ -354,7 +403,7 @@ fn fs_goo(in: FullOut) -> GooOut {
         let exit = -bb + q;
         if (exit <= 0.0 || enter > t_scene) { continue; }
         if (near_count < MAX_NEAR) {
-            near[near_count] = i;
+            near[near_count] = e;
             near_count += 1u;
         }
         t0 = min(t0, enter);
@@ -403,9 +452,11 @@ fn fs_goo(in: FullOut) -> GooOut {
     let env = env_specular(r, rough) + studio(r, rough) + backdrop_color(r) * 0.35;
     var color = vec3f(0.0);
     var lit = vec3f(0.0);
+    var back = vec3f(0.0);
     for (var i = 0u; i < light_count(); i++) {
         let l = normalize(lights[i].pos.xyz - p);
         let rad = spot_radiance(i, p, n, 1);
+        back += rad * pow(max(dot(-n, l) * 0.6 + 0.4, 0.0), 2.0) * 0.3183;
         let wrap = max(dot(n, l) * 0.6 + 0.4, 0.0);
         let h = normalize(l + v);
         let a2 = max(rough * rough, 2e-4);
@@ -429,8 +480,8 @@ fn fs_goo(in: FullOut) -> GooOut {
     } else if (finish == 1u) {
         // Chrome: the colour only tints what it mirrors.
         // Metal mirrors a darker room than the backdrop, so the tint reads.
-        let f0 = mix(vec3f(0.92), base, 0.85);
-        let room = env_specular(r, rough) * 0.5 + studio(r, rough) + backdrop_color(r) * 0.12;
+        let f0 = mix(vec3f(0.92), base, 0.95);
+        let room = env_specular(r, rough) * 0.22 + studio(r, rough) + backdrop_color(r) * 0.08;
         color = room * (f0 + (1.0 - f0) * pow(1.0 - nv, 5.0)) + lit * f0 * 0.12;
     } else if (finish == 2u) {
         // Iridescent film: hue turns with the viewing angle.
@@ -454,6 +505,13 @@ fn fs_goo(in: FullOut) -> GooOut {
         color = base * (lit * 0.28 + sss * 0.7 + rim) + env * fresnel(nv, 0.04) * 0.6;
     }
     color += base * G.look.z * select(0.0, 0.35, finish != 4u);
+    // Light through the goo where it is thin (strands, sheet edges, drips):
+    // milk and paint glow from inside instead of reading as plastic.
+    if (!bead_hit && (finish == 0u || finish == 5u)) {
+        let inside = goo(p - n * 0.05).x;
+        let thin = smoothstep(-0.05, 0.0, inside);
+        color += base * thin * (back * 0.1 + env_diffuse(-n) * 0.1) * select(0.6, 1.0, finish == 0u);
+    }
 
     var out: GooOut;
     out.color = vec4f(color, 1.0);
@@ -477,21 +535,35 @@ fn bin(@builtin(global_invocation_id) gid: vec3u) {
     var n = 0u;
     let count = u32(G.shape.x);
     for (var i = 0u; i < count; i++) {
-        let bd = bound(blobs[i]);
-        let clip = G.view_proj * vec4f(bd.xyz, 1.0);
-        var hit = false;
-        if (clip.w <= bd.w) {
-            // At or behind the camera plane: it may cover anything.
-            hit = clip.w > -bd.w;
-        } else {
-            let px = vec2f(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * G.screen.xy;
-            let r = bd.w * G.screen.w / (clip.w - bd.w) + 2.0;
-            let d = max(abs(px - mid) - vec2f(TILE * 0.5), vec2f(0.0));
-            hit = dot(d, d) < r * r;
-        }
-        if (hit && n < TILE_SLOTS - 1u) {
-            tile_lists[base + 1u + n] = i;
-            n += 1u;
+        let b = blobs[i];
+        let bead = is_bead(i);
+        for (var j = 0u; j < CAPS + 1u; j++) {
+            // A bead is one sphere (entry 7); goo is its strand's segments.
+            if (bead != (j == CAPS)) { continue; }
+            var bd: vec4f;
+            if (bead) {
+                bd = vec4f(b.pos.xyz, b.pos.w * 1.3 + 0.01);
+            } else {
+                let c = capsule(b, j);
+                // A collapsed segment adds nothing beyond the one before it.
+                if (j > 0u && dot(c.b.xyz - c.a.xyz, c.b.xyz - c.a.xyz) < 1e-6) { continue; }
+                bd = cap_bound(c);
+            }
+            let clip = G.view_proj * vec4f(bd.xyz, 1.0);
+            var hit = false;
+            if (clip.w <= bd.w) {
+                // At or behind the camera plane: it may cover anything.
+                hit = clip.w > -bd.w;
+            } else {
+                let px = vec2f(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * G.screen.xy;
+                let r = bd.w * G.screen.w / (clip.w - bd.w) + 2.0;
+                let d = max(abs(px - mid) - vec2f(TILE * 0.5), vec2f(0.0));
+                hit = dot(d, d) < r * r;
+            }
+            if (hit && n < TILE_SLOTS - 1u) {
+                tile_lists[base + 1u + n] = i * 8u + j;
+                n += 1u;
+            }
         }
     }
     tile_lists[base] = n;

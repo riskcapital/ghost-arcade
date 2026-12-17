@@ -67,14 +67,14 @@
       "finish": "milk",
       "motion": "vortex",
       "colorA": [
-        0.9406,
-        0.8122,
-        0.7227
+        0.924,
+        0.7969,
+        0.6941
       ],
       "colorB": [
-        0.8913,
-        0.6253,
-        0.5234
+        0.8434,
+        0.4423,
+        0.3204
       ],
       "beadColor": [
         0.1835,
@@ -97,18 +97,18 @@
         0
       ],
       "floor": false,
-      "swirl": 0.3,
+      "swirl": 0.5,
       "swirlScale": 1.6,
-      "count": 200,
-      "sizeMin": 0.02,
-      "sizeMax": 0.06,
+      "count": 130,
+      "sizeMin": 0.015,
+      "sizeMax": 0.045,
       "spread": 1.1,
       "flow": 0.7,
       "flowScale": 1.3,
       "speed": 1,
       "cohesion": 0.9,
-      "merge": 0.08,
-      "stretch": 0.15,
+      "merge": 0.05,
+      "stretch": 0.9,
       "wobble": 0.3,
       "gravity": 0,
       "drag": 0.9,
@@ -120,10 +120,11 @@
       "pictureMix": 0,
       "pictureScale": 1,
       "seed": 7,
-      "flatten": 0.5,
-      "beads": 0.32,
+      "flatten": 0.8,
+      "beads": 0.3,
       "beadMetal": 0.45,
-      "backdrop": 1
+      "backdrop": 1,
+      "tip": 0.3
     },
     "fog": {
       "density": 0.008
