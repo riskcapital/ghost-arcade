@@ -1771,7 +1771,8 @@
             </div>
           {/if}
 
-          {#if (mc.backgroundMode ?? 'transparent') !== 'transparent'}
+          <!-- The classic graph draws no environment behind the model, so it has no opacity to set. -->
+          {#if (mc.backgroundMode ?? 'transparent') === 'color' || (mc.backgroundMode === 'environment' && mc.apparition !== false && !classicReason)}
             <div class="property-row">
               <label>BG opacity</label>
               <input
