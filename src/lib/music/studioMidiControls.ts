@@ -69,7 +69,7 @@ import { KEY_MODES } from './keyMode';
 import { BUILD_LENGTHS, BUILD_STYLES } from './buildDrop';
 import { RETURN_IDS } from './sendReturns';
 import { CHANNEL_LABELS, stripFor } from './mixer';
-import { DRUM_KITS, kitLiveOf } from './tone/kits';
+import { kitLiveOf } from './tone/kits';
 import { dbToGain, dbToPosition, gainToDb, positionToDb } from './faderScale';
 
 /** A knob position (0-1) as a fader gain, on the on-screen fader's dB scale (unity snaps, as by hand). */
