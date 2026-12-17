@@ -93,11 +93,16 @@ async function loadWorklet(ctx: BaseAudioContext): Promise<void> {
   await loading;
 }
 
-/** performance.now() at which context frame `frame` is heard. */
-function frameToPerfMs(ctx: AudioContext, frame: number): number {
+/**
+ * performance.now() at which context frame `frame` is heard. Until the
+ * output has played, its timestamp is all zeros: that one is no use (it
+ * would put every beat at the page's start), so the clock now stands in.
+ */
+export function frameToPerfMs(ctx: AudioContext, frame: number): number {
   const stamp = ctx.getOutputTimestamp?.();
-  const contextTime = stamp?.contextTime ?? ctx.currentTime;
-  const perfTime = stamp?.performanceTime ?? performance.now();
+  const live = !!stamp && (stamp.performanceTime ?? 0) > 0;
+  const contextTime = live ? stamp.contextTime ?? ctx.currentTime : ctx.currentTime;
+  const perfTime = live ? stamp.performanceTime! : performance.now();
   return perfTime + (frame / ctx.sampleRate - contextTime) * 1000;
 }
 
