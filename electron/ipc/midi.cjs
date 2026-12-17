@@ -118,7 +118,7 @@ function register(ctx) {
   });
 
   ipcMain.handle('link_set_tempo', (_, args) => {
-    if (!ctx.linkSession) return { ok: false, error: 'Link not enabled' };
+    if (!ctx.linkSession) return { ok: false, error: 'Ableton Link is disabled' };
     const bpm = Number(args?.bpm);
     if (!Number.isFinite(bpm)) return { ok: false, error: 'bad bpm' };
     try {
@@ -131,7 +131,7 @@ function register(ctx) {
   // Start/stop: Ghost Arcade's own Play and Stop, when Audio Lab's Start/Stop
   // Sync is on. The session's starts and stops come back as 'link-event'.
   ipcMain.handle('link_set_playing', (_, args) => {
-    if (!ctx.linkSession) return { ok: false, error: 'Link not enabled' };
+    if (!ctx.linkSession) return { ok: false, error: 'Ableton Link is disabled' };
     try {
       ctx.linkSession.setIsPlaying(!!args?.playing);
       return { ok: true };
@@ -143,7 +143,7 @@ function register(ctx) {
   // Play from `beat` (a bar line on the session's beats against `quantum`):
   // the transport starts when the session reaches it, so peers start there.
   ipcMain.handle('link_set_playing_at_beat', (_, args) => {
-    if (!ctx.linkSession) return { ok: false, error: 'Link not enabled' };
+    if (!ctx.linkSession) return { ok: false, error: 'Ableton Link is disabled' };
     const beat = Number(args?.beat);
     const quantum = Number(args?.quantum) || 4;
     if (!Number.isFinite(beat) || typeof ctx.linkSession.setIsPlayingAndRequestBeatAtTime !== 'function') {
@@ -159,7 +159,7 @@ function register(ctx) {
   });
 
   ipcMain.handle('link_request_beat_at_start', (_, args) => {
-    if (!ctx.linkSession) return { ok: false, error: 'Link not enabled' };
+    if (!ctx.linkSession) return { ok: false, error: 'Ableton Link is disabled' };
     const beat = Number(args?.beat);
     const quantum = Number(args?.quantum) || 4;
     if (!Number.isFinite(beat) || typeof ctx.linkSession.requestBeatAtStartPlayingTime !== 'function') {
@@ -197,7 +197,7 @@ function register(ctx) {
   // loop starts over, and can start the session there. Refused while the
   // session plays (the native side checks too).
   ipcMain.handle('link_take_tempo_at', (_, args) => {
-    if (!ctx.linkSession) return { ok: false, error: 'Link not enabled' };
+    if (!ctx.linkSession) return { ok: false, error: 'Ableton Link is disabled' };
     if (typeof ctx.linkSession.takeTempoAt !== 'function') return { ok: false, error: 'This build cannot set the bar line' };
     const bpm = Number(args?.bpm);
     const atMicros = Number(args?.atMicros);
@@ -214,7 +214,7 @@ function register(ctx) {
   // Link Audio (Live 12.1+ and other Link Audio apps): audio channels shared
   // in the Link session. Needs Link on and an addon built with LinkAudio.
   const linkAudio = (run) => {
-    if (!ctx.linkSession) return { ok: false, error: 'Link not enabled' };
+    if (!ctx.linkSession) return { ok: false, error: 'Ableton Link is disabled' };
     if (typeof ctx.linkSession.enableAudio !== 'function') return { ok: false, error: 'This build has no Link Audio' };
     try {
       return run(ctx.linkSession);

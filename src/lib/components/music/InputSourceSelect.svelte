@@ -8,7 +8,9 @@
   import { onMount } from 'svelte';
   import { musicStudio } from '../../music/musicStudioStore';
   import { startLiveInput } from '../../music/musicRuntime';
-  import { SYSTEM_AUDIO_DEVICE, inputKind, listAudioInputs, type AudioInputDevice } from '../../music/liveInput';
+  import { SYSTEM_AUDIO_DEVICE, inputKind, linkAudioChannelOf, linkAudioDeviceId, listAudioInputs, type AudioInputDevice } from '../../music/liveInput';
+  import { linkAudio } from '../../sync/linkAudio';
+  import { channelLabel } from '../../sync/linkAudioCore';
   import { liveInputLabel } from '../../music/mixer';
 
   /** compact drops the hint below it; class styles the select where it sits. */
@@ -22,6 +24,7 @@
   const computer = $derived(devices.filter((d) => inputKind(d.label) === 'computer'));
   const phone = $derived(devices.filter((d) => inputKind(d.label) === 'phone'));
   const line = $derived(devices.filter((d) => inputKind(d.label) === 'interface'));
+  const linkChannel = $derived(linkAudioChannelOf(deviceId));
 
   async function refresh() {
     devices = await listAudioInputs();
@@ -51,7 +54,7 @@
 
 <select class="source {cls}" class:compact aria-label="Where {label} comes from" title="Where {label} comes from: this computer's sound, a microphone, a phone or an audio interface" value={deviceId} onchange={(e) => choose(e.currentTarget.value)}>
   <option value="">Default microphone</option>
-  {#if deviceId && deviceId !== SYSTEM_AUDIO_DEVICE && !devices.some((d) => d.id === deviceId)}<option value={deviceId}>Not connected</option>{/if}
+  {#if deviceId && deviceId !== SYSTEM_AUDIO_DEVICE && !devices.some((d) => d.id === deviceId) && !(linkChannel && $linkAudio.channels.some((c) => c.id === linkChannel))}<option value={deviceId}>{linkChannel ? 'Link Audio channel not in the session' : 'Not connected'}</option>{/if}
   <optgroup label="This computer">
     <option value={SYSTEM_AUDIO_DEVICE}>System audio (what this computer plays)</option>
     {#each computer as d (d.id)}<option value={d.id}>{d.label}</option>{/each}
@@ -66,9 +69,16 @@
       {#each line as d (d.id)}<option value={d.id}>{d.label}</option>{/each}
     </optgroup>
   {/if}
+  {#if $linkAudio.enabled && $linkAudio.channels.length}
+    <optgroup label="Ableton Link Audio">
+      {#each $linkAudio.channels as c (c.id)}<option value={linkAudioDeviceId(c.id)} translate="no">{channelLabel(c)}</option>{/each}
+    </optgroup>
+  {/if}
 </select>
 {#if !compact}
-  {#if deviceId === SYSTEM_AUDIO_DEVICE}
+  {#if linkChannel}
+    <span class="hint">A channel shared over Link Audio: digital, in time with the session, no interface needed.</span>
+  {:else if deviceId === SYSTEM_AUDIO_DEVICE}
     <span class="hint">Hears everything this computer plays: a DJ app, a stream, a playlist.{#if isMac} The first time, allow Screen &amp; System Audio Recording.{/if}</span>
   {:else if !deviceId && index === 0 && isMac && !phone.length}
     <span class="hint">No feed from the desk? Use the room mic, or an iPhone near this Mac: it shows up here as a microphone.</span>

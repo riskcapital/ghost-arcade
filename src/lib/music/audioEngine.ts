@@ -844,6 +844,11 @@ export class MusicAudioEngine {
     return this.output;
   }
 
+  /** The mix after the master, as it is now, without building the graph (null before audio starts). */
+  masterOutput(): AudioNode | null {
+    return this.ctx && this.ctx.state !== 'closed' ? this.output : null;
+  }
+
   /** Each channel's sound after its strip (fader, EQ, pan, mute): one stem each. */
   stemNodes(): Map<string, AudioNode> {
     this.ensure();
