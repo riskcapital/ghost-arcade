@@ -581,6 +581,19 @@ export function onKill(listener: () => void): () => void {
  * set's effects tails ring out (audioEngine.setRouting).
  */
 /** A song that brings up another set starts fresh: what was playing stops and nothing is left held. */
+/**
+ * A new song comes in on `atBeat` (now when left out): the echoes the tone
+ * engines hold from the song before fade out there instead of ringing into it
+ * (old chords at the new tempo). What the new song plays echoes as usual.
+ */
+export function fadeEchoTails(atBeat?: number): void {
+  const now = audio.peekNow();
+  if (now === null) return;
+  const { beat, beatMs } = launchClockPosition();
+  const lead = linkLeadSeconds(audio.context());
+  audio.fadeToneTails(Math.max(now, now + (((atBeat ?? beat) - beat) * beatMs) / 1000 - lead));
+}
+
 export function freshStart(): void {
   cancelQueuedScene();
   stopAllLoops();

@@ -1064,6 +1064,11 @@ export class MusicAudioEngine {
   }
 
   /** Release every sounding note. One part failing to let go never keeps the others sounding. */
+  /** A new song comes in at `at` (context seconds): the tone engines' echoes from before fade out there. */
+  fadeToneTails(at: number): void {
+    try { this.tones?.fadeTails(at); } catch { /* not running */ }
+  }
+
   allNotesOff(): void {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
