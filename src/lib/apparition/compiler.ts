@@ -495,9 +495,18 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       delete pfield.picture;
     }
     if (!emitter) issues.push({ node: hub.id, message: 'Particle Field has no emitter: wire a Point Set, Ball or Ring Emitter into it' });
+    // The count sizes the field's buffers and every mode's budget below, so
+    // it is fixed when the system compiles: a count that follows a control
+    // takes the control's value here (never `Number('$key')`, which is NaN).
+    let rawCount: unknown = pfield.count;
+    if (typeof rawCount === 'string' && rawCount.startsWith('$')) {
+      const control = controls.find((c) => c.key === (rawCount as string).slice(1));
+      rawCount = control?.kind === 'slider' ? control.default : hub.values.count;
+    }
+    const wanted = Number(rawCount);
     // Keep every mode within what the render core holds at its measured cost.
-    const count = Math.min(PARTICLE_BUDGET.grains, Math.max(1000, Number(pfield.count) || 400_000));
-    if (typeof pfield.count === 'number') pfield.count = count;
+    const count = Math.min(PARTICLE_BUDGET.grains, Math.max(1000, Number.isFinite(wanted) && wanted > 0 ? wanted : 400_000));
+    pfield.count = count;
     const modes = (pfield.modes ?? {}) as Record<string, unknown>;
     for (const k of ['spheres', 'meshes', 'wires', 'puffs', 'links'] as const) {
       if (typeof modes[k] === 'number') modes[k] = Math.min(modes[k] as number, PARTICLE_BUDGET[k] / count);

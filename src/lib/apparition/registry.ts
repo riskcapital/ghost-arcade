@@ -13,6 +13,7 @@ import { onElectronEvent } from '$lib/bridge';
 import { deriveDefaults, type GpuShaderDef } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { listBundles, readBundle, validateInCore, type StoredBundle } from './api';
+import { AUDIO_MOTION_PRODUCERS, setApparitionMotionCheck } from '$lib/audio/audioMotion';
 import { allControls, apparitionParams } from './scene';
 import { parseBundle, type ApparitionBundle, type BundleIssue } from './schema';
 import type { ApparitionGraph } from './studio/graph';
@@ -47,6 +48,22 @@ export function isApparitionShaderId(id: string | null | undefined): boolean {
 export function getApparitionSystem(shaderId: string): InstalledSystem | undefined {
   return byShaderId.get(String(shaderId).toLowerCase());
 }
+
+const readsMotion = new WeakMap<ApparitionBundle, boolean>();
+
+/** Whether a system has a producer that reads audio motion (a particle field), so Music motion can run it. */
+export function apparitionReadsAudioMotion(shaderId: string): boolean {
+  const bundle = getApparitionSystem(shaderId)?.bundle;
+  if (!bundle) return false;
+  let reads = readsMotion.get(bundle);
+  if (reads === undefined) {
+    const producers = (apparitionParams(bundle).forge as { producers?: Array<{ kind?: unknown }> }).producers ?? [];
+    reads = producers.some((p) => typeof p?.kind === 'string' && AUDIO_MOTION_PRODUCERS.has(p.kind));
+    readsMotion.set(bundle, reads);
+  }
+  return reads;
+}
+setApparitionMotionCheck(apparitionReadsAudioMotion);
 
 export function getApparitionDef(shaderId: string): GpuShaderDef | undefined {
   return getApparitionSystem(shaderId)?.def;

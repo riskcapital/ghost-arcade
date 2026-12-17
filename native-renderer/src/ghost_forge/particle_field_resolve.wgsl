@@ -1,6 +1,7 @@
 @group(1) @binding(0) var<uniform> field: Field;
 @group(1) @binding(1) var<storage, read> dbuf: array<u32>;
 @group(1) @binding(2) var<storage, read> abuf: array<u32>;
+@group(1) @binding(3) var<storage, read> mbuf: array<u32>;
 
 struct FullOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 
@@ -23,12 +24,12 @@ fn resolve_at(frag: vec2f) -> Resolved {
     let pix = q.y * size.x + q.x;
     let key = dbuf[pix];
     if (key == 0u) { return r; }
-    let o = pix * 5u;
+    let o = pix * 4u;
     let w = f32(abuf[o + 3u]);
     if (w < 1.0) { return r; }
     r.color = vec3f(f32(abuf[o]), f32(abuf[o + 1u]), f32(abuf[o + 2u])) / w;
     r.alpha = 1.0 - exp(-w / 4096.0);
-    r.motion = unpack2x16float(abuf[o + 4u]);
+    r.motion = unpack2x16float(mbuf[pix]);
     let d = 1.0 / bitcast<f32>(key);
     let c = frame.proj * vec4f(0.0, 0.0, -d, 1.0);
     r.depth = clamp(c.z / c.w, 0.0, 1.0);
