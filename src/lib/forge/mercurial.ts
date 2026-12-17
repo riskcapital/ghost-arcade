@@ -48,6 +48,8 @@ export const mercurialControls: ParamControl[] = [
   slider('Plankton', 'nodes', 'Linked particles', 0, 1536, 640, 32),
   slider('Plankton', 'reach', 'Connection radius', 0.2, 4, 1.7),
   slider('Plankton', 'lineWidth', 'Line thickness', 0.1, 4, 1),
+  // The jellyfish: how many drift through (0: none).
+  slider('Ecology', 'medusae', 'Medusae', 0, 48, 28, 1),
   { kind: 'select', group: 'Ecology', key: 'species', label: 'Head shape', default: 'ribbonfish', options: SPECIES_OPTIONS },
   slider('Ecology', 'lifeSpeed', 'Life speed', 0, 3, 1, 0.05),
   slider('Ecology', 'wakeStrength', 'Wake impulse', 0, 2.5, 1.1, 0.05),
@@ -71,7 +73,6 @@ export const mercurialControls: ParamControl[] = [
   slider('Ecology', 'glassShare', 'Glass fraction', 0, 1, 0.23),
   slider('Ecology', 'crystals', 'Prisms / orbital knots', 0, 96, 54, 1),
   slider('Ecology', 'water', 'Surface light', 0, 2, 1),
-  slider('Ecology', 'medusae', 'Tendril creatures', 0, 48, 28, 1),
   slider('Ecology', 'rays', 'School size', 0, 256, 32, 1),
   slider('Ecology', 'filament', 'Tendril length', 0.1, 3, 1),
   slider('Ecology', 'thickness', 'Tendril width', 0.1, 4, 1),

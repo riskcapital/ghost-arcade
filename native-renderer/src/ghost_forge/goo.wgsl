@@ -31,6 +31,12 @@ struct Goo {
     view_proj: mat4x4f, // this frame's camera (for binning blobs into screen tiles)
     screen: vec4f,   // width, height, tiles across, focal length (px)
     strand: vec4f,   // tip thickness (share of the blob's radius), slots a tile's list holds, _, _
+    tune: vec4f,     // vortex width, bead size (share of the blob's radius), bead size variety, _
+    hero: vec4f,     // centre object: kind (0 none), radius (m), spin angle, audio pulse 0..1
+    hero_pos: vec4f, // its centre xyz, finish (0: as designed)
+    hero_col: vec4f, // its colour (linear), glow
+    hero_more: vec4f,// animation phase (runs faster on the beat), reaction, _, _
+    eye: vec4f,      // last frame's camera position, w 1 once known
 }
 const TILE: f32 = 32.0;
 // A tile lists strand segments, not blobs: an entry is blob * 8 + segment
@@ -63,13 +69,17 @@ const TRAIL: u32 = 7u;
 // How far a blob and its strand (and the blend round them) reach: set by the step.
 fn bound(b: Blob) -> vec4f { return b.bound; }
 fn is_bead(i: u32) -> bool { return hash(u32(G.size.z) * 131u + i * 7u + 13u) < G.extra.z; }
+// A bead's radius: its blob's, scaled, each bead a little different.
+fn bead_radius(i: u32, r: f32) -> f32 {
+    return r * G.tune.y * max(1.0 + G.tune.z * (hash(u32(G.size.z) * 131u + i * 7u + 29u) * 2.0 - 1.0), 0.15);
+}
 struct Blob { pos: vec4f, vel: vec4f, home: vec4f, bound: vec4f, trail: array<vec4f, 7> }
 // A tile's entry `j` of blob `i`: its bound, or w < 0 when it adds nothing.
 fn entry_bound(b: Blob, i: u32, j: u32) -> vec4f {
     let bead = is_bead(i);
     // A bead is one sphere (entry 7); goo is its strand's segments.
     if (bead != (j == CAPS)) { return vec4f(-1.0); }
-    if (bead) { return vec4f(b.pos.xyz, b.pos.w * 1.3 + 0.01); }
+    if (bead) { return vec4f(b.pos.xyz, bead_radius(i, b.pos.w) + 0.01); }
     let c = capsule(b, j);
     // A collapsed segment adds nothing beyond the one before it.
     if (j > 0u && dot(c.b.xyz - c.a.xyz, c.b.xyz - c.a.xyz) < 1e-6) { return vec4f(-1.0); }
@@ -145,7 +155,22 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
     var snap = false;
     // The current, the pull home (soft inside the spread, firm outside) and any gravity.
     let flow = curl(p * G.motion.w + vec3f(b.home.w * 3.0), t) * G.motion.z;
-    let to_home = G.center.xyz + b.home.xyz - p;
+    // Home, kept outside the center object: the goo frames it rather than burying it.
+    var home = G.center.xyz + b.home.xyz;
+    let keep = G.hero.y * select(0.0, 1.0, G.hero.x > 0.5);
+    if (keep > 0.0) {
+        // A halo as the camera sees it: home swings out of the line of sight,
+        // keeping a little depth, so the goo rings the object, never veils it.
+        var o = home - G.hero_pos.xyz;
+        if (G.eye.w > 0.5) {
+            let look = normalize(G.hero_pos.xyz - G.eye.xyz);
+            o -= look * dot(o, look);
+        }
+        let lo = keep * (1.55 + 0.6 * b.home.w);
+        let dist = length(o);
+        home = G.hero_pos.xyz + select(normalize(b.home.xyz + vec3f(1e-4, 2e-4, 0.0)), o / dist, dist > 1e-4) * max(dist, lo);
+    }
+    let to_home = home - p;
     let far = max(length(G.center.xyz - p) - G.center.w, 0.0);
     var acc = flow + to_home * G.shape.w + normalize(G.center.xyz - p + vec3f(1e-5)) * far * 4.0 + G.force.xyz;
     let mode = u32(G.extra.x);
@@ -158,9 +183,15 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
         let was = fract(b.home.w + (t - dt * G.tex.w) * rise);
         let y = (h - 0.5) * 2.4 * G.center.w;
         let ang = hash(seed + 21u) * 6.2831853 + t * (0.8 + 0.5 * hash(seed + 22u)) * G.motion.z;
-        let rad = G.center.w * (0.2 + 0.3 * (0.5 + 0.5 * sin(y * 2.6 + t * 0.5))) * (0.55 + 0.45 * h)
-            + hash(seed + 23u) * 0.12 * G.center.w;
-        let goal = G.center.xyz + vec3f(cos(ang) * rad, y, sin(ang) * rad);
+        let rad = (G.center.w * (0.2 + 0.3 * (0.5 + 0.5 * sin(y * 2.6 + t * 0.5))) * (0.55 + 0.45 * h)
+            + hash(seed + 23u) * 0.12 * G.center.w) * G.tune.x;
+        var goal = G.center.xyz + vec3f(cos(ang) * rad, y, sin(ang) * rad);
+        if (keep > 0.0) {
+            // Round the object, not through it.
+            let o = goal - G.hero_pos.xyz;
+            let lo = keep * 1.3;
+            if (length(o) < lo) { goal = G.hero_pos.xyz + normalize(o + vec3f(1e-4, 0.0, 2e-4)) * lo; }
+        }
         acc = (goal - p) * 12.0 - v * 2.5 + flow * 0.25 + G.force.xyz;
         r = mix(G.size.x, G.size.y, pow(hash(seed + 3u), 2.2)) * (0.15 + 0.85 * sin(3.14159265 * h));
         // Back to the foot: start there, strand and all, rather than fly down through the column.
@@ -179,7 +210,8 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
         let breathe = 0.55 + 0.45 * sin(t * 0.8 + hash(sseed + 3u) * 6.2831853);
         let reach = G.center.w * breathe * along;
         let bend = (side * sin(t * 0.7 + along * 3.0 + f32(spoke)) + up * cos(t * 0.5 + along * 2.4)) * along * along * G.center.w * 0.45;
-        let goal = G.center.xyz + dir * reach + bend;
+        // Tendrils reach out from the object's surface when there is one.
+        let goal = G.center.xyz + dir * (reach + keep * 1.1) + bend;
         acc = (goal - p) * 14.0 - v * 2.0 + flow * 0.3 + G.force.xyz;
     }
     // Neighbours: a gentle pull within reach (clumps), a push when crowded (no collapse).
@@ -197,6 +229,21 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
             acc += d / dist * G.shape.w * 0.6;
         }
     }
+    // Never between the camera and the object: blobs drifting into the line of sight slide aside.
+    if (keep > 0.0 && G.eye.w > 0.5) {
+        let look = normalize(G.hero_pos.xyz - G.eye.xyz);
+        let o = p - G.hero_pos.xyz;
+        let along = dot(o, look);
+        if (along < keep * 0.6) {
+            let side = o - look * along;
+            let sd = length(side);
+            let clear = keep * 1.3 + r;
+            if (sd < clear) {
+                let away = select(normalize(cross(look, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4)), side / sd, sd > 1e-4);
+                acc += away * (clear - sd) * 40.0;
+            }
+        }
+    }
     // A beat throws the goo out from home; each blob a little differently.
     if (G.splash.x > 0.0) {
         let out = normalize(p - G.center.xyz + (vec3f(hash(seed + 9u), hash(seed + 10u), hash(seed + 11u)) - 0.5) * 0.6);
@@ -208,6 +255,18 @@ fn step(@builtin(global_invocation_id) gid: vec3u) {
     if (G.splash.z > -50.0 && p.y < G.splash.z + r * 0.55) {
         p.y = G.splash.z + r * 0.55;
         if (v.y < 0.0) { v = vec3f(v.x * 0.8, -v.y * 0.15, v.z * 0.8); }
+    }
+    // The center object: the goo slides round it, touching but never inside.
+    if (keep > 0.0) {
+        let d = p - G.hero_pos.xyz;
+        let dist = length(d) + 1e-5;
+        let reach = keep * select(1.02, 0.5, u32(G.hero.x) == 6u) + r * 0.85;
+        if (dist < reach) {
+            let n = d / dist;
+            p = G.hero_pos.xyz + n * reach;
+            let vn = dot(v, n);
+            if (vn < 0.0) { v = (v - n * vn) * 0.9 - n * vn * 0.2; }
+        }
     }
     for (var k = 0u; k < 4u; k++) {
         let c = G.colliders[k];
@@ -338,7 +397,7 @@ fn goo(p: vec3f) -> vec2f {
         if (j == 7u) {
             // Beads ride the flow as hard spheres; they never melt into it.
             let bp = blobs[i].pos;
-            let db = length(p - bp.xyz) - bp.w * 1.3;
+            let db = length(p - bp.xyz) - bead_radius(i, bp.w);
             if (db < bead) { bead = db; bead_id = i; }
             continue;
         }
@@ -413,12 +472,6 @@ fn backdrop_color(rd: vec3f) -> vec3f {
     let glow = exp(-dot(v.xy, v.xy) * 2.2) * 0.35;
     return mix(G.back_low.rgb, G.back_top.rgb, g) * (1.0 + glow) * G.bead.w;
 }
-fn backdrop(rd: vec3f) -> GooOut {
-    var out: GooOut;
-    out.color = vec4f(backdrop_color(rd), 1.0);
-    out.depth = 0.999999;
-    return out;
-}
 
 @fragment
 fn fs_goo(in: FullOut) -> GooOut {
@@ -480,11 +533,7 @@ fn fs_goo(in: FullOut) -> GooOut {
         t0 = min(t0, enter);
         t1 = max(t1, exit);
     }
-    let empty = sd >= 1.0 && G.bead.w > 0.0;
-    if (near_count == 0u) {
-        if (empty) { return backdrop(rd); }
-        discard;
-    }
+    if (near_count == 0u) { discard; }
     t1 = min(t1, t_scene);
 
     var t = t0;
@@ -498,10 +547,7 @@ fn fs_goo(in: FullOut) -> GooOut {
         t += max(min(d * 0.85, next_enter - t + 0.0005), 0.0008);
         if (t > t1) { break; }
     }
-    if (!hit) {
-        if (empty) { return backdrop(rd); }
-        discard;
-    }
+    if (!hit) { discard; }
     march_t = -1.0;
     let p = ro + rd * t;
     // Shading only looks around the hit: keep the segments within reach of
@@ -637,6 +683,456 @@ fn fs_goo(in: FullOut) -> GooOut {
     var out: GooOut;
     out.color = vec4f(color, 1.0);
     out.depth = to_screen(p).z;
+    return out;
+}
+
+// ── Backdrop and centre object (full resolution, before the goo) ────────
+// The sweep fills what the stage left empty; the centre object is traced
+// exactly over it, edges blended by coverage, and writes depth, so the goo
+// (traced next) wraps round it and the cutout keeps it.
+
+struct StageOut {
+    @location(0) color: vec4f,
+    @builtin(frag_depth) depth: f32,
+}
+
+fn view_ray(pos: vec2f) -> vec3f {
+    let uv = pos / G.screen.xy;
+    let far_h = frame.inv_view_proj * vec4f((uv - 0.5) * vec2f(2.0, -2.0), 1.0, 1.0);
+    return normalize(far_h.xyz / far_h.w - frame.cam_pos.xyz);
+}
+
+@fragment
+fn fs_backdrop(in: FullOut) -> StageOut {
+    var out: StageOut;
+    out.color = vec4f(backdrop_color(view_ray(in.pos.xy)), 1.0);
+    out.depth = 0.999999;
+    return out;
+}
+
+const HERO_MIRROR_BALL: u32 = 1u;
+const HERO_BLOB: u32 = 2u;
+const HERO_CRYSTAL: u32 = 3u;
+const HERO_KNOT: u32 = 4u;
+const HERO_GYROID: u32 = 5u;
+const HERO_ATOM: u32 = 6u;
+const HERO_CYCLE: u32 = 7u;
+const HERO_STAR: u32 = 8u;
+
+// Into the object's own frame (unit radius): spun about Y, tipped a little.
+fn hero_local(w: vec3f) -> vec3f {
+    let p = (w - G.hero_pos.xyz) / G.hero.y;
+    let a = G.hero.z;
+    let q = vec3f(cos(a) * p.x - sin(a) * p.z, p.y, sin(a) * p.x + cos(a) * p.z);
+    let t = select(0.32, 0.12, u32(G.hero.x) == HERO_MIRROR_BALL);
+    return vec3f(q.x, cos(t) * q.y - sin(t) * q.z, sin(t) * q.y + cos(t) * q.z);
+}
+// A direction from the object's frame back to the world.
+fn hero_world_dir(d: vec3f) -> vec3f {
+    let t = select(0.32, 0.12, u32(G.hero.x) == HERO_MIRROR_BALL);
+    let q = vec3f(d.x, cos(t) * d.y + sin(t) * d.z, -sin(t) * d.y + cos(t) * d.z);
+    let a = G.hero.z;
+    return vec3f(cos(a) * q.x + sin(a) * q.z, q.y, -sin(a) * q.x + cos(a) * q.z);
+}
+
+fn hsmin(a: f32, b: f32, k: f32) -> f32 {
+    let h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * 0.25 * k;
+}
+
+// Faceted gem: a dodecahedron cut by an icosahedron; the beat trades one for the other.
+const PHI: f32 = 1.618034;
+fn hero_crystal(p: vec3f) -> f32 {
+    let q = abs(p);
+    let n1 = normalize(vec3f(0.0, PHI, 1.0));
+    let n2 = normalize(vec3f(1.0, 0.0, PHI));
+    let n3 = normalize(vec3f(PHI, 1.0, 0.0));
+    let dodeca = max(max(dot(q, n1), dot(q, n2)), dot(q, n3));
+    let m1 = normalize(vec3f(1.0, 1.0, 1.0));
+    let m2 = normalize(vec3f(0.0, 1.0 / PHI, PHI));
+    let m3 = normalize(vec3f(1.0 / PHI, PHI, 0.0));
+    let m4 = normalize(vec3f(PHI, 0.0, 1.0 / PHI));
+    let icosa = max(max(dot(q, m1), dot(q, m2)), max(dot(q, m3), dot(q, m4)));
+    let cut = 0.93 + 0.06 * sin(G.hero_more.x * 0.35) - 0.05 * G.hero.w;
+    return max(dodeca - 0.86, icosa - 0.86 * cut);
+}
+
+// A (p, q) torus knot: for each pass the curve makes round the axis, the
+// nearest point of its tube in this point's half plane.
+fn hero_knot(p: vec3f, kp: f32, kq: f32) -> f32 {
+    let r = length(p.xz);
+    let a = atan2(p.z, p.x);
+    let big = 0.56;
+    let tube = 0.27 + 0.03 * sin(G.hero_more.x * 0.6);
+    let thick = 0.13 + 0.035 * G.hero.w;
+    var d = 1e5;
+    for (var k = 0.0; k < kp; k += 1.0) {
+        let phi = (a + 6.2831853 * k) / kp * kq + G.hero_more.x * 0.25;
+        let c = vec2f(big + tube * cos(phi), tube * sin(phi));
+        d = min(d, length(vec2f(r, p.y) - c) - thick);
+    }
+    return d;
+}
+
+// A gyroid lattice carved into a sphere: coral, breathing on the beat.
+fn hero_gyroid(p: vec3f) -> f32 {
+    let sc = 6.5;
+    let q = p * sc + vec3f(0.0, G.hero_more.x * 0.5, 0.0);
+    let g = dot(sin(q), cos(q.yzx)) / sc;
+    let wall = abs(g) - (0.035 + 0.025 * G.hero.w);
+    return max(length(p) - 1.0, wall * 0.62);
+}
+
+// Liquid blob: five lobes that roll round one another and push out on the beat.
+fn hero_blob(p: vec3f) -> f32 {
+    let t = G.hero_more.x;
+    var d = length(p) - 0.62;
+    for (var k = 0; k < 5; k++) {
+        let f = f32(k);
+        let c = vec3f(sin(t * (0.53 + 0.11 * f) + f * 1.7), cos(t * (0.41 + 0.07 * f) + f * 2.3), sin(t * (0.37 + 0.13 * f) + f * 0.9))
+            * (0.34 + 0.12 * G.hero.w);
+        d = hsmin(d, length(p - c) - (0.34 + 0.06 * sin(t * 0.8 + f)), 0.38);
+    }
+    return d + 0.02 * sin(p.x * 9.0 + t) * sin(p.y * 8.0 - t * 0.7) * sin(p.z * 7.0 + t * 0.5);
+}
+
+// A star: an icosahedron's twelve points drawn out into spikes.
+fn hero_star(p: vec3f) -> f32 {
+    let q = abs(p);
+    let core = length(p) - 0.42;
+    var dirs = array<vec3f, 3>(normalize(vec3f(0.0, 1.0, PHI)), normalize(vec3f(1.0, PHI, 0.0)), normalize(vec3f(PHI, 0.0, 1.0)));
+    var d = core;
+    let reach = 0.95 + 0.06 * G.hero.w;
+    for (var k = 0; k < 3; k++) {
+        let a = dirs[k];
+        let h = clamp(dot(q, a), 0.0, reach);
+        let spike = length(q - a * h) - mix(0.2, 0.015, h / reach);
+        d = hsmin(d, spike, 0.08);
+    }
+    return d;
+}
+
+// Atom: a nucleus of packed spheres, electrons running on three tilted rings.
+// (distance, material: 1 proton, 2 neutron, 3 electron)
+fn electron(k: u32) -> vec3f {
+    let tilt = f32(k) * 1.0472;
+    let a = G.hero_more.x * (1.6 + 0.4 * f32(k)) + f32(k) * 2.1;
+    let ring = vec3f(cos(a), 0.0, sin(a)) * 0.82;
+    // Each ring tipped about its own axis, round Y.
+    let c = cos(tilt);
+    let s = sin(tilt);
+    let r1 = vec3f(ring.x, ring.z * 0.6, ring.z * 0.8);
+    return vec3f(c * r1.x - s * r1.z, r1.y, s * r1.x + c * r1.z);
+}
+fn hero_atom(p: vec3f) -> vec2f {
+    var d = 1e5;
+    var mat = 1.0;
+    let swell = 1.0 + 0.12 * G.hero.w;
+    for (var k = 0u; k < 13u; k++) {
+        let f = f32(k);
+        let z = 1.0 - (f + 0.5) / 6.5;
+        let r = sqrt(max(1.0 - z * z, 0.0));
+        let c = select(vec3f(cos(f * 2.39996) * r, z, sin(f * 2.39996) * r) * 0.27, vec3f(0.0), k == 12u) * swell;
+        let di = length(p - c) - 0.19;
+        if (di < d) { mat = select(1.0, 2.0, hash(k * 17u + 3u) < 0.5); }
+        d = hsmin(d, di, 0.03);
+    }
+    for (var k = 0u; k < 3u; k++) {
+        let de = length(p - electron(k)) - 0.065;
+        if (de < d) { d = de; mat = 3.0; }
+    }
+    return vec2f(d, mat);
+}
+
+// How near a point is to the electrons' three orbits (for their glow).
+fn atom_orbits(p: vec3f) -> f32 {
+    var d = 1e5;
+    for (var k = 0u; k < 3u; k++) {
+        let tilt = f32(k) * 1.0472;
+        let c = cos(tilt);
+        let s = sin(tilt);
+        // Back into the ring's own plane: undo the turn about Y, then the tip.
+        let q = vec3f(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
+        let ring = vec3f(q.x, 0.6 * q.y + 0.8 * q.z, -0.8 * q.y + 0.6 * q.z);
+        d = min(d, length(vec2f(length(ring.xz) - 0.82, ring.y)));
+    }
+    return d;
+}
+
+// The shape cycle: crystal, knot, gyroid and star in turn, melting one into the next.
+fn hero_shape(p: vec3f, which: u32) -> f32 {
+    switch which {
+        case 0u: { return hero_crystal(p); }
+        case 1u: { return hero_knot(p, 2.0, 3.0); }
+        case 2u: { return hero_gyroid(p); }
+        default: { return hero_star(p); }
+    }
+}
+
+// The object in its own frame: (distance, material: 0 its finish, 1..3 atom parts).
+fn hero_map(p: vec3f) -> vec2f {
+    let kind = u32(G.hero.x);
+    switch kind {
+        case 1u: { return vec2f(length(p) - 1.0, 0.0); }
+        case 2u: { return vec2f(hero_blob(p), 0.0); }
+        case 3u: { return vec2f(hero_crystal(p), 0.0); }
+        case 4u: { return vec2f(hero_knot(p, 3.0, 5.0) , 0.0); }
+        case 5u: { return vec2f(hero_gyroid(p), 0.0); }
+        case 6u: { return hero_atom(p); }
+        case 8u: { return vec2f(hero_star(p), 0.0); }
+        case 9u: { return vec2f(length(p) - 1.0, 0.0); }
+        default: {
+            let span = G.hero_more.x / 7.0;
+            let at = u32(floor(span));
+            let blend = smoothstep(0.72, 1.0, fract(span));
+            let a = hero_shape(p, at % 4u);
+            if (blend <= 0.0) { return vec2f(a, 0.0); }
+            return vec2f(mix(a, hero_shape(p, (at + 1u) % 4u), blend), 0.0);
+        }
+    }
+}
+
+// How far the object reaches (unit radius = G.hero.y), the beat included.
+fn hero_reach() -> f32 {
+    let kind = u32(G.hero.x);
+    return select(1.12, 1.22, kind == HERO_BLOB || kind == HERO_STAR);
+}
+
+fn hero_normal(p: vec3f) -> vec3f {
+    let e = vec2f(1.0, -1.0) * 0.002;
+    return normalize(e.xyy * hero_map(p + e.xyy).x + e.yyx * hero_map(p + e.yyx).x + e.yxy * hero_map(p + e.yxy).x + e.xxx * hero_map(p + e.xxx).x);
+}
+
+// The tile a mirror ball's last lookup landed on.
+var<private> tile_id: u32;
+// A mirror ball's tiles: the tile's own normal, and how near the grout (0..1).
+fn mirror_tile(n: vec3f) -> vec4f {
+    let rows = 22.0;
+    let lat = asin(clamp(n.y, -1.0, 1.0));
+    let fr = (lat / PI + 0.5) * rows;
+    let row = clamp(floor(fr), 0.0, rows - 1.0);
+    let latc = ((row + 0.5) / rows - 0.5) * PI;
+    let cols = max(4.0, floor(2.0 * rows * cos(latc) + 0.5));
+    let fc = (atan2(n.z, n.x) / 6.2831853 + 0.5) * cols;
+    let col = floor(fc);
+    let lonc = ((col + 0.5) / cols - 0.5) * 6.2831853;
+    let id = u32(row) * 97u + u32(col);
+    tile_id = id;
+    // Each tile sits a hair off true, so they catch the light one by one.
+    let jit = (vec3f(hash(id), hash(id + 7u), hash(id + 13u)) - 0.5) * 0.045;
+    let tn = normalize(vec3f(cos(latc) * cos(lonc), sin(latc), cos(latc) * sin(lonc)) + jit);
+    let e = min(min(fract(fr), 1.0 - fract(fr)), min(fract(fc), 1.0 - fract(fc)) * cols / max(rows * 2.0 * cos(lat), 1.0));
+    return vec4f(tn, smoothstep(0.09, 0.02, e));
+}
+
+// The goo as a mirror sees it: the nearest blob along a ray, shaded simply (rgb, hit).
+fn goo_seen(o: vec3f, d: vec3f) -> vec4f {
+    var best = 1e5;
+    var idx = 0u;
+    let count = u32(G.shape.x);
+    for (var i = 0u; i < count; i++) {
+        let b = blobs[i].pos;
+        let rr = select(b.w * 1.15, bead_radius(i, b.w), is_bead(i));
+        let oc = o - b.xyz;
+        let bb = dot(oc, d);
+        let cc = dot(oc, oc) - rr * rr;
+        let disc = bb * bb - cc;
+        if (disc <= 0.0) { continue; }
+        let t = -bb - sqrt(disc);
+        if (t > 0.002 && t < best) { best = t; idx = i; }
+    }
+    if (best >= 1e5) { return vec4f(0.0); }
+    let b = blobs[idx];
+    let n = normalize(o + d * best - b.pos.xyz);
+    var c = mix(G.col_a.rgb, G.col_b.rgb, smoothstep(0.15, 0.85, 0.5 + 0.5 * sin(b.vel.w * 6.2831853)));
+    if (is_bead(idx)) { c = G.bead.rgb; }
+    let finish = u32(G.look.x);
+    let r = reflect(d, n);
+    var shade = c * (env_diffuse(n) * 0.7 + 0.04) + env_specular(r, 0.1) * 0.25 + studio(r, 0.1) * 0.12;
+    if (finish == 1u) { shade = (env_specular(r, 0.05) * 0.3 + studio(r, 0.05)) * c; }
+    if (finish == 4u) { shade = c * G.look.z * 0.8; }
+    return vec4f(shade, 1.0);
+}
+
+// What a mirror on the object sees: the room, the sweep and the goo.
+fn hero_mirror(p: vec3f, r: vec3f, rough: f32) -> vec3f {
+    var room = env_specular(r, rough) * 0.5 + studio(r, rough) + backdrop_color(r) * 0.45;
+    let seen = goo_seen(p, r);
+    return mix(room, seen.rgb, seen.a);
+}
+
+fn hero_shade(p: vec3f, q: vec3f, rd: vec3f, mat: f32) -> vec3f {
+    let kind = u32(G.hero.x);
+    var finish = u32(G.hero_pos.w);
+    if (finish == 0u) {
+        // As designed: each object in the finish it was drawn for.
+        var designed = array<u32, 10>(1u, 1u, 1u, 1u, 2u, 4u, 4u, 2u, 1u, 4u);
+        finish = designed[min(kind, 9u)];
+    }
+    var nl = hero_normal(q);
+    var grout = 0.0;
+    if (kind == HERO_MIRROR_BALL) {
+        let t = mirror_tile(nl);
+        nl = t.xyz;
+        grout = t.w;
+    }
+    let n = normalize(hero_world_dir(nl));
+    let v = -rd;
+    let nv = max(dot(n, v), 1e-3);
+    let r = reflect(rd, n);
+    let glow = G.hero_col.w * (1.0 + 1.5 * G.hero.w * G.hero_more.y);
+    var rough = 0.03;
+    if (finish == 2u) { rough = 0.12; }
+    if (finish == 3u || finish == 4u) { rough = 0.08; }
+
+    var lit = vec3f(0.0);
+    var soft = vec3f(0.0); // wrapped: a soft terminator for pearl
+    var spec = vec3f(0.0);
+    for (var i = 0u; i < light_count(); i++) {
+        let l = normalize(lights[i].pos.xyz - p);
+        let rad = spot_radiance(i, p, n, 1);
+        let nl2 = max(dot(n, l), 0.0);
+        soft += rad * pow(max(dot(n, l) * 0.5 + 0.5, 0.0), 2.0) * 0.3183;
+        let h = normalize(l + v);
+        let a2 = max(rough * rough, 2e-4);
+        let nh = max(dot(n, h), 0.0);
+        let dd = nh * nh * (a2 - 1.0) + 1.0;
+        lit += rad * nl2 * 0.3183;
+        spec += rad * nl2 * a2 / (PI * dd * dd) * (0.25 / max(nl2 * nv + 0.05, 0.05));
+    }
+
+    // Atom parts carry their own looks.
+    if (mat > 2.5) {
+        return G.hero_col.rgb * (3.0 + 6.0 * G.hero.w) * (0.5 + 0.5 * nv) + spec * 0.2;
+    }
+    var color: vec3f;
+    let tint = G.hero_col.rgb;
+    switch finish {
+        case 1u: {
+            // Mirror: chrome, or a mirror ball's tiles.
+            let f0 = 0.93 * tint;
+            color = (hero_mirror(p, r, rough) + spec * 3.0) * (f0 + (1.0 - f0) * pow(1.0 - nv, 5.0));
+            if (kind == HERO_MIRROR_BALL) {
+                // Tiles catch passing beams: a few flash at a time, many on the kick.
+                let beat = floor(G.hero_more.x * 2.5);
+                let roll = hash(tile_id * 7919u + u32(beat) * 131u);
+                let fade = 1.0 - fract(G.hero_more.x * 2.5);
+                let flash = smoothstep(0.9 - 0.2 * G.hero.w, 1.0, roll) * fade * fade;
+                color += tint * flash * (6.0 + 18.0 * G.hero.w);
+                color += tint * 0.06;
+            }
+            color *= mix(1.0, 0.06, grout);
+        }
+        case 2u: {
+            let f0 = vec3f(1.0, 0.74, 0.34) * mix(vec3f(1.0), tint, 0.3);
+            color = (hero_mirror(p, r, rough) + spec * 3.0) * (f0 + (1.0 - f0) * pow(1.0 - nv, 5.0));
+        }
+        case 3u: {
+            // Black lacquer: a deep coat with hard highlights.
+            color = tint * 0.03 * (lit + env_diffuse(n) * 0.5) + hero_mirror(p, r, rough) * fresnel(nv, 0.05) + spec;
+        }
+        case 4u: {
+            // Pearl: soft white with a wet coat.
+            let base = tint * vec3f(0.94, 0.92, 0.9);
+            let sheen = 0.5 + 0.5 * cos(6.2831853 * (nv * 1.2 + vec3f(0.0, 0.33, 0.67)));
+            color = base * (soft * 0.42 + env_diffuse(n) * 0.6 + pow(1.0 - nv, 3.0) * 0.18) * mix(vec3f(1.0), sheen, 0.12)
+                + hero_mirror(p, r, rough) * fresnel(nv, 0.04) * 0.7 + spec;
+        }
+        case 5u: {
+            // Glass: the room bent through it, a mirror on its face.
+            let o = refract(rd, n, 1.0 / 1.52);
+            let f = fresnel(nv, 0.05);
+            let through = (env_specular(o, 0.02) * 0.7 + backdrop_color(o) + studio(o, 0.05) * 0.5) * mix(vec3f(1.0), tint, 0.6);
+            color = through * (1.0 - f) + hero_mirror(p, r, 0.02) * f + spec * 2.0;
+        }
+        case 6u: {
+            let film = 0.5 + 0.5 * cos(6.2831853 * (nv * 1.7 + q.y * 0.4 + vec3f(0.0, 0.33, 0.67)));
+            color = hero_mirror(p, r, rough) * mix(film, vec3f(1.0), fresnel(nv, 0.3)) * 0.9 + lit * film * 0.2 + spec;
+        }
+        default: {
+            // The goo's own colours, marbled, under a clear coat.
+            let w = q * 1.4 + vec3f(0.0, G.hero_more.x * 0.1, 0.0);
+            let m = 0.5 + 0.5 * sin((fbm(w + fbm(w) * 2.0) - 0.5) * 9.0);
+            let base = mix(G.col_a.rgb, G.col_b.rgb, smoothstep(0.2, 0.8, m));
+            color = base * (lit * 0.45 + env_diffuse(n) * 0.5 + 0.01) + hero_mirror(p, r, rough) * fresnel(nv, 0.04) * 0.8 + spec;
+        }
+    }
+    if (mat > 1.5) { color *= vec3f(0.55, 0.6, 0.7); }
+    return color + tint * glow * (0.35 + 0.65 * pow(1.0 - nv, 2.0));
+}
+
+@fragment
+fn fs_hero(in: FullOut) -> StageOut {
+    let rd = view_ray(in.pos.xy);
+    let ro = frame.cam_pos.xyz;
+    // The bound: a sphere round the object (and its beat).
+    let reach = G.hero.y * hero_reach() * (1.0 + 0.15 * G.hero.w);
+    let oc = ro - G.hero_pos.xyz;
+    let bb = dot(oc, rd);
+    let disc = bb * bb - (dot(oc, oc) - reach * reach);
+    if (disc <= 0.0) { discard; }
+    let sq = sqrt(disc);
+    var t = max(-bb - sq, 0.0);
+    let t1 = -bb + sq;
+    // Coverage: how close the ray passes in pixels, for smooth edges.
+    let px = 1.0 / G.screen.w;
+    var best = 1e5;
+    var best_t = t;
+    var hit = false;
+    let fine = select(0.8, 0.55, u32(G.hero.x) >= HERO_KNOT);
+    for (var s = 0; s < 110; s++) {
+        let p = ro + rd * t;
+        let d = hero_map(hero_local(p)).x * G.hero.y;
+        let ratio = d / (px * t);
+        if (ratio < best) { best = ratio; best_t = t; }
+        if (d < px * t * 0.5) { hit = true; break; }
+        t += max(d * fine, px * t * 0.3);
+        if (t > t1) { break; }
+    }
+    let cover = select(clamp(1.0 - best, 0.0, 1.0), 1.0, hit);
+    if (cover <= 0.01) { discard; }
+    let tt = select(best_t, t, hit);
+    let p = ro + rd * tt;
+    let q = hero_local(p);
+    let mat = hero_map(q).y;
+    let color = hero_shade(p, q, rd, mat);
+    var out: StageOut;
+    out.color = vec4f(color, cover);
+    // Edges hold the depth too: the goo wraps round them and the cutout keeps them.
+    out.depth = to_screen(p).z;
+    return out;
+}
+
+// An atom's orbits: fine rings of light, gathered along the ray up to the
+// nucleus or an electron, and added over the frame (they write no depth).
+@fragment
+fn fs_hero_glow(in: FullOut) -> StageOut {
+    if (u32(G.hero.x) != HERO_ATOM) { discard; }
+    let rd = view_ray(in.pos.xy);
+    let ro = frame.cam_pos.xyz;
+    let reach = G.hero.y * hero_reach() * 1.15;
+    let oc = ro - G.hero_pos.xyz;
+    let bb = dot(oc, rd);
+    let disc = bb * bb - (dot(oc, oc) - reach * reach);
+    if (disc <= 0.0) { discard; }
+    let sq = sqrt(disc);
+    var t = max(-bb - sq, 0.0);
+    let t1 = -bb + sq;
+    let dt = (t1 - t) / 64.0;
+    var glow = 0.0;
+    var first = -1.0;
+    for (var s = 0; s < 64; s++) {
+        let q = hero_local(ro + rd * t);
+        if (hero_map(q).x < 0.0) { break; }
+        let g = exp(-atom_orbits(q) * 70.0);
+        if (first < 0.0 && g > 0.05) { first = t; }
+        glow += g * dt / G.hero.y * 5.0;
+        t += dt;
+    }
+    if (glow < 0.002) { discard; }
+    var out: StageOut;
+    out.color = vec4f(G.hero_col.rgb * glow * (1.2 + 3.0 * G.hero.w), 0.0);
+    out.depth = to_screen(ro + rd * max(first, 0.0)).z;
     return out;
 }
 
