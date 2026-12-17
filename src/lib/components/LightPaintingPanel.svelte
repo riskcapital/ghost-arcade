@@ -1605,6 +1605,7 @@
           </div>
 
           <div class="sec-label">Organic Motion</div>
+          {#if layer && creative3dLooksInUse(layer)}<p class="lit-note">Lit brushes stay on their stroke; this moves their glow and any 2D strokes.</p>{/if}
           <div class="slider-col">
             <div class="sc"><label>Wind sway <b>{(content.windSway ?? 0).toFixed(2)}</b></label><input type="range" min="0" max="1" step="0.01" value={content.windSway ?? 0} oninput={(e) => updateSetting('windSway', parseFloat((e.target as HTMLInputElement).value))} /></div>
             <div class="sc"><label>Wind speed <b>{(content.windSpeed ?? 1).toFixed(1)}x</b></label><input type="range" min="0.1" max="5" step="0.1" value={content.windSpeed ?? 1} oninput={(e) => updateSetting('windSpeed', parseFloat((e.target as HTMLInputElement).value))} /></div>
@@ -1630,6 +1631,7 @@
           <div class="check-row"><label><input type="checkbox" checked={content.multiColorGlow} onchange={(e) => updateSetting('multiColorGlow', (e.target as HTMLInputElement).checked)} /> Multi-color glow</label></div>
 
           <div class="sec-label">Echo Lines</div>
+          {#if layer && creative3dLooksInUse(layer)}<p class="lit-note">Lit brushes stay on their stroke; this moves their glow and any 2D strokes.</p>{/if}
           <div class="slider-col">
             <div class="sc"><label>Echo count <b>{content.echo}</b></label><input type="range" min="0" max="10" step="1" value={content.echo} oninput={(e) => updateSetting('echo', parseInt((e.target as HTMLInputElement).value))} /></div>
             <div class="sc"><label>Echo offset <b>{content.echoOffset.toFixed(2)}</b></label><input type="range" min="0.01" max="0.2" step="0.005" value={content.echoOffset} oninput={(e) => updateSetting('echoOffset', parseFloat((e.target as HTMLInputElement).value))} /></div>
@@ -1644,6 +1646,7 @@
           </div>
 
           <div class="sec-label">Distortion</div>
+          {#if layer && creative3dLooksInUse(layer)}<p class="lit-note">Lit brushes stay on their stroke; this moves their glow and any 2D strokes.</p>{/if}
           <div class="slider-col">
             <div class="sc"><label>Wave <b>{content.wave.toFixed(2)}</b></label><input type="range" min="0" max="1" step="0.01" value={content.wave} oninput={(e) => updateSetting('wave', parseFloat((e.target as HTMLInputElement).value))} /></div>
             <div class="sc"><label>Wave freq <b>{content.waveFreq.toFixed(1)}</b></label><input type="range" min="0.5" max="10" step="0.5" value={content.waveFreq} oninput={(e) => updateSetting('waveFreq', parseFloat((e.target as HTMLInputElement).value))} /></div>
@@ -1893,6 +1896,7 @@
   .brush-btn.active { background: var(--ga-selection-bg); color: var(--ga-selection-ink); border-color: var(--ga-selection-line); }
   /* A lit 3D brush: a small blue dot in its corner. */
   .brush-btn.brush-lit { position: relative; }
+  .lit-note { margin: -2px 0 8px; font-size: var(--ga-text-meta); line-height: 1.45; color: var(--ga-ink-2); }
   .lit-badge { position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--ga-blue); box-shadow: 0 0 5px var(--ga-blue); }
   .brush-btn.unavailable,
   .brush-btn.unavailable:hover {

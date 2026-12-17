@@ -7414,6 +7414,7 @@
  "Lit {0}D Specters, Stages and your Studio systems",
  "Lit at once",
  "Lit brushes are not part of this build",
+ "Lit brushes stay on their stroke; this moves their glow and any {0}D strokes.",
  "Lit color",
  "Lit Grains",
  "Lit in {0}D by this line's own colour, width, animation and patterns.",
