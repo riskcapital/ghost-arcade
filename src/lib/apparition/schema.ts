@@ -197,13 +197,19 @@ export interface GooDecl {
   center?: [number, number, number];
   gravity?: Ref<number>;
   floor?: boolean;
-  finish?: 'milk' | 'chrome' | 'iridescent' | 'glass' | 'glow';
+  finish?: 'milk' | 'chrome' | 'iridescent' | 'glass' | 'glow' | 'gloss';
+  motion?: 'cloud' | 'vortex' | 'tendrils';
   colorA?: Ref<[number, number, number]>;
   colorB?: Ref<[number, number, number]>;
+  beadColor?: Ref<[number, number, number]>;
+  backdropTop?: Ref<[number, number, number]>;
+  backdropLow?: Ref<[number, number, number]>;
 }
 export const GOO_NUMBERS = ['count', 'sizeMin', 'sizeMax', 'spread', 'flow', 'flowScale', 'speed', 'cohesion', 'merge', 'stretch',
-  'wobble', 'drag', 'splash', 'react', 'roughness', 'glow', 'ior', 'swirl', 'swirlScale', 'pictureMix', 'pictureScale', 'seed', 'gravity'] as const;
-const GOO_FINISHES = ['milk', 'chrome', 'iridescent', 'glass', 'glow'];
+  'wobble', 'drag', 'splash', 'react', 'roughness', 'glow', 'ior', 'swirl', 'swirlScale', 'pictureMix', 'pictureScale', 'seed', 'gravity', 'flatten', 'beads', 'beadMetal', 'backdrop'] as const;
+export const GOO_COLORS = ['colorA', 'colorB', 'beadColor', 'backdropTop', 'backdropLow'] as const;
+const GOO_FINISHES = ['milk', 'chrome', 'iridescent', 'glass', 'glow', 'gloss'];
+const GOO_MOTIONS = ['cloud', 'vortex', 'tendrils'];
 
 /** Reflected HDR sky/studio environment & ambient balance. */
 export interface EnvironmentDecl {
@@ -703,7 +709,7 @@ function normalizeStage(
       refOk(`stage.goo.${k}`, g[k], isNum);
       goo[k] = g[k];
     }
-    for (const k of ['colorA', 'colorB']) {
+    for (const k of GOO_COLORS) {
       if (g[k] === undefined) continue;
       refOk(`stage.goo.${k}`, g[k], isVec3);
       goo[k] = g[k];
@@ -713,6 +719,10 @@ function normalizeStage(
     if (typeof g.finish === 'string') {
       if (GOO_FINISHES.includes(g.finish)) goo.finish = g.finish as GooDecl['finish'];
       else bad(`stage.goo.finish must be one of ${GOO_FINISHES.join(', ')}`);
+    }
+    if (typeof g.motion === 'string') {
+      if (GOO_MOTIONS.includes(g.motion)) goo.motion = g.motion as GooDecl['motion'];
+      else bad(`stage.goo.motion must be one of ${GOO_MOTIONS.join(', ')}`);
     }
     out.goo = goo;
   }

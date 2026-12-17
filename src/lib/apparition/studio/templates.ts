@@ -131,6 +131,56 @@ function gooGraph(id: string, label: string, look: Record<string, ParamValue>, s
   ], [['goo', 'out.goo'], ['core', 'out.surfaces'], ['floor', 'out.surfaces'], ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera']]);
 }
 
+/** Goo Specters after the Houdini / Notch references: each a full scene. */
+const GOO_SPECTERS: GraphTemplate[] = [
+  {
+    id: 'goo-reliquary', label: 'Rose Gold Reliquary',
+    description: 'Molten gold tendrils reach out of a pleated rose-satin relic and draw back, through pink haze, on a pale studio sweep.',
+    make: () => buildGraph('rose-gold-reliquary', 'Rose Gold Reliquary', [
+      ['relic', 'faultSlabs', { silhouette: 'obelisk', rings: 12, lanes: 9, radiusM: 0.26, height: 1.15, depth: 0.08, gap: 0.006, stagger: 0.7 }],
+      ['satin', 'pbrMetal', { albedo: [214, 150, 160], metallic: 0.35, roughness: 0.3, clearcoat: 0.85 }],
+      ['gold', 'goo', { finish: 'chrome', motion: 'tendrils', colorA: [255, 196, 120], colorB: [236, 150, 96], count: 168, sizeMin: 0.025, sizeMax: 0.06,
+        stretch: 0.4, merge: 0.09, spread: 1.35, centerY: 0.95, flow: 1.5, wobble: 0.3, roughness: 0.05, floor: false,
+        backdrop: 1, backdropTop: [238, 232, 230], backdropLow: [196, 186, 188] }],
+      ['air', 'fluidSmoke', { density: 0.3, swirl: 0.9, smokeTint: [240, 190, 215] }],
+      ['key', 'spotlight', { x: -2, y: 3.8, z: 2.6, color: [255, 236, 220], intensity: 1500 }],
+      ['rim', 'rimLight', { color: [255, 190, 210], intensity: 1700 }],
+      ['cam', 'camera', { distance: 4.0, height: 1.05, targetY: 0.95, lens: 50, bloom: 0.05, orbitSpeed: 0.06 }],
+      ['out', 'output'],
+    ], [['relic', 'out.meshA'], ['satin', 'out.materialA'], ['gold', 'out.goo'], ['air', 'out.fluid'], ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera']]),
+  },
+  {
+    id: 'goo-paint-splash', label: 'Paint Splash',
+    description: 'Thick orange paint splashes in sheets and drops around dark chrome spheres, bursting on every kick, over a plum sweep.',
+    make: () => buildGraph('paint-splash', 'Paint Splash', [
+      ['paint', 'goo', { finish: 'gloss', motion: 'tendrils', colorA: [255, 92, 18], colorB: [255, 120, 28], swirl: 0.15, count: 220, sizeMin: 0.035, sizeMax: 0.085,
+        flatten: 0.3, merge: 0.1, stretch: 0.35, flow: 2.2, speed: 1.3, spread: 1.25, centerY: 1.1, splash: 6, react: 1.2, roughness: 0.05, floor: false,
+        backdrop: 1, backdropTop: [120, 44, 80], backdropLow: [44, 14, 38] }],
+      ['ballA', 'stageSurface', { shape: 'sphere', x: 0.1, y: 1.1, z: -0.2, scaleX: 0.75, scaleY: 0.75, scaleZ: 0.75, albedo: [42, 30, 40], metallic: 0.9, roughness: 0.22, clearcoat: 0.9 }],
+      ['ballB', 'stageSurface', { shape: 'sphere', x: -0.55, y: 0.75, z: -0.35, scaleX: 0.55, scaleY: 0.55, scaleZ: 0.55, albedo: [42, 30, 40], metallic: 0.9, roughness: 0.22, clearcoat: 0.9 }],
+      ['ballC', 'stageSurface', { shape: 'sphere', x: 0.6, y: 1.5, z: -0.45, scaleX: 0.6, scaleY: 0.6, scaleZ: 0.6, albedo: [42, 30, 40], metallic: 0.9, roughness: 0.22, clearcoat: 0.9 }],
+      ['key', 'spotlight', { x: -2.4, y: 3.6, z: 2.6, intensity: 1700 }],
+      ['rim', 'rimLight', { color: [255, 170, 200], intensity: 1500 }],
+      ['cam', 'camera', { distance: 4.4, height: 1.2, targetY: 1.1, lens: 40, bloom: 0.04, orbitSpeed: 0.05 }],
+      ['out', 'output'],
+    ], [['paint', 'out.goo'], ['ballA', 'out.surfaces'], ['ballB', 'out.surfaces'], ['ballC', 'out.surfaces'], ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera']]),
+  },
+  {
+    id: 'goo-pastel-vortex', label: 'Pastel Vortex',
+    description: 'Cream ribbons twist up a vortex carrying teal, copper and gold beads, on a pale blue sweep.',
+    make: () => buildGraph('pastel-vortex', 'Pastel Vortex', [
+      ['cream', 'goo', { finish: 'milk', motion: 'vortex', colorA: [248, 232, 220], colorB: [242, 206, 190], swirl: 0.3, count: 200, sizeMin: 0.02, sizeMax: 0.06,
+        flatten: 0.5, merge: 0.08, stretch: 0.15, flow: 0.7, spread: 1.1, centerY: 1.15, wobble: 0.3, floor: false,
+        beads: 0.32, beadMetal: 0.45, beadColor: [118, 198, 214], roughness: 0.12,
+        backdrop: 1, backdropTop: [196, 214, 230], backdropLow: [118, 146, 172] }],
+      ['key', 'spotlight', { x: -2.2, y: 4, z: 2.4, color: [255, 244, 232], intensity: 1500 }],
+      ['rim', 'rimLight', { color: [190, 220, 255], intensity: 1500 }],
+      ['cam', 'camera', { distance: 5.6, height: 1.6, targetY: 1.15, lens: 40, bloom: 0.04, orbitSpeed: 0.07 }],
+      ['out', 'output'],
+    ], [['cream', 'out.goo'], ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera']]),
+  },
+];
+
 /** The Goo pack: the same goo in five finishes. */
 const GOO_TEMPLATES: GraphTemplate[] = [
   { id: 'goo-milk', label: 'Zero-G Milk', description: 'Pink and blue milk drifting in zero gravity, stringing out and splashing onto a porcelain sphere.',
@@ -281,5 +331,6 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
       ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera'],
     ], 'Molten liquid gold over glass framed by a torus-knot vortex, brutalist monolith ring, and velvet GPU cloth.'),
   },
+  ...GOO_SPECTERS,
   ...GOO_TEMPLATES,
 ];

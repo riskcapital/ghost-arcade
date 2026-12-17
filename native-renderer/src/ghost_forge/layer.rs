@@ -1828,7 +1828,8 @@ impl ForgeLayer {
                 stage.encode_glass(device, queue, encoder, &self.forge, &prepared);
             }
             if let Some(goo) = self.goo.as_mut() {
-                goo.encode(device, encoder, &self.forge.targets, &prepared.lit_group, self.goo_frame.as_ref());
+                let focal_px = self.forge.targets.height as f32 * 0.5 / (scene.camera.fov_y(aspect) * 0.5).tan();
+                goo.encode(device, queue, encoder, &self.forge.targets, &prepared.lit_group, self.goo_frame.as_ref(), camera_vp, focal_px);
             }
             if scene.optics.taa || scene.optics.render_scale < 0.999 || scene.optics.shutter > 0.0 {
                 self.forge.geometry.snapshot(device, encoder, &scene.meshes);
