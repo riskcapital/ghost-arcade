@@ -1534,16 +1534,18 @@ impl SimRenderer {
         OpticsSettings { bloom: 0.05, streak: 0.02, dispersion: 0.0015, exposure, vignette: 0.3, max_coc: 40.0, taa: true, ssr: 0.8, shutter: 0.0, ..OpticsSettings::default() }
     }
 
+    /// Last frame's camera (this frame's on the first frame or after a
+    /// cut), so a moving camera gives TAA its motion vectors.
     fn take_prev(&mut self, cam: Camera) -> Camera {
-        let prev = self.prev_camera.filter(|p| p.position == cam.position && p.target == cam.target).unwrap_or(cam);
-        if prev != cam || self.prev_camera.is_none() {
+        match self.prev_camera.replace(cam) {
             // A cut: the temporal history is somewhere else.
-            if self.prev_camera.is_some_and(|p| length(camera::sub(p.position, cam.position)) > 2.0) {
+            Some(p) if length(camera::sub(p.position, cam.position)) > 2.0 => {
                 self.forge.reset_history();
+                cam
             }
+            Some(p) => p,
+            None => cam,
         }
-        self.prev_camera = Some(cam);
-        prev
     }
 
     /// Render the Map Sim: the view's objects under its projectors, from

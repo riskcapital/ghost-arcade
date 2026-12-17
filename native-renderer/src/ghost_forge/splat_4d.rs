@@ -696,6 +696,15 @@ pub(crate) struct SplatCloud {
 }
 
 impl SplatCloud {
+    /// GPU bytes this cloud holds (its buffers).
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        [&self.gaussians, &self.live, &self.drift, &self.projected, &self.keys, &self.histogram,
+            &self.offsets, &self.sorted, &self.args, &self.uniforms, &self.flow]
+            .iter()
+            .map(|buffer| buffer.size())
+            .sum()
+    }
+
     pub(crate) fn new(device: &wgpu::Device, cloud: &GaussianCloud) -> Self {
         use wgpu::util::DeviceExt;
         let count = cloud.gaussians.len().min(SPLAT_MAX) as u32;

@@ -62,7 +62,9 @@
   // Apparition render (desktop core, ghost_forge/sim.rs): its lens, and the
   // venue scene sent with a frame whenever it changes.
   let apparitionOn = false;
-  let apparitionLens: 'foh' | 'crowd' | 'artist' | 'drone' = 'foh';
+  // 'view': the editor's own camera (orbit, Top, Frame).
+  let apparitionLens: 'view' | 'foh' | 'crowd' | 'artist' | 'drone' = 'foh';
+  let apparitionCameraSig = '';
   let apparitionSceneSig = '';
   let apparitionSceneSent = 0;
   function randomStage() {
@@ -76,7 +78,13 @@
     toast(total ? `${total} screens synced as VJ screens` : 'No LED screens to sync');
   }
   function apparitionLook(): Record<string, unknown> {
+    // Orbiting, Top or Frame moves the editor camera: Apparition follows it.
+    const camera = $stage3DRendererControls?.getCameraState();
+    const cameraSig = camera ? JSON.stringify(camera) : '';
+    if (apparitionCameraSig && cameraSig !== apparitionCameraSig) apparitionLens = 'view';
+    apparitionCameraSig = cameraSig;
     const look: Record<string, unknown> = { lens: apparitionLens, haze: 0.7 };
+    if (apparitionLens === 'view' && camera) look.camera = camera;
     const scene = buildNativeStage3DScene(get(stage3dScene), screenLayers);
     // A screen bound to a Screen (output slice) shows that part of the master.
     const slices = new Map((get(settings).output?.slices ?? []).map((slice) => [slice.id, slice]));
@@ -713,7 +721,11 @@
       if (typeof off === 'function') removeStageFullscreenListener = off;
     }
   });
+  // The Apparition Stage Sim covers the view: the stage renderer keeps its
+  // camera live but stops drawing underneath.
+  $: $stage3DRendererControls?.setSuspended?.(isDesktopApp && apparitionOn);
   onDestroy(() => {
+    get(stage3DRendererControls)?.setSuspended?.(false);
     window.removeEventListener('keydown', onKeydown);
     // The stage renderer outlives this view; leave nothing selected for
     // its shortcuts to act on once the view is gone.
@@ -822,6 +834,7 @@
       <button class="tbtn" class:on={apparitionOn} aria-pressed={apparitionOn} onclick={() => (apparitionOn = !apparitionOn)} title="Draw the venue with the desktop renderer: reflections, haze, screen light and cinema lenses">Apparition</button>
       {#if apparitionOn}
         <select class="vsel" value={apparitionLens} onchange={(e) => { apparitionLens = (e.target as HTMLSelectElement).value as typeof apparitionLens; apparitionSceneSig = ''; }} title="Camera lens">
+          <option value="view">Editor view</option>
           <option value="foh">FOH wide 24 mm</option>
           <option value="crowd">Crowd 50 mm</option>
           <option value="artist">Artist 85 mm f/1.8</option>

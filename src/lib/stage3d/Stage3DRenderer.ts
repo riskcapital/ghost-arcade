@@ -859,6 +859,8 @@ export class Stage3DRenderer {
   private captureCtx: CanvasRenderingContext2D | null = null;
   /** Live capture (recordings): asked at every render, read back async. */
   private frameStream: { width: number; height: number; sink: StageFrameSink; failed: boolean } | null = null;
+  /** Set while the Apparition Stage Sim draws over this view (`setSuspended`). */
+  private suspended = false;
   /** The WebGL context was seen lost and has not been seen back yet. */
   private contextLossSeen = false;
   /** This render is kept by the frame stream: its tag, else undefined. */
@@ -951,6 +953,7 @@ export class Stage3DRenderer {
       frameCamera: () => this.frameCamera(),
       topCamera:   () => this.topCamera(),
       setSnap:     (on) => this.setSnap(on),
+      setSuspended: (on) => { this.suspended = on; },
       reload:      () => this.reload(),
       getCameraState: () => ({
         position: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
@@ -1211,6 +1214,10 @@ export class Stage3DRenderer {
       this.controls.update();
       if (this.clampCameraToVenueBounds()) this.controls.update();
     }
+    // The Apparition Stage Sim covers this view and follows its camera:
+    // keep orbiting, Top and Frame live, skip drawing underneath. Captures,
+    // streams and recordings still draw.
+    if (this.suspended && !this.frameStream && !this.pendingCapture && !this.recording) return;
 
     // Build a layer-id index so we can resolve each screen's parent
     // group (for unified-shader-mode crop). Cheap — one map per frame

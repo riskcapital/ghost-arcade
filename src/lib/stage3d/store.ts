@@ -432,6 +432,9 @@ export interface Stage3DRendererControls {
   frameCamera: () => void;
   topCamera: () => void;
   setSnap: (on: boolean) => void;
+  /** Skip drawing (the camera stays live) while the Apparition Stage Sim
+   *  draws over the view. */
+  setSuspended?: (on: boolean) => void;
   reload: () => void;
   /** Current live camera (position / orbit target / fov) — captured by
    *  the Demo Reel's Save Shot. */

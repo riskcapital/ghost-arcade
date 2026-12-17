@@ -1317,6 +1317,20 @@ impl ForgeLayer {
             self.stage_owner = owner.map(str::to_owned);
         }
         self.last_angle = angle;
+        // Deforming models: pose each one's rest vertices into its copy,
+        // before glass voxelizes a model, so it takes the posed shape.
+        self.deformed.retain(|key, _| desc.producers.iter().any(|p| matches!(p, Producer::Model { source_id, deform: Some(_), .. } if format!("model:{source_id}") == *key)));
+        for producer in &desc.producers {
+            let Producer::Model { source_id, deform: Some(deform), .. } = producer else { continue };
+            let key = format!("model:{source_id}");
+            let Some(rest) = self.meshes.get(&key) else { continue };
+            let pipe = self.deform_pipe.get_or_insert_with(|| super::model_deform::DeformPipeline::new(device));
+            let slot = self.deformed.entry(key).or_default();
+            super::model_deform::Deformed::ensure(slot, device, pipe, rest);
+            if let Some(posed) = slot.as_ref() {
+                posed.encode(queue, encoder, pipe, deform, time);
+            }
+        }
         // A pouring graph needs this frame's deformed vertices before P2G.
         let contact = primary.is_some_and(|m| m.contact && m.poured().is_some() && m.collider.is_none() && m.logo.is_none());
         if contact { self.update_apparitions(device, queue, encoder, desc, time); }
@@ -1339,12 +1353,15 @@ impl ForgeLayer {
                 // No model3d graph buffers: the mesh the layer holds (`upload_forge_model`).
                 let own_key = m.collider.as_ref().map(|id| format!("model:{id}"));
                 let own = own_key.as_ref().and_then(|k| self.meshes.get(k)).map(|g| (&g.vertices, &g.indices, g.index_count));
+                // A deforming model: its posed copy (same triangles as the rest mesh).
+                let posed = own_key.as_ref().and_then(|k| self.deformed.get(k)).and_then(Option::as_ref)
+                    .map(|d| (&d.mesh.vertices, &d.mesh.indices, d.mesh.index_count));
                 // Its parts (the file's meshes): glass voxelizes their union.
-                let parts: &[u32] = match (&collider, &own_key) {
-                    (None, Some(k)) => self.model_parts.get(k).map_or(&[], Vec::as_slice),
+                let parts: &[u32] = match (posed.is_some() || collider.is_none(), &own_key) {
+                    (true, Some(k)) => self.model_parts.get(k).map_or(&[], Vec::as_slice),
                     _ => &[],
                 };
-                let mesh = collider.or(own).zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model, parts });
+                let mesh = posed.or(collider).or(own).zip(model).map(|((vertices, indices, index_count), model)| ColliderMesh { vertices, indices, index_count, model, parts });
                 matter.logo_frame = self.logo_frame.clone();
                 matter.loop_period = desc.loop_period;
                 let mut solids = Vec::new();
@@ -1484,19 +1501,6 @@ impl ForgeLayer {
             let id = super::camera::IDENTITY;
             let model = desc.places.matrix("cloth", &id);
             meshes.push(MeshDraw { mesh: &cloth.mesh, model, prev_model: model, material: settings.material, casts_shadow: settings.casts_shadow, look: None, texture: None });
-        }
-        // Deforming models: pose each one's rest vertices into its copy.
-        self.deformed.retain(|key, _| desc.producers.iter().any(|p| matches!(p, Producer::Model { source_id, deform: Some(_), .. } if format!("model:{source_id}") == *key)));
-        for producer in &desc.producers {
-            let Producer::Model { source_id, deform: Some(deform), .. } = producer else { continue };
-            let key = format!("model:{source_id}");
-            let Some(rest) = self.meshes.get(&key) else { continue };
-            let pipe = self.deform_pipe.get_or_insert_with(|| super::model_deform::DeformPipeline::new(device));
-            let slot = self.deformed.entry(key).or_default();
-            super::model_deform::Deformed::ensure(slot, device, pipe, rest);
-            if let Some(posed) = slot.as_ref() {
-                posed.encode(queue, encoder, pipe, deform, time);
-            }
         }
         // A model being filled draws as its glass shell (the matter's), not itself.
         let filled = desc.producers.iter().find_map(|p| match p {
@@ -2067,9 +2071,14 @@ impl ForgeLayer {
         for ps in &self.particle_systems { total += ps.memory_bytes(); }
         total += self.fields.memory_bytes();
         if let Some((_, m)) = &self.mercurial { total += m.memory_bytes(); }
-        if let Some(link) = self.swarm.as_ref().and_then(|(sw,_)| sw.links.as_ref()) {
-            total += link.mesh.memory_bytes() + 80;
-        }
+        // The swarm counts its links too.
+        if let Some((swarm, _)) = &self.swarm { total += swarm.memory_bytes(); }
+        if let Some((swarm, _, _)) = &self.sculpture { total += swarm.memory_bytes(); }
+        for cloud in self.splat_clouds.values() { total += cloud.memory_bytes(); }
+        for deformed in self.deformed.values().flatten() { total += deformed.memory_bytes(); }
+        if let Some(s) = &self.supersample { total += s.memory_bytes(); }
+        if let Some((_, field)) = &self.lyric_field { total += field.memory_bytes(); }
+        total += self.cube.memory_bytes() + self.ball.memory_bytes();
         total
     }
 }
