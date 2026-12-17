@@ -676,7 +676,15 @@ fn drip_born(k: u32, i: u32, tick: u32) -> Drip {
   let r = drip_radius(k, seed);
   let sites = u32(dkinds[k].emit.x);
   if (sites > 0u) {
-    let at = min(u32(h1 * f32(sites)), sites - 1u);
+    // An edge by its length, as fire does.
+    var total = 0.0;
+    for (var j = 0u; j < sites; j++) { total += length(dkinds[k].sites[j * 3u + 1u].xyz - dkinds[k].sites[j * 3u].xyz); }
+    var pick = h1 * total;
+    var at = sites - 1u;
+    for (var j = 0u; j < sites; j++) {
+      pick -= length(dkinds[k].sites[j * 3u + 1u].xyz - dkinds[k].sites[j * 3u].xyz);
+      if (pick <= 0.0) { at = j; break; }
+    }
     let a = dkinds[k].sites[at * 3u].xyz;
     let b = dkinds[k].sites[at * 3u + 1u].xyz;
     let n = dkinds[k].sites[at * 3u + 2u].xyz;
@@ -684,8 +692,12 @@ fn drip_born(k: u32, i: u32, tick: u32) -> Drip {
     // spots wander slowly.
     let spots = max(2.0, round(length(b - a) / 0.14));
     let wander = sin(frame.time * 0.13 + f32(at) * 2.1) * 0.3;
-    let t = clamp((floor(h2 * spots) + 0.5 + wander + (h3 - 0.5) * 0.12) / spots, 0.02, 0.98);
-    d.pos = vec4f(mix(a, b, t) + phys.down.xyz * r * 1.5 + n * r * 0.4, r);
+    // Scatter: drops land anywhere on the face instead (rain on glass).
+    let scatter = clamp(dparam(k, D_SCATTER), 0.0, 1.0);
+    let h4 = hash1(i * 53u + tick * 29u + 7u);
+    let t = mix(clamp((floor(h2 * spots) + 0.5 + wander + (h3 - 0.5) * 0.12) / spots, 0.02, 0.98), 0.03 + 0.94 * h2, scatter);
+    let fall = scatter * h4 * h4 * length(b - a) * 1.3;
+    d.pos = vec4f(mix(a, b, t) + phys.down.xyz * (r * 1.5 + fall) + n * r * 0.4, r);
     d.vel = vec4f(phys.down.xyz * 0.02, 0.0);
     d.info = vec4f(f32(k), seed, 2.0, 0.0);
   } else {
@@ -1296,7 +1308,15 @@ fn flame_born(k: u32, i: u32, tick: u32) -> Flame {
   let sites = u32(fkinds[k].emit.x);
   var at: vec3f;
   if (sites > 0u) {
-    let n = min(u32(h1 * f32(sites)), sites - 1u);
+    // An edge by its length, so a long top burns along its whole run, not most at short corner edges.
+    var total = 0.0;
+    for (var j = 0u; j < sites; j++) { total += length(fkinds[k].sites[j * 3u + 1u].xyz - fkinds[k].sites[j * 3u].xyz); }
+    var pick = h1 * total;
+    var n = sites - 1u;
+    for (var j = 0u; j < sites; j++) {
+      pick -= length(fkinds[k].sites[j * 3u + 1u].xyz - fkinds[k].sites[j * 3u].xyz);
+      if (pick <= 0.0) { n = j; break; }
+    }
     let a = fkinds[k].sites[n * 3u].xyz;
     let b = fkinds[k].sites[n * 3u + 1u].xyz;
     let face = fkinds[k].sites[n * 3u + 2u];

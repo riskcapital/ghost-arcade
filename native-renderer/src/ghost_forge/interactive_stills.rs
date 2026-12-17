@@ -147,6 +147,18 @@ fn interactive_stage_stills_and_budget() {
             }
         }
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        // GA_INTERACTIVE_STAGE_STRIP=<frames>: three frames that far apart, for motion strips.
+        if let Some(step) = std::env::var("GA_INTERACTIVE_STAGE_STRIP").ok().and_then(|s| s.parse::<u32>().ok()) {
+            for k in 0..3 {
+                for _ in 0..if k == 0 { 1 } else { step } {
+                    t += 1.0 / 60.0;
+                    frame(&gpu, &mut layer, &desc, t, &view);
+                }
+                let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+                let pixels = read_texture(&gpu, &out, 4);
+                image::save_buffer(dir.join(format!("{name}-{k}.png")), &pixels, width, height, image::ColorType::Rgba8).unwrap();
+            }
+        }
         // GA_INTERACTIVE_STAGE_QUICK: stills only, no timing.
         let quick = std::env::var("GA_INTERACTIVE_STAGE_QUICK").is_ok();
         // Throughput with two frames in flight: GPU-bound frame time.

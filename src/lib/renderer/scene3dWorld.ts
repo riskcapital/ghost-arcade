@@ -267,7 +267,7 @@ export function flameKinds(geo: WorldGeo, layout: FlameLayout): Float32Array {
   writeKind(kinds, 0, 'flames', first, [0, IGNITED_FLAMES, 3, 0], [0, 0, 0, 1]);
   layout.effects.forEach((e, i) => {
     const at = (i + 1) * FLAME_KIND_FLOATS;
-    const sites = e.target !== 'point' ? faceSites(geo, e.target) : [];
+    const sites = e.target !== 'point' ? faceSites(geo, e.target, true) : [];
     writeKind(kinds, at, 'flames', e, [IGNITED_FLAMES + i * layout.perEffect, layout.perEffect, EMISSIONS.indexOf(e.emission), e.burst], [sites.length, 0, 0, e.enabled ? 1 : 0]);
     writeSites(kinds, at, sites);
   });
