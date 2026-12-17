@@ -759,7 +759,8 @@ impl ForgeSceneDesc {
         let o = p.get("optics").unwrap_or(&null);
         let d = OpticsSettings::default();
         let tier = params.get("qualityTier").or_else(|| p.get("qualityTier")).and_then(Value::as_str);
-        let cinema = super::cinema::CinemaLighting::parse(tier, o);
+        let mut cinema = super::cinema::CinemaLighting::parse(tier, o);
+        cinema.mist = f(fog_v, "mist", 0.0, 1.0, 0.0);
         let optics = OpticsSettings {
             bloom: f(o, "bloom", 0.0, 1.0, d.bloom),
             streak: f(o, "streak", 0.0, 1.0, d.streak),
