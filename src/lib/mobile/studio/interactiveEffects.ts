@@ -25,7 +25,7 @@ export function effectParams(kind:EffectKind):EffectParam[]{
  if(kind==='balls3d')return [
   p('hue','Color',0,360,205),p('variety','Variety',0,1,.6),p('shine','Shine',0,1,.8),p('glow','Glow',0,1,.2),p('clear','Glass',0,1,.25),
   p('x','Emitter X',0,1,.5,undefined,'Emitter'),p('y','Emitter Y',0,1,.03,undefined,'Emitter'),p('radius','Emitter width',.005,.5,.32,undefined,'Emitter'),p('speed','Launch speed',0,1,.08,undefined,'Emitter'),p('direction','Direction',-180,180,90,undefined,'Emitter'),p('flow','Flow rate',0,1,.55,undefined,'Emitter'),p('period','Pulse interval (s)',.2,12,2,undefined,'Emitter'),p('duration','Burst duration (s)',.05,4,.4,undefined,'Emitter'),
-  p('size','Ball size',0,1,.3,undefined,'Physics'),p('bounce','Bounce',0,1,.6,undefined,'Physics'),p('friction','Friction',0,1,.25,undefined,'Physics'),p('lifetime','Lifetime (s)',1,40,14,undefined,'Physics'),p('amount','Most balls',8,256,110,undefined,'Physics'),
+  p('size','Ball size',0,1,.3,undefined,'Physics'),p('bounce','Bounce',0,1,.6,undefined,'Physics'),p('friction','Friction',0,1,.25,undefined,'Physics'),p('lifetime','Lifetime (s)',1,40,14,undefined,'Physics'),p('amount','Most balls',8,512,110,undefined,'Physics'),
  ];
  if(kind==='drips')return [
   p('hue','Color',0,360,318),p('variety','Variety',0,1,.3),p('size','Drop size',0,1,.25),p('gloss','Gloss',0,1,.8),p('glow','Glow',0,1,0),p('clear','Translucency',0,1,0),
