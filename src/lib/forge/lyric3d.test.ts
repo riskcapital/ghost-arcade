@@ -114,3 +114,46 @@ describe('swarm and wrap', () => {
 });
 
 function num(v: unknown, d = 1) { return Number.isFinite(Number(v)) ? Number(v) : d; }
+
+describe('legible particle lines', () => {
+  const line = (text: string, start: number, per: number) =>
+    text.split(' ').map((w, i) => ({ text: w, start: start + i * per, end: start + (i + 1) * per }));
+
+  it('read time grows with the line and snaps to the beat', async () => {
+    const { lyricReadTime } = await import('./lyric3d');
+    expect(lyricReadTime(4, 0)).toBeCloseTo(0.8);
+    expect(lyricReadTime(40, 0)).toBeGreaterThan(lyricReadTime(10, 0));
+    const t = lyricReadTime(20, 0.5);
+    expect(t / 0.5).toBeCloseTo(Math.round(t / 0.5));
+    expect(lyricReadTime(20, 0, true)).toBeGreaterThan(lyricReadTime(20, 0));
+  });
+
+  it('gathers before the first word, holds at least the read time, lets go at the end', async () => {
+    const { swarmSchedule, lyricReadTime, swarmState } = await import('./lyric3d');
+    const words = line('we burn brighter than the night', 0.6, 0.35);
+    const s = swarmSchedule(words, 4, 0.5);
+    expect(s.preformed).toBe(false);
+    expect(s.gatherAt + s.gather).toBeLessThanOrEqual(words[0].start);
+    expect(s.releaseAt - (s.gatherAt + s.gather)).toBeGreaterThanOrEqual(lyricReadTime(30, 0.5) - 1e-6);
+    expect(s.releaseAt + s.release).toBeCloseTo(4);
+    // Held: still, stiff, critically damped. Released: let go.
+    const held = swarmState(s, (s.gatherAt + s.gather + s.releaseAt) / 2);
+    expect(held.hold).toBeCloseTo(1);
+    expect(held.morph).toBeCloseTo(1);
+    expect(held.damping).toBeCloseTo(2 * Math.sqrt(held.seek), 1);
+    expect(swarmState(s, 4).seek).toBe(0);
+    expect(swarmState(s, 0).hold).toBe(0);
+  });
+
+  it('a short line gives up gather and release time, then starts formed; the hold is never cut', async () => {
+    const { swarmSchedule, lyricReadTime } = await import('./lyric3d');
+    const tight = swarmSchedule(line('so far', 0.2, 0.4), 1.6, 0.5);
+    expect(tight.preformed).toBe(false);
+    expect(tight.gather).toBeLessThan(0.5);
+    expect(tight.releaseAt - (tight.gatherAt + tight.gather)).toBeGreaterThanOrEqual(lyricReadTime(6, 0.5) - 1e-6);
+    const short = swarmSchedule(line('we burn brighter than the night', 0.1, 0.15), 1.1, 0.5);
+    expect(short.preformed).toBe(true);
+    expect(short.gather).toBe(0);
+    expect(short.releaseAt).toBeGreaterThanOrEqual(short.read - 1e-6);
+  });
+});
