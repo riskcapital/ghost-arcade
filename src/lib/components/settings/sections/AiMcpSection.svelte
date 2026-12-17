@@ -15,6 +15,19 @@
   import { validateAPIKey, validateLumaKey } from '../../../api/ai-client';
   import { isLumaAgentsModel } from '../../../api/ai-models';
   import { mcpStore } from '../../../mcp/mcpStore';
+  import { mcpAudit } from '../../../mcp/mcpAudit';
+  import { mcpPolicy, setMcpGroup, setMcpLockWhileLive } from '../../../mcp/mcpPolicy';
+  import type { McpGroup } from '../../../mcp/toolGroups';
+  import { presenterFeatureEnabled } from '../../../features';
+
+  // Observe (reading state and frames) is always on.
+  const GROUP_ROWS: Array<{ id: McpGroup; title: string; hint: string }> = [
+    { id: 'operate', title: 'Operate', hint: 'Faders, clips, layer values and undo.' },
+    { id: 'author', title: 'Author', hint: 'Build layers, mapping, effects, Apparition worlds and custom shaders.' },
+    { id: 'hardware', title: 'Hardware', hint: 'LED strips and data feeds.' },
+    { id: 'presenter', title: 'Stage Presenter', hint: 'Design and build presentation decks.' },
+  ];
+  const groupRows = $derived(GROUP_ROWS.filter((g) => g.id !== 'presenter' || presenterFeatureEnabled()));
 
   type KeyState = { checking: boolean; valid: boolean | null };
   let claude = $state<KeyState>({ checking: false, valid: null });
@@ -197,10 +210,19 @@
         <button class="secondary-btn" onclick={copyToken}>{tokenCopied ? 'Copied' : 'Copy token'}</button>
       </SettingsRow>
     {/if}
-    {#if $mcpStore.recentCalls.length > 0}
+    {#each groupRows as group (group.id)}
+      <SettingsRow title={group.title} sub anchor={`mcp-group-${group.id}`} hintText={group.hint}>
+        <SettingsToggle ariaLabel={group.title} checked={$mcpPolicy.groups.includes(group.id)} onchange={(on) => setMcpGroup(group.id, on)} />
+      </SettingsRow>
+    {/each}
+    <SettingsRow title="Lock structural edits while live" sub anchor="mcp-live-lock"
+      hintText="While an output is live, AI clients can still fade, set values and fire clips, but cannot add, remove or remap anything.">
+      <SettingsToggle ariaLabel="Lock structural edits while live" checked={$mcpPolicy.lockWhileLive} onchange={(on) => setMcpLockWhileLive(on)} />
+    </SettingsRow>
+    {#if $mcpAudit.length > 0}
       <SettingsRow title="Recent calls" sub>
         {#snippet hint()}
-          {#each $mcpStore.recentCalls.slice(0, 5) as call (call.seq)}
+          {#each $mcpAudit.slice(0, 5) as call (call.seq)}
             <span class="mcp-call" class:failed={!call.ok}>{call.name}</span>
           {/each}
         {/snippet}

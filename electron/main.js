@@ -7492,6 +7492,10 @@ const { writeEndpointFile: writeMcpEndpointFile, removeEndpointFile: removeMcpEn
 let mcpServer = null;
 let mcpToken = null;
 let mcpPort = 7420;
+// What the server offers: Stage Presenter on or off, and the permission
+// groups chosen in Settings. Read on every tools/list and tools/call, so a
+// change applies at once without issuing a new token.
+let mcpOffer = { presenter: false, groups: undefined };
 const mcpPending = new Map();
 let mcpCallSeq = 0;
 
@@ -7513,7 +7517,16 @@ function mcpCallRenderer(win, name, args) {
   });
 }
 
-async function startMcpServer(win, port, presenter = false) {
+function setMcpOffer({ presenter, groups } = {}) {
+  mcpOffer = {
+    presenter: presenter === undefined ? mcpOffer.presenter : presenter === true,
+    groups: Array.isArray(groups) ? groups.map(String) : mcpOffer.groups,
+  };
+  return { ok: true };
+}
+
+async function startMcpServer(win, port, presenter = false, groups) {
+  setMcpOffer({ presenter: presenter === true, groups });
   if (mcpServer) return { ok: true, port: mcpPort, token: mcpToken };
   mcpPort = Number(port) || 7420;
   // A fresh token per enable, so revoking access is just toggling it off and
@@ -7524,7 +7537,7 @@ async function startMcpServer(win, port, presenter = false) {
       token: mcpToken,
       port: mcpPort,
       callRenderer: (name, args) => mcpCallRenderer(win, name, args),
-      tools: mcpToolsFor({ presenter: presenter === true }),
+      tools: () => mcpToolsFor(mcpOffer),
       onLog: (msg) => console.log('[MCP]', msg),
     });
     writeMcpEndpointFile(app.getPath('userData'), { port: mcpPort, token: mcpToken });
@@ -7820,7 +7833,7 @@ function createIpcContext() {
     sketchPageOwners, sketchPages, sliceNativeAttached, sliceNativePending, sliceWindows,
     spawnFfmpegConversion, spawnFfmpegVideoLoop, stageConversionOutput, startCoreCapture,
     startCoreTextureShare, startDeckMonitorPump, startJpegFrameEncoderJob, startJpegSequenceJob,
-    startMcpServer, startMp4FrameEncoderJob, startNativeOutputRecording,
+    startMcpServer, setMcpOffer, startMp4FrameEncoderJob, startNativeOutputRecording,
     startNativeOutputTextureSharePromotion, startNativeOutputTextureSharePump, startNdiOutput,
     startOSC, startOsrPaintPump, startOsrWatchdog, startRecordingAudioTap, startSliceSenders,
     startSpoutReceiver, stopCoreCapture, stopDeckMonitorPump, stopMcpServer,

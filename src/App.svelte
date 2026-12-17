@@ -673,6 +673,8 @@
   // opens (a project whose screens differ then asks which to keep).
   screenSetups.restoreOnLaunch();
   import { mcpStore } from './lib/mcp/mcpStore';
+  import { registerMcpHistoryHandlers } from './lib/mcp/mcpHistory';
+  import McpActivityPill from './lib/components/McpActivityPill.svelte';
   import { checkForUpdate, type VersionCheckResult } from './lib/utils/versionCheck';
   import { fitToolbar } from './lib/utils/toolbarFit';
   import { isToolbarCaption } from './lib/utils/toolbarCaption';
@@ -2615,6 +2617,8 @@
     // Restores the server if it was enabled last session, and attaches the
     // tool bridge either way so a later enable does not need a restart.
     void mcpStore.initialize();
+    // AI clients undo through the Edit menu's own handlers.
+    registerMcpHistoryHandlers({ undo: handleUndo, redo: handleRedo });
 
     // Rejoin the Ableton Link session if the user had it enabled last
     // run (no-op otherwise; lazy — doesn't load the native addon until
@@ -8304,6 +8308,7 @@
 
 
       <div class="toolbar-right">
+        <McpActivityPill />
         <!-- Blackout Button -->
         <button
           class="blackout-btn"

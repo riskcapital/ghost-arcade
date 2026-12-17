@@ -445,7 +445,12 @@ contextBridge.exposeInMainWorld('ghostRemote', {
 // (the renderer owns the stores), so main forwards each call and waits for
 // the reply this exposes.
 contextBridge.exposeInMainWorld('ghostMCP', {
-  start: ({ port, presenter } = {}) => ipcRenderer.invoke('mcp_start', { port, presenter: presenter === true }),
+  start: ({ port, presenter, groups } = {}) => ipcRenderer.invoke('mcp_start', {
+    port, presenter: presenter === true, groups: Array.isArray(groups) ? groups.map(String) : undefined,
+  }),
+  setOffer: ({ presenter, groups } = {}) => ipcRenderer.invoke('mcp_set_offer', {
+    presenter: presenter === true, groups: Array.isArray(groups) ? groups.map(String) : undefined,
+  }),
   stop: () => ipcRenderer.invoke('mcp_stop'),
   status: () => ipcRenderer.invoke('mcp_status'),
   /** Register the tool executor. Returns an unsubscribe. */
