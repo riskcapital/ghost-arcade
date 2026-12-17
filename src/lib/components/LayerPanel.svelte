@@ -92,7 +92,7 @@
   import { MAPPING_LAYER_DRAG_TYPE } from '../vj/clipFromLayer';
   import { DEFAULT_APPARITION_SHADER_ID } from '../forge/apparition';
   import { apparitionAvailable } from '../features';
-  // Map Blocks are drawn by the Apparition engine: without it they fade out.
+  // Map Blocks and Apparition layers are drawn by the Apparition engine: without it they fade out.
   const engineReady = apparitionAvailable();
 
   /** Which non-group layers offer the VJ Source select. See the call site. */
@@ -1326,7 +1326,8 @@
             {/if}
             {#if $settings.experimental?.outputNativeCore}
               <button
-                title="Add a lit 3D Apparition system: kinetic sculptures, glass and liquid, data rooms"
+                title={engineReady ? 'Add a lit 3D Apparition system: kinetic sculptures, glass and liquid, data rooms' : 'Needs the Apparition engine, which this build does not include.'}
+                disabled={!engineReady}
                 onclick={() => { project.addApparitionLayer('Molting Mill', DEFAULT_APPARITION_SHADER_ID); showAddLayerMenu = false; }}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

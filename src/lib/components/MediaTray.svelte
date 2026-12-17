@@ -111,7 +111,7 @@
   let fxMode: FxLibraryMode = 'isf';
   const BUILTIN_MAP_BLOCKS_COUNT = MAP_BLOCKS_LOOKS.filter((l) => l.featured).length;
   $: mapBlocksCount = BUILTIN_MAP_BLOCKS_COUNT + $mapBlocksPresets.length;
-  // Map Blocks are drawn by the Apparition engine: without it the tab fades out.
+  // Specters and Map Blocks are drawn by the Apparition engine: without it their tabs fade out.
   const engineReady = apparitionAvailable();
 
   // --- Plugin System (Integrated) ---
@@ -4667,6 +4667,9 @@
         data-midi-label="Library tab: Specters"
         data-midi-mode="toggle"
         data-tray-tab="specters"
+        class:unavailable={!engineReady}
+        disabled={!engineReady}
+        title={engineReady ? undefined : 'Needs the Apparition engine, which this build does not include.'}
         onclick={() => fxMode = 'specters'}
       >Specters</button>
       <button
@@ -5036,7 +5039,7 @@
     role="region"
     aria-label="Media drop zone"
   >
-    {#if activeTab === 'shaders' && !pickTitle && fxMode === 'blocks' && !engineReady}
+    {#if activeTab === 'shaders' && !pickTitle && (fxMode === 'specters' || fxMode === 'blocks') && !engineReady}
       <p class="hint engine-note">Needs the Apparition engine, which this build does not include.</p>
     {:else if activeTab === 'shaders' && !pickTitle && fxMode === 'specters'}
       <MediaTraySpecters {vjMode} onVJAdd={vjMode ? (payload) => onVJAddPayload?.(payload) : null} />
