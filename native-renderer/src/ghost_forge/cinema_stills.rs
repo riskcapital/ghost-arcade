@@ -280,3 +280,46 @@ fn cinema_stills() {
     }
     assert!(gpu.errors.lock().unwrap().is_empty(), "uncaptured errors: {:?}", gpu.errors.lock().unwrap());
 }
+
+/// Frame after frame the Forge layer binds what it made before: once a
+/// scene is running (lit meshes, Map Blocks, Goo) no new bind group is
+/// made per frame.
+#[test]
+fn forge_frames_reuse_their_bind_groups() {
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let (width, height) = (320u32, 180u32);
+    let out = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Churn"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: super::optics::OUTPUT_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = out.create_view(&Default::default());
+    let desc = ForgeSceneDesc::from_params(&json!({ "forge": {
+        "optics": { "taa": true, "ssr": 0.5 },
+        "producers": [
+            { "kind": "blocks", "layout": "grid", "cols": 6, "rows": 4, "behavior": "tiles", "depth": 0.5, "bevel": 0.06, "room": "black", "open": 0.5 },
+            { "kind": "goo", "count": 64, "seed": 3 },
+        ],
+    } }));
+    let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
+    let mut groups = Vec::new();
+    for k in 0..12 {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        layer.render(&gpu.device, &gpu.queue, &mut encoder, &desc, 1.0 + k as f32 / 60.0, &view, None, None);
+        gpu.queue.submit([encoder.finish()]);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        groups.push(crate::gpu_object_cache::sizes().1);
+    }
+    // History, reflections and ping-pong buffers settle within a few frames.
+    assert!(groups[11] > 0, "the frame's groups come from the shared cache");
+    assert_eq!(groups[5], groups[11], "bind groups made per frame: {groups:?}");
+    assert!(gpu.errors.lock().unwrap().is_empty(), "uncaptured errors: {:?}", gpu.errors.lock().unwrap());
+}

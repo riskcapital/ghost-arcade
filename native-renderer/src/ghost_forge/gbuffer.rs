@@ -1268,6 +1268,9 @@ pub(crate) struct GeometryPasses {
     /// Reflection inputs when off (1x1 picture, 1x1 depth).
     ssr_none: (wgpu::TextureView, wgpu::TextureView),
     ssr: Option<(wgpu::TextureView, wgpu::TextureView)>,
+    /// One uniform buffer per draw slot, reused frame to frame (a frame
+    /// writes them before its one submit, like the frame uniforms).
+    draw_uniforms: std::cell::RefCell<Vec<wgpu::Buffer>>,
 }
 
 impl GeometryPasses {
@@ -1531,7 +1534,7 @@ impl GeometryPasses {
         let dry = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Dry surface"), size: 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false,
         });
-        Self { film: None, dry, facade: None, poses: Vec::new(), mesh, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None }
+        Self { film: None, dry, facade: None, poses: Vec::new(), mesh, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None, draw_uniforms: Default::default() }
     }
 
     /// What this frame's reflections read: last frame's picture and depth
@@ -1577,38 +1580,41 @@ impl GeometryPasses {
         }
     }
 
-    pub(crate) fn draw_bind_group(&self, device: &wgpu::Device, draw: &MeshDraw) -> wgpu::BindGroup {
-        use wgpu::util::DeviceExt;
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Forge Draw Uniforms"),
-            contents: bytemuck::bytes_of(&{
-                let mut uniforms = DrawUniforms::new(draw);
-                if let Some((_, rect, amount, emission)) = &self.facade {
-                    uniforms.facade_rect = *rect;
-                    uniforms.look0[2] = *amount;
-                    uniforms.look0[3] = *emission;
-                }
-                if let Some(pose) = self.poses.iter().find(|p| p.matches(draw)) {
-                    uniforms.prev_model = pose.model;
-                }
-                uniforms
-            }),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+    /// Draw `slot`'s group: its uniforms written into the slot's buffer,
+    /// the group itself made once per set of resources.
+    pub(crate) fn draw_bind_group(&self, device: &wgpu::Device, queue: &wgpu::Queue, slot: usize, draw: &MeshDraw) -> wgpu::BindGroup {
+        let mut uniforms = DrawUniforms::new(draw);
+        if let Some((_, rect, amount, emission)) = &self.facade {
+            uniforms.facade_rect = *rect;
+            uniforms.look0[2] = *amount;
+            uniforms.look0[3] = *emission;
+        }
+        if let Some(pose) = self.poses.iter().find(|p| p.matches(draw)) {
+            uniforms.prev_model = pose.model;
+        }
+        let buffer = {
+            let mut pool = self.draw_uniforms.borrow_mut();
+            while pool.len() <= slot {
+                pool.push(device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Forge Draw Uniforms"),
+                    size: std::mem::size_of::<DrawUniforms>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            }
+            pool[slot].clone()
+        };
+        queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&uniforms));
         let ssr = self.ssr.as_ref().unwrap_or(&self.ssr_none);
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.draw_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 6, resource: self.film.as_ref().unwrap_or(&self.dry).as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(draw.texture.unwrap_or(&self.white)) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.base_sampler) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&ssr.0) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&ssr.1) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(self.facade.as_ref().map_or(&self.white, |f| &f.0)) },
-            ],
-        })
+        crate::gpu_object_cache::bind_group(device, None, &self.draw_layout, &[
+            wgpu::BindGroupEntry { binding: 6, resource: self.film.as_ref().unwrap_or(&self.dry).as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(draw.texture.unwrap_or(&self.white)) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.base_sampler) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&ssr.0) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&ssr.1) },
+            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(self.facade.as_ref().map_or(&self.white, |f| &f.0)) },
+        ])
     }
 
     /// The layout of a shadow pass's group 0 (other producers' shadows).
@@ -1618,19 +1624,11 @@ impl GeometryPasses {
 
     /// Group 0 of a shadow pass: the light's view-projection uniform.
     pub(crate) fn shadow_frame_group(&self, device: &wgpu::Device, light_view_proj: &wgpu::Buffer) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.shadow_frame_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: light_view_proj.as_entire_binding() }],
-        })
+        crate::gpu_object_cache::bind_group(device, None, &self.shadow_frame_layout, &[wgpu::BindGroupEntry { binding: 0, resource: light_view_proj.as_entire_binding() }])
     }
 
     pub(crate) fn particle_bind_group(&self, device: &wgpu::Device, particles: &wgpu::Buffer) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.particle_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: particles.as_entire_binding() }],
-        })
+        crate::gpu_object_cache::bind_group(device, None, &self.particle_layout, &[wgpu::BindGroupEntry { binding: 0, resource: particles.as_entire_binding() }])
     }
 
     /// Depth of every shadow-casting mesh from one light, into its layer.

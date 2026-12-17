@@ -1270,23 +1270,19 @@ impl GhostForge {
             queue.write_buffer(&self.shadow_views[layer], 0, bytemuck::bytes_of(&light.view_proj));
             shadowed.push(layer);
         }
-        let lit_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Forge Lit Frame"),
-            layout: &self.lit_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.frame.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.shadow.array) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.shadow.sampler) },
-                wgpu::BindGroupEntry { binding: 3, resource: self.lights.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.environment.radiance) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.environment.irradiance) },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.environment.sampler) },
-                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.gobos.view) },
-                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(self.caustics.as_ref().map_or(&self.no_caustics, |c| &c.view)) },
-                wgpu::BindGroupEntry { binding: 9, resource: self.light_clusters.as_entire_binding() },
-            ],
-        });
-        let draws = scene.meshes.iter().map(|draw| (draw, self.geometry.draw_bind_group(device, draw))).collect();
+        let lit_group = crate::gpu_object_cache::bind_group(device, Some("Forge Lit Frame"), &self.lit_layout, &[
+            wgpu::BindGroupEntry { binding: 0, resource: self.frame.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.shadow.array) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.shadow.sampler) },
+            wgpu::BindGroupEntry { binding: 3, resource: self.lights.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.environment.radiance) },
+            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.environment.irradiance) },
+            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.environment.sampler) },
+            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.gobos.view) },
+            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(self.caustics.as_ref().map_or(&self.no_caustics, |c| &c.view)) },
+            wgpu::BindGroupEntry { binding: 9, resource: self.light_clusters.as_entire_binding() },
+        ]);
+        let draws = scene.meshes.iter().enumerate().map(|(slot, draw)| (draw, self.geometry.draw_bind_group(device, queue, slot, draw))).collect();
         let shadow_groups = shadowed
             .into_iter()
             .map(|layer| (layer, self.geometry.shadow_frame_group(device, &self.shadow_views[layer])))
