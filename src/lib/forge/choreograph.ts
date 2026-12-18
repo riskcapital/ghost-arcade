@@ -19,6 +19,7 @@ import { APPARITION_CATEGORY } from './apparition';
 import { CHOREO_IDS } from './choreographIds';
 import { DANCER_BARS_OPTIONS, DANCER_OPTIONS, DANCER_TEMPO_OPTIONS, dancerBody, dancerNuclei, dancerSpec, shedGate } from '../dancer/dancerField';
 import { DEFAULT_DANCER } from '../dancer/catalog';
+import { BODY_OPTIONS, onBody, resolveBodyModel } from '../dancer/bodies';
 import { STAGE_H, STAGE_Y } from '../dancer/motion';
 
 type RGB = [number, number, number];
@@ -33,6 +34,7 @@ const flag = (group: string, key: string, label: string, value: boolean): ParamC
 
 const controls: ParamControl[] = [
   menu('Dancer', 'dancer', 'Dancer', DANCER_OPTIONS, DEFAULT_DANCER),
+  menu('Dancer', 'dancerBody', 'Body', BODY_OPTIONS, 'auto'),
   menu('Dancer', 'dancerTempo', 'Tempo', DANCER_TEMPO_OPTIONS, 'beat'),
   { ...menu('Dancer', 'dancerBars', 'Loop length', DANCER_BARS_OPTIONS, '0'), showWhen: { dancerTempo: 'beat' } },
   { ...dial('Dancer', 'dancerSpeed', 'Speed', 0.1, 3, 1), showWhen: { dancerTempo: 'free' } },
@@ -41,7 +43,7 @@ const controls: ParamControl[] = [
   dial('Dancer', 'dancerY', 'Position Y', -1, 1, 0),
   dial('Dancer', 'dancerFacing', 'Facing (°)', -180, 180, 0, 1),
   flag('Dancer', 'dancerMirror', 'Mirror', false),
-  dial('Body', 'thickness', 'Thickness', 0.3, 2.5, 0.75),
+  dial('Body', 'thickness', 'Thickness', 0.3, 2.5, 1),
   dial('Body', 'hold', 'Hold', 2, 20, 11),
   dial('Body', 'flow', 'Turbulence', 0, 1.5, 0.22),
   dial('Body', 'grain', 'Grain size (mm)', 0.6, 4, 1.4, 0.1),
@@ -201,6 +203,7 @@ export function choreographParams(
     x: p.dancerX, y: p.dancerY, size: p.dancerSize, facing: p.dancerFacing, mirror: p.dancerMirror,
   }, 'stage');
   const body = dancerBody(spec, frame.time, aspect);
+  const model = resolveBodyModel(p.dancerBody, p.dancer === 'imported' ? undefined : p.dancer);
   const presence = body ? 1 : 0;
   const swell = music?.swell ?? 0;
   const hit = clamp(music?.pulse ?? 0);
@@ -359,7 +362,8 @@ export function choreographParams(
         vignette: 0.25,
         background: { color: p.background.map((c: number) => round(c / 255)), fill: p.fill, glow: 2.5 },
       },
-      producers,
+      // On a body model the fields are skinned to it (dancer/bodies.ts), else they keep the particle skeleton.
+      producers: producers.map((f) => onBody(f as Record<string, unknown>, body?.joints ?? null, model, p.thickness)),
     },
   };
 }

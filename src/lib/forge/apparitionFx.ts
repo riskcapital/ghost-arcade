@@ -17,6 +17,12 @@
 import type { PoseLandmark, SignalFrame } from '$lib/mediapipe/signals';
 import { PointTrack } from '$lib/tracking/smoothTracking';
 import type { DancerFrame } from '$lib/dancer/dancerSource';
+import { onBody, resolveBodyModel } from '$lib/dancer/bodies';
+
+/** The body a HandFX body look dances in (a model, or null for the particle skeleton). */
+function bodyModel(params: Record<string, unknown>) {
+  return resolveBodyModel(params.handfxBody, params.handfxInput === 'dancer' ? params.handfxDancer : undefined);
+}
 
 /** The stage plane (creative3d.rs `SURFACE_H`, `SURFACE_Y`). */
 const SURFACE_H = 2;
@@ -397,7 +403,7 @@ function phantomBody(params: Record<string, unknown>, input: ApparitionFxInput, 
   const trails = clamp(params.handfxTrails, 0, 1, 0.5);
   const swirl = clamp(params.handfxSwirl, 0, 1, 0.5);
   const bright = clamp(params.handfxBrightness, 0, 2, 1);
-  const field = phantomField(handFxParticleCount(params), nuclei, [round(body?.presence ?? 0), 0], 0, key, accent, aspect, trails, swirl);
+  const field = onBody(phantomField(handFxParticleCount(params), nuclei, [round(body?.presence ?? 0), 0], 0, key, accent, aspect, trails, swirl), body?.joints ?? null, bodyModel(params), thickness);
   return handScene(aspect, bg, {
     lights: [rimLight(accent, 140 * bright, aspect)],
     optics: { exposure: bright, bloom: 0.14 },
@@ -708,14 +714,16 @@ function waveShedding(params: Record<string, unknown>, input: ApparitionFxInput,
   const pulse = beatPulse(input, params);
   const count = handFxParticleCount(params);
   const scale = body?.scale ?? 0.3;
-  const core = phantomField(Math.round(count * 0.85), nuclei, [presence, 0], 0, key, accent, aspect, 0.15, swirl);
+  const model = bodyModel(params);
+  const joints = body?.joints ?? null;
+  const core = onBody(phantomField(Math.round(count * 0.85), nuclei, [presence, 0], 0, key, accent, aspect, 0.15, swirl), joints, model, thickness);
   // A beat (the pulse rising) bears every waiting grain at once on the skin,
   // thrown out from the chest: the body's outline leaves as a shell of light
   // that spreads, slows and fades. Grains wait out of sight between beats.
   const fire = pulse >= 0.5 && state.lastPulse < 0.5 ? 1 : 0;
   state.lastPulse = pulse;
   const life = 0.4 + 0.7 * reach;
-  const waves = {
+  const waves = onBody({
     kind: 'particleField', count: Math.round(count * 0.15),
     start: { shape: 'ball', size: 0.35, center: [0, SURFACE_Y - 40, 0] },
     volumeCenter: [0, SURFACE_Y, 0.2], volumeHalf: round(Math.max(1.2, aspect * 1.05)), volumeRes: 16,
@@ -729,7 +737,7 @@ function waveShedding(params: Record<string, unknown>, input: ApparitionFxInput,
     sparkTint: 1,
     look: [1, round(3 * bright), 1, 0], look2: [0.22, 0.02, 0.9, 0], look3: [0, 0, 0, 0],
     modes: { grainSize: 0.001 }, nuclei, seed: 29,
-  };
+  }, joints, model, thickness);
   return handScene(aspect, bg, {
     lights: [rimLight(accent, 140 * bright, aspect)],
     optics: { exposure: bright, bloom: 0.2, streak: 0.04 },
@@ -775,7 +783,7 @@ function lightRibbons(params: Record<string, unknown>, input: ApparitionFxInput,
   });
   // The dancer itself, a faint figure of grains the ribbons leave from.
   const nuclei = bodyNuclei(body, 0.8);
-  const figure = phantomField(131_072, nuclei, [round((body?.presence ?? 0) * 0.6), 0], 0, key, accent, aspect, 0.2, 0.3);
+  const figure = onBody(phantomField(131_072, nuclei, [round((body?.presence ?? 0) * 0.6), 0], 0, key, accent, aspect, 0.2, 0.3), body?.joints ?? null, bodyModel(params), 0.8);
   const dust = {
     kind: 'particleField', count: 196_608,
     start: { shape: 'ball', size: round(aspect * 0.9), center: [0, SURFACE_Y, -2.2] },
@@ -823,7 +831,8 @@ function timeEcho(params: Record<string, unknown>, input: ApparitionFxInput, sta
     const nuclei = bodyNuclei(h ? { joints: h.joints, scale: h.scale } : null, thickness * (1 - 0.1 * k), [0, 0, round(-0.3 * k)]);
     const share = k === 0 ? 0.43 : 0.19;
     const color = k === 0 ? key : mix3(accent, [0.55, 0.12, 1], (k - 1) / (ECHOES - 2));
-    const field = phantomField(Math.round(count * share), nuclei, [round((h?.presence ?? 0) * (body?.presence ?? 0)), 0], 0, color, k === 0 ? accent : color, aspect, 0.1, swirl * 0.6);
+    const field = onBody(phantomField(Math.round(count * share), nuclei, [round((h?.presence ?? 0) * (body?.presence ?? 0)), 0], 0, color, k === 0 ? accent : color, aspect, 0.1, swirl * 0.6),
+      h?.joints ?? null, bodyModel(params), thickness * (1 - 0.1 * k), [0, 0, round(-0.3 * k)]);
     producers.push({
       ...field,
       seed: 7 + k * 13,
@@ -855,7 +864,7 @@ function dustDancer(params: Record<string, unknown>, input: ApparitionFxInput, s
   // A loose spring: a fast limb leaves its grains behind, the wind takes them.
   const seek = 4 - 3 * trails;
   const sand = mix3([0.92, 0.6, 0.34], key, 0.12);
-  const field = {
+  const field = onBody({
     kind: 'particleField', count: handFxParticleCount(params),
     start: { shape: 'ball', size: 0.35, center: [0, SURFACE_Y, 0] },
     volumeCenter: [0, SURFACE_Y, 0], volumeHalf: round(Math.max(1.3, aspect * 1.05)), volumeRes: 64,
@@ -867,7 +876,7 @@ function dustDancer(params: Record<string, unknown>, input: ApparitionFxInput, s
     palette: { a: [...sand.map(round), 0], b: [...mix3(sand, accent, 0.5).map((c) => round(c * 0.18)), 1], c: [1, 1, 1, 0], d: [0, 0.1, 0.2, 0] },
     look: [0.015, 3, 1, 0.1], look2: [0.5, 0.04, 1, 0.75], look3: [0.45, 0.55, 0, 0.45],
     modes: { grainSize: 0.0015 }, nuclei, seed: 31,
-  };
+  }, body?.joints ?? null, bodyModel(params), thickness);
   return handScene(aspect, bg, {
     lights: [
       { position: [-aspect * 1.3, SURFACE_Y + 2.2, 1.5], target: [0, SURFACE_Y, 0], color: [1, 0.93, 0.84], intensity: round(1400 * bright), angle: 0.75, innerAngle: 0.35, softness: 1.4, shadow: false },

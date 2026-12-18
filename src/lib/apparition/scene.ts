@@ -15,6 +15,7 @@ import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { liveMatterFields } from '../forge/forgeMatter';
 import { GOO_GROUP_ORDER, gooSettings, gooStageControls } from './gooControls';
 import { DANCER_BARS_OPTIONS, DANCER_OPTIONS, DANCER_TEMPO_OPTIONS } from '../dancer/dancerField';
+import { BODY_OPTIONS } from '../dancer/bodies';
 import { GOO_NUMBERS, PARAM_SLOTS, POUR_SETTINGS, pourGroup, type PourKey, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
 /** The mirror room's Reflections controls, defaulting to what the system authored. */
@@ -155,6 +156,7 @@ function dancerControls(manifest: ApparitionManifest): ParamControl[] {
   const n = (v: unknown, fb: number) => (Number.isFinite(Number(v)) ? Number(v) : fb);
   return [
     { kind: 'select', group, key: 'dancer', label: 'Dancer', default: String(d.dancer ?? DANCER_OPTIONS[0][0]), options: opts(DANCER_OPTIONS) },
+    { kind: 'select', group, key: 'dancerBody', label: 'Body', default: typeof d.body === 'string' ? d.body : 'auto', options: opts(BODY_OPTIONS) },
     { kind: 'select', group, key: 'dancerTempo', label: 'Tempo', default: d.tempo === 'free' ? 'free' : 'beat', options: opts(DANCER_TEMPO_OPTIONS) },
     { kind: 'select', group, key: 'dancerBars', label: 'Loop length', default: String(n(d.bars, 0)), options: opts(DANCER_BARS_OPTIONS), showWhen: { dancerTempo: 'beat' } },
     { kind: 'slider', group, key: 'dancerSpeed', label: 'Speed', min: 0.1, max: 3, step: 0.01, default: n(d.speed, 1), showWhen: { dancerTempo: 'free' } },
@@ -174,6 +176,7 @@ function layerDancer(d: Record<string, unknown>, value: (key: string) => unknown
     ...d,
     dancer,
     ...(dancer === 'imported' && values.dancerMotion ? { motion: values.dancerMotion } : {}),
+    body: pick('dancerBody', d.body),
     tempo: pick('dancerTempo', d.tempo),
     bars: Number(pick('dancerBars', d.bars)),
     speed: pick('dancerSpeed', d.speed),
