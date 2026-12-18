@@ -501,6 +501,17 @@ function createAbletonBridge() {
   /** Knobs and levels the Timeline's lines follow, watched on top of the signals'. */
   let extraWatch: { params: number[][]; levels: number[] } = { params: [], levels: [] };
   const signalState = new Map<string, { value: number; sent: number }>();
+  /** Readings are indexed by track/device position, which means nothing in
+   *  another Live set: they belong to one connection and go with it, so a
+   *  set opened later with the same track numbers starts from its own first
+   *  packets, not the last set's values. */
+  function forgetLiveReadings() {
+    paramValues.clear();
+    levelValues.clear();
+    levelRanges.clear();
+    colorValues.clear();
+    signalState.clear();
+  }
   /** Elapsed beats each playing score clip has been scheduled up to. */
   const scorePlayhead = new Map<string, number>();
   /** Control releases due at a song position. */
@@ -1140,6 +1151,8 @@ function createAbletonBridge() {
         const wasConnected = read().connected;
         const wasPlaying = read().playing;
         lastHello = performance.now();
+        // A new connection (perhaps to another set): no readings carry over.
+        if (!wasConnected) forgetLiveReadings();
         update(s => ({
           ...s,
           connected: true,
@@ -1169,6 +1182,7 @@ function createAbletonBridge() {
       case 'bye':
         lastHello = 0;
         loopersFollowed = false;
+        forgetLiveReadings();
         update(s => ({ ...s, connected: false, loopers: [] }));
         stopConductor();
         break;
@@ -1389,6 +1403,7 @@ function createAbletonBridge() {
     await api()?.stop();
     lastHello = 0;
     stopConductor();
+    forgetLiveReadings();
     update(s => ({ ...s, listening: false, connected: false }));
   }
 
@@ -1411,6 +1426,7 @@ function createAbletonBridge() {
         if (read().connected && performance.now() - lastHello > CONNECTION_TIMEOUT_MS) {
           update(s => ({ ...s, connected: false }));
           stopConductor();
+          forgetLiveReadings();
         }
       }, 1000);
     },
@@ -2040,6 +2056,11 @@ function createAbletonBridge() {
     serialize() {
       const { enabled, links, signals, scoreTracks, scoreMap, beatScramble, deckMode, setlistOrder, autoMixBars, playMode, songPlans, syncLocators, looperPairs } = read();
       return { enabled, links, signals, scoreTracks, scoreMap, beatScramble, deckMode, deckModeChosen, setlistOrder, autoMixBars, playMode, songPlans, linkedCounts, ...(syncLocators ? { syncLocators } : {}), ...(looperPairs.length ? { looperPairs } : {}) };
+    },
+
+    /** How many Live readings are held (tests). */
+    liveReadingCounts() {
+      return { params: paramValues.size, levels: levelValues.size, ranges: levelRanges.size, colors: colorValues.size };
     },
 
     reset() {
