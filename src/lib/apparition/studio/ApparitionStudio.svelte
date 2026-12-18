@@ -777,9 +777,7 @@
   let rOriginal: string | null = null;
   let rWhy = $state('');
   let rollToken = 0;
-  const CANDIDATES = 4;
-  /** A typed seed replays exactly that draw. Roll renders several candidates
-   *  in the private preview and keeps the one that judges best (judge.ts). */
+  /** A typed seed replays exactly that draw; Roll shows a fresh random draw. */
   async function roll(seed?: number) {
     rOriginal ??= JSON.stringify(graph);
     const base: ApparitionGraph = JSON.parse(rOriginal);
@@ -793,28 +791,11 @@
       if (r.graph) chosen = { seed, graph: r.graph };
       else reason = r.reason ?? 'No candidate';
     } else {
-      const first = crypto.getRandomValues(new Uint32Array(1))[0];
-      let best: { seed: number; graph: ApparitionGraph; score: number; why: string[] } | null = null;
-      for (let i = 0; i < CANDIDATES && live(); i++) {
-        const s = (first + Math.imul(i, 0x9e3779b1)) >>> 0;
-        const r = draw(s);
-        if (!r.graph) {
-          reason = r.reason ?? 'No candidate';
-          continue;
-        }
-        judging = `Rendering candidate ${i + 1} of ${CANDIDATES}`;
-        const bundle = compileGraph(r.graph).bundle;
-        const verdict = bundle ? await renderAndJudge(apparitionParams(bundle), () => !live()) : null;
-        if (verdict && live()) judgeStill = verdict.jpeg;
-        const score = verdict?.score ?? 0.01;
-        if (!best || score > best.score) best = { seed: s, graph: r.graph, score, why: verdict?.why ?? [] };
-        if (score >= 0.97) break;
-      }
-      if (!live()) return;
-      judging = '';
-      judgeStill = '';
-      if (best) chosen = best;
-      if (best && best.score < 0.5) reason = `Best of ${CANDIDATES} still reads weak: ${best.why.join(', ') || 'low score'}`;
+      // One random draw, shown straight away (randomize itself retries until it compiles).
+      const s = crypto.getRandomValues(new Uint32Array(1))[0];
+      const r = draw(s);
+      if (r.graph) chosen = { seed: s, graph: r.graph };
+      else reason = r.reason ?? 'No candidate';
     }
     if (!live()) return;
     if (!chosen) {
