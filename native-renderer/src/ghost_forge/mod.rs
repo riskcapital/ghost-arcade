@@ -1064,8 +1064,10 @@ pub(crate) struct GhostForge {
     last_time: Option<f32>,
     /// Last frame's depth pyramid, while reflections or contact shadows are on.
     hiz: Option<ssr::HiZ>,
-    /// Last frame's ambient occlusion, while it is on.
+    /// Last frame's ambient occlusion, while it is on, and whether this
+    /// frame's pass also traces bounce light.
     gtao: Option<gtao::Gtao>,
+    bounce_on: bool,
     /// The display aspect when it differs from the targets' (a Forge layer
     /// in a square shared source frame, stretched back to the output).
     pub(crate) display_aspect: Option<f32>,
@@ -1135,6 +1137,7 @@ impl GhostForge {
                 .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             hiz: None,
             gtao: None,
+            bounce_on: false,
             display_aspect: None,
             loop_period: 0.0,
         }
@@ -1349,6 +1352,9 @@ impl GhostForge {
             if gtao.valid {
                 uniforms.cinema[0] = scene.optics.cinema.ambient_occlusion;
             }
+            // The bounce is traced at the frame's end too: on while it is asked for.
+            uniforms.cinema2[0] = scene.optics.cinema.bounce;
+            self.bounce_on = scene.optics.cinema.bounce > 0.0;
             let (slices, steps) = scene.optics.cinema.ao_quality.work();
             uniforms.cinema[2] = slices;
             uniforms.cinema[3] = steps;
@@ -1400,6 +1406,7 @@ impl GhostForge {
             wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(self.caustics.as_ref().map_or(&self.no_caustics, |c| &c.view)) },
             wgpu::BindGroupEntry { binding: 9, resource: self.light_clusters.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(self.gtao.as_ref().map_or(&self.kit.dummy_2d, |g| &g.view)) },
+            wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(self.gtao.as_ref().map_or(&self.kit.dummy_2d, |g| &g.gi)) },
         ]);
         let draws = scene.meshes.iter().enumerate().map(|(slot, draw)| (draw, self.geometry.draw_bind_group(device, queue, slot, draw))).collect();
         let shadow_groups = shadowed
@@ -1488,7 +1495,7 @@ impl GhostForge {
         }
         // And its surfaces find their occlusion in it.
         if let Some(gtao) = self.gtao.as_mut() {
-            gtao.encode(device, encoder, &self.frame, &self.targets.depth.1);
+            gtao.encode(device, encoder, &self.frame, &self.targets.depth.1, &self.targets.hdr_color.1, self.bounce_on);
         }
         self.frame_index += 1;
     }
