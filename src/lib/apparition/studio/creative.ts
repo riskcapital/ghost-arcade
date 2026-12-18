@@ -12,7 +12,11 @@ const MANIFEST_ONLY_NODES = new Set(['fluidSmoke', 'matterSystem', 'clothSheet',
 export function acceptsControl(dest: NodeDef, type: PortType, source?: string): boolean {
   // Per-vertex signals cannot modulate an entire simulation or stage producer.
   if (dest.family !== 'world' && !MANIFEST_ONLY_NODES.has(dest.type)) return true;
-  if (type === 'scalar') return source === 'expose' || source === 'midiCc';
+  // Signals evaluated once a frame (the signal bus) drive them; per-point ones cannot.
+  if (type === 'scalar') {
+    const def = source ? NODE_BY_TYPE.get(source) : undefined;
+    return source === 'expose' || source === 'midiCc' || !!def?.bus || !!def?.host;
+  }
   if (type === 'color') return source === 'colorControl';
   return true;
 }

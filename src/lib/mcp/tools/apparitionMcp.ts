@@ -1,3 +1,4 @@
+import type { ApparitionBundle } from '../../apparition/schema';
 import { get } from 'svelte/store';
 import { project } from '../../stores/layers';
 import { compileGraph, type CompileResult } from '../../apparition/compiler';
@@ -142,6 +143,11 @@ function addWire(graph: ApparitionGraph, rawWire: unknown, problems: GraphProble
   const to = isObj(raw) ? wireEnd(raw.to) : null;
   if (!from || !to) { problems.push({ problem: 'each wire is { from: "node.port", to: "node.port" }' }); return; }
   const wire: GraphWire = { from, to };
+  const range = isObj(raw) ? raw.range : undefined;
+  if (range !== undefined) {
+    if (Array.isArray(range) && range.length === 2 && range.every((x) => finite(x) && Math.abs(x as number) <= 1e6)) wire.range = [range[0] as number, range[1] as number];
+    else problems.push({ node: to.node, problem: 'range must be [low, high]' });
+  }
   if (checkWire(graph, wire, problems)) graph.wires.push(wire);
 }
 
@@ -199,7 +205,7 @@ function describeGraph(graph: ApparitionGraph) {
     label: graph.label,
     ...(graph.description ? { description: graph.description } : {}),
     nodes: graph.nodes.map((n) => ({ id: n.id, type: n.type, values: n.values })),
-    wires: graph.wires.map((w) => ({ from: `${w.from.node}.${w.from.port}`, to: `${w.to.node}.${w.to.port}` })),
+    wires: graph.wires.map((w) => ({ from: `${w.from.node}.${w.from.port}`, to: `${w.to.node}.${w.to.port}`, ...(w.range ? { range: w.range } : {}) })),
   };
 }
 
@@ -464,10 +470,10 @@ export async function executeApparitionTool(name: string, input: Record<string, 
   }
 }
 
-/** The compiled draft's scene, for get_preview_frame target studio. */
-export function draftScene(): { scene?: unknown; error?: string } {
+/** The compiled draft's scene, for get_preview_frame target studio (with the signal bus at `signals` when given). */
+export function draftScene(signals?: (bundle: ApparitionBundle) => ArrayLike<number> | null): { scene?: unknown; bundle?: ApparitionBundle; error?: string } {
   if (!draft) return { error: 'No studio draft yet: write_apparition_graph target studio first.' };
   const compiled = compileGraph(draft);
   if (!compiled.bundle) return { error: 'The draft does not compile.' };
-  return { scene: apparitionParams(compiled.bundle) };
+  return { scene: apparitionParams(compiled.bundle, null, null, null, signals?.(compiled.bundle) ?? null), bundle: compiled.bundle };
 }
