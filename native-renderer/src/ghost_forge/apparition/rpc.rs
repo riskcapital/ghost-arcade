@@ -26,8 +26,58 @@ fn manifest_error(message: &str) -> Diagnostic {
     Diagnostic { file: "manifest.json".into(), line: 0, column: 0, message: message.into() }
 }
 
-/// Run each mesh's kernel and read its vertices back.
+/// One mesh's GPU test, queued: its used vertex count and, when it has any,
+/// the 32-byte report buffer the reduction writes.
+pub(crate) struct PreparedTest {
+    meshes: Vec<(u64, Option<wgpu::Buffer>)>,
+}
+
+/// Run each mesh's kernel for two frames and queue the GPU reduction of its
+/// vertices. Returns at once; `finish_test` reads the small reports.
+pub(crate) fn prepare_test(device: &wgpu::Device, queue: &wgpu::Queue, spec: &Spec, sources: &[String]) -> Result<PreparedTest, String> {
+    let mut meshes = Vec::new();
+    for (i, (mesh, source)) in spec.meshes.iter().zip(sources).enumerate() {
+        let mut kernel = Kernel::new(device, mesh, source)?;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let used = MeshSpec::vertices(mesh.kind, mesh.count.min(mesh.capacity), mesh.steps, mesh.lanes);
+        let mut report = None;
+        for (frame, time) in [0.5f32, 2.0].into_iter().enumerate() {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Apparition test") });
+            let words = uniforms(spec, [time * spec.motion[0], spec.motion[1], spec.motion[2], spec.motion[4]], time, 1. / 60., [1., 0.4, 0.6, 1.], i as u32, mesh, frame as u32);
+            kernel.dispatch(queue, &mut encoder, &words, mesh.count, "apparition-test");
+            if frame == 1 && used > 0 {
+                report = Some(super::test_reduce::encode(device, &mut encoder, &kernel.mesh.vertices, used, (VERTEX_BYTES / 4) as u32));
+            }
+            queue.submit([encoder.finish()]);
+        }
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(error.to_string());
+        }
+        meshes.push((used, report));
+    }
+    Ok(PreparedTest { meshes })
+}
+
+/// Read the reports of a prepared test, giving the GPU until `deadline`.
+pub(crate) fn finish_test(device: &wgpu::Device, prepared: PreparedTest, deadline: std::time::Instant) -> Result<Vec<MeshReport>, String> {
+    prepared.meshes.into_iter().map(|(used, report)| match report {
+        Some(buffer) => super::test_reduce::read(device, &buffer, used, deadline),
+        None => Ok(MeshReport::default()),
+    }).collect()
+}
+
+/// How long an explicit GPU test may take before it is reported as failed.
+pub(crate) const TEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Run each mesh's kernel and measure its vertices on the GPU.
 pub(crate) fn test_render(device: &wgpu::Device, queue: &wgpu::Queue, spec: &Spec, sources: &[String]) -> Result<Vec<MeshReport>, String> {
+    let prepared = prepare_test(device, queue, spec, sources)?;
+    finish_test(device, prepared, std::time::Instant::now() + TEST_DEADLINE)
+}
+
+/// Run each mesh's kernel and read every vertex back: the full dump, on
+/// demand only (`dump: true`).
+pub(crate) fn test_render_full(device: &wgpu::Device, queue: &wgpu::Queue, spec: &Spec, sources: &[String]) -> Result<Vec<MeshReport>, String> {
     let mut reports = Vec::new();
     for (i, (mesh, source)) in spec.meshes.iter().zip(sources).enumerate() {
         let mut kernel = Kernel::new(device, mesh, source)?;
@@ -61,8 +111,8 @@ pub(crate) fn test_render(device: &wgpu::Device, queue: &wgpu::Queue, spec: &Spe
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(TEST_DEADLINE) });
+        rx.recv_timeout(std::time::Duration::from_millis(50)).map_err(|_| "the GPU test did not finish in time".to_string())?.map_err(|e| e.to_string())?;
         let report = {
             let data = slice.get_mapped_range().map_err(|e| e.to_string())?;
             let floats: &[f32] = bytemuck::cast_slice(&data);
@@ -180,12 +230,54 @@ impl crate::App {
         let Some(renderer) = self.renderer.as_ref().filter(|_| wants_test) else {
             return json!({ "ok": true, "diagnostics": [], "tested": false });
         };
-        match test_render(&renderer.device, &renderer.queue, &spec, &sources) {
-            Ok(reports) => {
-                let diagnostics = judge(&reports);
-                json!({ "ok": diagnostics.is_empty(), "diagnostics": diagnostics, "tested": true, "meshes": reports })
-            }
-            Err(message) => json!({ "ok": false, "diagnostics": [Diagnostic { file: "mesh.wgsl".into(), line: 0, column: 0, message }], "tested": true }),
+        // The full vertex dump stays available on demand.
+        let reports = if params.get("dump").and_then(Value::as_bool).unwrap_or(false) {
+            test_render_full(&renderer.device, &renderer.queue, &spec, &sources)
+        } else {
+            test_render(&renderer.device, &renderer.queue, &spec, &sources)
+        };
+        test_reply(reports)
+    }
+
+    /// `apparition_validate` with `test: true`: the kernels and the GPU
+    /// reduction are queued here, and the 32-byte reports are read on a
+    /// worker with a deadline, so the render loop never waits on the test.
+    /// Returns false when the request needs no GPU work (answered inline).
+    pub(crate) fn start_apparition_test(&mut self, req: &crate::RpcRequest) -> bool {
+        let params = &req.params;
+        let wants_test = params.get("test").and_then(Value::as_bool).unwrap_or(false);
+        let dump = params.get("dump").and_then(Value::as_bool).unwrap_or(false);
+        if !wants_test || dump || params.get("studioPreview").is_some() || params.get("fxCheck").is_some()
+            || engine_only(params) || params.get("kind").and_then(Value::as_str) == Some("mercurial")
+        {
+            return false;
         }
+        let spec = Spec::parse(params);
+        if spec.meshes.is_empty() {
+            return false;
+        }
+        let Ok(sources) = check_spec(&spec) else { return false };
+        let Some(renderer) = self.renderer.as_ref() else { return false };
+        let prepared = prepare_test(&renderer.device, &renderer.queue, &spec, &sources);
+        let device = renderer.device.clone();
+        let tx = self.response_tx.clone();
+        let id = req.id;
+        std::thread::spawn(move || {
+            let reports = prepared.and_then(|prepared| finish_test(&device, prepared, std::time::Instant::now() + TEST_DEADLINE));
+            if id != 0 {
+                let _ = tx.send(crate::ipc_frames::Reply::result(id, Ok(test_reply(reports)), Vec::new()));
+            }
+        });
+        true
+    }
+}
+
+fn test_reply(reports: Result<Vec<MeshReport>, String>) -> Value {
+    match reports {
+        Ok(reports) => {
+            let diagnostics = judge(&reports);
+            json!({ "ok": diagnostics.is_empty(), "diagnostics": diagnostics, "tested": true, "meshes": reports })
+        }
+        Err(message) => json!({ "ok": false, "diagnostics": [Diagnostic { file: "mesh.wgsl".into(), line: 0, column: 0, message }], "tested": true }),
     }
 }

@@ -53,4 +53,15 @@ export interface AudioLoopTracks {
   wav(i: number): Uint8Array | null;
   /** Put a WAV loop of `bars` bars on a track (stopped). */
   load(i: number, wav: Uint8Array, bars: number): Promise<boolean>;
+  /** Decode a WAV loop without touching any track. */
+  decode(wav: Uint8Array): Promise<DecodedLoop | null>;
+  /** Replace a track's audio with an already decoded loop (stopped). */
+  install(i: number, decoded: DecodedLoop, bars: number): void;
+}
+
+/** A decoded loop waiting for its track: stereo samples and its length. */
+export interface DecodedLoop {
+  left: Float32Array<ArrayBuffer>;
+  right: Float32Array<ArrayBuffer>;
+  durationSeconds: number;
 }

@@ -28,6 +28,21 @@ function bridge(): SimSharedTextureBridge | null {
   return b && b.available ? b : null;
 }
 
+/** Who in this window is using the imported texture (a feed, the mapping
+ *  loupe). It is released only when the last of them lets go, so one closing
+ *  never pulls the texture out from under another. */
+const owners = new Set<object>();
+
+export function claimSimSharedTexture(owner: object): void {
+  owners.add(owner);
+}
+
+/** Let go of the texture for `owner`; the import is released after the last owner. */
+export function releaseSimSharedTexture(owner: object): void {
+  if (!owners.delete(owner)) return;
+  if (owners.size === 0) bridge()?.detach();
+}
+
 /** Attach attempts before giving up for this window (the mirror stays). */
 const MAX_FAILURES = 5;
 /** How often a live feed asks main whether the core replaced its texture. */
@@ -67,6 +82,7 @@ export class SimSharedTextureFeed {
   texture(): THREE.Texture | null {
     const b = bridge();
     if (!b || this.failures >= MAX_FAILURES) return null;
+    claimSimSharedTexture(this);
     const now = performance.now();
     if (!this.attaching && now - this.lastAttach > (this.live ? RECHECK_MS : 1000)) {
       this.lastAttach = now;
@@ -116,6 +132,6 @@ export class SimSharedTextureFeed {
     this.tex?.dispose();
     this.tex = null;
     this.live = false;
-    bridge()?.detach();
+    releaseSimSharedTexture(this);
   }
 }

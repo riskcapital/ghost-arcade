@@ -95,7 +95,7 @@ import {
   type BeatLoop,
   type MelodicLoop,
 } from './loops';
-import { SCAN_PARTIALS, columnBands, scanPosition } from './scanSynth';
+import { SCAN_PARTIALS, ScanFrameTap, columnBands, scanPosition } from './scanSynth';
 import { type AudioClip, TRACKS, TRACK_IDS, clipFromRecording, clipFxKey, clipLoop, findClip, type Session, type SessionClip, type TrackId } from './session';
 import type { AnalogDest, AnalogSource } from './analogSynth';
 import { INPUT_CHANNELS, MAX_LIVE_INPUTS, stripFor, type ChannelId } from './mixer';
@@ -2281,6 +2281,12 @@ let scanTimer: ReturnType<typeof setInterval> | null = null;
 let scanBusy = false;
 let scanLevel = 0;
 const SCAN_INTERVAL_MS = 90;
+/** The frame the projector already shows, read small (48 px) through the
+ *  core's live-output tap: no extra scene render, and an unchanged frame is
+ *  not read again. */
+const scanTap = new ScanFrameTap((since) => getNativeRendererFrameSnapshot(true, {
+  live_output: true, tap: 'scan', max_dim: 48, ...(since !== null ? { since_frame: since } : {}),
+}));
 
 const midiToHz = (note: number) => 440 * Math.pow(2, (note - 69) / 12);
 
@@ -2295,6 +2301,8 @@ export function setScan(on: boolean): void {
     clearInterval(scanTimer);
     scanTimer = null;
     scanLevel = 0;
+    // A read still in flight must not play or set the level after Stop.
+    scanTap.invalidate();
   }
 }
 
@@ -2302,14 +2310,11 @@ async function scanTick(): Promise<void> {
   if (scanBusy) return;
   scanBusy = true;
   try {
+    const frame = await scanTap.frame();
+    if (!frame || !scanTimer) return;
     const s = get(musicStudio);
     const x = scanPosition(launchClockPosition().beat, s.params['scan.speed'] ?? 0.5);
-    const snap = await getNativeRendererFrameSnapshot(true, { max_dim: 48 });
-    if (!snap?.rgba_b64 || !snap.width || !snap.height) return;
-    const raw = atob(snap.rgba_b64);
-    const pixels = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) pixels[i] = raw.charCodeAt(i);
-    const bands = columnBands(pixels, snap.width, snap.height, pixels.length / snap.height, x, SCAN_PARTIALS);
+    const bands = columnBands(frame.pixels, frame.width, frame.height, frame.rowBytes, x, SCAN_PARTIALS);
     // Bands climb the key from the pitch knob's octave; spread widens the steps.
     const base = 24 + Math.round((s.params['scan.pitch'] ?? 0.4) * 36);
     const step = 0.5 + (s.params['scan.spread'] ?? 0.5) * 1.5;

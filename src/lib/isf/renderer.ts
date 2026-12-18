@@ -1,4 +1,5 @@
 // ISF Shader Renderer for Three.js
+import { BoundedCache } from '../utils/boundedCache';
 import * as THREE from 'three';
 import { parseISF, createUniformsFromInputs, type ISFMetadata } from './parser';
 import { audioTextures } from '../audio/audioTextures';
@@ -69,17 +70,26 @@ void main() {
 `;
 
 // Track shaders with compilation errors to avoid repeated error logs
-const erroredShaders = new Set<string>();
+// (bounded: ids of shaders long gone must not pile up).
+const erroredShaders = new BoundedCache<string, true>(500);
 
 // ── Performance caches ──
 
 // Cache parsed ISF results by source hash to avoid redundant parsing
 // Key: simple hash of shader source, Value: { metadata, fragmentShader }
-const parsedISFCache = new Map<string, ReturnType<typeof parseISF>>();
+// Bounded by count and by source bytes: every distinct revision of a shader
+// being edited is a new key.
+const parsedISFCache = new BoundedCache<string, ReturnType<typeof parseISF>>(
+  200, 16 * 1024 * 1024, (parsed) => (parsed.fragmentShader?.length ?? 0) * 2,
+);
 
 // Cache shader compilation test results to avoid redundant GPU compilation
 // Key: hash of compiled fragment shader, Value: true (compiled OK) or error string
-const shaderCompileCache = new Map<string, true | string>();
+// keyed by the test context's generation too: a result from a lost
+// context is not taken as true of the new one.
+const shaderCompileCache = new BoundedCache<string, true | string>(500, 4 * 1024 * 1024, (v) => (typeof v === 'string' ? v.length * 2 : 8));
+/** Bumped whenever the shared test context is (re)created. */
+let testContextGeneration = 0;
 
 /** Fast string hash (djb2) — not crypto-secure, just for cache keying */
 function hashString(str: string): string {
@@ -112,6 +122,7 @@ function getSharedTestContext(): WebGLRenderingContext | null {
     sharedTestCanvas.height = 1;
   }
 
+  testContextGeneration++;
   sharedTestGl = (sharedTestCanvas.getContext('webgl', {
     failIfMajorPerformanceCaveat: false,
     preserveDrawingBuffer: false,
@@ -184,7 +195,8 @@ export function createISFShader(
 
       // Force shader program compilation to catch errors early
       // Uses cache to skip redundant GPU compilations for already-validated shaders
-      const fragHash = hashString(parsed.fragmentShader);
+      const gl = getSharedTestContext();
+      const fragHash = `${testContextGeneration}:${hashString(parsed.fragmentShader)}`;
       const cachedResult = shaderCompileCache.get(fragHash);
 
       if (cachedResult === true) {
@@ -196,7 +208,6 @@ export function createISFShader(
         throw new Error(`Shader compilation failed (cached): ${cachedResult}`);
       } else {
         // Not cached — compile on shared WebGL context to validate
-        const gl = getSharedTestContext();
         if (gl) {
           const fragShader = gl.createShader(gl.FRAGMENT_SHADER);
           if (fragShader) {
@@ -245,7 +256,7 @@ export function createISFShader(
 
       // Track this shader as having errors
       if (!erroredShaders.has(id)) {
-        erroredShaders.add(id);
+        erroredShaders.set(id, true);
         console.error(`[ISF Renderer] Shader '${name}' (${id}) has compilation errors. Using animated fallback.`);
       }
     }

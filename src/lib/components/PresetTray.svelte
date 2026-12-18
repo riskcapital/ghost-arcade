@@ -283,45 +283,22 @@
   async function captureNativeThumbnail(): Promise<string | undefined> {
     if (!(isDesktopApp && NATIVE_ENGINE_ONLY)) return undefined;
     try {
-      const snap = await invoke('native_renderer_get_frame_snapshot', { include_pixels: true }) as {
-        rgba_b64?: string;
-        width?: number;
-        height?: number;
-        format?: string;
-        bytes_per_row?: number;
-        padded_bytes_per_row?: number;
-        dark_frame?: boolean;
-      } | null;
-      if (!snap?.rgba_b64 || !snap.width || !snap.height) return undefined;
-      const raw = atob(snap.rgba_b64);
-      const bytes = new Uint8Array(raw.length);
-      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-      const w = snap.width;
-      const h = snap.height;
-      // Rows arrive packed; padded_bytes_per_row describes the GPU copy.
-      const stride = snap.bytes_per_row || w * 4;
-      const bgra = String(snap.format ?? '').toLowerCase().includes('bgra');
-      const img = new ImageData(w, h);
-      for (let y = 0; y < h; y++) {
-        const src = y * stride;
-        const dst = y * w * 4;
-        for (let x = 0; x < w; x++) {
-          const si = src + x * 4;
-          const di = dst + x * 4;
-          img.data[di]     = bytes[bgra ? si + 2 : si];
-          img.data[di + 1] = bytes[si + 1];
-          img.data[di + 2] = bytes[bgra ? si : si + 2];
-          img.data[di + 3] = 255;
-        }
-      }
-      const full = document.createElement('canvas');
-      full.width = w;
-      full.height = h;
-      full.getContext('2d')!.putImageData(img, 0, 0);
+      // Scaled on the GPU and sent as a small JPEG: the whole output frame
+      // used to cross as base64 (about 42 MB at 4K) and be converted pixel
+      // by pixel here, during a live save.
+      const snap = await invoke('native_renderer_get_frame_snapshot', {
+        include_pixels: true, max_dim: 240, encoding: 'jpeg', quality: 85, reply_bytes: true,
+      }) as { jpeg_bytes?: Uint8Array; jpeg_b64?: string; width?: number; height?: number } | null;
+      const bytes = snap?.jpeg_bytes instanceof Uint8Array
+        ? snap.jpeg_bytes
+        : snap?.jpeg_b64 ? Uint8Array.from(atob(snap.jpeg_b64), (c) => c.charCodeAt(0)) : null;
+      if (!bytes || !snap?.width || !snap.height) return undefined;
+      const bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }));
       const thumb = document.createElement('canvas');
       thumb.width = 120;
       thumb.height = 68;
-      thumb.getContext('2d')!.drawImage(full, 0, 0, 120, 68);
+      thumb.getContext('2d')!.drawImage(bitmap, 0, 0, 120, 68);
+      bitmap.close();
       return thumb.toDataURL('image/jpeg', 0.7);
     } catch (e) {
       console.warn('[PresetTray] native thumbnail failed:', e);

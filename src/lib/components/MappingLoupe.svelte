@@ -7,6 +7,7 @@
    */
   import { onDestroy, onMount } from 'svelte';
   import { mappingLoupeEnabled } from '../stores/mappingLoupe';
+  import { claimSimSharedTexture, releaseSimSharedTexture } from '../sync/simSharedTexture';
 
   let { canvasEl }: { canvasEl: HTMLElement | undefined } = $props();
 
@@ -30,6 +31,7 @@
   let canvas: HTMLCanvasElement | undefined = $state();
   let attached = false;
   let raf = 0;
+  const loupeOwner = {};
   let host: HTMLDivElement | undefined = $state();
 
   function onDown(e: PointerEvent) {
@@ -38,9 +40,15 @@
     if (!t?.closest?.(HANDLE) || !canvasEl) return;
     active = true;
     cursor = { x: e.clientX, y: e.clientY };
-    if (!attached) {
+    // Every drag start revalidates: main answers "unchanged" when the core
+    // still has the same output surface and size, and sends the new one when
+    // it was replaced (resize, GPU restart), so the loupe never samples an
+    // old surface. Forced when this window holds no texture at all.
+    const b = bridge();
+    if (b) {
+      claimSimSharedTexture(loupeOwner);
       attached = true;
-      void bridge()?.attach(true).then((r) => { if (!r?.ok) attached = false; }, () => { attached = false; });
+      void b.attach(!b.info()).then((r) => { if (!r?.ok) attached = false; }, () => { attached = false; });
     }
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(draw);
@@ -130,6 +138,8 @@
     window.removeEventListener('pointerup', onUp, true);
     window.removeEventListener('pointercancel', onUp, true);
     cancelAnimationFrame(raf);
+    // Release the import only if no other user in this window still needs it.
+    releaseSimSharedTexture(loupeOwner);
   });
 </script>
 

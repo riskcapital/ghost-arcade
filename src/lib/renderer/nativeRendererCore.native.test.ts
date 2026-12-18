@@ -455,6 +455,28 @@ void main() {
     }
   }, 25000);
 
+  itIfNativeCore('sends a preset thumbnail as a small scaled JPEG, not the whole frame', async () => {
+    const rpc = createNativeRpc();
+    try {
+      const started = await rpc.send('start', {
+        config: { backend: nativeBackend, width: 1920, height: 1080, target_fps: 30 },
+      }, 15000);
+      expect(started?.backend_ready).toBe(true);
+      const full = await rpc.send('frame_snapshot', { include_pixels: true }, 10000);
+      const thumb = await rpc.send('frame_snapshot', { include_pixels: true, max_dim: 240, encoding: 'jpeg', quality: 85 }, 10000);
+      expect(thumb.encoding).toBe('jpeg');
+      expect([thumb.width, thumb.height]).toEqual([240, 135]);
+      expect(thumb.rgba_b64).toBeUndefined();
+      const jpegLength = String(thumb.jpeg_b64 ?? '').length;
+      const fullLength = String(full.rgba_b64 ?? '').length;
+      console.log(`[thumbnail] full frame ${fullLength} b64 chars, thumbnail ${jpegLength}`);
+      expect(jpegLength).toBeGreaterThan(0);
+      expect(jpegLength * 100).toBeLessThan(fullLength);
+    } finally {
+      await rpc.close();
+    }
+  }, 25000);
+
   itIfNativeCore('keeps every shader layer on its own frame through repeated content swaps', async () => {
     // Each shader (and each edit of one) renders under its own source id.
     // Those ids were never counted as in use or released, so once clip

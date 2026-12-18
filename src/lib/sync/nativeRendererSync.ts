@@ -489,6 +489,17 @@ export function armNativeLibraryVideo(item: NativeLibraryVideoArmRequest, force 
   }
 }
 
+/** Stop a media element and drop its source and callbacks. */
+export function detachVideoElement(video: HTMLVideoElement): void {
+  try {
+    video.onloadeddata = null;
+    video.onerror = null;
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  } catch { /* already detached */ }
+}
+
 export class NativeRendererSync {
   private running = false;
   private startupReady = false;
@@ -685,6 +696,11 @@ export class NativeRendererSync {
     texture: { rgba: Uint8ClampedArray; width: number; height: number } | null;
     textureSeq: number;
     textureVideo: HTMLVideoElement | null;
+    /** A fallback texture video still loading: released with the layer, so a
+     *  late load can never start a video nobody owns. */
+    pendingTextureVideo?: HTMLVideoElement | null;
+    /** Ends the pending load's wait at once when it is released. */
+    pendingTextureCancel?: (() => void) | null;
     textureCanvas: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; width: number; height: number } | null;
     textureVideoUploadedAt: number;
     /** Set by requestVideoFrameCallback whenever the element presented a
@@ -746,9 +762,17 @@ export class NativeRendererSync {
 
   private releaseNativeSplatTextureVideo(state: {
     textureVideo: HTMLVideoElement | null;
+    pendingTextureVideo?: HTMLVideoElement | null;
+    pendingTextureCancel?: (() => void) | null;
     textureCanvas: unknown | null;
     nativeTextureSourceId?: string;
-  }) {
+  }, includePending = false) {
+    if (includePending && state.pendingTextureVideo) {
+      detachVideoElement(state.pendingTextureVideo);
+      state.pendingTextureVideo = null;
+      state.pendingTextureCancel?.();
+      state.pendingTextureCancel = null;
+    }
     if (state.nativeTextureSourceId) {
       void invoke('native_renderer_release_source_frame', { source_id: state.nativeTextureSourceId }).catch(() => {});
       state.nativeTextureSourceId = '';
@@ -790,12 +814,28 @@ export class NativeRendererSync {
         video.muted = true;
         video.playsInline = true;
         video.loop = true;
+        // A newer load for this layer replaces this one's pending element.
+        if (state.pendingTextureVideo) {
+          detachVideoElement(state.pendingTextureVideo);
+          state.pendingTextureCancel?.();
+        }
+        state.pendingTextureVideo = video;
         video.src = path;
         await new Promise<void>((resolve, reject) => {
           video.onloadeddata = () => resolve();
           video.onerror = () => reject(new Error('video load failed'));
+          state.pendingTextureCancel = () => resolve();
         });
-        if (state.textureSig !== textureSig) return; // superseded
+        if (state.pendingTextureVideo === video) state.pendingTextureCancel = null;
+        video.onloadeddata = null;
+        video.onerror = null;
+        if (state.pendingTextureVideo === video) state.pendingTextureVideo = null;
+        // Superseded, or the layer was removed (its state left the map)
+        // while this loaded: let the element go instead of playing it.
+        if (state.textureSig !== textureSig || this.nativeSplatState.get(layerId) !== state) {
+          detachVideoElement(video);
+          return;
+        }
         const target = makeCanvas(video.videoWidth || 2, video.videoHeight || 2);
         if (!target) return;
         this.releaseNativeSplatTextureVideo(state);
@@ -4742,6 +4782,7 @@ export class NativeRendererSync {
     this.nativeTextState.clear();
     this.nativeSvgState.clear();
     this.nativeModel3DState.clear();
+    for (const state of this.nativeSplatState.values()) this.releaseNativeSplatTextureVideo(state, true);
     this.nativeSplatState.clear();
     this.sharedTextureInfoCache.clear();
     this.sharedTextureInfoInFlight.clear();
@@ -6761,8 +6802,9 @@ export class NativeRendererSync {
         this.nativePointCloudUploadSignatures.delete(id);
         const splatState = this.nativeSplatState.get(id);
         if (splatState) {
-          // A removed splat layer must not leave its texture video playing.
-          this.releaseNativeSplatTextureVideo(splatState);
+          // A removed splat layer must not leave its texture video playing,
+          // nor one still loading.
+          this.releaseNativeSplatTextureVideo(splatState, true);
           this.nativeSplatState.delete(id);
         }
         commands.push({
