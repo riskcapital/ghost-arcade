@@ -243,7 +243,7 @@ export async function executeInteractiveTool(name: string, input: Record<string,
 
 export function interactiveSchema(): Record<string, unknown> {
   return {
-    objects: { points: '3..64 points { x, y } in 0..1 of the output', roles: OBJECT_ROLES, height: '0..2 depth', max: MAX_OBJECTS },
+    objects: { points: '3..64 points { x, y } in 0..1 of the output, as the Interactive Studio stores them', roles: OBJECT_ROLES, height: '0..2 depth', max: MAX_OBJECTS },
     effects: Object.fromEntries(EFFECT_KINDS.map((k) => [k, { name: EFFECT_NAMES[k as EffectKind], params: effectParams(k as EffectKind).map((p) => `${p.key} ${p.min}..${p.max}`) }])),
     reactsTo: 'object ids the effect reacts to; empty = touch (a point)',
     presets: REAL_OBJECT_PRESETS.map((p) => ({ id: p.id, name: p.name, description: p.description })),

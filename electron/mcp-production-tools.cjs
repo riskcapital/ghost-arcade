@@ -40,6 +40,7 @@ const PRODUCTION_TOOLS = [
         codec: { type: 'string', enum: ['h264', 'prores_hq', 'prores_4444', 'hap', 'hap_alpha'] },
         loop: { type: ['string', 'null'], enum: ['exact', 'blended', null] },
         soloLayerId: { type: 'string' }, filename: { type: 'string' },
+        startSeconds: { type: 'number', description: 'Where on the Timeline the render starts (default 0).' },
       },
       required: ['action'],
     },

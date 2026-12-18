@@ -62,6 +62,7 @@ async function exportVideo(input: Record<string, unknown>): Promise<McpToolResul
   const loop = input.loop ?? null;
   if (loop !== null && loop !== 'exact' && loop !== 'blended') errors.push('loop must be exact, blended or null');
   if (input.soloLayerId !== undefined && !layerById(input.soloLayerId)) errors.push('soloLayerId is not a layer');
+  if (input.startSeconds !== undefined) { const e = inRange('startSeconds', input.startSeconds, 0, 6 * 3600); if (e) errors.push(e); }
   const filename = typeof input.filename === 'string' && /^[\w .-]{1,60}$/.test(input.filename) ? input.filename : `agent-render-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`;
   if (errors.length) return fail('The render did not start.', errors);
 
@@ -73,6 +74,7 @@ async function exportVideo(input: Record<string, unknown>): Promise<McpToolResul
     codec: codec as never,
     ...(loop ? { loop: { mode: loop as 'exact' | 'blended' } } : {}),
     ...(typeof input.soloLayerId === 'string' ? { soloLayerId: input.soloLayerId } : {}),
+    ...(typeof input.startSeconds === 'number' ? { startSeconds: input.startSeconds } : {}),
   }, { promptSave: false });
   // start() resolves when the render ends; answer at once and let the agent poll.
   void started.catch(() => {});
