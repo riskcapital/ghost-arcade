@@ -46,6 +46,33 @@ const TILE: u32 = 16;
 const SHADER: &str = r#"
 fn texel_a() -> vec2f { return 1.0 / vec2f(textureDimensions(tex_a)); }
 
+// --- contrast-adaptive sharpening of a temporally upscaled frame
+// (resolution.rs): a cross of five taps, sharpened less where the
+// neighbourhood already has contrast (so edges do not ring). The amount
+// is judged on a tone-mapped copy (HDR highlights would read as contrast)
+// and applied to the HDR picture. Alpha (the history's depth) is kept.
+@fragment
+fn fs_cas(in: FullOut) -> @location(0) vec4f {
+    let size = vec2i(textureDimensions(tex_a));
+    let p = clamp(vec2i(in.pos.xy), vec2i(0), size - 1);
+    let c = textureLoad(tex_a, p, 0);
+    let n = textureLoad(tex_a, clamp(p + vec2i(0, -1), vec2i(0), size - 1), 0).rgb;
+    let s = textureLoad(tex_a, clamp(p + vec2i(0, 1), vec2i(0), size - 1), 0).rgb;
+    let e = textureLoad(tex_a, clamp(p + vec2i(1, 0), vec2i(0), size - 1), 0).rgb;
+    let w = textureLoad(tex_a, clamp(p + vec2i(-1, 0), vec2i(0), size - 1), 0).rgb;
+    let tm = c.rgb / (1.0 + c.rgb);
+    let tn = n / (1.0 + n);
+    let ts = s / (1.0 + s);
+    let te = e / (1.0 + e);
+    let tw = w / (1.0 + w);
+    let lo = min(tm, min(min(tn, ts), min(te, tw)));
+    let hi = max(tm, max(max(tn, ts), max(te, tw)));
+    let amp = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, vec3f(1e-4)), vec3f(0.0), vec3f(1.0)));
+    let peak = -amp * mix(0.125, 0.2, params[0].x);
+    let rgb = (c.rgb + (n + s + e + w) * peak) / (1.0 + 4.0 * peak);
+    return vec4f(max(rgb, vec3f(0.0)), c.a);
+}
+
 // Only TAA history stores linear depth in alpha. Convert at the three
 // consumers of the resolved image, before half-res lens filtering.
 // Scale CoC to the resolved texture's pixel grid when temporal upscaling is active.
@@ -776,6 +803,10 @@ pub(crate) struct Optics {
     pub(crate) finish: Option<FinishPass>,
     final_pass: wgpu::RenderPipeline,
     bloom_settle: wgpu::RenderPipeline,
+    /// Sharpening after a temporal upscale, into its own target (made on
+    /// the first upscaled frame).
+    cas: wgpu::RenderPipeline,
+    cas_out: Option<(wgpu::Texture, wgpu::TextureView)>,
     /// The settled first bloom level, ping-pong (last frame's is the history).
     settled: [(wgpu::Texture, wgpu::TextureView); 2],
     settled_index: usize,
@@ -851,6 +882,8 @@ impl Optics {
             finish: None,
             final_pass: pipeline("fs_final", output_format),
             bloom_settle: pipeline("fs_bloom_settle", HDR_FORMAT),
+            cas: pipeline("fs_cas", HDR_FORMAT),
+            cas_out: None,
             settled: [hdr("Forge Bloom Settled A", levels[0].0, levels[0].1), hdr("Forge Bloom Settled B", levels[0].0, levels[0].1)],
             settled_index: 0,
             settled_live: false,
@@ -915,6 +948,14 @@ impl Optics {
             kit.run(device, encoder, pipeline, frame, PostBindings { a, b, c, depth, volume: None, params: [p, [0.0; 4]], timing: Some(timing), d: None, e: None, f: None }, target);
         };
         let velocity = &targets.velocity.1;
+        let out_size = self.history[0].0.size();
+        let render_size = self.fog_scene.0.size();
+        let upscaled = self.taa.is_some() && render_size != out_size;
+        if upscaled && self.cas_out.as_ref().is_none_or(|t| t.0.size() != out_size) {
+            self.cas_out = Some(target_texture(device, "Forge Sharpened", out_size.width, out_size.height, HDR_FORMAT));
+        } else if !upscaled {
+            self.cas_out = None;
+        }
         // Temporal antialiasing first, on the fogged HDR scene: everything
         // after (focus, blur, bloom) sees the settled picture.
         let resolved = match self.taa {
@@ -941,6 +982,18 @@ impl Optics {
                 }
                 &self.fog_scene.1
             }
+        };
+        // Upscaled: sharpen what the history settled (the history itself
+        // stays soft, so the sharpening never feeds back), more the
+        // further below native it rendered.
+        let resolved = match self.cas_out.as_ref() {
+            Some((_, sharpened)) if upscaled => {
+                let ratio = render_size.width as f32 / out_size.width.max(1) as f32;
+                let amount = ((1.0 - ratio) * 2.0).clamp(0.25, 0.8);
+                run(encoder, "forge-cas", &self.cas, Some(resolved), None, None, [amount, 0.0, 0.0, 0.0], sharpened);
+                sharpened
+            }
+            _ => resolved,
         };
         if self.finish.is_none() {
             self.settled_live = false;

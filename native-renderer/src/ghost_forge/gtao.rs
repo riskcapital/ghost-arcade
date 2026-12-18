@@ -30,8 +30,10 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub(crate) enum GtaoQuality {
     /// Balanced tier: 2 slices x 4 steps.
     Balanced,
-    /// High and above: 3 slices x 4 steps.
+    /// High: 3 slices x 4 steps.
     High,
+    /// Ultra and offline cinema: 4 slices x 6 steps.
+    Ultra,
 }
 
 impl GtaoQuality {
@@ -40,6 +42,7 @@ impl GtaoQuality {
         match self {
             Self::Balanced => (2.0, 4.0),
             Self::High => (3.0, 4.0),
+            Self::Ultra => (4.0, 6.0),
         }
     }
 }

@@ -759,7 +759,8 @@ impl ForgeSceneDesc {
         let o = p.get("optics").unwrap_or(&null);
         let d = OpticsSettings::default();
         let tier = params.get("qualityTier").or_else(|| p.get("qualityTier")).and_then(Value::as_str);
-        let mut cinema = super::cinema::CinemaLighting::parse(tier, o);
+        let offline = params.get("offlineRender").or_else(|| p.get("offlineRender")).and_then(Value::as_bool).unwrap_or(false);
+        let mut cinema = super::cinema::CinemaLighting::parse_render(tier, o, offline);
         cinema.mist = f(fog_v, "mist", 0.0, 1.0, 0.0);
         let optics = OpticsSettings {
             bloom: f(o, "bloom", 0.0, 1.0, d.bloom),
@@ -1059,6 +1060,8 @@ pub(crate) struct ForgeLayer {
     last_angle: Option<f32>,
     stage_owner: Option<String>,
     glass_budget: GlassBudget,
+    /// Live render scale steps under GPU load (resolution.rs).
+    pub(crate) resolution: super::resolution::Governor,
     /// Last frame's camera and model matrices, for velocity.
     prev: Option<(Camera, Vec<Mat4>)>,
     /// A one-thread no-op dispatch that carries the `forge-layer` timestamps
@@ -1173,6 +1176,7 @@ impl ForgeLayer {
             last_angle: None,
             stage_owner: None,
             glass_budget: GlassBudget::default(),
+            resolution: Default::default(),
         }
     }
 
@@ -1348,7 +1352,8 @@ impl ForgeLayer {
         backdrop: Option<(&wgpu::TextureView, [f32; 4])>,
         collider: Option<(&wgpu::Buffer, &wgpu::Buffer, u32)>,
     ) {
-        self.forge.set_render_scale(device, desc.optics.render_scale);
+        let o = &desc.optics;
+        self.forge.set_render_scale(device, super::resolution::render_scale(o.render_scale, o.cinema.auto_scale, o.cinema.offline, self.height, &self.resolution));
         if desc.ambient != self.ambient || desc.environment != self.environment || desc.room != self.env_room {
             self.ambient = desc.ambient;
             self.environment = desc.environment;
@@ -2291,6 +2296,7 @@ impl crate::App {
         let quality = scene_params(&graph_layer.params).get("secondaryGlass").and_then(Value::as_str);
         let (_, last, _, _, sample, _) = renderer.gpu_timing_stats();
         layer.glass_budget.observe(quality, sample, last.max(renderer.frame_gpu_ms()), self.target_fps);
+        layer.resolution.observe(sample, last.max(renderer.frame_gpu_ms()), self.target_fps);
         // The frame is stretched to the output: draw at the output's shape.
         let (out_w, out_h) = (renderer.config.width.max(1), renderer.config.height.max(1));
         layer.set_display_aspect(((target.width, target.height) != (out_w, out_h)).then_some(out_w as f32 / out_h as f32));
