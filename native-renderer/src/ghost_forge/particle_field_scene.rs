@@ -335,6 +335,7 @@ impl FieldDesc {
             core_color: vec3(v, "coreColor", d.core_color),
             core_size: num(v, "coreSize", 0.01, 2.0, d.core_size),
             loop_blend: num(v, "loopBlend", 0.02, 0.9, d.loop_blend),
+            spark_tint: num(v, "sparkTint", 0.0, 1.0, d.spark_tint),
             nuclei: v.get("nuclei").and_then(Value::as_array).map_or(Vec::new(), |a| {
                 a.iter().take(super::particle_field::MAX_NUCLEI).map(|n| {
                     let arr = n.as_array().cloned().unwrap_or_default();

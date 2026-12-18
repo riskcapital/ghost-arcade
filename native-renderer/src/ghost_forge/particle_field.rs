@@ -173,6 +173,9 @@ pub(crate) struct FieldSpec {
     pub(crate) core_size: f32,
     /// Exact loops: share of the period spent easing back to the start state.
     pub(crate) loop_blend: f32,
+    /// Sparks take the palette's brightness as well as its hue (0 = hue only):
+    /// a palette driven by age then fades them out over their life.
+    pub(crate) spark_tint: f32,
     /// Up to `MAX_NUCLEI` nuclei (xyz, radius), moved by the caller each
     /// frame: atoms' centres, or a tracked skeleton's joints (target mode 4).
     pub(crate) nuclei: Vec<[f32; 4]>,
@@ -239,6 +242,7 @@ impl Default for FieldSpec {
             core_color: [1.0, 0.8, 0.6],
             core_size: 0.1,
             loop_blend: 0.25,
+            spark_tint: 0.0,
             nuclei: Vec::new(),
             speed: 1.0,
             motion: AudioMotion::default(),
@@ -1471,7 +1475,7 @@ impl ParticleField {
                 s.layer2,
                 [s.trace_distance, s.glass_shadow, s.core_intensity, s.cores as f32],
                 [s.core_color[0], s.core_color[1], s.core_color[2], s.core_size],
-                [self.loop_start, s.loop_blend, if self.loop_on { 1.0 } else { 0.0 }, 0.0],
+                [self.loop_start, s.loop_blend, if self.loop_on { 1.0 } else { 0.0 }, s.spark_tint],
                 self.layer_rect,
                 s.deformation,
             ],
