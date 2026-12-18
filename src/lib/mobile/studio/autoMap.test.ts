@@ -97,6 +97,9 @@ describe('auto-map run', () => {
       expect(projector.rmsPx).toBeLessThan(STRIPE_CELL);
     }
     expect(result.reference.width).toBe(CAM_W);
+    // Only the first projector keeps its raw stripe photos (for the replay bundle).
+    expect(result.projectors[0].captures?.length).toBeGreaterThan(1);
+    expect(result.projectors[1].captures).toBeUndefined();
     expect(new Set(shown)).toEqual(new Set(['left', 'right']));
     expect(ended()).toBe(true);
     expect(notes.some(n => n.includes('pattern 1 of'))).toBe(true);

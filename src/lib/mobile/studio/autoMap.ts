@@ -35,7 +35,10 @@ export type AutoMapProjector = {
   plan: PatternPlan;    // kept so each outlined surface can be fitted on its own
   decoded: Decoded;
   white: Capture;       // the fully lit photo, for finding visible edges
-  /** Every stripe photo, in plan order: kept for the run's diagnostics (replayed offline). */
+  /** Every stripe photo, in plan order: kept for the run's diagnostics
+   *  (replayed offline). Only the first projector keeps them (the replay
+   *  bundle is built for it); the others let their raw stack go after
+   *  decoding, about 30-120 MiB each. */
   captures?: Capture[];
   /** Milliseconds: photographing the stripes, decoding them. */
   timings?: { captureMs: number; decodeMs: number };
@@ -122,7 +125,7 @@ export async function runAutoMap(
         const fit = fitHomography(plan, decoded);
         if (fit.cornersInPhoto.every(p => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1)) { corners = fit.cornersInPhoto; rmsPx = fit.rmsPx; }
       } catch { /* not one plane: expected for an object */ }
-      projectors.push({ id: screen.id, name: screen.name, width: screen.width, height: screen.height, ...(validRegion(screen.region) ? { region: screen.region } : {}), corners, rmsPx, coverage: decoded.coverage, plan, decoded, white, captures, timings });
+      projectors.push({ id: screen.id, name: screen.name, width: screen.width, height: screen.height, ...(validRegion(screen.region) ? { region: screen.region } : {}), corners, rmsPx, coverage: decoded.coverage, plan, decoded, white, ...(index === 0 ? { captures } : {}), timings });
     }
     // Depth last, with the projector dark so its light cannot disturb the LiDAR.
     if (camera.depth) {
