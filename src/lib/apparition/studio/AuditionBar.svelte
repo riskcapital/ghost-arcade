@@ -80,19 +80,23 @@
   <button class="icon" onclick={toggle} title={playing ? 'Pause' : 'Play'} aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
   <canvas bind:this={bars} width="112" height="22" aria-hidden="true"></canvas>
   {#if note}<span class="note" translate="no">{note}</span>{/if}
-  <span class="spacer"></span>
-  <button class="pad" class:hit={lit.kick} onclick={() => pad('kick')} title="A kick hit">Kick</button>
-  <button class="pad" class:hit={lit.snare} onclick={() => pad('snare')} title="A snare hit">Snare</button>
-  <button class="pad" class:hit={lit.drop} onclick={() => pad('drop')} title="A drop: everything surges for two seconds">Drop</button>
+  <!-- The pads stay together at the right; on a narrow canvas they wrap as one group. -->
+  <span class="pads">
+    <button class="pad" class:hit={lit.kick} onclick={() => pad('kick')} title="A kick hit">Kick</button>
+    <button class="pad" class:hit={lit.snare} onclick={() => pad('snare')} title="A snare hit">Snare</button>
+    <button class="pad" class:hit={lit.drop} onclick={() => pad('drop')} title="A drop: everything surges for two seconds">Drop</button>
+  </span>
 </div>
 
 <style>
   .audition {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: 6px 8px;
     min-height: 34px;
-    padding: 0 10px;
+    padding: 4px 10px;
+    box-sizing: border-box;
     border-bottom: 1px solid var(--ga-line-1);
     background: var(--ga-panel);
   }
@@ -102,6 +106,7 @@
   }
   .seg {
     display: flex;
+    flex-shrink: 0;
     border: 1px solid var(--ga-line-2);
     border-radius: var(--ga-r-hard);
     overflow: hidden;
@@ -156,7 +161,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .spacer {
-    flex: 1;
+  .pads {
+    display: flex;
+    gap: 6px;
+    margin-left: auto;
   }
 </style>
