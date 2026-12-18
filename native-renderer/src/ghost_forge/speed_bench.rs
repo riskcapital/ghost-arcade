@@ -136,9 +136,7 @@ fn run(gpu: &TestGpu, name: &str, mut looks: Vec<Look>, stills: Option<&std::pat
     let block = 30usize;
     for b in 0..if ab.is_some() { 12 } else { 5 } {
         let variant_b = ab.is_some() && b % 2 == 1;
-        if ab.as_deref() == Some("prepass") {
-            super::gbuffer::PREPASS_OFF.store(variant_b, std::sync::atomic::Ordering::Relaxed);
-        }
+        set_old(ab.as_deref(), variant_b);
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         let start = std::time::Instant::now();
         let mut in_flight = std::collections::VecDeque::new();
@@ -154,10 +152,28 @@ fn run(gpu: &TestGpu, name: &str, mut looks: Vec<Look>, stills: Option<&std::pat
         if variant_b { walls_b.push(ms) } else { walls.push(ms) }
     }
     if ab.is_some() {
-        super::gbuffer::PREPASS_OFF.store(false, std::sync::atomic::Ordering::Relaxed);
+        set_old(ab.as_deref(), false);
+        // The same run of frames, fresh, with the change (A) and without (B).
+        let mut diff = (0.0f64, 0u32);
+        if looks.len() == 1 {
+            let mut px = Vec::new();
+            for old in [false, true] {
+                set_old(ab.as_deref(), old);
+                let mut fresh = vec![Look { desc: looks[0].desc.clone(), layer: layer(gpu), out: output(gpu) }];
+                for k in 0..40 {
+                    frame(gpu, &mut fresh, 3.0 + k as f32 / 60.0, false);
+                    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+                }
+                px.push(read_texture(gpu, &fresh[0].out.0, 4));
+            }
+            set_old(ab.as_deref(), false);
+            let n = px[0].len() as f64 * 0.75;
+            diff = (px[0].iter().zip(&px[1]).enumerate().filter(|(i, _)| i % 4 != 3).map(|(_, (a, b))| (*a as i32 - *b as i32).unsigned_abs() as f64).sum::<f64>() / n,
+                px[0].iter().zip(&px[1]).map(|(a, b)| (*a as i32 - *b as i32).unsigned_abs()).max().unwrap_or(0));
+        }
         let (a_min, a_med) = stats(&mut walls.clone());
         let (b_min, b_med) = stats(&mut walls_b);
-        eprintln!("[speed-ab] {name:28} A(on) min={a_min:.2} med={a_med:.2} | B(off) min={b_min:.2} med={b_med:.2} | ratio med={:.3}", a_med / b_med);
+        eprintln!("[speed-ab] {name:28} A(new) min={a_min:.2} med={a_med:.2} | B(old) min={b_min:.2} med={b_med:.2} | ratio med={:.3} | stills mean|d|={:.3} max={}", a_med / b_med, diff.0, diff.1);
     }
     let (wall_min, wall_med) = stats(&mut walls);
     let mut rows: Vec<(String, f64, f64, usize)> = per.into_iter().map(|(k, mut v)| {
@@ -294,5 +310,14 @@ fn goo_ab() {
             image::save_buffer(format!("{dir}/{name}-B.png"), &pb, W, H, image::ColorType::Rgba8).unwrap();
         }
         eprintln!("[goo-ab] {name:24} A min={:.2} med={:.2} | B min={:.2} med={:.2} | B/A med={:.3} | stills mean|d|={diff:.3} max={worst}", a.0, a.1, b.0, b.1, b.1 / a.1);
+    }
+}
+
+/// `GA_SPEED_AB`: which change to turn back (`old`: as before it).
+fn set_old(ab: Option<&str>, old: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    match ab {
+        Some("prepass") => super::gbuffer::PREPASS_OFF.store(old, Relaxed),
+        _ => {}
     }
 }
