@@ -1362,7 +1362,11 @@ impl GhostForge {
         // (not across a cut or a seek, whose last frame is elsewhere).
         // Contact shadows march the same depth, reflections or not.
         let mut ssr_views = None;
-        if scene.optics.ssr > 0.0 || scene.optics.cinema.contact_shadows {
+        // Only surfaces (and a particle field's reflections) read the depth
+        // pyramid and the occlusion: with none in the frame they are not made.
+        let surfaces = !scene.meshes.is_empty();
+        let reflects = scene.optics.ssr > 0.0 && (surfaces || !scene.fields.is_empty());
+        if reflects || (scene.optics.cinema.contact_shadows && surfaces) {
             let hiz = self.hiz.get_or_insert_with(|| ssr::HiZ::new(device, self.targets.width, self.targets.height));
             if seek {
                 hiz.valid = false;
@@ -1386,7 +1390,7 @@ impl GhostForge {
         }
         self.optics.keep_scene = scene.optics.ssr > 0.0 && self.hiz.is_some();
         // Ambient occlusion: last frame's, once there is one.
-        if scene.optics.cinema.ambient_occlusion > 0.0 {
+        if scene.optics.cinema.ambient_occlusion > 0.0 && surfaces {
             let gtao = self.gtao.get_or_insert_with(|| gtao::Gtao::new(device, self.targets.width, self.targets.height));
             if seek || self.frame_index == 0 {
                 gtao.valid = false;
