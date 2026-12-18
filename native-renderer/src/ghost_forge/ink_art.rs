@@ -74,6 +74,8 @@ pub struct Spec {
     crossing: f32,
     flight: f32,
     shrine: f32,
+    /// Which landmark kinds may appear (bit 0 abbey .. bit 3 rings).
+    shrines: u32,
     energy: f32,
     hit: f32,
     tint: f32,
@@ -150,6 +152,7 @@ impl Spec {
             crossing: n("crossing", 1.0, 0., 1.),
             flight: n("flight", 0.0, 0., 1.),
             shrine: n("shrine", 0.0, 0., 4.),
+            shrines: n("shrines", 0., 0., 15.) as u32,
             energy: n("energy", 0., 0., 1.),
             hit: n("hit", 0., 0., 1.),
             tint: n("tint", 0., 0., 1.),

@@ -499,6 +499,28 @@ const editions: Edition[] = [
     ],
   },
 ];
+// Landmark kinds, in the render core's order (bit 0 = 1 Abbey … bit 3 = 4 Rings).
+const STRUCTURES = [
+  { key: 'shrineAbbey', label: 'Monasteries' },
+  { key: 'shrineSpires', label: 'Cathedrals' },
+  { key: 'shrineEye', label: 'Basalt forks' },
+  { key: 'shrineRings', label: 'Ring sanctuaries' },
+];
+/** The selected landmark kinds as a bit mask. A saved layer from before
+ *  the checkboxes keeps its single kind; a flight scene keeps at least one. */
+function structureMask(scene: number, values: Params | null | undefined) {
+  const own = Number(editions[scene].settings.shrine ?? 0);
+  const ticked = STRUCTURES.some((k) => typeof values?.[k.key] === 'boolean');
+  let mask = 0;
+  if (ticked) STRUCTURES.forEach((k, i) => values?.[k.key] === true && (mask |= 1 << i));
+  else {
+    const old = Number(values?.shrine);
+    const kind = Number.isFinite(old) && values?.shrine !== undefined ? Math.round(old) : own;
+    if (kind >= 1 && kind <= 4) mask = 1 << (kind - 1);
+  }
+  if (!mask && own > 0) mask = 1 << (own - 1);
+  return mask;
+}
 function schema(scene: number, settings: Params) {
   const controls: ParamControl[] = [];
   const dial = (group: string, key: string, label: string, value: number, min = 0, max = 1, step = 0.01) => {
@@ -559,7 +581,11 @@ function schema(scene: number, settings: Params) {
     dial('Flight', 'altitude', 'Flight altitude', 0.49);
     dial('Flight', 'flight', 'Forward flight', 0, 0, 1, 1);
     if (!mesh) {
-      dial('Shrines', 'shrine', '0 Off · 1 Abbey · 2 Spires · 3 Eye · 4 Rings', 0, 0, 4, 1);
+      // One checkbox per landmark kind; several mix in the same flight.
+      const own = Number(settings.shrine ?? 0);
+      const keepOne = own > 0 ? STRUCTURES.map((k) => k.key) : undefined;
+      for (const [i, k] of STRUCTURES.entries())
+        controls.push({ ...k, kind: 'toggle', group: 'Shrines', default: own === i + 1, keepOne });
       dial('Shrines', 'ruins', 'Landmark density', 1);
       dial('Shrines', 'spire_size', 'Monument scale', 0.69);
       dial('Music', 'windows', 'Window chase', 0.86);
@@ -635,6 +661,7 @@ export function inkParams(id: InkId, values: Params | null | undefined, motion: 
       );
   }
   const { pace, speed, swell, hitForce, palette, storm, weather, ...rest } = sliders;
+  const shrines = structureMask(scene, values);
   return {
     forge: {
       producers: [],
@@ -642,6 +669,8 @@ export function inkParams(id: InkId, values: Params | null | undefined, motion: 
         scene,
         ...rest,
         ...colors,
+        shrines,
+        shrine: shrines ? Math.log2(shrines & -shrines) + 1 : 0,
         speed: Math.min(4, speed * (1 + pace * ((motion?.rate ?? 1) - 1))),
         // The existing rain streaks retain their seeded paths. A swell
         // adds new streaks only at the end of the set.

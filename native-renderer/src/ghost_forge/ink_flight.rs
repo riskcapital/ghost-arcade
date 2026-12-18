@@ -381,7 +381,13 @@ impl Plate<'_> {
         if r < 0.03 {
             return;
         }
-        let style = s.shrine.round() as i32;
+        // Mix the selected landmark kinds, one per site.
+        let style = if s.shrines == 0 {
+            s.shrine.round() as i32
+        } else {
+            let kinds: Vec<i32> = (0..4).filter(|b| s.shrines & (1 << b) != 0).map(|b| b + 1).collect();
+            kinds[((h(key, 77) * kinds.len() as f32) as usize).min(kinds.len() - 1)]
+        };
         let trim = mix(rock, self.white, 0.6);
         let lamp = mix(self.red, self.white, 0.15 + s.hit * 0.76);
         let fill = mix(rock, self.white, 0.17);
