@@ -355,3 +355,38 @@ fn skin_trail(@builtin(global_invocation_id) gid: vec3u) {
     o.p = q + vec3f(0.0, P.look.x, 0.0);
     trail_out[k] = o;
 }
+
+// Plexus: a thin quad between every pair of grains nearer than the link
+// distance (P.drive.z, metres), fading with distance (its glow is tinted by
+// the vertex colour); farther pairs fold away. Four vertices per pair.
+@compute @workgroup_size(64)
+fn skin_links(@builtin(global_invocation_id) gid: vec3u) {
+    let n = u32(P.counts.x);
+    let pairs = n * (n - 1u) / 2u;
+    let k = gid.x;
+    if (k >= pairs * 4u || n < 2u) { return; }
+    let q = f32(k / 4u);
+    let corner = k % 4u;
+    let m = 2.0 * f32(n) - 1.0;
+    let i = u32(floor((m - sqrt(max(m * m - 8.0 * q, 0.0))) * 0.5));
+    let j = u32(q) - i * (2u * n - i - 1u) / 2u + i + 1u;
+    var o: OutVertex;
+    o.uv = 0u;
+    o.n = vec3f(0.0, 0.0, 1.0);
+    let reach = P.drive.z;
+    if (j >= n) { o.p = vec3f(0.0, -100.0, 0.0); o.color = 0u; band_out[k] = o; return; }
+    let a = balls[i];
+    let b = balls[j];
+    let d = b.pos.xyz - a.pos.xyz;
+    let len = length(d);
+    if (!alive(a) || !alive(b) || len > reach || len < 1e-4) { o.p = vec3f(0.0, -100.0, 0.0); o.color = 0u; band_out[k] = o; return; }
+    var side = cross(d / len, vec3f(0.0, 0.0, 1.0));
+    if (dot(side, side) < 1e-4) { side = vec3f(1.0, 0.0, 0.0); }
+    side = normalize(side) * P.look.w * 0.18;
+    let end = select(a.pos.xyz, b.pos.xyz, corner == 1u || corner == 2u);
+    let off = select(-side, side, corner >= 2u);
+    o.p = end + off + vec3f(0.0, P.look.x, 0.0);
+    let fade = 1.0 - smoothstep(reach * 0.35, reach, len);
+    o.color = pack_unorm(vec4f(fade, fade, fade, 1.0));
+    band_out[k] = o;
+}

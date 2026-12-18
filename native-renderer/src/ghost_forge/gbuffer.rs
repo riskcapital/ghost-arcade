@@ -803,9 +803,9 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     let emissive_bounce = frame.plume_width.yzw;
     let spec_env = env_brdf(f0, rough, n_v);
     let bounce_dir = 0.35 + 0.65 * clamp(0.5 - 0.5 * n.y, 0.0, 1.0);
-    // A real object (catcher) takes no studio environment: only the glow of the effects round it.
+    // A real object (catcher) takes no studio environment and no global glow bounce: only the lights the effects bring.
     let env_on = select(1.0, 0.0, draw.look0.z > 0.5);
-    color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * (env_diffuse(n) * env_on + emissive_bounce * bounce_dir) * occlusion;
+    color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * (env_diffuse(n) + emissive_bounce * bounce_dir) * env_on * occlusion;
     // Glossy metal and lacquer reflect what is really around them (last
     // frame's picture) where the screen-space trace finds it, with a smooth
     // emissive-tinted horizon fallback when rays leave the frame.

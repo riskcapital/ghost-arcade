@@ -121,6 +121,8 @@ pub(crate) enum OrbFinish {
     Obsidian,
     Emissive,
     SoapFilm,
+    /// Soft white, lit by the rig: snow and sand that settle and pile.
+    Snow,
 }
 
 impl OrbFinish {
@@ -130,6 +132,7 @@ impl OrbFinish {
             "obsidian" | "volcanic" => Self::Obsidian,
             "emissive" | "filament" | "filaments" | "neon" => Self::Emissive,
             "soap" | "soap-film" | "oil" | "iridescent" => Self::SoapFilm,
+            "snow" | "powder" => Self::Snow,
             _ => Self::Mercury,
         }
     }
@@ -155,6 +158,12 @@ impl OrbFinish {
             Self::SoapFilm => (Material {
                 albedo: [0.03, 0.03, 0.035], roughness: 0.04, clearcoat: 1.0,
                 finish: Finish { iridescence: 1.0, film_thickness_nm: 420.0, film_ior: 1.33, ..Finish::NONE }, ..base
+            }, None),
+            // Powder: matte, a little light through it, a faint glow of its own (`glow` tints it: sand).
+            Self::Snow => (Material {
+                albedo: glow.map(|c| (0.55 + 0.4 * c.min(1.0)).min(0.96)), roughness: 0.9,
+                emissive: glow.map(|c| 0.03 * c.min(1.0)),
+                finish: Finish { sss: 0.5, sss_color: [0.92, 0.95, 1.0], ..Finish::NONE }, ..base
             }, None),
         }
     }
@@ -260,6 +269,23 @@ pub(crate) struct Settings {
     pub(crate) embers: Swarm,
     /// Goo on the stage (goo.rs), its wells the touches: the raw `goo` object.
     pub(crate) goo: Option<Value>,
+    /// Real objects: a faint wall light the projector throws on them, with
+    /// the shadows of everything floating in front cut out of it (you can't
+    /// project darkness). None: no light on the objects, no shadows.
+    pub(crate) shadows: Option<WallLight>,
+    /// The swarm as a plexus: grains joined by lines to every neighbour
+    /// nearer than this (metres; 0: no lines), nodes and lines casting shadows.
+    pub(crate) links: f32,
+}
+
+/// The wall light behind the shadows: how bright against the effects (0..1),
+/// how soft the shadow edges, where it comes from, and its colour (the wall's tone).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WallLight {
+    pub(crate) light: f32,
+    pub(crate) soft: f32,
+    pub(crate) dir: (f32, f32),
+    pub(crate) color: Vec3,
 }
 
 /// The swarm: a cloud of tiny glowing grains that drift on a curling
@@ -277,6 +303,10 @@ pub(crate) struct Swarm {
     /// Share of the stage's gravity.
     pub(crate) gravity: f32,
     pub(crate) lifetime: f32,
+    /// Held in one place: a cloud `spread` metres across round this point
+    /// (the stage's frame; the app puts it over an object, in front of the
+    /// wall): a spirit drifting there. None: over the whole stage.
+    pub(crate) home: Option<(Vec3, f32)>,
 }
 
 /// The stage's moving beams: narrow spots from above that sweep the stage
@@ -418,6 +448,7 @@ impl Settings {
                     drift: num(w, "drift", 0.0, 8.0, 2.0),
                     gravity: num(w, "gravity", 0.0, 1.0, 0.25),
                     lifetime: num(w, "lifetime", 1.0, 60.0, 12.0),
+                    home: w.get("center").and_then(Value::as_array).filter(|a| a.len() >= 3).map(|_| (vec3(w.get("center"), [0.0; 3]), num(w, "spread", 0.05, 2.0, 0.4))),
                 }
             },
             embers: {
@@ -430,9 +461,17 @@ impl Settings {
                     drift: num(w, "drift", 0.0, 8.0, 3.0),
                     gravity: num(w, "rise", 0.0, 1.0, 0.18),
                     lifetime: num(w, "lifetime", 0.5, 20.0, 3.5),
+                    home: None,
                 }
             },
             goo: v.get("goo").filter(|g| g.get("count").and_then(Value::as_f64).unwrap_or(0.0) > 0.0).cloned(),
+            shadows: v.get("shadows").filter(|w| num(w, "light", 0.0, 1.0, 0.0) > 0.0).map(|w| WallLight {
+                light: num(w, "light", 0.0, 1.0, 0.0),
+                soft: num(w, "soft", 0.0, 1.0, 0.4),
+                dir: (num(w, "azimuth", -180.0, 180.0, -25.0), num(w, "elevation", 5.0, 85.0, 35.0)),
+                color: vec3(w.get("color"), [1.0, 0.94, 0.86]).map(|c| c.clamp(0.0, 1.0)),
+            }),
+            links: v.get("swarm").map_or(0.0, |w| num(w, "links", 0.0, 1.5, 0.0)),
             flat_light: if v.get("flatSource").and_then(Value::as_str).is_some() { num(v, "flatLight", 0.0, 4.0, 1.0) } else { 0.0 },
         }
     }
@@ -461,6 +500,7 @@ impl Settings {
             }
         }
         out.orbs.spawn.0[0] *= k;
+        if let Some((c, _)) = out.swarm.home.as_mut() { c[0] *= k; }
         out.orbs.spawn.1[0] *= k;
         out
     }
@@ -578,6 +618,16 @@ impl Settings {
         // rim onto the real wall. Firelight and beams below do reach them.
         if catcher {
             for light in lights.iter_mut() { light.softness = -light.softness.abs(); }
+            // The wall light: a soft, even throw over the objects (an effect
+            // light, so the catchers take it), the floating things' shadows
+            // cut out of it. First in the list, so it always has a shadow map.
+            if let Some(w) = &self.shadows {
+                let (az, el) = (w.dir.0.to_radians(), w.dir.1.to_radians());
+                let from = at(az.sin() * el.cos() * 2.6, az.cos() * el.cos() * 2.6 * 0.6 + el.sin() * 0.8, 2.6);
+                let mut wall = spot(from, at(0.0, -0.05, 0.0), w.color, 1.0 * w.light, 0.95, 0.0, 1.0);
+                wall.softness = 0.8 + 4.0 * w.soft;
+                lights.insert(0, wall);
+            }
         }
         lights.extend(self.beam_lights(&at, swell, pulse));
         // Embers bring their fire's light: low, warm, flickering up the blocks.
@@ -617,6 +667,13 @@ impl Settings {
         let mut goo = g.clone();
         let o = goo.as_object_mut()?;
         o.insert("kind".into(), json!("goo"));
+        // Floating in front of the wall: the app's point (`home`, the stage's frame, x at aspect 1 on a wall).
+        let mut centre = centre;
+        if g.get("home").and_then(Value::as_array).is_some_and(|a| a.len() >= 3) {
+            let mut h = vec3(g.get("home"), [0.0; 3]);
+            if self.wall { h[0] *= self.aspect; }
+            centre = self.lifted(h);
+        }
         let mut home = centre;
         let mut colliders: Vec<Value> = Vec::new();
         for touch in self.touches.iter().take(MAX_TOUCHES) {
@@ -1057,7 +1114,12 @@ struct SwarmBuffers {
     step: wgpu::BindGroup,
     skin: wgpu::BindGroup,
     mesh: GpuMesh,
+    /// Plexus lines: a quad per pair of grains, and their skinning.
+    links: Option<(GpuMesh, wgpu::BindGroup)>,
 }
+
+/// The most plexus nodes (lines are a quad per pair: n(n-1)/2 of them).
+pub(crate) const MAX_PLEXUS: u32 = 160;
 
 struct OrbBuffers {
     count: u32,
@@ -1076,6 +1138,7 @@ pub(crate) struct Engine {
     skin_shell: wgpu::ComputePipeline,
     skin_band: wgpu::ComputePipeline,
     skin_trail: wgpu::ComputePipeline,
+    skin_links: wgpu::ComputePipeline,
     stamps: wgpu::Buffer,
     stamp_head: wgpu::Buffer,
     /// The wet marks, skinned each frame.
@@ -1132,6 +1195,7 @@ impl Engine {
             skin_shell: pipe("skin_shell"),
             skin_band: pipe("skin_band"),
             skin_trail: pipe("skin_trail"),
+            skin_links: pipe("skin_links"),
             stamps: {
                 // Unborn marks: radius 0 and no normal, drawn as nothing.
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1363,7 +1427,9 @@ impl Engine {
             self.swarms[which] = None;
             return;
         }
-        if self.swarms[which].as_ref().map(|b| b.count) != Some(count) {
+        let plexus = which == 0 && s.links > 0.0;
+        let count = if plexus { count.min(MAX_PLEXUS) } else { count };
+        if self.swarms[which].as_ref().map(|b| (b.count, b.links.is_some())) != Some((count, plexus)) {
             use wgpu::util::DeviceExt;
             let mut init = vec![[0.0f32; 16]; count as usize];
             for (i, b) in init.iter_mut().enumerate() {
@@ -1395,7 +1461,22 @@ impl Engine {
             let params = &self.swarm_params[which];
             let step = group(&self.step, &[(0, params), (1, &balls), (2, &prev), (3, &self.blocks), (8, &self.stamps), (9, &self.stamp_head)]);
             let skin = group(&self.skin_shell, &[(0, params), (1, &balls), (4, &self.grain_t), (6, &mesh.vertices)]);
-            self.swarms[which] = Some(SwarmBuffers { count, balls, prev, step, skin, mesh });
+            let links = plexus.then(|| {
+                let pairs = count * (count - 1) / 2;
+                let idx: Vec<u32> = (0..pairs).flat_map(|q| [0, 1, 2, 0, 2, 3].map(|c| q * 4 + c)).collect();
+                let lines = GpuMesh {
+                    vertices: device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("Interactive Plexus Lines"), size: (pairs * 4).max(1) as u64 * VERTEX_BYTES,
+                        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false,
+                    }),
+                    indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("Interactive Plexus Lines"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX }),
+                    index_count: idx.len() as u32,
+                    generation: 0,
+                };
+                let bind = group(&self.skin_links, &[(0, params), (1, &balls), (7, &lines.vertices)]);
+                (lines, bind)
+            });
+            self.swarms[which] = Some(SwarmBuffers { count, balls, prev, step, skin, mesh, links });
         }
         let Some(swarm) = self.swarms[which].as_ref() else { return };
         let (c, e) = (s.orbs.spawn.0, s.orbs.spawn.1);
@@ -1411,6 +1492,16 @@ impl Engine {
             p.down = [-s.down[0], -s.down[1], -s.down[2], s.gravity.max(1.0) * w.gravity];
             p.spawn_c = [0.0, bottom, depth, 0.2];
             p.spawn_e = [wide, 0.05, 0.35, 0.05];
+        } else if let Some((home, spread)) = w.home {
+            // A cloud held over one spot, floating in front of the wall.
+            p.down[3] = s.gravity * w.gravity;
+            p.spawn_c = [home[0], home[1], home[2], 0.2];
+            p.spawn_e = [spread * 0.5, spread * 0.7, spread * 0.3, 0.1];
+        } else if plexus {
+            // A plexus fills the stage, a little in front of the blocks.
+            p.down[3] = s.gravity * w.gravity;
+            p.spawn_c = [c[0] * 0.2, 0.0, c[2], 0.6];
+            p.spawn_e = [wide * 0.9, WALL_HEIGHT * 0.38, e[2] + 0.25, 0.1];
         } else {
             // Spawn over the whole stage, high up, a little in front of the blocks.
             p.down[3] = s.gravity * w.gravity;
@@ -1418,7 +1509,7 @@ impl Engine {
             p.spawn_e = [wide, e[1] + 0.4, e[2] + 0.25, 0.1];
         }
         p.look = [s.lift(), GRAIN.len() as f32, 0.0, w.size];
-        p.drive = [base.drive[0] * 0.6, 0.6, 0.0, w.lifetime];
+        p.drive = [base.drive[0] * 0.6, 0.6, if plexus { s.links } else { 0.0 }, w.lifetime];
         p.input[3] = 0.0;
         p.flags = [1.0, w.drift, 0.4, 0.0];
         queue.write_buffer(&self.swarm_params[which], 0, bytemuck::bytes_of(&p));
@@ -1435,6 +1526,11 @@ impl Engine {
         pass.set_pipeline(&self.skin_shell);
         pass.set_bind_group(0, &swarm.skin, &[]);
         pass.dispatch_workgroups((count * GRAIN.len() as u32).div_ceil(64), 1, 1);
+        if let Some((_, bind)) = swarm.links.as_ref() {
+            pass.set_pipeline(&self.skin_links);
+            pass.set_bind_group(0, bind, &[]);
+            pass.dispatch_workgroups((count * (count - 1) * 2).div_ceil(64), 1, 1);
+        }
     }
 
     /// Crystal blocks and orbs, refracting the lit frame: after the opaque
@@ -1473,12 +1569,19 @@ impl Engine {
             }
             MeshDraw { mesh, model: lift, prev_model: lift, material, casts_shadow: true, look: None, texture: None }
         }).collect();
-        for (swarm, color) in self.swarms.iter().zip([s.swarm.color, s.embers.color]) {
+        for (which, (swarm, color)) in self.swarms.iter().zip([s.swarm.color, s.embers.color]).enumerate() {
             let Some(swarm) = swarm.as_ref() else { continue };
             // Glowing grains: dark bodies, their light all emission (no shadows: thousands of specks).
+            // A plexus is a few nodes and their lines: those do cast shadows on the wall.
             let glow = if s.motion.active { 0.8 + 0.4 * s.motion.swell + 0.5 * s.motion.pulse } else { 1.0 };
             let grain = Material { albedo: [0.02; 3], roughness: 0.5, metallic: 0.0, emissive: color.map(|c| c * glow), clearcoat: 0.0, fade: 0.0, finish: super::gbuffer::Finish::NONE };
-            out.push(MeshDraw { mesh: &swarm.mesh, model: id, prev_model: id, material: grain, casts_shadow: false, look: None, texture: None });
+            let plexus = swarm.links.is_some();
+            let held = which == 0 && s.swarm.home.is_some() && s.shadows.is_some();
+            out.push(MeshDraw { mesh: &swarm.mesh, model: id, prev_model: id, material: grain, casts_shadow: plexus || held, look: None, texture: None });
+            if let Some((lines, _)) = swarm.links.as_ref() {
+                let line = Material { emissive: color.map(|c| c * glow * 0.55), ..grain };
+                out.push(MeshDraw { mesh: lines, model: id, prev_model: id, material: line, casts_shadow: true, look: None, texture: None });
+            }
         }
         if let Some(orbs) = self.orbs.as_ref().filter(|o| o.count > 0) {
             let (shell, band) = s.orbs.finish.materials(s.orbs.glow);
@@ -1607,6 +1710,23 @@ mod tests {
         assert_eq!(dark["ambient"]["strips"], json!(0.12));
         assert_eq!(dark["fog"]["ambient"], json!(0.0));
         assert!(Surface::RealObject.material().finish.catcher);
+    }
+
+    #[test]
+    fn shadows_come_from_a_wall_light_the_objects_take_and_a_plexus_or_spirit_is_parsed() {
+        let s = Settings::parse(&json!({ "look": "realObjects", "shadows": { "light": 0.2, "soft": 0.5 },
+            "swarm": { "count": 500, "links": 0.6, "center": [-1.0, 0.5, 0.9], "spread": 0.7 } }));
+        let rig = s.rig();
+        // First (so it always has a shadow map), casting shadows, and an effect light: the catchers take it.
+        assert!(rig[0].casts_shadow && rig[0].softness > 0.0);
+        assert!(rig[1..].iter().take(2).all(|l| l.softness < 0.0));
+        assert_eq!(s.links, 0.6);
+        assert_eq!(s.swarm.home, Some(([-1.0, 0.5, 0.9], 0.7)));
+        // No light asked for: no wall light, and nothing else lights the objects.
+        let none = Settings::parse(&json!({ "look": "realObjects", "shadows": { "light": 0 } }));
+        assert!(none.shadows.is_none() && none.rig().iter().all(|l| l.softness < 0.0));
+        // Outside real objects the wall light is not added.
+        assert_eq!(Settings::parse(&json!({ "look": "sculpture", "shadows": { "light": 0.2 } })).rig().len(), Settings::parse(&json!({ "look": "sculpture" })).rig().len());
     }
 
     #[test]

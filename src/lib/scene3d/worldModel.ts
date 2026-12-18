@@ -44,7 +44,7 @@ export type WorldLook = (typeof WORLD_LOOKS)[number];
  *  without it plays with the defaults. */
 export const STAGE_SURFACES = ['obsidian', 'limestone', 'chrome', 'brass', 'crystal-glass', 'alabaster', 'real-object'] as const;
 export type StageSurface = (typeof STAGE_SURFACES)[number];
-export const ORB_FINISHES = ['mercury', 'crystal', 'obsidian', 'emissive', 'soap'] as const;
+export const ORB_FINISHES = ['mercury', 'crystal', 'obsidian', 'emissive', 'soap', 'snow'] as const;
 export type OrbFinish = (typeof ORB_FINISHES)[number];
 export const STAGE_ENGINES = ['apparition', 'classic'] as const;
 export type StageEngine = (typeof STAGE_ENGINES)[number];
@@ -91,14 +91,21 @@ export type ApparitionStage = {
   embers?: StageEmbers;
   /** Goo drifting on the stage: touches that pull gather it, touches that repel part it. */
   goo?: StageGoo;
+  /** Real objects: shadows of what floats in front, thrown onto them. */
+  shadows?: StageShadows;
 };
 export type StageEmbers = { count: number; color: string; glow: number; rise: number };
 export const defaultStageEmbers = (): StageEmbers => ({ count: 4000, color: '#ff6a14', glow: 5, rise: 0.2 });
 export const GOO_FINISHES = ['chrome', 'milk', 'glass', 'gold', 'pearl', 'iridescent', 'lacquer'] as const;
 export type GooFinish = (typeof GOO_FINISHES)[number];
-export type StageGoo = { count: number; finish: GooFinish; colorA: string; colorB: string; glow: number; size: number };
+/** `at` (output, 0..1, y down) and `float` (metres toward the viewer): goo hanging in front of the wall there. */
+export type StageGoo = { count: number; finish: GooFinish; colorA: string; colorB: string; glow: number; size: number; at?: { x: number; y: number }; float?: number };
+/** Shadows on real objects: a faint wall light (0..1) with the floating things' shadows cut out, their softness, its direction and colour. */
+export type StageShadows = { light: number; soft: number; azimuth: number; elevation: number; color: string };
+export const defaultStageShadows = (): StageShadows => ({ light: 0.35, soft: 0.4, azimuth: -25, elevation: 35, color: '#ffeedd' });
 export const defaultStageGoo = (): StageGoo => ({ count: 48, finish: 'chrome', colorA: '#ff4fa8', colorB: '#3f8cff', glow: 0, size: 0.5 });
-export type StageSwarm = { count: number; color: string; glow: number; size: number; drift: number; gravity: number };
+/** `links`: a plexus, grains joined by lines to neighbours nearer than this (metres, 0 none). */
+export type StageSwarm = { count: number; color: string; glow: number; size: number; drift: number; gravity: number; links?: number; at?: { x: number; y: number }; float?: number; spread?: number };
 export const defaultStageSwarm = (): StageSwarm => ({ count: 4000, color: '#ff9a4a', glow: 3, size: 0.35, drift: 0.4, gravity: 0.25 });
 export type StageBeams = { count: number; color: string; power: number; spread: number; speed: number; follow: boolean };
 export const defaultStageBeams = (): StageBeams => ({ count: 3, color: '#ffd29a', power: 1, spread: 6, speed: 0.25, follow: true });
@@ -303,6 +310,10 @@ export function validateApparitionStage(raw: unknown): ApparitionStage {
       size: num(w.size, 'grain size', d1.size, 0, 1),
       drift: num(w.drift, 'swarm drift', d1.drift, 0, 1),
       gravity: num(w.gravity, 'swarm gravity', d1.gravity, 0, 1),
+      ...(w.links !== undefined ? { links: num(w.links, 'plexus lines', 0, 0, 1.5) } : {}),
+      ...(w.at !== undefined ? { at: (() => { const p = obj(w.at, 'swarm position'); return { x: num(p.x, 'swarm x', 0.5, 0, 1), y: num(p.y, 'swarm y', 0.5, 0, 1) }; })() } : {}),
+      ...(w.float !== undefined ? { float: num(w.float, 'swarm float', 0.6, 0, 4) } : {}),
+      ...(w.spread !== undefined ? { spread: num(w.spread, 'swarm spread', 0.4, 0.05, 2) } : {}),
     };
   }
   if (a.embers !== undefined) {
@@ -325,6 +336,19 @@ export function validateApparitionStage(raw: unknown): ApparitionStage {
       colorB: color(w.colorB, 'goo second color', d3.colorB),
       glow: num(w.glow, 'goo glow', d3.glow, 0, 8),
       size: num(w.size, 'goo size', d3.size, 0, 1),
+      ...(w.at !== undefined ? { at: (() => { const p = obj(w.at, 'goo position'); return { x: num(p.x, 'goo x', 0.5, 0, 1), y: num(p.y, 'goo y', 0.5, 0, 1) }; })() } : {}),
+      ...(w.float !== undefined ? { float: num(w.float, 'goo float', 0, 0, 4) } : {}),
+    };
+  }
+  if (a.shadows !== undefined) {
+    const w = obj(a.shadows, 'shadows');
+    const d4 = defaultStageShadows();
+    out.shadows = {
+      light: num(w.light, 'shadow light', d4.light, 0, 1),
+      soft: num(w.soft, 'shadow softness', d4.soft, 0, 1),
+      azimuth: num(w.azimuth, 'shadow direction', d4.azimuth, -180, 180),
+      elevation: num(w.elevation, 'shadow height', d4.elevation, 5, 85),
+      color: color(w.color, 'shadow light color', d4.color),
     };
   }
   if (a.follow !== undefined) out.follow = bool(a.follow, 'follow mapped layers', false);
