@@ -42,7 +42,13 @@ export const ledMediaLayers = writable<Layer[]>([]);
 const frames = new Map<string, LedMediaFrame>();
 const inFlight = new Set<string>();
 const lastRead = new Map<string, number>();
+/** Each playing block's media revision. A read answers only the revision
+ *  it was asked for: a removed block, or one whose media was replaced under
+ *  the same id, never gets the old picture back from a late reply. */
+const revisions = new Map<string, string>();
 let layerKey = '';
+
+const mediaRevision = (c: TimelineLedClip) => `${c.media?.src}:${c.media?.kind}:${JSON.stringify(c.media?.shaderValues ?? null)}`;
 
 /** Media blocks that play (or are about to) at show time `t`. */
 export function activeLedMediaClips(clips: readonly TimelineLedClip[], t: number): TimelineLedClip[] {
@@ -72,13 +78,21 @@ export function ledMediaLayer(clip: TimelineLedClip): Layer | null {
  */
 export function updateLedMediaLayers(clips: readonly TimelineLedClip[], t: number): boolean {
   const active = activeLedMediaClips(clips, t);
-  const key = active.map((c) => `${c.id}:${c.media?.src}:${c.media?.kind}:${JSON.stringify(c.media?.shaderValues ?? null)}`).join('|');
+  const key = active.map((c) => `${c.id}:${mediaRevision(c)}`).join('|');
   if (key === layerKey) return false;
   layerKey = key;
   const layers = active.map(ledMediaLayer).filter((l): l is Layer => !!l);
   ledMediaLayers.set(layers);
-  const live = new Set(active.map((c) => c.id));
-  for (const id of [...frames.keys()]) if (!live.has(id)) frames.delete(id);
+  const next = new Map(active.map((c) => [c.id, mediaRevision(c)]));
+  // Gone or replaced: drop the picture, the read time and the revision, so
+  // nothing about the old media outlives it.
+  for (const id of new Set([...frames.keys(), ...lastRead.keys(), ...revisions.keys()])) {
+    if (next.get(id) === revisions.get(id) && next.has(id)) continue;
+    frames.delete(id);
+    lastRead.delete(id);
+  }
+  revisions.clear();
+  for (const [id, rev] of next) revisions.set(id, rev);
   return true;
 }
 
@@ -106,8 +120,11 @@ export function readLedMediaFrames(invoke: Invoke | null, nowMs: number): void {
     if (inFlight.has(clipId) || nowMs - (lastRead.get(clipId) ?? -1e9) < READ_EVERY_MS) continue;
     inFlight.add(clipId);
     lastRead.set(clipId, nowMs);
+    const revision = revisions.get(clipId);
     void invoke('native_renderer_get_frame_snapshot', { layer_id: layer.id, max_dim: READ_SIZE, include_pixels: true })
       .then((raw) => {
+        // Removed or replaced while this read was out: not its picture any more.
+        if (revision === undefined || revisions.get(clipId) !== revision) return;
         const r = raw as { width?: number; height?: number; rgba_b64?: string } | null;
         if (r?.rgba_b64 && r.width && r.height) frames.set(clipId, { width: r.width, height: r.height, rgba: decode(r.rgba_b64) });
       })
@@ -118,6 +135,11 @@ export function readLedMediaFrames(invoke: Invoke | null, nowMs: number): void {
 
 export function ledMediaFrame(clipId: string): LedMediaFrame | null {
   return frames.get(clipId) ?? null;
+}
+
+/** What the reader holds, for leak checks (tests). */
+export function ledMediaReaderSizes(): { frames: number; lastRead: number; revisions: number } {
+  return { frames: frames.size, lastRead: lastRead.size, revisions: revisions.size };
 }
 
 /** For tests. */

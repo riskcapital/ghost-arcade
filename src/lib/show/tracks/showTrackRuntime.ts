@@ -23,6 +23,7 @@ import {
 } from '../../stores/showTimeline';
 import { showTrackFrame, showClipSources } from '../../stores/showTrackFrame';
 import { createNativeVideoScrubber } from '../../renderer/nativeVideoScrubber';
+import { XFADE_KEY_SUFFIX } from './showClipSources';
 import {
   getNativeRendererStatus,
   prefetchNativeRendererMedia,
@@ -62,15 +63,31 @@ export function installShowTrackRuntime(deps: ShowTrackRuntimeDeps): () => void 
   disposers.push(() => setShowTrackFrameSink(null));
   // Anchors live as long as the frame uses them: a track's own, and its
   // crossfade helper's only inside the crossfade.
-  disposers.push(showTrackFrame.subscribe((frame) => showClipSources.retainFrame(frame)));
+  // Paused-scrub seekers by track. Each is cancelled (its pending animation
+  // frame and in-flight target too) when its track leaves the frame, the show
+  // is reset or the runtime goes, so a retired show sends no more seeks.
+  const scrubbers = new Map<string, ReturnType<typeof createNativeVideoScrubber>>();
+  const dropScrubbers = (keep?: ReadonlySet<string>) => {
+    for (const [trackId, scrubber] of scrubbers) {
+      if (keep?.has(trackId)) continue;
+      scrubber.cancel();
+      scrubbers.delete(trackId);
+    }
+  };
+  disposers.push(showTrackFrame.subscribe((frame) => {
+    showClipSources.retainFrame(frame);
+    if (scrubbers.size) dropScrubbers(new Set((frame?.tracks ?? []).flatMap((t) => [t.trackId, t.trackId + XFADE_KEY_SUFFIX])));
+  }));
   // Another show loaded, or this one cleared: no video carries on from the
   // decoder the old one left.
-  disposers.push(onShowTimelineReset(() => showClipSources.clear()));
+  disposers.push(onShowTimelineReset(() => {
+    dropScrubbers();
+    showClipSources.clear();
+  }));
   // A scrub commit changed a source: rebuild the scene from the same frame.
   showClipSources.onSourceChanged = () => showTrackFrame.update((f) => (f ? { ...f } : f));
 
   // ── Paused scrubbing ─────────────────────────────────────────────────
-  const scrubbers = new Map<string, ReturnType<typeof createNativeVideoScrubber>>();
   if (desktop) {
     showClipSources.scrubHandler = (trackId, source, mediaTime, commit) => {
       let scrubber = scrubbers.get(trackId);
@@ -91,7 +108,7 @@ export function installShowTrackRuntime(deps: ShowTrackRuntimeDeps): () => void 
     showClipSources.onReanchor = null;
     showClipSources.scrubHandler = null;
     showClipSources.onSourceChanged = null;
-    scrubbers.clear();
+    dropScrubbers();
   });
 
   // ── Phase follower ───────────────────────────────────────────────────
