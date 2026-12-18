@@ -315,6 +315,8 @@ pub(crate) struct Swarm {
     pub(crate) home: Option<(Vec3, f32)>,
     /// Held as a spectral figure rather than a cloud.
     pub(crate) figure: bool,
+    /// Drawn only into the shadow maps (the shape of a soft body's shadow).
+    pub(crate) hidden: bool,
 }
 
 /// The stage's moving beams: narrow spots from above that sweep the stage
@@ -459,6 +461,7 @@ impl Settings {
                     lifetime: num(w, "lifetime", 1.0, 60.0, 12.0),
                     home: w.get("center").and_then(Value::as_array).filter(|a| a.len() >= 3).map(|_| (vec3(w.get("center"), [0.0; 3]), num(w, "spread", 0.05, 2.0, 0.4))),
                     figure: w.get("form").and_then(Value::as_str) == Some("figure"),
+                    hidden: w.get("hidden").and_then(Value::as_bool).unwrap_or(false),
                 }
             },
             embers: {
@@ -473,6 +476,7 @@ impl Settings {
                     lifetime: num(w, "lifetime", 0.5, 20.0, 3.5),
                     home: None,
                     figure: false,
+                    hidden: false,
                 }
             },
             goo: v.get("goo").filter(|g| g.get("count").and_then(Value::as_f64).unwrap_or(0.0) > 0.0).cloned(),
@@ -1623,6 +1627,8 @@ impl Engine {
             let grain = Material { albedo: [0.02; 3], roughness: 0.5, metallic: 0.0, emissive: color.map(|c| c * glow), clearcoat: 0.0, fade: 0.0, finish: super::gbuffer::Finish::NONE };
             let plexus = swarm.links.is_some();
             let held = which == 0 && s.swarm.home.is_some() && s.shadows.is_some();
+            let mut grain = grain;
+            grain.finish.shadow_only = which == 0 && s.swarm.hidden;
             out.push(MeshDraw { mesh: &swarm.mesh, model: id, prev_model: id, material: grain, casts_shadow: plexus || held, look: None, texture: None });
             if let Some((lines, _)) = swarm.links.as_ref() {
                 let line = Material { emissive: color.map(|c| c * glow * 0.55), ..grain };
