@@ -173,6 +173,7 @@
       "loopBlend": 0.25,
       "dancer": {
         "dancer": "aist-house",
+        "body": "auto",
         "tempo": "beat",
         "bars": 0,
         "speed": 1,
