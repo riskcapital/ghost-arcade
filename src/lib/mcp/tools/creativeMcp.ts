@@ -284,5 +284,6 @@ export function creativeSchema(): Record<string, unknown> {
     model3d: { actions: 'set_look { look: lit:<finish> | classic material } | transform { scale, rotationX/Y/Z, positionX/Y/Z }', litFinishes: MODEL3D_APPARITION_FINISHES.map((f) => f.value) },
     splat: { actions: 'set_style { renderMode, forgeFx }', renderModes: SPLAT_RENDER_MODES, forgeFx: SPLAT_FORGE_FX.map((f) => f.value) },
     files: 'Models and point clouds load from the person\'s own import only.',
+    coordinates: 'Line points are 0..1 across the layer with y up (0 is the bottom), as the corners are.',
   };
 }

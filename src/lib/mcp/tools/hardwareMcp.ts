@@ -7,6 +7,7 @@ import { closeAllOutputs, goLive, mainOutputOpen } from '../../outputs/outputsLi
 import { setBlackout } from '../../show/showActions';
 import { workspace } from '../../stores/workspace';
 import { stage3dScene } from '../../stage3d/store';
+import { DEFAULT_ATMOSPHERE, DEFAULT_CROWD, DEFAULT_LIGHTING } from '../../stage3d/types';
 import { STAGE_PRESETS, clonePreset } from '../../stage3d/presets';
 import { projectionSimScene } from '../../projectionSim/store';
 import { PROJECTION_SIM_PRESETS } from '../../projectionSim/presets';
@@ -121,7 +122,11 @@ function stageSim(action: string, input: Record<string, unknown>): McpToolResult
       workspace.openStage();
       return ok({ open: 'stage' });
     case 'get':
-      return ok({ name: scene.name, camera: scene.camera, lighting: scene.lighting, crowd: scene.crowd, atmosphere: scene.atmosphere, presets: STAGE_PRESETS.map((p) => p.preset.id) });
+      return ok({
+        name: scene.name, camera: scene.camera,
+        lighting: { ...DEFAULT_LIGHTING, ...(scene.lighting ?? {}) }, crowd: { ...DEFAULT_CROWD, ...(scene.crowd ?? {}) }, atmosphere: { ...DEFAULT_ATMOSPHERE, ...(scene.atmosphere ?? {}) },
+        presets: STAGE_PRESETS.map((p) => p.preset.id),
+      });
     case 'preset': {
       const next = clonePreset(String(input.preset ?? ''));
       if (!next) return fail(`preset must be one of ${STAGE_PRESETS.map((p) => p.preset.id).join(', ')}`);
@@ -137,7 +142,9 @@ function stageSim(action: string, input: Record<string, unknown>): McpToolResult
     case 'lighting':
     case 'crowd':
     case 'atmosphere': {
-      const current = (scene as unknown as Record<string, Record<string, unknown>>)[action] ?? {};
+      // A scene that never set these reads the store's own defaults, as the store does.
+      const defaults = { lighting: DEFAULT_LIGHTING, crowd: DEFAULT_CROWD, atmosphere: DEFAULT_ATMOSPHERE }[action] as unknown as Record<string, unknown>;
+      const current = { ...defaults, ...((scene as unknown as Record<string, Record<string, unknown>>)[action] ?? {}) };
       const patch = typedPatch(current, input[action], action, errors, { density: [0, 1], motion: [0, 2], phoneAmount: [0, 1], beamBrightness: [0, 4] });
       if (errors.length || !Object.keys(patch).length) return fail(`The ${action} was not changed.`, errors.length ? errors : [`give ${action}: { … }`]);
       if (action === 'lighting') stage3dScene.setLighting(patch as never);
