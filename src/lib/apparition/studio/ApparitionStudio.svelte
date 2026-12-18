@@ -100,6 +100,7 @@
   import { soloBranch } from './audition';
   import { blockCosts } from './blockCosts';
   import { registerLiveStudio } from './liveStudio';
+  import { availableMedia, findMediaLayer, setStudioMediaRefs } from './mediaSources';
   import { groupBlocks, nodeDef, saveSubBlock, savedSubBlocks, ungroupBlock, SUB_BLOCK } from './subBlocks';
   import { nativeRendererRuntime } from '../../stores/nativeRenderer';
 
@@ -518,6 +519,13 @@
     void revision;
     clearTimeout(thumbTimer);
     if (showThumbs) thumbTimer = setTimeout(() => void refreshThumbs(), 2500);
+  });
+
+  // Model layers this graph shows as Media forms: the sync sends their meshes so the preview can draw them.
+  $effect(() => {
+    const ids = graph.nodes.filter((n) => n.type === 'mediaForm' && n.values.kind === 'model').map((n) => findMediaLayer(String(n.values.source ?? ''), 'model')?.id).filter((x): x is string => !!x);
+    setStudioMediaRefs(ids);
+    return () => setStudioMediaRefs([]);
   });
 
   // ── Custom Magic code: the core's errors on the block's own lines ──────
@@ -1356,7 +1364,8 @@
   async function roll(seed?: number) {
     rOriginal ??= JSON.stringify(graph);
     const base: ApparitionGraph = JSON.parse(rOriginal);
-    const draw = (s: number) => randomize(base, { mode: rMode, seed: s, intensity: rIntensity, locks: rLocks, selection: rMode === 'mutate' ? selected : null, set: rSet });
+    const media = availableMedia();
+    const draw = (s: number) => randomize(base, { mode: rMode, seed: s, intensity: rIntensity, locks: rLocks, selection: rMode === 'mutate' ? selected : null, set: rSet, media });
     const token = ++rollToken;
     const live = () => token === rollToken;
     let chosen: { seed: number; graph: ApparitionGraph } | null = null;

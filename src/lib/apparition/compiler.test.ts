@@ -105,6 +105,14 @@ const swarmKit = buildGraph('swarm-kit-1', 'Swarm Kit 1', [
   ['fb', 'out.picture'], ['bs.kick', 'boids.d'], ['bs.bass', 'sc.spread'],
 ]);
 
+/** Media forms: a word scattered into pieces, a model shown as itself, a text that becomes a particle field. */
+const mediaKit = buildGraph('media-kit-1', 'Media Kit 1', [
+  ['word', 'mediaForm', { kind: 'text', text: 'ECHO' }], ['sc', 'scatter', { layout: 'ring', keep: 0.6 }], ['model', 'mediaForm', { kind: 'model', source: 'Statue' }],
+  ['bs', 'beatStems'], ['metal', 'pbrMetal'], ['key', 'spotlight'], ['out', 'output'],
+], [
+  ['word.shape', 'sc.in'], ['sc', 'out.meshA'], ['metal', 'out.materialA'], ['model', 'out.media'], ['key', 'out.lights'], ['bs.bass', 'model.scale'],
+]);
+
 /** Wild mix draws: cross-family graphs, so their kernels and effect code are checked by the core's tests too. */
 const wildMixFixtures = [3, 11, 19, 27, 35, 43, 51, 59].map((seed, i) => ({ ...randomize(null, { mode: 'surprise', set: 'mix', seed, intensity: 'wild' }).graph!, id: `wild-mix-${i}` }));
 
@@ -120,7 +128,7 @@ describe('the Apparition Studio compiler', () => {
   });
 
   it('compiles every template and graphs that use every node, fast', () => {
-    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, swarmKit, ...wildMixFixtures];
+    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, swarmKit, mediaKit, ...wildMixFixtures];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
     // A sub-block is a fold of other blocks (subBlocks.ts has its own tests).
     expect(NODE_DEFS.filter((d) => !used.has(d.type) && d.type !== 'subBlock').map((d) => d.type)).toEqual([]);
