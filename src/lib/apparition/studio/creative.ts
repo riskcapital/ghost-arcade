@@ -1,3 +1,5 @@
+import { INK_BRANCHES } from './inkNodes';
+import { inkDefs } from '../../forge/ink';
 import { randomParticles } from './particleTemplates';
 import { compileGraph } from '../compiler';
 import { compatible, newNodeId, type ApparitionGraph, type GraphWire, type GraphNode, type ParamValue, type PortType } from './graph';
@@ -110,6 +112,15 @@ export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wire
         }
       }
     }
+  }
+  const plate = g.nodes.find(n => n.type === 'inkPlate' && g.wires.some(w => w.from.node === n.id && w.to.node === output.id));
+  if (plate) {
+    const world = inkDefs.find(d => d.id === plate.values.sceneId);
+    for (const b of INK_BRANCHES) {
+      if (free(plate.id, b.type) && b.params.some(p => world?.paramSchema.some(c => c.key === p.key)))
+        insert(b.type, 'Add ' + b.label, undefined, b.type, plate.id);
+    }
+    return list.slice(0, 3);
   }
   if (vacant('pelagic') && node?.type !== 'world' && !g.nodes.some(n => n.type === 'world'))
     insert('world', 'Start a Mercurial world', undefined, 'pelagic');

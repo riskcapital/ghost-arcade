@@ -899,7 +899,7 @@ function forgeShaderLayerParams(
   if (forgeShader === 'apparition-stage') return withQualityTier(withAudioMotion(stageParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
   if (forgeShader.startsWith('apparition:')) {
     const params = specterParamsAtBackgroundOpacity(layer.gpuLayerContent?.params, layerBackgroundOpacity(layer));
-    return withQualityTier(withAudioMotion(apparitionLayerParams(forgeShader, params, liveEmittersFor(layer.id)), motion), quality);
+    return withQualityTier(withAudioMotion(apparitionLayerParams(forgeShader, params, liveEmittersFor(layer.id), motion), motion), quality);
   }
   if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {
     const signals = get(dataHubLayout).signals;

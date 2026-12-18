@@ -15,7 +15,9 @@ import { connect, randomGraph } from './creative';
 import { ensureWireIds } from './document';
 import type { ApparitionGraph, GraphNode } from './graph';
 import { NODE_BY_TYPE, defaultValues, inputPins, type NodeDef } from './nodes';
-import { layoutGraph } from './templates';
+import { inkDefs } from '../../forge/ink';
+import { INK_IDS } from '../../forge/inkIds';
+import { inkGraph, layoutGraph } from './templates';
 import { recipeGraph } from './recipes';
 
 /** 2: Surprise builds from the built-in Specters' recipes (recipes.ts). */
@@ -28,6 +30,7 @@ export type Lock = (typeof LOCKS)[number];
  *  world sets (Wild worlds, Underwater, Outer space, Sculpture; creative.ts). */
 export const RECIPE_SETS = [
   ['specters', 'Specters'],
+  ['ink', 'Ink worlds'],
   ['wild', 'Wild worlds'],
   ['ocean', 'Underwater'],
   ['space', 'Outer space'],
@@ -71,6 +74,12 @@ export function aspectOf(node: GraphNode): Lock | null {
   if (out === 'material' || out === 'glass' || node.type === 'glowPulse' || node.type === 'emissionTint') return 'material';
   if (['expose', 'colorControl', 'midiCc', 'audioBands', 'kickSnare', 'beatEnvelope', 'touch'].includes(node.type))
     return 'bindings';
+  if (def.family === 'ink') {
+    if (node.type === 'inkCamera') return 'camera';
+    if (node.type === 'inkPrint') return 'material';
+    if (['inkSky', 'inkShadow', 'inkLighting'].includes(node.type)) return 'lighting';
+    return ['inkWeather', 'inkMusic'].includes(node.type) ? 'motion' : 'silhouette';
+  }
   if (def.family === 'form') return 'silhouette';
   if (def.family === 'deform' || def.family === 'signal') return 'motion';
   return null;
@@ -90,11 +99,14 @@ function upstream(g: ApparitionGraph, id: string): Set<string> {
 /** Nudge continuous settings. `share` of eligible params move by up to `reach` of their range. */
 function perturb(g: ApparitionGraph, rand: () => number, eligible: (n: GraphNode) => boolean, share: number, reach: number) {
   const wired = new Set(g.wires.map((w) => `${w.to.node}:${w.to.port}`));
+  const edition = g.nodes.find(n => n.type === 'inkPlate')?.values.sceneId;
+  const ink = inkDefs.find(d => d.id === edition);
   const slots: { n: GraphNode; key: string; min: number; max: number; step: number; color: boolean }[] = [];
   for (const n of g.nodes) {
     const def = NODE_BY_TYPE.get(n.type);
     if (!def || !eligible(n)) continue;
     for (const p of def.params) {
+      if (def.family === 'ink' && ink && !ink.paramSchema.some(c => c.key === p.key)) continue;
       if (wired.has(`${n.id}:${p.key}`)) continue;
       if (p.kind === 'color') slots.push({ n, key: p.key, min: 0, max: 255, step: 1, color: true });
       else if ((p.kind === 'number' || p.kind === 'int') && p.min !== undefined && p.max !== undefined && p.max > p.min) {
@@ -153,7 +165,14 @@ const pick = <T>(rand: () => number, list: T[]) => list[Math.floor(rand() * list
 /** A whole new draft from a built-in recipe (recipes.ts); locked aspects come from the base graph. */
 function surpriseGraph(seed: number, rand: () => number, intensity: Intensity, base: ApparitionGraph | null, locks: Set<Lock>, set: RecipeSet) {
   // A world set draws exactly what its seed gives there, so a seed replays it.
-  const g = set === 'specters' ? recipeGraph(rand, intensity, seed) : randomGraph(seed, set);
+  const g = set === 'ink' ? inkGraph(pick(rand, [...INK_IDS]), {
+    seed: 1 + Math.floor(rand() * 9998), travel: 0.4 + rand() * 1.6, flight: 1,
+    shrine: 1 + Math.floor(rand() * 4), bank: rand(), warp: intensity === 'wild' ? 0.85 + rand() * 0.15 : rand() * 0.72,
+    accent: pick(rand, [[255, 61, 20], [84, 232, 221], [255, 185, 36], [239, 54, 118]]),
+    reach: rand(), build: rand(), turn: 0.4 + rand() * 0.6, echo: 0.4 + rand() * 0.6,
+    fracture: intensity === 'wild' ? 0.76 : 0.12 + rand() * 0.3, keyLight: rand() * 2 - 1,
+    weather: rand(), grain: 0.1 + rand() * 0.5, disc: 0.5 + rand(), relief: 0.72 + rand() * 0.64,
+  }) : set === 'specters' ? recipeGraph(rand, intensity, seed) : randomGraph(seed, set);
   if (base) carryLocked(g, base, locks);
   // A new form gets the recipe's name; with the silhouette locked it is still the same piece.
   if (base && locks.has('silhouette')) {
@@ -224,7 +243,7 @@ function mutateGraph(base: ApparitionGraph, rand: () => number, opts: Required<P
   }
   if (opts.intensity === 'wild' && !similar && !locks.has('silhouette') && !branch) {
     const out = g.nodes.find((n) => n.type === 'output');
-    if (out && !g.wires.some((w) => w.to.node === out.id && w.to.port === 'meshB')) {
+    if (out && !g.wires.some((w) => w.to.node === out.id && ['meshB', 'ink'].includes(w.to.port))) {
       const type = pick(rand, [...STRAND_FORMS, ...BLOCK_FORMS]);
       const id = freshId(g, type);
       g.nodes.push({ id, type, x: 0, y: 0, values: defaultValues(NODE_BY_TYPE.get(type) as NodeDef) });
@@ -286,7 +305,7 @@ export function randomize(base: ApparitionGraph | null, opts: RandomOptions): Ra
       continue;
     }
     const stage = compiled.bundle.manifest.stage;
-    if (!compiled.bundle.manifest.meshes.length && !stage.pelagic && !stage.matter && !stage.cloth?.length && !stage.particles && !stage.goo && !stage.field) {
+    if (!compiled.bundle.manifest.meshes.length && !stage.pelagic && !stage.matter && !stage.cloth?.length && !stage.particles && !stage.goo && !stage.field && !stage.inkPlate) {
       reason = 'Empty: nothing reaches the Output';
       continue;
     }

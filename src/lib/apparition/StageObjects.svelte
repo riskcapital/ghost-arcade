@@ -40,7 +40,7 @@
   const def = $derived(current ? (asset?.def ?? getShaderDef(current.system)) : undefined);
   const library = $derived([
     ...Object.keys(BUILT_INS),
-    ...$apparitionSystems.filter((a) => a.def).map((a) => a.shaderId),
+    ...$apparitionSystems.filter((a) => a.def && !a.bundle?.manifest.stage.inkPlate).map((a) => a.shaderId),
   ]);
   const name = (s: StageInstance) => s.label || getShaderDef(s.system)?.label || s.system;
 

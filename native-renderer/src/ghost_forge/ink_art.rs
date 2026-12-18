@@ -1,5 +1,11 @@
 //! Original moving ink plates. Compose from far to near in a 1000-unit high
 //! world. Stable cell ids keep marks attached to their buildings and ridges.
+#[path = "ink_flight.rs"]
+mod flight;
+#[path = "ink_figure.rs"]
+mod figure;
+#[path = "ink_traffic.rs"]
+mod traffic;
 use serde_json::Value;
 use std::f32::consts::TAU;
 type P = [f32; 2];
@@ -42,6 +48,30 @@ pub struct Spec {
     paper: C,
     spot: C,
     second: C,
+    echo: f32,
+    build: f32,
+    reach: f32,
+    turn: f32,
+    stride: f32,
+    mask: f32,
+    skin: f32,
+    fracture: f32,
+    key_light: f32,
+    cars: f32,
+    robots: f32,
+    shadows: f32,
+    altitude: f32,
+    glide: f32,
+    warp: f32,
+    quake: f32,
+    windows: f32,
+    ruins: f32,
+    spire_size: f32,
+    horizon: f32,
+    bank: f32,
+    crossing: f32,
+    flight: f32,
+    shrine: f32,
     energy: f32,
     hit: f32,
     tint: f32,
@@ -65,7 +95,7 @@ impl Spec {
             })
         };
         Self {
-            scene: n("scene", 0., 0., 4.) as u32,
+            scene: n("scene", 0., 0., 9.) as u32,
             seed: n("seed", 27., 1., 9999.) as i32,
             speed: n("speed", 1., 0., 4.),
             travel: n("travel", 1., -3., 3.),
@@ -94,6 +124,30 @@ impl Spec {
             paper: color("paper", [247, 242, 226, 255]),
             spot: color("accent", [250, 43, 18, 255]),
             second: color("second", [136, 194, 215, 255]),
+            echo: n("echo", 0.64, 0., 1.),
+            build: n("build", 0.48, 0., 1.),
+            reach: n("reach", 0.48, 0., 1.),
+            turn: n("turn", 0.45, 0., 1.),
+            stride: n("stride", 0.68, 0., 1.),
+            mask: n("mask", 0.5, 0., 1.),
+            skin: n("skin", 0.95, 0., 1.),
+            fracture: n("fracture", 0.26, 0., 1.),
+            key_light: n("keyLight", 0.25, -1., 1.),
+            cars: n("cars", 0.0, 0., 1.),
+            robots: n("robots", 0.0, 0., 1.),
+            shadows: n("shadows", 0.9, 0., 1.),
+            altitude: n("altitude", 0.46, 0., 1.),
+            glide: n("glide", 0.56, 0., 1.),
+            warp: n("warp", 0.38, 0., 1.),
+            quake: n("quake", 0.75, 0., 1.),
+            windows: n("windows", 0.83, 0., 1.),
+            ruins: n("ruins", 0.82, 0., 1.),
+            spire_size: n("spire_size", 0.68, 0., 1.),
+            horizon: n("horizon", 0.7, 0., 1.),
+            bank: n("bank", 0.33, 0., 1.),
+            crossing: n("crossing", 1.0, 0., 1.),
+            flight: n("flight", 0.0, 0., 1.),
+            shrine: n("shrine", 0.0, 0., 4.),
             energy: n("energy", 0., 0., 1.),
             hit: n("hit", 0., 0., 1.),
             tint: n("tint", 0., 0., 1.),
@@ -283,8 +337,11 @@ pub fn draw_at(v: &mut Vec<Vertex>, s: &Spec, t: f32, track: f32, aspect: f32) {
         blue: mix(s.second, s.spot, s.tint * 0.65),
     };
     match s.scene {
+        9 => plate.figure(),
         0 => plate.roofs(),
         1 => plate.market(),
+        4 if s.flight < 0.5 => plate.wire_range(),
+        _ if s.flight >= 0.5 => plate.fly(),
         4 => plate.wire_range(),
         _ => plate.range(),
     }
@@ -519,12 +576,14 @@ impl Plate<'_> {
                     continue;
                 }
                 let pulse = 0.5 + 0.5 * (self.t * 0.63 + f * 12.).sin();
+                let wave = self.circuit(j, r, m);
                 let power = if lit < 0.285 {
-                    0.38 + 0.45 * f + 0.12 * pulse + s.energy * 0.32
+                    0.33 + 0.4 * f + 0.12 * pulse + wave * 0.76
                 } else {
-                    0.1 + 0.13 * lit
+                    0.075 + 0.13 * lit + wave * 0.93
                 };
-                let c = if h(j, 51) < 0.105 && r % 6 == 2 {
+                let c = if (h(j, 51) < 0.105 && r % 6 == 2) || (wave > 0.38 && h(j, r + 19) < 0.32)
+                {
                     mix(self.black, self.red, power)
                 } else {
                     self.wash(power)
@@ -675,6 +734,7 @@ impl Plate<'_> {
                             continue;
                         }
                         let g = h(j * 13 + i, r + 13);
+                        let wave = self.circuit(j, r, i);
                         strip(
                             self,
                             a,
@@ -682,9 +742,9 @@ impl Plate<'_> {
                             y - 0.15,
                             y - 0.035,
                             if g < 0.12 {
-                                saturate(neon, 0.57)
+                                saturate(neon, 0.51 + wave * 0.48)
                             } else {
-                                self.black
+                                mix(self.black, neon, wave)
                             },
                         );
                         if z < 7. {
@@ -858,6 +918,12 @@ impl Plate<'_> {
                 }
             }
         }
+        if s.cars > 0. || s.robots > 0. {
+            self.traffic(vx, vy, road);
+        }
+        if s.figures <= 0. {
+            return;
+        }
         // Hand-inked umbrella canopies. Every walking figure owns its stride.
         for row in 0..15 {
             let a = (row as f32 / 14.).powi(2);
@@ -932,7 +998,7 @@ impl Plate<'_> {
     fn range(&mut self) {
         let s = self.s;
         let w = self.half;
-        let desert = s.scene == 3;
+        let desert = matches!(s.scene, 3 | 7 | 8);
         let sky = if desert { self.red } else { self.wash(0.82) };
         self.fade(
             -w,
@@ -1014,7 +1080,9 @@ impl Plate<'_> {
                 [
                     x - shift,
                     base + (125. - h * 405.) * scale * s.relief
-                        + 21. * (x * 0.005 + t * 0.19 + a).sin(),
+                        + (14. + s.warp * 31. + s.quake * s.energy * 68.)
+                            * (x * 0.005 + t * 0.49 + a).sin()
+                        + s.quake * s.hit * 38. * (x * 0.014 - t * 1.8 + a).cos(),
                 ]
             };
             if l == 2 || l == 4 {
@@ -1030,8 +1098,15 @@ impl Plate<'_> {
                         if j % 2 == 0 { 0.57 } else { -0.6 },
                         self.white,
                     );
-                    if desert {
-                        self.spire(x, y, 0.52 + a * 0.16, key + j);
+                    if s.shrine > 0.5 && h(j, key) < s.ruins {
+                        self.temple(x, y, 0.42 + a * 0.13, key + j, self.black);
+                    } else if desert && s.shrine < 0.5 && h(j, key) < s.ruins {
+                        self.spire(
+                            x,
+                            y,
+                            (0.52 + a * 0.16) * (0.45 + 0.85 * s.spire_size),
+                            key + j,
+                        );
                     }
                 }
             }
@@ -1098,7 +1173,7 @@ impl Plate<'_> {
                     alpha(sky, 0.),
                 );
             }
-            if l == 3 && !desert {
+            if l == 3 && !desert && s.crossing > 0.5 {
                 self.viaduct(684., shift);
             }
         }
@@ -1172,6 +1247,7 @@ impl Plate<'_> {
         let s = self.s;
         let w = self.half;
         self.rect(-w, self.top, w * 2., self.bot - self.top, self.black);
+        self.distant_mesh(380.);
         let shift = self.track * 0.31;
         let step = 0.20 - 0.108 * s.detail;
         let cols = ((6.6 / step).ceil() as i32).max(22);
@@ -1200,6 +1276,8 @@ impl Plate<'_> {
                 - 0.8;
             height = (height + 0.32 * warp + 0.12 * h(i, j)).max(0.)
                 + (0.28 + 0.25 * warp) * (q * 2. + x * 0.47 + t * 0.39).sin().abs();
+            height *= 1.
+                + (s.warp * 0.24 + s.quake * s.energy * 0.5) * (x * 1.9 + q * 2.1 - t * 1.6).sin();
             let f = 1. / (1. + q * 0.132 * s.depth.min(1.32));
             let screen = [
                 x * 136. * f,
