@@ -52,6 +52,9 @@
   } from '../stores/mapBlocksPresets';
   import { activeBlock, setBlockMapBlocksContent, setBlockMapBlocksTiming } from '../show/tracks/showBlockEdit';
   import { MEDIA_SOURCE_DRAG_TYPE } from './show/timeline/clipMedia';
+  import { clipFromMappingLayer } from '../vj/clipFromLayer';
+  import { sendClipToDeck } from '../vj/sendToDeck';
+  import { showToast } from '../stores/errorToast';
 
   const blockTarget = $derived($activeBlock?.clip.media.kind === 'map-blocks' ? $activeBlock : null);
   const layer = $derived(blockTarget ? blockTarget.layer : $selectedLayer?.type === 'map-blocks' ? $selectedLayer : null);
@@ -173,6 +176,16 @@
     setTimeout(() => { delete (window as any).__ghostVJMediaTrayDragPayload; }, 0);
   }
 
+  /** A snapshot of this wall as a VJ clip, in the next empty deck cell. */
+  function sendToDeck() {
+    if (!layer) return;
+    const clip = clipFromMappingLayer(layer);
+    const place = clip ? sendClipToDeck(clip) : null;
+    if (!place) showToast('The VJ deck has no room for another clip.', 'warning');
+    else if (place.deck === 'B') showToast(`Sent to VJ deck B, layer ${place.layer + 1}, column ${place.column + 1}.`, 'info');
+    else showToast(`Sent to VJ deck A, layer ${place.layer + 1}, column ${place.column + 1}.`, 'info');
+  }
+
   function triggerOnce() {
     set({ playMode: 'once', playing: true, playOrigin: performance.now() / 1000 }, false);
   }
@@ -195,7 +208,12 @@
   <div class="mb-studio">
     <div class="mb-head">
       <h3>{isClipEdit ? `Clip · ${blockTarget?.clip.media.name ?? 'Map Blocks'}` : 'Map Blocks'}</h3>
-      <span class="mb-pill">{content.room === 'alpha' ? 'Transparent void' : content.room === 'black' ? 'Black void' : '3D Chamber'}</span>
+      <span class="mb-head-side">
+        <span class="mb-pill">{content.room === 'alpha' ? 'Transparent void' : content.room === 'black' ? 'Black void' : '3D Chamber'}</span>
+        {#if !isClipEdit}
+          <button class="mini-btn" onclick={sendToDeck} title="Add this wall to the VJ deck as a clip with its own copy of the geometry and look">Send to VJ deck</button>
+        {/if}
+      </span>
     </div>
     {#if !engineReady}
       <p class="hint">Needs the Apparition engine, which this build does not include. The settings are kept.</p>
@@ -583,6 +601,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .mb-head-side {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
   }
 
   .mb-pill {

@@ -2,7 +2,8 @@
      as draggable & clickable cards. Drag onto any Timeline row (single slice,
      overlay sub-row, or multi-slice Group Row), or click to place at the
      playhead on the active Timeline row (or apply/create a Map Blocks layer
-     in Mapping mode). -->
+     in Mapping mode). In VJ mode a click adds the preset to the deck as a
+     clip with its own copy of the wall; a drag drops it on a cell. -->
 <script lang="ts">
   import { get } from 'svelte/store';
   import { project, selectedLayer } from '../stores/layers';
@@ -23,6 +24,14 @@
   } from '../stores/mapBlocksPresets';
   import { placeOnSelectedGroupRow } from './show/timeline/groupRowUi';
   import { MEDIA_SOURCE_DRAG_TYPE } from './show/timeline/clipMedia';
+  import { mapBlocksLookThumb } from '../vj/mapBlocksClip';
+
+  interface Props {
+    vjMode?: boolean;
+    /** VJ mode: put the card on the deck (the next empty cell). */
+    onVJAdd?: ((payload: ReturnType<typeof makePayload>) => void) | null;
+  }
+  let { vjMode = false, onVJAdd = null }: Props = $props();
 
   let category = $state<'all' | 'mine' | MapBlocksCategory>('all');
   let query = $state('');
@@ -49,7 +58,7 @@
     const clean = normalizeMapBlocksContent(content);
     return {
       id: lookId ? `map-blocks:${lookId}` : 'map-blocks:custom',
-      type: 'map-blocks',
+      type: 'map-blocks' as const,
       name,
       src: `map-blocks://${lookId ?? 'custom'}`,
       mapBlocksContent: clean,
@@ -60,6 +69,10 @@
 
   function clickPreset(name: string, content: MapBlocksContent, lookId?: string) {
     const payload = makePayload(name, content, lookId);
+    if (vjMode) {
+      onVJAdd?.(payload);
+      return;
+    }
     // If a Timeline row or Group Row is targeted, place the clip right at the playhead!
     if (placeOnSelectedGroupRow(payload)) return;
     // Otherwise in Mapping mode: apply to selected Map Blocks layer, or add a new Map Blocks layer.
@@ -113,7 +126,11 @@
     </div>
     <input class="search" type="search" placeholder="Search Map Blocks presets" bind:value={query} />
   </div>
-  <p class="hint">Drag any preset onto a Timeline row (or Group row for multiple slices) and stretch to fit.</p>
+  {#if vjMode}
+    <p class="hint">Click to add to the VJ deck, or drag onto a cell. Each clip keeps its own copy of the wall.</p>
+  {:else}
+    <p class="hint">Drag any preset onto a Timeline row (or Group row for multiple slices) and stretch to fit.</p>
+  {/if}
 
   {#if userList.length > 0}
     <div class="section">My Map Blocks Presets</div>
@@ -155,7 +172,11 @@
           title="{look.label} · {look.tag}"
           data-map-blocks-preset={look.id}
         >
-          <span class="bar"></span>
+          {#if mapBlocksLookThumb(look.id)}
+            <img class="pic" src={mapBlocksLookThumb(look.id)} alt="" draggable="false" />
+          {:else}
+            <span class="bar"></span>
+          {/if}
           <span class="meta">
             <span class="name">{look.label}</span>
             <span class="tag">{look.tag}</span>
@@ -270,6 +291,15 @@
     height: 26px;
     border-radius: 3px;
     background: var(--accent, #e8eaee);
+    flex-shrink: 0;
+  }
+
+  .pic {
+    width: 46px;
+    height: 26px;
+    border-radius: 3px;
+    object-fit: cover;
+    background: #000;
     flex-shrink: 0;
   }
 

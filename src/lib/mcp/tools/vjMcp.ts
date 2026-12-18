@@ -8,7 +8,10 @@ import { getShaderDef, isArchivedGpuShaderId, isApparition3DShaderId } from '../
 import { apparitionShaderId, apparitionSystems, getApparitionDef } from '../../apparition/registry';
 import { journal } from '../mcpJournal';
 import type { McpToolResult } from '../mcpTools';
-import { checkControls, isfSourceFor } from './layersMcp';
+import { checkControls, checkMapBlocksSettings, isfSourceFor } from './layersMcp';
+import { mapBlocksPresets } from '../../stores/mapBlocksPresets';
+import { mapBlocksClipFromLook, mapBlocksClipFromPreset, portableMapBlocksContent } from '../../vj/mapBlocksClip';
+import { apparitionAvailable } from '../../features';
 import { fail, finite, inRange, isObj, layerById, ok } from './common';
 
 /**
@@ -20,8 +23,9 @@ import { fail, finite, inRange, isObj, layerById, ok } from './common';
  * pushes the action that takes it back onto the agent journal
  * (history_action scope "journal"). Clips come from a mapping layer the
  * agent built (any content, through clipFromMappingLayer), an ISF shader,
- * imported media, or a GPU shader / Specter, with the same checks as
- * set_layer_source.
+ * imported media, a GPU shader / Specter, or a Map Blocks look or saved
+ * preset, with the same checks as set_layer_source. A Map Blocks clip keeps
+ * its own copy of the wall.
  */
 
 export const VJ_TOOL_NAMES = ['edit_vj_deck'] as const;
@@ -65,7 +69,7 @@ function putClip(deck: Deck, layer: number, column: number, clip: VJClip | null)
 
 async function clipFrom(input: Record<string, unknown>): Promise<VJClip | string> {
   const src = isObj(input.source) ? input.source : null;
-  if (!src) return 'source is { kind: layer, layerId } | { kind: shader, ref, params? } | { kind: media, ref } | { kind: gpu|specter, ref, params? }';
+  if (!src) return 'source is { kind: layer, layerId } | { kind: shader, ref, params? } | { kind: media, ref } | { kind: gpu|specter, ref, params? } | { kind: map-blocks, look, params? }';
   const id = crypto.randomUUID();
   const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 60) : undefined;
   const params = isObj(src.params) ? src.params : {};
@@ -107,8 +111,17 @@ async function clipFrom(input: Record<string, unknown>): Promise<VJClip | string
       const gpuLayerContent = { ...createDefaultGPULayerContent(), shaderId, params: { ...(def.defaultParams ?? {}), ...check.applied } };
       return { id, type: 'gpu', name: name ?? def.label ?? shaderId, src: '', gpuLayerContent } as VJClip;
     }
+    case 'map-blocks': {
+      const ref = String(src.look ?? src.ref ?? '');
+      const preset = get(mapBlocksPresets).find((p) => p.id === ref || p.name === ref);
+      const clip = preset ? mapBlocksClipFromPreset(preset) : mapBlocksClipFromLook(ref);
+      if (!clip?.mapBlocksContent) return `No Map Blocks look "${ref}". Use list_media_library kind=map-blocks.`;
+      const { patch, errors } = checkMapBlocksSettings(clip.mapBlocksContent, params);
+      if (Object.keys(errors).length) return `Some values do not fit: ${JSON.stringify(errors)}`;
+      return { ...clip, id, ...(name ? { name } : {}), mapBlocksContent: portableMapBlocksContent({ ...clip.mapBlocksContent, ...patch }) };
+    }
     default:
-      return 'source.kind must be layer, shader, media, gpu or specter.';
+      return 'source.kind must be layer, shader, media, gpu, specter or map-blocks.';
   }
 }
 
@@ -157,7 +170,11 @@ async function editDeck(input: Record<string, unknown>): Promise<McpToolResult> 
       if (placed?.id !== clip.id) return fail('The deck did not take the clip (that layer may be locked while it plays this cell).');
       const after = strip(placed);
       journal(`clip ${at.deck}${at.layer + 1}/${at.column + 1}`, () => putClip(at.deck, at.layer, at.column, before), () => putClip(at.deck, at.layer, at.column, after));
-      return ok({ ...at, clip: { name: clip.name, type: clip.type } });
+      return ok({
+        ...at,
+        clip: { name: clip.name, type: clip.type },
+        ...(clip.type === 'map-blocks' && !apparitionAvailable() ? { note: 'This build has no Apparition engine: the Map Blocks clip is kept but shows as unavailable and draws nothing.' } : {}),
+      });
     }
 
     case 'clear_clip': {
@@ -301,6 +318,7 @@ export function vjSchema(): Record<string, unknown> {
       shader: '{ kind: shader, ref (ISF file or library:<id>), params? }',
       media: '{ kind: media, ref (list_media_library id) }',
       gpu: '{ kind: gpu | specter, ref, params? }',
+      'map-blocks': '{ kind: map-blocks, look (a look id or a saved preset id or name: list_media_library kind=map-blocks), params? (Map Blocks settings: get_schema("map-blocks")) }. The clip keeps its own copy of the wall; a map-blocks layer as { kind: layer } snapshots that layer.',
     },
     transitions: TRANSITIONS,
     quantization: QUANTIZATION,
