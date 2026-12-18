@@ -104,6 +104,13 @@ describe('Audio Lab tools', () => {
     expect(get(musicStudio).liveMode).toBe('hybrid');
   });
 
+  it('says why instead of failing quietly', async () => {
+    expect((await call('control_audio_lab_live', { action: 'launch_section', songId: 'not-the-one-up', section: 0 })).text).toMatch(/not the one up|No song/);
+    const state = JSON.parse((await executeAbletonTool('get_ableton_state', { includeLoopers: true })).text!);
+    expect(state.loopersNote).toMatch(/asked for its Loopers/);
+    expect((await executeAbletonTool('control_ableton_live', { action: 'set_param', track: 0, device: 0, param: 0, value: 0.5 })).isError).toBe(true);
+  });
+
   it('refuses Live commands while Live is not connected', async () => {
     expect((await executeAbletonTool('control_ableton_live', { action: 'launch_scene', scene: 0 })).text).toMatch(/not connected/);
     expect((await executeAbletonTool('get_ableton_state', {})).isError).toBeFalsy();

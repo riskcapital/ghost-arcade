@@ -57,7 +57,7 @@ export function pixelsToPng(snapshot: { width: number; height: number; rgba_b64:
       img.data[d] = bytes[bgra ? s + 2 : s];
       img.data[d + 1] = bytes[s + 1];
       img.data[d + 2] = bytes[bgra ? s : s + 2];
-      img.data[d + 3] = 255;
+      img.data[d + 3] = bytes[s + 3];
     }
   }
   g.putImageData(img, 0, 0);

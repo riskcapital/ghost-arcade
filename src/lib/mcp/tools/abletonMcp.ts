@@ -7,6 +7,8 @@ import { linkAudio } from '../../sync/linkAudio';
 import type { McpToolResult } from '../mcpTools';
 import { fail, finite, inRange, isObj, ok } from './common';
 
+let looperWatch: ReturnType<typeof setTimeout> | null = null;
+
 /**
  * Ableton Live and Link for AI clients, through the Ableton bridge store
  * (the Ghost Arcade control surface script in Live), Link and Link Audio.
@@ -42,7 +44,14 @@ function state(input: Record<string, unknown>): McpToolResult {
     out.devices = s.devices;
     out.note = 'Devices are filled for tracks asked about: call again after control_ableton_live action request_devices.';
   }
-  if (input.includeLoopers === true) out.loopers = s.loopers;
+  if (input.includeLoopers === true) {
+    // Live sends its Loopers only while asked: keep asking for a minute after each call.
+    abletonBridge.watchLoopers(true, 'mcp');
+    if (looperWatch) clearTimeout(looperWatch);
+    looperWatch = setTimeout(() => { looperWatch = null; abletonBridge.watchLoopers(false, 'mcp'); }, 60_000);
+    out.loopers = s.loopers;
+    if (!s.loopers.length) out.loopersNote = 'Live is being asked for its Loopers: call again in a moment.';
+  }
   if (input.includeLinkAudio === true) {
     const la = get(linkAudio);
     out.linkAudio = { enabled: la.enabled, channels: la.channels, listening: la.listening, error: la.error };
@@ -95,6 +104,10 @@ async function control(input: Record<string, unknown>): Promise<McpToolResult> {
       return ok({ requested: s.tracks[input.track as number].name, next: 'get_ableton_state includeDevices' });
     case 'set_param': {
       if (!Number.isInteger(input.track) || !Number.isInteger(input.device)) return fail('give track and device (indices from get_ableton_state includeDevices).');
+      if (!index(input.track, s.tracks.length)) return fail(`track must be 0..${s.tracks.length - 1}`);
+      const devices = s.devices[input.track as number];
+      if (!devices) return fail('No devices known for that track yet: control_ableton_live action request_devices, then get_ableton_state includeDevices.');
+      if (!index(input.device, devices.length)) return fail(`device must be 0..${devices.length - 1} on that track.`);
       if (!(Number.isInteger(input.param) || typeof input.param === 'string')) return fail('param is an index or a name.');
       const e = inRange('value', input.value, 0, 1);
       if (e) return fail(`${e} (normalized 0..1)`);
@@ -111,6 +124,7 @@ async function control(input: Record<string, unknown>): Promise<McpToolResult> {
     case 'play_track': {
       if (!index(input.track, s.tracks.length)) return fail(`track must be 0..${s.tracks.length - 1}`);
       const res = await abletonBridge.playTrack(input.track as number, String(input.input ?? ''));
+      if (res.needsUpdate) return fail('The control surface script needs updating to arm and play a track.');
       return res.error ? fail(res.error) : ok({ armed: res.armed, input: res.input });
     }
     case 'setup_set': {

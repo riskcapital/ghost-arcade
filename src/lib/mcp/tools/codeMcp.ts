@@ -243,11 +243,11 @@ async function installTool(input: Record<string, unknown>): Promise<McpToolResul
       const values: Record<string, ShaderValue> = {};
       for (const i of inputs) if (i.DEFAULT !== undefined && typeof i.DEFAULT !== 'string') values[i.NAME] = i.DEFAULT as ShaderValue;
       source = {
-        id: `mcp:${id}-${Date.now().toString(36)}`, type: 'shader', src: `library-shader:${id}`, name,
+        id: `mcp:${id}-${crypto.randomUUID().slice(0, 13)}`, type: 'shader', src: `library-shader:${id}`, name,
         shaderCode: stored, shaderInputs: inputs, shaderValues: values, shaderImageInputs: {},
       } as MediaSource;
     } else {
-      source = { id: `mcp-js-${Date.now().toString(36)}`, type: type as 'threejs', src: `library-shader:${id}`, name, jsAnimation: { ...jsAnimationFromHtml(stored), origin: mcpSketchOrigin(name) } } as unknown as MediaSource;
+      source = { id: `mcp-js-${crypto.randomUUID().slice(0, 13)}`, type: type as 'threejs', src: `library-shader:${id}`, name, jsAnimation: { ...jsAnimationFromHtml(stored), origin: mcpSketchOrigin(name) } } as unknown as MediaSource;
     }
     oneStep(() => {
       if (assign === 'new') {
