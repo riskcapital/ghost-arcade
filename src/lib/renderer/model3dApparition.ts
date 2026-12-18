@@ -292,6 +292,7 @@ export function model3dApparitionParams(layer: Layer, audio: Model3DApparitionAu
   const stage = c.apparitionStage === true;
   const focus = clamp(finite(c.apparitionFocus, 0.25), 0, 1);
   const haze = clamp(finite(c.apparitionHaze, 0.3), 0, 1);
+  const mist = clamp(finite(c.apparitionMist, 0), 0, 1);
   const reflections = clamp(finite(c.apparitionReflections, 0.8), 0, 1);
 
   // Spins: the camera's auto-orbit (radians per second, as the classic graph)
@@ -399,7 +400,7 @@ export function model3dApparitionParams(layer: Layer, audio: Model3DApparitionAu
       ambient: { sky: [0.006, 0.0065, 0.008].map((v, i) => v * clamp(finite(c.ambientIntensity, 0.4), 0, 3) / 0.4 * lit.ambient * lit.ambientTint[i]), ground: [0.002, 0.002, 0.002].map((v) => v * lit.ambient), strips: lit.strips },
       lights,
       // Haze lit only by the beams (a dark room), not glowing on its own.
-      fog: { density: stage ? haze * 0.03 * lit.haze : 0, anisotropy: 0.55, ambient: 0.002, noise: 0.85, heightFalloff: 0.2, far: 20 },
+      fog: { density: stage ? haze * 0.03 * lit.haze : 0, anisotropy: 0.55, ambient: 0.002, noise: 0.85, heightFalloff: 0.2, far: 20, ...(stage && mist > 0 ? { mist } : {}) },
       optics: {
         exposure: clamp(finite(c.toneMappingExposure, 1), 0.1, 3) * lit.exposure,
         bloom: clamp(finite(c.bloom, 0.06), 0, 1), vignette: clamp(finite(c.vignette, 0.2), 0, 2), streak: 0,
