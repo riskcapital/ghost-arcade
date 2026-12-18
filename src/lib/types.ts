@@ -311,7 +311,7 @@ export interface IntegratedEffectSource {
   handfxQuality?: 'low' | 'medium' | 'high' | 'ultra' | 'max';
   handfxTrails?: number;
   handfxSwirl?: number;
-  handfxInput?: 'live' | 'demo';
+  handfxInput?: 'live' | 'demo' | 'dancer';
   handfxPalette?: string;
   handfxBrightness?: number;
   handfxScale?: number;

@@ -15,6 +15,7 @@ import {
   type ApparitionFxState,
 } from './apparitionFx';
 import { handFxDemoHands, handFxDemoPose } from '$lib/renderer/nativePluginGraphs';
+import { dancerFrame, usesDancer } from '$lib/dancer/dancerSource';
 
 /** The output's size: the stage is framed to its aspect so hands land on the camera picture. */
 let outputSize: [number, number] = [1920, 1080];
@@ -68,20 +69,25 @@ export function apparitionFxLayerParams(layerId: string, effectSource: Record<st
   // A seek or a restart: carry on from a normal frame step.
   const dt = Number.isFinite(last) && frame.time > last && frame.time - last < 0.25 ? frame.time - last : 1 / 60;
   const demo = effectSource.handfxInput === 'demo';
+  // A dancer loop moves the look instead of the camera.
+  const dancing = kind === 'handfx' && usesDancer(effectSource);
+  const width = frame.width ?? outputSize[0];
+  const height = frame.height ?? outputSize[1];
   const input = {
-    width: frame.width ?? outputSize[0],
-    height: frame.height ?? outputSize[1],
+    width,
+    height,
     time: frame.time,
     dt,
     mirror: frame.mirror,
-    hands: demo ? handFxDemoHands(frame.time) : frame.handFrame?.hands ?? null,
-    pose: demo ? handFxDemoPose(frame.time) : frame.handFrame?.pose ?? null,
+    hands: dancing ? null : demo ? handFxDemoHands(frame.time) : frame.handFrame?.hands ?? null,
+    pose: dancing ? null : demo ? handFxDemoPose(frame.time) : frame.handFrame?.pose ?? null,
+    dancer: dancing ? dancerFrame(effectSource, frame.time, Math.max(0.2, width / Math.max(1, height))) : null,
     audio: frame.audio,
   };
   if (kind === 'handfx') {
     const scene = handFxApparitionParams(effectSource, input, state);
     // Show camera: the camera under the scene where its background is keyed away.
-    if (!demo && effectSource.handfxCameraOn !== false) {
+    if (!demo && !dancing && effectSource.handfxCameraOn !== false) {
       const opacity = Math.min(1, Math.max(0, Number(effectSource.handfxCameraOpacity ?? 1)));
       if (opacity > 0) scene.forge.underlay = { opacity, mirror: frame.mirror !== false };
     }

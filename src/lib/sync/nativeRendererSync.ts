@@ -77,8 +77,14 @@ import { getVisualAudioSnapshot, silentVisualAudio, visualAudio, type VisualAudi
 import { showAudioMotion } from '$lib/audio/audioMotion';
 import { mediaPipeSource } from '$lib/mediapipe/mediaPipeSource';
 import { apparitionFxKind, setApparitionFxHandSource, setApparitionFxOutputSize } from '$lib/forge/apparitionFxLayer';
+import { handFxNeedsCamera, setDancerBeatClock } from '$lib/dancer/dancerSource';
 
 setApparitionFxHandSource(() => ({ frame: mediaPipeSource.getLastFrame(), mirror: mediaPipeSource.isMirrored() }));
+// Dancer loops lock to the song: the launch clock's beat and tempo.
+setDancerBeatClock(() => {
+  const { beat, beatMs } = launchClockPosition();
+  return beatMs > 0 && Number.isFinite(beat) ? { beat, bpm: 60000 / beatMs } : null;
+});
 import { ghostAudioCommandFieldsFromVisualAudio } from '$lib/audio/ghostAudioUniform';
 import { createIsfAudioRowEncoder } from '$lib/audio/isfAudioRows';
 import { createAudioVisualPacker, type AudioVisualPacker } from '$lib/audio/audioVisualData';
@@ -2245,7 +2251,7 @@ export class NativeRendererSync {
       const route = this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
       // Show camera on a HandFX look: the camera is the layer's input, drawn under the scene.
       const effect = layer.source?.effectSource as unknown as Record<string, unknown> | undefined;
-      const camera = fxKind === 'handfx' && effect?.handfxInput !== 'demo' && effect?.handfxCameraOn !== false
+      const camera = fxKind === 'handfx' && handFxNeedsCamera(effect) && effect?.handfxCameraOn !== false
         ? cameraNativeLayerSource('') : null;
       return route && camera ? { ...route, inputSource: camera } : route;
     }
@@ -2267,7 +2273,7 @@ export class NativeRendererSync {
       const key = this.nativeGraphRouteKey(pluginKind, baseSource.id);
       if (this.nativeGraphRouteSuppressed(key, layer, null, effectPasses, includeWarningDisabled)) return null;
       const params = nativeGraphParamsForLayer(layer, pluginKind, undefined, this.latestLayers);
-      const inputSource = pluginKind === 'handfx' && params.handfxInput !== 'demo'
+      const inputSource = pluginKind === 'handfx' && handFxNeedsCamera(params)
         ? cameraNativeLayerSource('') : null;
       if (effectPasses) return { kind: pluginKind, key, baseSource, source, inputSource, effectPasses };
       return { kind: pluginKind, key, source, inputSource };
@@ -5791,11 +5797,11 @@ export class NativeRendererSync {
       const cameraParam = hasShaderContent(layer.type)
         ? (layer.gpuLayerContent?.params?.source as any)
         : null;
-      if (nativeGraphRoute?.kind === 'handfx' && nativeGraphScaledParams?.handfxInput !== 'demo') activeCameraDeviceIds.add('');
+      if (nativeGraphRoute?.kind === 'handfx' && handFxNeedsCamera(nativeGraphScaledParams)) activeCameraDeviceIds.add('');
       // A HandFX look drawn by Apparition still needs the camera and the trackers.
       if (nativeGraphRoute?.kind === 'forge' && apparitionFxKind(layer.source?.effectSource) === 'handfx') {
         const effect = layer.source!.effectSource as unknown as Record<string, any>;
-        if (effect.handfxInput !== 'demo') activeCameraDeviceIds.add('');
+        if (handFxNeedsCamera(effect)) activeCameraDeviceIds.add('');
         ensureHandFxTracking(effect);
       }
       if (cameraParam?.type === 'camera') {
