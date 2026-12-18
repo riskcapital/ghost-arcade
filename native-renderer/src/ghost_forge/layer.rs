@@ -718,7 +718,8 @@ impl ForgeSceneDesc {
                 p.bands = [audio0[1], audio2[1], audio0[2], audio0[3].max(audio2[2])];
             }
             if let Producer::Apparition(a) = producer {
-                a.audio = [audio0, [audio2[1], audio2[2], audio1[2], audio1[3]]];
+                // level, bass, mid, high (the high band, not treble) / kick, snare, beat phase, bpm.
+                a.audio = [[audio0[0], audio0[1], audio0[2], audio1[0]], [audio2[1], audio2[2], audio1[2], audio1[3]]];
             }
             if let Producer::Goo(g) = producer {
                 g.beat = audio2[1].max(audio0[3]);

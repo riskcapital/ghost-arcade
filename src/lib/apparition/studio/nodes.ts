@@ -1565,7 +1565,9 @@ export const FAMILY_LABELS: Record<Family, string> = {
   form: 'Forms & Emitters',
   deform: 'Deformers & Physics',
   look: 'Materials, Lights & Optics',
-  signal: 'Signals & Live Control',
+  signal: 'Sound & Motion',
+  fx: 'Atmosphere & Feedback',
+  custom: 'Custom code',
   output: 'Output',
 };
 
