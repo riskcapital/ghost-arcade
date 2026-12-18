@@ -98,7 +98,7 @@ const looks: GpuShaderLook[] = [
     label: 'Glass ballet',
     params: {
       dancer: 'aist-balletjazz', ink: [40, 36, 90], accent: [196, 186, 255], peak: [245, 250, 255], shedColor: [150, 220, 255],
-      rimColor: [200, 190, 255], beadFinish: '2', beads: 0.01, sparks: 0.015, flow: 0.12, ribbons: 0.2, ribbonLength: 0.6,
+      rimColor: [200, 190, 255], beadFinish: '2', beads: 0.01, sparks: 0.015, flow: 0.12, ribbons: 0.12, ribbonLength: 0.28,
       ribbonGlow: 2.5, shed: 0.08, shedBeats: '4', iris: 2.8, lens: 65, haze: 0.0015, rim: 0.8,
     },
   },
