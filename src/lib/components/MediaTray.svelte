@@ -67,6 +67,8 @@
   import { liveParamsTick, liveLayerValue } from '../audio/liveParams';
   import { modulationStore, setParamModSource, setParamModAmount, updateParamMod, setBaseValue, registerParamRanges, modKeyShader, hasModRange, rangeWithRestAt, type ModSource, type ParamModulation } from '../audio/modulation';
   import ModTray, { modSourceLabel } from './ModTray.svelte';
+  import JsDriveButton from './JsDriveButton.svelte';
+  import { pageWantsKeyboard } from '../renderer/jsKeyboardDrive';
   import { mediaTrayShaders } from '../stores/mediaTrayShaders';
   import { createDurableAssetRefFromFile, createAssetRefFromGeneratedBlob } from '../storage/assetRegistry';
   import { listScreenCaptureSources, screenCaptureSourcePickerAvailable, type ScreenCaptureSource } from '$lib/capture/screenSources';
@@ -4964,6 +4966,9 @@
         {/if}
         {#if selectedJSAnimation.type === 'p5js' && $selectedLayerId && !$activeBlock}
           <button class="edit-code-btn" onclick={() => openSketchEditor({ layerId: $selectedLayerId })} title="Edit this layer's sketch code">Edit code</button>
+        {/if}
+        {#if !$activeBlock && $selectedLayer?.source?.id && pageWantsKeyboard(selectedJSAnimation.jsAnimation.htmlCode)}
+          <JsDriveButton sourceId={$selectedLayer.source.id} />
         {/if}
         <button class="close-params" onclick={() => selectedJSAnimation = null}>x</button>
       </div>
