@@ -3,6 +3,8 @@ import { isInk } from '$lib/forge/inkIds';
 import { hasShaderContent } from '$lib/types';
 import { reelParams } from '$lib/forge/particleReel';
 import { isReel } from '$lib/forge/particleForms';
+import { choreographParams } from '$lib/forge/choreograph';
+import { isChoreo } from '$lib/forge/choreographIds';
 import { stageParams } from '$lib/forge/apparitionStage';
 import { orreryParams } from '$lib/forge/chronoOrrery';
 import { floraParams } from '$lib/forge/obsidianFlora';
@@ -889,6 +891,11 @@ function forgeShaderLayerParams(
   if (isInk(forgeShader)) return withQualityTier(inkParams(forgeShader, layer.gpuLayerContent?.params, motion), quality);
   if (isReel(forgeShader)) {
     const scene = reelParams(forgeShader, layer.gpuLayerContent?.params, motion, quality.tier);
+    return withQualityTier(scene, quality);
+  }
+  // A dancer Specter: this frame's skeleton on the output's stage.
+  if (isChoreo(forgeShader)) {
+    const scene = choreographParams(layer.gpuLayerContent?.params, motion, quality.tier, { time: engineNowMs() / 1000, aspect: apparitionOutputAspect(), key: layer.id });
     return withQualityTier(scene, quality);
   }
   if (forgeShader === 'forge-orrery') return withQualityTier(withAudioMotion(orreryParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);

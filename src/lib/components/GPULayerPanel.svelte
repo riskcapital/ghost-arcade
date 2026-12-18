@@ -43,6 +43,8 @@
   import MusicMotionControl from './MusicMotionControl.svelte';
   import { isAudioMotionSpecter, layerMusicMotion, SPECTER_MOTION_INPUTS } from '../audio/audioMotion';
   import ApparitionPanel from '../apparition/ApparitionPanel.svelte';
+  import { importBvhFile } from '../dancer/importMotion';
+  import { DANCER_LIBRARY, DANCER_SOURCE_CREDIT } from '../dancer/catalog';
   import { apparitionSystems } from '../apparition/registry';
 
   // Media-source picker support (for shaders with kind: 'media-source'
@@ -464,6 +466,26 @@
     scheduleHistorySnapshot(`gpu-param:${layerId}:${p.key}`);
   }
 
+  // A dancer Specter's loop: the bundled loops' credits, or the user's own motion.
+  let motionMessage = '';
+  function dancerCredit(id: unknown): string {
+    const entry = DANCER_LIBRARY.find((d) => d.id === id);
+    return entry ? DANCER_SOURCE_CREDIT[entry.source] : '';
+  }
+  async function importDancerMotion(file: File | undefined, input: HTMLInputElement) {
+    if (!file || !layerId) return;
+    motionMessage = 'Reading the motion…';
+    try {
+      const { seconds, ...motion } = await importBvhFile(file);
+      project.updateGPULayerParams(layerId, { dancer: 'imported', dancerMotion: motion });
+      recordDiscreteAction();
+      motionMessage = `${motion.name}: a ${seconds.toFixed(1)} s loop`;
+    } catch (error) {
+      motionMessage = `This file could not be used. ${error instanceof Error ? error.message : ''}`.trim();
+    }
+    input.value = '';
+  }
+
   function setParam(key: string, value: any) {
     if (!layerId) return;
     project.updateGPULayerParams(layerId, { [key]: value });
@@ -602,6 +624,14 @@
                 {/each}
               </select>
             </div>
+            {#if p.key === 'dancer' && _optValues.includes('imported')}
+              <label class="mini-action wide file-pick">
+                Import motion (BVH)…
+                <input type="file" accept=".bvh" hidden onchange={(e) => importDancerMotion(e.currentTarget.files?.[0], e.currentTarget)} />
+              </label>
+              {#if motionMessage}<p class="dancer-note" role="status">{motionMessage}</p>{/if}
+              {#if dancerCredit(paramValue(p))}<p class="dancer-note">{dancerCredit(paramValue(p))}</p>{/if}
+            {/if}
           {:else if p.kind === 'media-source'}
             <!-- Media-source picker: thumbnail grid of media library
                  items + dropdown of media layers + one-off file
@@ -914,6 +944,7 @@
     border-radius: var(--ga-r-hard);
   }
 
+  .dancer-note { margin: 4px 0 2px; color: var(--ga-ink-2); font-size: var(--ga-text-meta); line-height: 1.4; }
   .src-awaiting-hint { font-size: var(--ga-text-meta); line-height: 1.35; color: #d1a54a; margin: -2px 0 8px; }
   .mini-x { background: transparent; border: 1px solid var(--ga-line-2); color: var(--ga-ink-2); width: var(--ga-control-h-sm); height: var(--ga-control-h-sm); border-radius: var(--ga-r-hard); cursor: pointer; font-size: 14px; }
   .mini-x:hover { color: var(--ga-ink-0); border-color: var(--ga-line-3); }
