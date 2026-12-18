@@ -35,7 +35,10 @@ export type AutoMapProjector = {
   plan: PatternPlan;    // kept so each outlined surface can be fitted on its own
   decoded: Decoded;
   white: Capture;       // the fully lit photo, for finding visible edges
-  /** Every stripe photo, in plan order: kept for the run's diagnostics (replayed offline). */
+  /** Every stripe photo, in plan order: kept for the run's diagnostics
+   *  (replayed offline). Only the first projector keeps them (the replay
+   *  bundle is built for it); the others let their raw stack go after
+   *  decoding, about 30-120 MiB each. */
   captures?: Capture[];
   /** Milliseconds: photographing the stripes, decoding them. */
   timings?: { captureMs: number; decodeMs: number };
@@ -122,7 +125,7 @@ export async function runAutoMap(
         const fit = fitHomography(plan, decoded);
         if (fit.cornersInPhoto.every(p => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1)) { corners = fit.cornersInPhoto; rmsPx = fit.rmsPx; }
       } catch { /* not one plane: expected for an object */ }
-      projectors.push({ id: screen.id, name: screen.name, width: screen.width, height: screen.height, ...(validRegion(screen.region) ? { region: screen.region } : {}), corners, rmsPx, coverage: decoded.coverage, plan, decoded, white, captures, timings });
+      projectors.push({ id: screen.id, name: screen.name, width: screen.width, height: screen.height, ...(validRegion(screen.region) ? { region: screen.region } : {}), corners, rmsPx, coverage: decoded.coverage, plan, decoded, white, ...(index === 0 ? { captures } : {}), timings });
     }
     // Depth last, with the projector dark so its light cannot disturb the LiDAR.
     if (camera.depth) {
@@ -221,14 +224,28 @@ export async function uprightTurn(): Promise<{ turn: 0 | 90 | 180 | 270; gravity
   });
 }
 
-export async function openAutoMapCamera(preview?: HTMLVideoElement, turn: 0 | 90 | 180 | 270 = 0): Promise<AutoMapCamera & { stop(): void; setTurn(turn: 0 | 90 | 180 | 270): void }> {
+/** The camera open was cancelled (its owner closed) before it finished. */
+export const AUTO_MAP_CAMERA_CANCELLED = 'The camera was closed before it started.';
+
+export async function openAutoMapCamera(preview?: HTMLVideoElement, turn: 0 | 90 | 180 | 270 = 0, signal?: AbortSignal): Promise<AutoMapCamera & { stop(): void; setTurn(turn: 0 | 90 | 180 | 270): void }> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('The camera is unavailable here. Open the installed app.');
+  if (signal?.aborted) throw new Error(AUTO_MAP_CAMERA_CANCELLED);
   const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } } });
   const video = preview ?? document.createElement('video');
-  video.playsInline = true; video.muted = true; video.srcObject = stream;
-  await video.play();
-  for (let i = 0; i < 100 && !video.videoWidth; i++) await wait(50);
-  if (!video.videoWidth) { stream.getTracks().forEach(t => t.stop()); throw new Error('The camera did not start.'); }
+  // Until the camera is handed over, any failure or a close of its owner
+  // releases it here: a late camera never outlives the screen that asked.
+  const release = () => { stream.getTracks().forEach(t => t.stop()); if (video.srcObject === stream) video.srcObject = null; };
+  try {
+    if (signal?.aborted) throw new Error(AUTO_MAP_CAMERA_CANCELLED);
+    video.playsInline = true; video.muted = true; video.srcObject = stream;
+    await video.play();
+    for (let i = 0; i < 100 && !video.videoWidth && !signal?.aborted; i++) await wait(50);
+    if (signal?.aborted) throw new Error(AUTO_MAP_CAMERA_CANCELLED);
+    if (!video.videoWidth) throw new Error('The camera did not start.');
+  } catch (err) {
+    release();
+    throw err;
+  }
   // Enough pixels to resolve the finest stripes without a slow decode.
   const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
   const rawWidth = Math.round(video.videoWidth * scale), rawHeight = Math.round(video.videoHeight * scale);

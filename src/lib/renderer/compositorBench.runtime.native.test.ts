@@ -737,7 +737,7 @@ async function snapshot(rpc: ReturnType<typeof core>, method: string, params: Co
 
 async function readView(rpc: ReturnType<typeof core>, view: string): Promise<any> {
   if (view === 'program') return snapshot(rpc, 'frame_snapshot', { include_pixels: true });
-  if (view.startsWith('deck:')) return snapshot(rpc, 'frame_snapshot', { deck_monitor: view.slice(5), include_pixels: true });
+  if (view.startsWith('deck:')) return snapshot(rpc, 'frame_snapshot', { metrics: true, deck_monitor: view.slice(5), include_pixels: true });
   if (view === 'record') return snapshot(rpc, 'output_shared_texture_snapshot', { include_pixels: true, capture_source: 'record_target' });
   return snapshot(rpc, 'output_shared_texture_snapshot', { include_pixels: true, capture_source: view });
 }

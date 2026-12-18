@@ -527,7 +527,7 @@ impl RenderState {
                 export.height.max(1),
                 "Ghost Render Core Output Export Frame",
             )?;
-            self.last_frame_metrics = Some(readback.metrics.clone());
+            self.last_frame_metrics = readback.metrics.clone().or(self.last_frame_metrics.take());
             return Ok(readback);
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]

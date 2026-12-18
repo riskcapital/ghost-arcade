@@ -127,7 +127,7 @@ testSuite('HAP compressed textures through native output', () => {
         { type: 'set_media_source_playback', source_id: 'raw-hap', uri, source_type: 'video', time_seconds: 0, paused: true, decode_width:64, decode_height:64, duration_seconds:1, seek_generation:1 },
       ]);
       await waitUntil(() => rpc.send('status'), s => s.native_video_sessions.some((v:any) => v.source_id==='raw-hap' && v.frames_presented > 0), 'video first frame');
-      const cropPreview = await rpc.send('frame_snapshot', {source_id:'raw-hap',max_dim:64,include_pixels:true});
+      const cropPreview = await rpc.send('frame_snapshot', {metrics: true, source_id:'raw-hap',max_dim:64,include_pixels:true});
       expect([cropPreview.width,cropPreview.height]).toEqual([64,64]);
       const cropPixels = Buffer.from(cropPreview.rgba_b64,'base64');
       for (const y of [16,48]) for (const x of [8,32,56]) for (let c=0;c<4;c++) {
@@ -269,7 +269,7 @@ testSuite('HAP compressed textures through native output', () => {
         pixels[offset+3]=y<32?255:128;
       }
       await rpc.commands([{type:'upload_source_frame',source_id:'crop-image',width:64,height:64,seq:1,rgba_b64:pixels.toString('base64')}]);
-      const image=await rpc.send('frame_snapshot',{source_id:'crop-image',max_dim:64});
+      const image=await rpc.send('frame_snapshot',{metrics: true, source_id:'crop-image',max_dim:64});
       const actual=Buffer.from(image.rgba_b64,'base64');
       for(const y of [16,48]) for(const x of [16,48]) for(let c=0;c<4;c++) {
         const offset=(y*64+x)*4+c;expect(Math.abs(actual[offset]-pixels[offset])).toBeLessThanOrEqual(2);
@@ -280,7 +280,7 @@ testSuite('HAP compressed textures through native output', () => {
         {type:'bind_isf_shader',layer_id:'crop-shader',shader_id:'crop-gradient'},
         {type:'render_isf_to_layer',layer_id:'crop-shader'}
       ]);
-      const shader=await rpc.send('frame_snapshot',{source_id:'browser-shader-id',layer_id:'crop-shader',max_dim:64});
+      const shader=await rpc.send('frame_snapshot',{metrics: true, source_id:'browser-shader-id',layer_id:'crop-shader',max_dim:64});
       const shaderPixels=Buffer.from(shader.rgba_b64,'base64');
       // A shader renders at its layer's shape: this layer is a quarter of
       // the canvas wide, so its picture is tall and narrow, longest side 64.

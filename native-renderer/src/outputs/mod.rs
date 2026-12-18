@@ -12,6 +12,8 @@ mod dome;
 pub(crate) use dome::*;
 mod record;
 pub(crate) use record::*;
+mod record_stop;
+pub(crate) use record_stop::*;
 mod export;
 pub(crate) use export::*;
 mod slices;

@@ -41,7 +41,7 @@ import type { ShowTrackClipState, ShowTrackFrame, ShowTrackState } from './showT
 
 export const SHOW_SOURCE_PREFIX = 'show:';
 /** Anchor key of a track's crossfade helper (showTrackScene's suffix). */
-const XFADE_KEY_SUFFIX = '::xf';
+export const XFADE_KEY_SUFFIX = '::xf';
 /** Manual clock: re-anchor past half of a 60 fps frame. */
 export const SHOW_MANUAL_REANCHOR_SECONDS = 0.5 / 60;
 /** A pre-rolled session is taken over as it is when the clip binds this

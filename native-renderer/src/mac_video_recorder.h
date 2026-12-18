@@ -36,6 +36,17 @@ int ghost_mac_recorder_finish(GhostMacVideoRecorder *recorder, uint64_t *frames,
                               double *duration_seconds, char *error,
                               size_t error_capacity);
 
+// Start finalizing without waiting: marks the input finished and asks the
+// writer to finish. Returns 1 when finishing began (or already had), -1 on
+// error. Poll with ghost_mac_recorder_poll_finish.
+int ghost_mac_recorder_begin_finish(GhostMacVideoRecorder *recorder, char *error,
+                                    size_t error_capacity);
+
+// 0 while the writer is still finishing, 1 once the file is complete, -1 if
+// the writer failed or was cancelled (error filled in).
+int ghost_mac_recorder_poll_finish(GhostMacVideoRecorder *recorder, char *error,
+                                   size_t error_capacity);
+
 uint64_t ghost_mac_recorder_frames(const GhostMacVideoRecorder *recorder);
 double ghost_mac_recorder_duration(const GhostMacVideoRecorder *recorder);
 

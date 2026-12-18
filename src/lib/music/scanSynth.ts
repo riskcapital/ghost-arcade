@@ -110,3 +110,55 @@ export class ScanSynth {
     }
   }
 }
+
+/** What a scan read gets back from the core's live-output tap. */
+export interface ScanTapReply {
+  unchanged?: boolean;
+  frame_seq?: number;
+  width?: number;
+  height?: number;
+  rgba_b64?: string;
+}
+
+export interface ScanFrame {
+  pixels: Uint8Array;
+  width: number;
+  height: number;
+  rowBytes: number;
+}
+
+/**
+ * The scan's view of the picture: a small read of the frame the core has
+ * already drawn for the projector (no extra render), held while the picture
+ * does not change so the moving line reuses it. A read that comes back after
+ * the scan was stopped (or restarted) is dropped.
+ */
+export class ScanFrameTap {
+  private held: ScanFrame | null = null;
+  private heldSeq: number | null = null;
+  private generation = 0;
+
+  constructor(private read: (sinceFrame: number | null) => Promise<ScanTapReply | null>) {}
+
+  /** Stop: forget the held picture and retire any read in flight. */
+  invalidate(): void {
+    this.generation++;
+    this.held = null;
+    this.heldSeq = null;
+  }
+
+  /** The current picture, or null when there is none or the scan stopped meanwhile. */
+  async frame(): Promise<ScanFrame | null> {
+    const generation = this.generation;
+    const reply = await this.read(this.held ? this.heldSeq : null);
+    if (generation !== this.generation) return null;
+    if (reply?.unchanged && this.held) return this.held;
+    if (!reply?.rgba_b64 || !reply.width || !reply.height) return null;
+    const raw = atob(reply.rgba_b64);
+    const pixels = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) pixels[i] = raw.charCodeAt(i);
+    this.held = { pixels, width: reply.width, height: reply.height, rowBytes: pixels.length / reply.height };
+    this.heldSeq = typeof reply.frame_seq === 'number' ? reply.frame_seq : null;
+    return this.held;
+  }
+}
