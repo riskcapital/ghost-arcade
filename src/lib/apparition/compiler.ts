@@ -486,7 +486,7 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     if (v > MAX_MESH_VERTICES) issues.push({ node: m.chain[0].id, message: `${m.name} needs ${v.toLocaleString('en-US')} vertices; one mesh can hold ${MAX_MESH_VERTICES.toLocaleString('en-US')}` });
   }
   const hasSubsystem = !!(source(out.id, 'pelagic') || source(out.id, 'matter') || source(out.id, 'glass') ||
-    (into.get(`${out.id}:cloth`)?.length) || (into.get(`${out.id}:surfaces`)?.length) || source(out.id, 'particles') || source(out.id, 'goo') || source(out.id, 'field') || source(out.id, 'ink'));
+    (into.get(`${out.id}:cloth`)?.length) || (into.get(`${out.id}:surfaces`)?.length) || (into.get(`${out.id}:media`)?.length) || source(out.id, 'particles') || source(out.id, 'goo') || source(out.id, 'field') || source(out.id, 'ink'));
   if (!meshes.length && !hasSubsystem)
     issues.push({ node: out.id, message: graph.nodes.some(n => n.type === 'inkPlate')
       ? 'Connect Ink World to the Ink port on Apparition Output'
@@ -748,6 +748,14 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
     if (passes.length > 6) issues.push({ node: out.id, message: `${passes.length} picture effects; a system can run 6` });
     if (passes.length) post = { passes: passes.slice(0, 6), ...(pictures.size ? { picture: [...pictures][0] } : {}) };
   }
+  // Media forms: the person's own models, splats, SVGs and text, drawn by the core's own paths.
+  const media = (into.get(`${out.id}:media`) ?? []).flatMap((f) => {
+    stageNodes.add(f.node);
+    const d = defs.get(f.node)?.media?.(ctx(nodes.get(f.node)!));
+    return d ? [d] : [];
+  });
+  if (media.length > 4) issues.push({ node: out.id, message: `${media.length} media forms; a system can show 4` });
+  if (media.filter((m) => m.kind === 'text' || m.kind === 'svg').length > 1) issues.push({ node: out.id, message: 'a system can show one text or SVG as itself; use Shape for more' });
   const motion = memoryNode ? NODE_BY_TYPE.get('memory')!.motion!(ctx(memoryNode)) : { speed: 1, pressure: 0.3, fracture: 0.3, memory: 0.5, regrowth: 0.5 };
   const capabilities: ApparitionCapability[] = [];
   if (fluid) capabilities.push('fluid');
@@ -794,6 +802,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       ...(inkPlate ? { inkPlate } : {}),
       ...(pfield ? { field: pfield } : {}),
       ...(post ? { post } : {}),
+      ...(media.length ? { media: media.slice(0, 4) } : {}),
       fog: { density: smokeNode?.def.smoke?.(ctx(smokeNode.node)) ?? (world ? 0.004 : 0.008), ...(envData?.fog ?? {}) },
       optics: {
         bloom: cam?.bloom ?? flight?.bloom ?? (world ? 0.095 : 0.04),

@@ -265,13 +265,41 @@ function addCompanion(g: ApparitionGraph, rand: Rand): boolean {
 }
 
 /** The draw for a seed. */
-export function wildMixGraph(rand: Rand, intensity: 'low' | 'medium' | 'wild', seed: number): ApparitionGraph {
+const WORDS = ['GHOST', 'ARCADE', 'LIVE', 'NOW', 'ECHO', 'SIGNAL', 'DREAM'];
+
+/** One of the person's media (or a word) as a form: shown as itself, or as pieces a Scatter places. */
+function addMedia(g: ApparitionGraph, rand: Rand, media: Array<{ kind: string; source: string }>): boolean {
+  return attempt(g, (next) => {
+    const out = next.nodes.find((n) => n.type === 'output');
+    if (!out || next.wires.some((w) => w.to.node === out.id && w.to.port === 'ink')) return false;
+    const pickOne = media.length && rand() < 0.7 ? pick(rand, media) : { kind: 'text', source: '' };
+    const m = addNode(next, 'mediaForm', {
+      kind: pickOne.kind, source: pickOne.source, text: pick(rand, WORDS), font: pick(rand, ['Inter', 'Futura', 'Didot', 'Helvetica Neue']),
+      y: 0.9 + (rand() - 0.5) * 0.4, scale: 0.6 + rand() * 0.8, spin: (rand() - 0.5) * 0.6,
+    });
+    const pieces = (pickOne.kind === 'text' || pickOne.kind === 'svg') && rand() < 0.6;
+    if (pieces) {
+      const sc = addNode(next, 'scatter', { layout: pick(rand, ['sphere', 'ring', 'spiral', 'dancer', 'wave']), keep: 0.5 + rand() * 0.5, scale: 0.6 + rand() * 0.8, spread: 0.6 + rand() });
+      const mat = addNode(next, 'pbrMetal', { metallic: rand(), roughness: 0.05 + rand() * 0.4, glow: rand() * 1.5 });
+      const dress = addNode(next, 'dressForm');
+      connect(next, { from: { node: m.id, port: 'shape' }, to: { node: sc.id, port: 'in' } });
+      connect(next, { from: { node: sc.id, port: 'out' }, to: { node: dress.id, port: 'in' } });
+      connect(next, { from: { node: mat.id, port: 'out' }, to: { node: dress.id, port: 'material' } });
+      return connect(next, { from: { node: dress.id, port: 'out' }, to: { node: out.id, port: 'forms' } });
+    }
+    return connect(next, { from: { node: m.id, port: 'out' }, to: { node: out.id, port: 'media' } });
+  });
+}
+
+export function wildMixGraph(rand: Rand, intensity: 'low' | 'medium' | 'wild', seed: number, media: Array<{ kind: string; source: string }> = []): ApparitionGraph {
   const { g, kind } = base(rand, intensity, seed);
   g.id = 'wild-mix';
   g.label = `Wild mix ${(seed >>> 0).toString(36).toUpperCase().slice(-4)}`;
   g.description = 'A Wild mix draw: ' + kind + ' crossed with other families.';
   const n = intensity === 'low' ? 1 : intensity === 'medium' ? 2 : 3;
   if (kind !== 'ink' && rand() < 0.5) addCompanion(g, rand);
+  // The person's own models, splats and logos (or a word) join some draws.
+  if (kind !== 'ink' && rand() < (media.length ? 0.45 : 0.15)) addMedia(g, rand, media);
   for (let i = 0; i < n + Math.floor(rand() * 2); i++) wireSound(g, rand);
   const effects = rand() < (kind === 'ink' ? 0.55 : 0.6) ? 1 + Math.floor(rand() * Math.min(3, n + 1)) : 0;
   for (let i = 0; i < effects; i++) addEffect(g, rand);

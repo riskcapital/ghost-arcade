@@ -67,7 +67,7 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     }
     // Kick Burst (b_burst)
     {
-    s.p += s.dir * kick() * sig(5u) * t;
+    s.p += s.dir * kick() * 0.03 * t;
     }
     // Inner Reveal Glow (b_pulse)
     {
