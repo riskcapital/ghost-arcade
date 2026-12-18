@@ -71,6 +71,8 @@ export function handleOutputPreviewRequest(msg: { on?: unknown; width?: unknown 
   width = previewWidth(msg.width);
   if (expireTimer) clearTimeout(expireTimer);
   expireTimer = setTimeout(stop, EXPIRE_MS);
+  // A new width while already streaming resizes the read, not just the send.
+  if (mirror) mirror.update({ maxDim: Math.max(512, width) });
   if (mirror || browserTimer) return;
   if (isElectron && NATIVE_ENGINE_ONLY) {
     // The core's composited output (the browser canvas is only an underlay here).
