@@ -1050,8 +1050,9 @@ struct VsOut {
   var nrm = p1.xyz;
   let tri = f32(vi / 3u);
 
-  var bary = vec3<f32>(0.0);
-  bary[vi % 3u] = 1.0;
+  // By select: FXC (D3D12's fallback compiler) cannot write a vector at a
+  // dynamic index (X3500).
+  var bary = select(vec3<f32>(0.0), vec3<f32>(1.0), vec3<u32>(0u, 1u, 2u) == vec3<u32>(vi % 3u));
 
   // Deformation (object space, before transform).
   pos = m_deform(pos, nrm);

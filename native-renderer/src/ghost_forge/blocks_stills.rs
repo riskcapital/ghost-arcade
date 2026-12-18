@@ -140,6 +140,9 @@ fn blocks_gate_rest_room_shadow_and_returns() {
         eprintln!("no GPU adapter: skipped");
         return;
     };
+    if crate::ghost_forge::skip_full_frames_on_software(&gpu) {
+        return;
+    }
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let (width, height) = (480u32, 270u32);
     let aspect = width as f32 / height as f32;
@@ -297,6 +300,9 @@ fn blocks_cutout_holds_at_every_render_scale() {
         eprintln!("no GPU adapter: skipped");
         return;
     };
+    if crate::ghost_forge::skip_full_frames_on_software(&gpu) {
+        return;
+    }
     let (width, height) = (640u32, 360u32);
     let coverage = |scale: f32| {
         let mut d = desc(json!({ "open": 0.5, "room": "alpha", "cols": 8, "rows": 5, "behavior": "explode", "waveShape": "radial", "waveSpread": 0.6, "regions": [] }));

@@ -81,10 +81,12 @@ fn sweep(@builtin(global_invocation_id) id: vec3u) {
     var least = NONE;
     for (var k = 0u; k < n; k++) {
         let s = select(k, n - 1u - k, cp.b.y == 1u);
-        var c = vec3u(0u);
-        c[axis] = s;
-        c[u] = id.x;
-        c[v] = id.y;
+        // Built with selects, not by writing c[axis]: a local vector written
+        // at a dynamic index does not compile under D3D12's FXC (X3500).
+        let lane = vec3u(0u, 1u, 2u);
+        let c = select(vec3u(0u), vec3u(s), lane == vec3u(axis))
+            + select(vec3u(0u), vec3u(id.x), lane == vec3u(u))
+            + select(vec3u(0u), vec3u(id.y), lane == vec3u(v));
         let i = index_of(c);
         if (!open(i)) { carry = false; least = NONE; continue; }
         if (cp.b.z == 1u) {

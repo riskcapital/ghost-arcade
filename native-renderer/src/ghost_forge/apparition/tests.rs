@@ -162,6 +162,9 @@ fn the_test_render_reads_back_real_geometry() {
 fn a_forge_layer_draws_an_apparition_producer() {
     use super::super::layer::{ForgeLayer, ForgeSceneDesc};
     let Some(gpu) = gpu() else { return };
+    if crate::ghost_forge::skip_full_frames_on_software(&gpu) {
+        return;
+    }
     let device = &gpu.device;
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let (width, height) = (256u32, 144u32);

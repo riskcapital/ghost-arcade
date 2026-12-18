@@ -181,7 +181,9 @@ fn fs_block(in: GlassOut) -> @location(0) vec4f {
     for (var c = 0u; c < 3u; c++) {
         var o = refract(t, -ne, ior + (f32(c) - 1.0) * G.lift.z * 2.0);
         if (dot(o, o) < 1e-6) { o = reflect(t, -ne); }
-        trans[c] = behind(q + lift, o)[c];
+        // Lane c of the sample, by select: FXC (D3D12) cannot write a
+        // vector at a dynamic index (X3500).
+        trans += select(vec3f(0.0), behind(q + lift, o), vec3u(0u, 1u, 2u) == vec3u(c));
     }
     let f = fresnel(dot(-v, n));
     let color = trans * exp(-G.absorb.rgb * path) * (1.0 - f) + surface_reflection(pw, n, v);
@@ -207,7 +209,7 @@ fn fs_orb(in: GlassOut) -> @location(0) vec4f {
         let ne = normalize(exit - center);
         var o = refract(t, -ne, ior);
         if (dot(o, o) < 1e-6) { o = reflect(t, -ne); }
-        trans[c] = behind(exit, o)[c];
+        trans += select(vec3f(0.0), behind(exit, o), vec3u(0u, 1u, 2u) == vec3u(c));
         path += s / 3.0;
     }
     let f = fresnel(dot(-v, n));
