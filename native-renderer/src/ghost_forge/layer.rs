@@ -1120,6 +1120,9 @@ pub(crate) struct ForgeLayer {
     pub(crate) model_texture: Option<wgpu::TextureView>,
     /// The `forge_models` upload each model mesh was last built from.
     model_generations: HashMap<String, u64>,
+    /// The graph-buffer revisions each synced model mesh was last copied
+    /// from: an unchanged static model is not copied again every frame.
+    model_sync_revisions: HashMap<String, u64>,
     /// Deforming models' posed copies (`model_deform.rs`), by mesh key.
     deformed: HashMap<String, Option<super::model_deform::Deformed>>,
     deform_pipe: Option<super::model_deform::DeformPipeline>,
@@ -1319,6 +1322,7 @@ impl ForgeLayer {
             splat_error: None,
             model_texture: None,
             model_generations: HashMap::new(),
+            model_sync_revisions: HashMap::new(),
             deformed: HashMap::new(),
             deform_pipe: None,
             model_parts: HashMap::new(),
@@ -1392,21 +1396,92 @@ impl ForgeLayer {
         indices: &wgpu::Buffer,
         index_bytes: u64,
     ) {
+        self.sync_model_revision(device, encoder, source_id, vertices, vertex_bytes, indices, index_bytes, None);
+    }
+
+    /// `sync_model`, skipping the copy when `revision` (the source buffers'
+    /// content revision, `None` when a GPU pass may write them) has not
+    /// moved since the last copy. Animated uploads bump it, so they still
+    /// copy every time they change.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sync_model_revision(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        source_id: &str,
+        vertices: &wgpu::Buffer,
+        vertex_bytes: u64,
+        indices: &wgpu::Buffer,
+        index_bytes: u64,
+        revision: Option<u64>,
+    ) {
         let key = format!("model:{source_id}");
         let vertex_bytes = vertex_bytes.min(vertices.size()) / VERTEX_BYTES * VERTEX_BYTES;
         let index_count = (index_bytes.min(indices.size()) / 4 / 3 * 3) as u32;
         match self.meshes.get(&key) {
             Some(mesh) if mesh.vertices.size() == vertex_bytes.max(4) && mesh.index_count == index_count => {
+                if revision.is_some() && self.model_sync_revisions.get(&key) == revision.as_ref() {
+                    return;
+                }
                 if vertex_bytes > 0 && index_count > 0 {
                     encoder.copy_buffer_to_buffer(vertices, 0, &mesh.vertices, 0, vertex_bytes);
                     encoder.copy_buffer_to_buffer(indices, 0, &mesh.indices, 0, index_count as u64 * 4);
+                    #[cfg(test)]
+                    MODEL_COPIES.with(|c| c.set(c.get() + 1));
                 }
             }
             _ => {
                 let mesh = GpuMesh::copy_from(device, encoder, vertices, vertex_bytes, indices, index_count);
-                self.meshes.insert(key, mesh);
+                self.meshes.insert(key.clone(), mesh);
+                #[cfg(test)]
+                MODEL_COPIES.with(|c| c.set(c.get() + 1));
             }
         }
+        match revision {
+            Some(revision) => self.model_sync_revisions.insert(key, revision),
+            None => self.model_sync_revisions.remove(&key),
+        };
+    }
+
+    /// Drop the assets of producers that left the scene: file splat loads,
+    /// their clouds and state, and model meshes with their parts. A stable
+    /// layer can live through many graph changes, and without this every
+    /// cloud and model it ever drew stayed resident (and a held splat load
+    /// escaped the idle-load limit). Assets set from outside the scene
+    /// (`set_mesh`, `set_splats`, the built-in spores) are left alone.
+    pub(crate) fn release_departed_assets(&mut self, desc: &ForgeSceneDesc) {
+        let mut splats: Vec<String> = Vec::new();
+        let mut models: Vec<String> = Vec::new();
+        for producer in &desc.producers {
+            match producer {
+                Producer::Splat { id, path, .. } if !path.is_empty() => splats.push(if id.is_empty() { path.clone() } else { id.clone() }),
+                Producer::Model { source_id, .. } => models.push(format!("model:{source_id}")),
+                _ => {}
+            }
+        }
+        // Only file-backed clouds have a load: those are the ones the scene owns.
+        let departed: Vec<String> = self.splat_loads.keys().filter(|key| !splats.contains(key)).cloned().collect();
+        for key in departed {
+            self.splat_loads.remove(&key);
+            self.splat_clouds.remove(&key);
+            self.splat_cloud_paths.remove(&key);
+            self.splat_state.remove(&key);
+        }
+        let departed: Vec<String> = self.model_generations.keys().chain(self.model_sync_revisions.keys())
+            .filter(|key| !models.contains(key)).cloned().collect();
+        for key in departed {
+            self.meshes.remove(&key);
+            self.model_parts.remove(&key);
+            self.model_generations.remove(&key);
+            self.model_sync_revisions.remove(&key);
+        }
+    }
+
+    /// What the layer holds, for leak checks: (file splat loads, clouds,
+    /// model meshes).
+    #[cfg(test)]
+    pub(crate) fn asset_counts(&self) -> (usize, usize, usize) {
+        (self.splat_loads.len(), self.splat_clouds.len(), self.meshes.keys().filter(|k| k.starts_with("model:")).count())
     }
 
     /// A model's mesh from `forge_models` (`upload_forge_model`), rebuilt
@@ -1590,6 +1665,8 @@ impl ForgeLayer {
             self.stage_owner = owner.map(str::to_owned);
         }
         self.last_angle = angle;
+        // Assets of producers no longer in the scene are let go.
+        self.release_departed_assets(desc);
         // Deforming models: pose each one's rest vertices into its copy,
         // before glass voxelizes a model, so it takes the posed shape.
         self.deformed.retain(|key, _| desc.producers.iter().any(|p| matches!(p, Producer::Model { source_id, deform: Some(_), .. } if format!("model:{source_id}") == *key)));
@@ -2617,7 +2694,11 @@ impl crate::App {
                 if let (Some(vertices), Some(indices)) =
                     (buffers.get(&format!("model3d:{safe}:mesh")), buffers.get(&format!("model3d:{safe}:indices")))
                 {
-                    layer.sync_model(&renderer.device, &mut encoder, source_id, &vertices.buffer, vertices.byte_length, &indices.buffer, indices.byte_length);
+                    // Read-only model buffers change only by upload: copy them only when one landed.
+                    let read_only = |b: &crate::NativeComputeGraphGpuBuffer| matches!(b.kind, crate::NativeComputeBufferBindingKind::StorageRead);
+                    let revision = (read_only(vertices) && read_only(indices))
+                        .then(|| vertices.revision.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ indices.revision);
+                    layer.sync_model_revision(&renderer.device, &mut encoder, source_id, &vertices.buffer, vertices.byte_length, &indices.buffer, indices.byte_length, revision);
                 } else if let Some(asset) = super::forge_models::get(source_id) {
                     // A model layer drawn by the Forge: its mesh came by `upload_forge_model`.
                     layer.set_model_asset(&renderer.device, source_id, &asset);
@@ -3284,4 +3365,77 @@ fn glass_budget_requires_fresh_samples_and_sustained_load() {
     assert_eq!(b.quarters(), 2);
     b.observe(None, 347, 25., 60);
     assert_eq!(b.quarters(), 4);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Model syncs that copied (tests).
+    static MODEL_COPIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod asset_lifetime_tests {
+    use super::*;
+    use wgpu::util::DeviceExt;
+
+    fn model_buffers(device: &wgpu::Device, fill: f32) -> (wgpu::Buffer, wgpu::Buffer) {
+        let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
+        let vertices = vec![fill; 8 * 3];
+        let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&vertices), usage });
+        let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&[0u32, 1, 2]), usage });
+        (vb, ib)
+    }
+
+    #[test]
+    fn producers_cycled_through_one_layer_leave_no_assets_behind() {
+        let Some(gpu) = crate::ghost_forge::test_gpu() else { return };
+        let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, 64, 64, wgpu::TextureFormat::Rgba8Unorm);
+        for i in 0..20 {
+            let model = format!("model-{i}");
+            let (vb, ib) = model_buffers(&gpu.device, i as f32);
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            layer.sync_model_revision(&gpu.device, &mut encoder, &model, &vb, 96, &ib, 12, Some(i + 1));
+            gpu.queue.submit([encoder.finish()]);
+            // A file splat that never finishes reading holds a load.
+            layer.splat_loads.insert(format!("splat-{i}"), SplatLoad::start(format!("/nonexistent/ga-{i}.ply"), 1000));
+            let desc = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "producers": [
+                { "kind": "model", "sourceId": model },
+                { "kind": "splat", "id": format!("splat-{i}"), "path": format!("/nonexistent/ga-{i}.ply") },
+            ] } }));
+            layer.release_departed_assets(&desc);
+            let (loads, _clouds, models) = layer.asset_counts();
+            assert_eq!((loads, models), (1, 1), "after producer {i}");
+        }
+        // The scene empties: nothing it loaded stays.
+        layer.release_departed_assets(&ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "producers": [] } })));
+        assert_eq!(layer.asset_counts(), (0, 0, 0));
+    }
+
+    #[test]
+    fn an_unchanged_static_model_is_not_copied_again() {
+        let Some(gpu) = crate::ghost_forge::test_gpu() else { return };
+        let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, 64, 64, wgpu::TextureFormat::Rgba8Unorm);
+        let (vb, ib) = model_buffers(&gpu.device, 1.0);
+        let sync = |layer: &mut ForgeLayer, revision: Option<u64>| {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            layer.sync_model_revision(&gpu.device, &mut encoder, "m", &vb, 96, &ib, 12, revision);
+            gpu.queue.submit([encoder.finish()]);
+        };
+        let copies = || MODEL_COPIES.with(|c| c.get());
+        let before = copies();
+        sync(&mut layer, Some(7));
+        assert_eq!(copies() - before, 1, "the first sync builds the mesh");
+        // Sixty frames with the same upload revision: no copy.
+        for _ in 0..60 {
+            sync(&mut layer, Some(7));
+        }
+        assert_eq!(copies() - before, 1);
+        // An upload moved the revision: copied once.
+        sync(&mut layer, Some(8));
+        assert_eq!(copies() - before, 2);
+        // A buffer a GPU pass may write (no revision) copies every time.
+        sync(&mut layer, None);
+        sync(&mut layer, None);
+        assert_eq!(copies() - before, 4);
+    }
 }
