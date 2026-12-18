@@ -99,6 +99,7 @@
   } from './canvasOps';
   import { soloBranch } from './audition';
   import { blockCosts } from './blockCosts';
+  import { registerLiveStudio } from './liveStudio';
   import { groupBlocks, nodeDef, saveSubBlock, savedSubBlocks, ungroupBlock, SUB_BLOCK } from './subBlocks';
   import { nativeRendererRuntime } from '../../stores/nativeRenderer';
 
@@ -364,9 +365,20 @@
       }
     };
     loop();
+    // AI control works on this document while it is open: each write is one undo step.
+    const unlink = registerLiveStudio({
+      get: () => clone(graph),
+      set: (next, note) => {
+        if (randomOpen) leaveRandom(true);
+        choosing = false;
+        edit(() => (graph = ensureWireIds(clone(next))));
+        status = note;
+      },
+    });
     return () => {
       cancelAnimationFrame(raf);
       engine.stop();
+      unlink();
     };
   });
   /** A living wire's own sweep, to scale its glow to 0..1. */
