@@ -547,7 +547,7 @@
   let lastWireTap = { id: '', at: 0 };
   let clip: Clip | null = null;
   /** A wire dropped on a block's body: which of its settings to drive. */
-  let targetMenu = $state<{ x: number; y: number; node: string; from: WireEnd } | null>(null);
+  let targetMenu = $state<{ x: number; y: number; node: string; from: WireEnd; query: string } | null>(null);
   let splitWire = $state<string | null>(null);
   let panDrag: { sx: number; sy: number; ox: number; oy: number } | null = null;
   let tray = $state<{ x: number; y: number; drag: WireDrag | null; query: string; at: { x: number; y: number } } | null>(null);
@@ -780,7 +780,8 @@
         driveSetting(d.end, selectedNode.id, slider.dataset.param!);
       } else if (card && card.dataset.node !== d.end.node) {
         const c = toCanvas(e);
-        targetMenu = { x: c.x, y: c.y, node: card.dataset.node!, from: d.end };
+        targetMenu = { x: Math.min(c.x, (canvas?.clientWidth ?? 800) - 270), y: Math.min(c.y, (canvas?.clientHeight ?? 600) - 360), node: card.dataset.node!, from: d.end, query: '' };
+        void tick().then(() => canvas?.querySelector<HTMLInputElement>('.tmenu input')?.focus());
       } else if (h?.ok) {
         const wire =
           d.fixed === 'from'
@@ -831,7 +832,7 @@
       const w = graph.wires.find((x) => x.to.node === nodeId && x.to.port === key && x.from.node === from.node);
       if (ok && w && range) w.range = range;
     });
-    status = ok ? `${defOf(nodeById.get(from.node)!)?.label} now drives ${defOf(node)?.params.find((p) => p.key === key)?.label ?? key}.` : 'That would make a loop.';
+    status = ok ? `${defOf(nodeById.get(from.node)!)?.label} now drives ${defOf(node)?.params.find((p) => p.key === key)?.label ?? key}.` : 'That setting cannot follow this signal, or it would make a loop.';
   }
   /** The settings and inputs of a block a wire of `type` can drive. */
   function settingTargets(nodeId: string, type: PortType) {
@@ -1800,10 +1801,14 @@
             {#if targetMenu}
               {@const tm = targetMenu}
               {@const fromType = defOf(nodeById.get(tm.from.node)!)?.outputs.find((p) => p.key === tm.from.port)?.type ?? 'scalar'}
-              <div class="pop tray" style="left: {tm.x}px; top: {tm.y}px" onpointerdown={(e) => e.stopPropagation()} role="menu" tabindex="-1">
+              {@const fits = settingTargets(tm.node, fromType).filter((p) => !tm.query || p.label.toLowerCase().includes(tm.query.toLowerCase()))}
+              <div class="pop tray tmenu" style="left: {tm.x}px; top: {tm.y}px" onpointerdown={(e) => e.stopPropagation()} role="menu" tabindex="-1">
                 <div class="h">Drive a setting of {defOf(nodeById.get(tm.node)!)?.label}</div>
-                {#each settingTargets(tm.node, fromType) as p (p.key)}
-                  <button class="v" onclick={() => ((targetMenu = null), driveSetting(tm.from, tm.node, p.key))}><b>{p.label}</b></button>
+                <!-- svelte-ignore a11y_autofocus -->
+                <input class="search" placeholder="Search settings" autofocus value={tm.query} oninput={(e) => (targetMenu = { ...tm, query: e.currentTarget.value })}
+                  onkeydown={(e) => { if (e.key === 'Enter' && fits[0]) { e.preventDefault(); const t = { ...tm }, key = fits[0].key; targetMenu = null; driveSetting(t.from, t.node, key); } }} aria-label="Search settings" />
+                {#each fits as p (p.key)}
+                  <button class="v" onclick={() => { const t = { ...tm }; targetMenu = null; driveSetting(t.from, t.node, p.key); }}><b>{p.label}</b></button>
                 {:else}
                   <p class="d">Nothing on this block takes that wire.</p>
                 {/each}

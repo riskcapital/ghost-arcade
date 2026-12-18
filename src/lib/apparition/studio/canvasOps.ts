@@ -113,13 +113,18 @@ export const clipText = (clip: Clip) => JSON.stringify({ kind: 'apparition-block
  */
 export function autoTidy(graph: ApparitionGraph, height: (n: GraphNode) => number): void {
   const depth = new Map<string, number>();
-  const sinks = graph.nodes.filter((n) => !graph.wires.some((w) => w.from.node === n.id));
   const visit = (id: string, d: number) => {
     if ((depth.get(id) ?? -1) >= d || d > 64) return;
     depth.set(id, d);
     for (const w of graph.wires) if (w.to.node === id) visit(w.from.node, d + 1);
   };
-  for (const s of sinks) visit(s.id, 0);
+  // From the Output first; loose chains then sit beside it, loose signals far left.
+  const outs = graph.nodes.filter((n) => n.type === 'output');
+  for (const o of outs) visit(o.id, 0);
+  const sinks = graph.nodes.filter((n) => !depth.has(n.id) && !graph.wires.some((w) => w.from.node === n.id));
+  for (const s of sinks) if (NODE_BY_TYPE.get(s.type)?.family !== 'signal') visit(s.id, outs.length ? 1 : 0);
+  const reach = Math.max(0, ...depth.values());
+  for (const s of sinks) if (!depth.has(s.id)) visit(s.id, Math.max(1, reach));
   const max = Math.max(0, ...depth.values());
   const before = new Map(graph.nodes.map((n) => [n.id, { x: n.x, y: n.y }]));
   const columns = new Map<number, GraphNode[]>();

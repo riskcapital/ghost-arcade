@@ -163,3 +163,17 @@ describe('the signal bus', () => {
     }
   });
 });
+
+describe('a held moment of music (agent previews)', () => {
+  it('settles the draft\'s signals: quiet rests, a kick lights the Goo', async () => {
+    const { heldSignals, normalizeAudio, heldCoreAudio } = await import('./studio/syntheticAudio');
+    const r = compileGraph(gateGraph());
+    const m = r.bundle!.manifest;
+    const glow = (m.stage.goo!.glow as unknown as { $sig: number }).$sig;
+    const quiet = heldSignals(m.signals!, normalizeAudio({}));
+    const hit = heldSignals(m.signals!, normalizeAudio({ kick: 1, bass: 1, vocal: 1 }));
+    expect(quiet[glow]).toBeLessThan(0.05);
+    expect(hit[glow]).toBeGreaterThan(3.5);
+    expect(heldCoreAudio(normalizeAudio({ kick: 1 }))[2][1]).toBe(1);
+  });
+});

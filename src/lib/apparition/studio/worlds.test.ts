@@ -58,7 +58,14 @@ describe('Mercurial Studio worlds', () => {
     expect(bundleProducer(compile(g), { [key]: 1.7 })).toMatchObject({ filament: 1.7, mirrors: 96, medusae: 28 });
     const world = g.nodes.find(n => n.type === 'world')!;
     g.nodes.push({ id: 'lfo', type: 'lfo', values: {}, x: 0, y: 0 });
-    expect(connect(g, { from: { node: 'lfo', port: 'out' }, to: { node: world.id, port: 'scale' } })).toBe(false);
+    // A live signal (the signal bus) now drives a world setting, evaluated once a frame.
+    expect(connect(g, { from: { node: 'lfo', port: 'out' }, to: { node: world.id, port: 'scale' } })).toBe(true);
+    const live = compileGraph(g);
+    expect(live.issues).toEqual([]);
+    expect(live.bundle!.manifest.signals?.length).toBeGreaterThan(0);
+    // A per-point signal still cannot.
+    g.nodes.push({ id: 'coords', type: 'strandCoords', values: {}, x: 0, y: 0 });
+    expect(connect(g, { from: { node: 'coords', port: 'along' }, to: { node: world.id, port: 'scale' } })).toBe(false);
   });
 
   it('shares the stage camera and respects an explicit cinema camera', () => {
