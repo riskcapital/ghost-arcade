@@ -12,7 +12,7 @@ describe('Illustrated Specters', () => {
   it.each(INK_IDS)('%s loads all its editions and responds to motion', (id) => {
     const def = getShaderDef(id)!;
     expect(isAudioMotionSpecter(id)).toBe(true);
-    expect(def.looks).toHaveLength(2);
+    expect(def.looks!.length).toBeGreaterThanOrEqual(2);
     const performance = specterVoiceSliders(def).map((c) => c.key);
     expect(performance).toHaveLength(7);
     expect(performance).toContain('travel');

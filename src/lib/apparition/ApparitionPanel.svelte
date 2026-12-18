@@ -3,6 +3,7 @@
      checks, and export or edit for the system on this layer. Drop a
      .apparition file here to install it. -->
 <script lang="ts">
+  import { isInk } from '../forge/inkIds';
   import { getPathForFile } from '$lib/bridge';
   import { deleteBundle, exportBundle, openBundlesFolder, pickArchive, readArchive, type BundleFiles } from './api';
   import { generatorOpen, installBundle, installSamples, openStudio, playSystem } from './actions';
@@ -12,8 +13,8 @@
   import { SAMPLE_FILES } from './starterKit';
 
   async function openWorld() {
-    const { worldGraph } = await import('./studio/templates');
-    openStudio(worldGraph('mercurial-remix', 'Mercurial Remix', params));
+    const { worldGraph, inkGraph } = await import('./studio/templates');
+    openStudio(isInk(shaderId) ? inkGraph(shaderId, params) : worldGraph('mercurial-remix', 'Mercurial Remix', params));
   }
 
   interface Props {
@@ -114,7 +115,7 @@
   </div>
   <div class="actions">
     <button disabled={busy} onclick={() => generatorOpen.set(true)}>Generate with AI</button>
-    {#if shaderId === 'forge-mercurial'}
+    {#if shaderId === 'forge-mercurial' || isInk(shaderId)}
       <button disabled={busy} onclick={openWorld}>Remix in Studio</button>
     {/if}
     <button disabled={busy} onclick={() => openStudio()}>Apparition Studio</button>

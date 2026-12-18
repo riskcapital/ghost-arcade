@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "id": "ink-last-market",
+  "label": "Last Market Remix",
+  "author": "",
+  "description": "Push through an endless alley of hanging signs, rain-streaked shops, overhead cables, hover traffic and patrolling robots.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "inkPlate": {
+      "shadows": 0.9,
+      "echo": 0,
+      "skin": 0,
+      "reach": 0,
+      "stride": 0,
+      "turn": 0,
+      "fracture": 0,
+      "mask": 0,
+      "cars": 0.84,
+      "robots": 0.73,
+      "shrine": 0,
+      "flight": 0,
+      "warp": 0,
+      "quake": 0,
+      "horizon": 0,
+      "weather": 0.55,
+      "beams": 0.84,
+      "disc": 0,
+      "fog": 0.5,
+      "wind": 0.2,
+      "grain": 0.5,
+      "screen": 0.26,
+      "bleed": 0.56,
+      "swell": 0.9,
+      "storm": 0.35,
+      "pace": 0.42,
+      "hitForce": 0.84,
+      "palette": 0.68,
+      "windows": 0.86,
+      "sceneId": "forge-last-market",
+      "seed": 19,
+      "relief": 1,
+      "detail": 0.8,
+      "cut": 0.86,
+      "figures": 0,
+      "speed": 1,
+      "travel": 0.56,
+      "zoom": 1,
+      "cameraX": 0,
+      "cameraY": 0,
+      "cameraRoll": 0,
+      "depth": 1,
+      "altitude": 0.45,
+      "glide": 0.58,
+      "sweep": 1,
+      "ink": [
+        0.00026154375454849144,
+        0.00017512397750302672,
+        0.0012017395224384016
+      ],
+      "paper": [
+        1,
+        0.7154654323350483,
+        0.25902733248960613
+      ],
+      "accent": [
+        0.9658146535031301,
+        0.03994717100152559,
+        0.003302703032003638
+      ],
+      "second": [
+        0.22331040834112742,
+        0.5356416093153108,
+        0.6730490732809419
+      ],
+      "line": 1,
+      "contrast": 1.07,
+      "music": 0.85
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}

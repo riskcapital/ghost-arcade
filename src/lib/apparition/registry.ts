@@ -1,3 +1,4 @@
+import type { AudioMotion } from '../audio/audioMotion';
 /**
  * The installed Apparition systems: every bundle in the user's
  * apparition-systems folder, checked, with a GPU shader definition for the
@@ -58,16 +59,17 @@ export function apparitionReadsAudioMotion(shaderId: string): boolean {
   let reads = readsMotion.get(bundle);
   if (reads === undefined) {
     const producers = (apparitionParams(bundle).forge as { producers?: Array<{ kind?: unknown }> }).producers ?? [];
-    reads = producers.some((p) => typeof p?.kind === 'string' && AUDIO_MOTION_PRODUCERS.has(p.kind));
+    reads = !!bundle.manifest.stage.inkPlate?.music || producers.some((p) => typeof p?.kind === 'string' && AUDIO_MOTION_PRODUCERS.has(p.kind));
     readsMotion.set(bundle, reads);
   }
   return reads;
 }
-setApparitionMotionCheck(apparitionReadsAudioMotion);
+setApparitionMotionCheck(apparitionReadsAudioMotion, id => !!getApparitionSystem(id)?.bundle?.manifest.stage.inkPlate);
 
-/** A particle system's Music motion until its layer sets its own (its hub's `music`). */
+/** A system's Music motion until its layer sets its own (its hub's `music`). */
 export function apparitionMusicDefault(shaderId: string): number | null {
-  const field = getApparitionSystem(shaderId)?.bundle?.manifest.stage.field as { music?: unknown } | undefined;
+  const stage = getApparitionSystem(shaderId)?.bundle?.manifest.stage;
+  const field = stage?.inkPlate ?? stage?.field;
   const amount = Number(field?.music);
   return Number.isFinite(amount) && amount > 0 ? Math.min(1, amount) : null;
 }
@@ -78,9 +80,9 @@ export function getApparitionDef(shaderId: string): GpuShaderDef | undefined {
 }
 
 /** A layer's Forge description, or an empty scene while its bundle is missing. */
-export function apparitionLayerParams(shaderId: string, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null): Record<string, unknown> {
+export function apparitionLayerParams(shaderId: string, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null, motion?: AudioMotion | null): Record<string, unknown> {
   const bundle = getApparitionSystem(shaderId)?.bundle;
-  return bundle ? apparitionParams(bundle, values, live) : { forge: { producers: [] } };
+  return bundle ? apparitionParams(bundle, values, live, motion) : { forge: { producers: [] } };
 }
 
 export function bundleDef(bundle: ApparitionBundle): GpuShaderDef {
@@ -103,6 +105,7 @@ export function bundleDef(bundle: ApparitionBundle): GpuShaderDef {
 /** The producer the core validates: the same one a layer sends. */
 export function bundleProducer(bundle: ApparitionBundle, values?: Record<string, unknown>): Record<string, unknown> {
   const scene = apparitionParams(bundle, values);
+  if (scene.forge.inkPlate) return { kind: 'inkPlate', ...scene.forge.inkPlate as object };
   const producers = (scene.forge.producers as Record<string, unknown>[]) ?? [];
   return producers.find((p) => p.kind === 'apparition') ?? producers.find((p) => p.kind === 'mercurial') ?? producers[0] ?? {};
 }

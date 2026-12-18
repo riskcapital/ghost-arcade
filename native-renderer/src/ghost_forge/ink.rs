@@ -223,9 +223,32 @@ mod tests {
         .unwrap();
     }
     #[test]
-    fn five_plates_are_repeatable_and_animated() {
-        for scene in 0..5 {
-            let spec = Spec::read(&serde_json::json!({"scene":scene}));
+    fn music_changes_geometry_and_shading_for_every_plate() {
+        for scene in 0..10 {
+            let mut v = serde_json::json!({"scene":scene,"flight": if scene>=4 {1} else {0},"shrine":2,"robots":1,"cars":1});
+            let mut cold = vec![];
+            let mut hot = vec![];
+            ink_art::draw(&mut cold, &Spec::read(&v), 5., 16. / 9.);
+            v["hit"] = 0.8.into();
+            v["energy"] = 0.9.into();
+            v["tint"] = 0.51.into();
+            ink_art::draw(&mut hot, &Spec::read(&v), 5., 16. / 9.);
+            assert!(
+                cold.iter().zip(&hot).any(|(a, b)| a.p != b.p),
+                "scene {scene}"
+            );
+            assert!(
+                cold.iter().zip(&hot).any(|(a, b)| a.c != b.c),
+                "scene {scene}"
+            );
+        }
+    }
+    #[test]
+    fn ten_plates_are_repeatable_and_animated() {
+        for scene in 0..10 {
+            let spec = Spec::read(
+                &serde_json::json!({"scene":scene,"flight":if scene>=4 {1} else {0},"cars":0.7,"robots":0.7,"shrine":(scene%4)+1}),
+            );
             let mut a = vec![];
             let mut b = vec![];
             for aspect in [9. / 16., 16. / 9., 32. / 9.] {
