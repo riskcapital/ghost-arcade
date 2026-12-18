@@ -1,3 +1,8 @@
+import type { ApparitionBundle } from '../../apparition/schema';
+import { liveStudio } from '../../apparition/studio/liveStudio';
+import { INK_IDS } from '../../forge/inkIds';
+import { inkDefs } from '../../forge/ink';
+import { inkGraph } from '../../apparition/studio/templates';
 import { get } from 'svelte/store';
 import { project } from '../../stores/layers';
 import { compileGraph, type CompileResult } from '../../apparition/compiler';
@@ -142,6 +147,11 @@ function addWire(graph: ApparitionGraph, rawWire: unknown, problems: GraphProble
   const to = isObj(raw) ? wireEnd(raw.to) : null;
   if (!from || !to) { problems.push({ problem: 'each wire is { from: "node.port", to: "node.port" }' }); return; }
   const wire: GraphWire = { from, to };
+  const range = isObj(raw) ? raw.range : undefined;
+  if (range !== undefined) {
+    if (Array.isArray(range) && range.length === 2 && range.every((x) => finite(x) && Math.abs(x as number) <= 1e6)) wire.range = [range[0] as number, range[1] as number];
+    else problems.push({ node: to.node, problem: 'range must be [low, high]' });
+  }
   if (checkWire(graph, wire, problems)) graph.wires.push(wire);
 }
 
@@ -199,11 +209,24 @@ function describeGraph(graph: ApparitionGraph) {
     label: graph.label,
     ...(graph.description ? { description: graph.description } : {}),
     nodes: graph.nodes.map((n) => ({ id: n.id, type: n.type, values: n.values })),
-    wires: graph.wires.map((w) => ({ from: `${w.from.node}.${w.from.port}`, to: `${w.to.node}.${w.to.port}` })),
+    wires: graph.wires.map((w) => ({ from: `${w.from.node}.${w.from.port}`, to: `${w.to.node}.${w.to.port}`, ...(w.range ? { range: w.range } : {}) })),
   };
 }
 
 // ── get_apparition_graph ────────────────────────────────────────────────
+
+/** Built-in Specters that fork into an editable graph: the ink worlds and the Studio's own looks. */
+function builtinIds(): string[] {
+  return [...INK_IDS, ...GRAPH_TEMPLATES.map((t) => t.id)];
+}
+function builtinGraph(id: string): ApparitionGraph | null {
+  if ((INK_IDS as readonly string[]).includes(id)) {
+    const def = inkDefs.find((d) => d.id === id);
+    return def ? ensureWireIds(inkGraph(id, def.defaultParams)) : null;
+  }
+  const t = GRAPH_TEMPLATES.find((g) => g.id === id);
+  return t ? ensureWireIds(t.make()) : null;
+}
 
 function systemOfLayer(layerId: unknown) {
   const layer = layerById(layerId);
@@ -216,8 +239,16 @@ function systemOfLayer(layerId: unknown) {
 function getGraph(input: Record<string, unknown>): McpToolResult {
   const target = String(input.target ?? '');
   if (target === 'studio') {
-    if (!draft) return fail('No studio draft yet. Start one with write_apparition_graph target studio (graph, template or patch).');
-    return ok({ target, graph: describeGraph(draft) });
+    const open = liveStudio();
+    const current = open ? open.get() : draft;
+    if (!current) return fail('No studio draft yet. Start one with write_apparition_graph target studio (graph, template or patch).');
+    return ok({ target, ...(open ? { live: true, note: 'This is the Studio open on screen: the person may be editing it too.' } : {}), graph: describeGraph(current) });
+  }
+  if (target === 'builtin') {
+    const id = String(input.specterId ?? '');
+    const graph = builtinGraph(id);
+    if (!graph) return fail('Unknown built-in Specter.', { builtins: builtinIds() });
+    return ok({ target, specterId: id, graph: describeGraph(graph), next: 'write_apparition_graph target studio with builtin to fork it into the studio and edit it.' });
   }
   if (target === 'template') {
     const t = GRAPH_TEMPLATES.find((g) => g.id === input.templateId);
@@ -238,7 +269,7 @@ function getGraph(input: Record<string, unknown>): McpToolResult {
     }
     return ok({ target, layerId: found.layer.id, system: found.system.id, graph: describeGraph(found.system.graph) });
   }
-  return fail('target must be studio, layer or template.');
+  return fail('target must be studio, layer, template or builtin.');
 }
 
 // ── write_apparition_graph ──────────────────────────────────────────────
@@ -263,7 +294,10 @@ async function writeGraph(input: Record<string, unknown>): Promise<McpToolResult
     const t = GRAPH_TEMPLATES.find((g) => g.id === input.template);
     if (!t) return fail(`Unknown template "${input.template}".`, { templates: GRAPH_TEMPLATES.map((g) => g.id) });
     base = t.make();
-  } else if (target === 'studio') base = draft;
+  } else if (typeof input.builtin === 'string') {
+    base = builtinGraph(input.builtin);
+    if (!base) return fail(`Unknown built-in Specter "${input.builtin}".`, { builtins: builtinIds() });
+  } else if (target === 'studio') base = liveStudio()?.get() ?? draft;
   else {
     const found = systemOfLayer(layer!.id);
     base = 'system' in found && found.system?.graph ? clone(found.system.graph) : null;
@@ -282,7 +316,10 @@ async function writeGraph(input: Record<string, unknown>): Promise<McpToolResult
 
   if (target === 'studio') {
     draft = graph;
-    if (input.openInStudio === true) {
+    // The Studio open on screen shows the change at once, as one undo step.
+    const open = liveStudio();
+    if (open) open.set(graph, 'AI control changed the graph');
+    if (input.openInStudio === true && !open) {
       studioTarget.set(null);
       setTimeout(() => openStudio(clone(graph)), 0);
     }
@@ -464,10 +501,11 @@ export async function executeApparitionTool(name: string, input: Record<string, 
   }
 }
 
-/** The compiled draft's scene, for get_preview_frame target studio. */
-export function draftScene(): { scene?: unknown; error?: string } {
-  if (!draft) return { error: 'No studio draft yet: write_apparition_graph target studio first.' };
-  const compiled = compileGraph(draft);
+/** The compiled draft's scene, for get_preview_frame target studio (with the signal bus at `signals` when given). */
+export function draftScene(signals?: (bundle: ApparitionBundle) => ArrayLike<number> | null): { scene?: unknown; bundle?: ApparitionBundle; error?: string } {
+  const current = liveStudio()?.get() ?? draft;
+  if (!current) return { error: 'No studio draft yet: write_apparition_graph target studio first.' };
+  const compiled = compileGraph(current);
   if (!compiled.bundle) return { error: 'The draft does not compile.' };
-  return { scene: apparitionParams(compiled.bundle) };
+  return { scene: apparitionParams(compiled.bundle, null, null, null, signals?.(compiled.bundle) ?? null), bundle: compiled.bundle };
 }

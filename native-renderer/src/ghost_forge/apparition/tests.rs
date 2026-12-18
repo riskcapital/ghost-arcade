@@ -69,7 +69,9 @@ fn the_producer_holds_its_size_inside_the_caps() {
         { "kind": "blocks", "strips": 99999 },
         { "kind": "strip" }
     ]));
-    assert_eq!(spec.meshes.len(), MAX_MESHES);
+    assert_eq!(spec.meshes.len(), 3);
+    let many = producer(TINY, "", json!((0..12).map(|_| json!({ "kind": "blocks", "strips": 10 })).collect::<Vec<_>>()));
+    assert_eq!(many.meshes.len(), MAX_MESHES);
     for m in &spec.meshes {
         assert!(MeshSpec::vertices(m.kind, m.capacity, m.steps, m.lanes) <= MAX_VERTICES);
         assert!(m.count <= m.capacity);
@@ -208,6 +210,9 @@ fn studio_graphs_compile_to_valid_kernels() {
         fixture!("wild-archetype-4"), fixture!("wild-archetype-5"), fixture!("wild-archetype-6"),
         fixture!("kitchen-sink-1"), fixture!("kitchen-sink-2"), fixture!("kitchen-sink-3"), fixture!("kitchen-sink-4"), fixture!("kitchen-sink-5"),
         fixture!("specter-kit-1"), fixture!("specter-kit-2"), fixture!("specter-kit-3"), fixture!("specter-kit-4"), fixture!("specter-kit-5"),
+        fixture!("sound-kit-1"), fixture!("picture-kit-1"), fixture!("swarm-kit-1"),
+        fixture!("wild-mix-0"), fixture!("wild-mix-1"), fixture!("wild-mix-2"), fixture!("wild-mix-3"),
+        fixture!("wild-mix-4"), fixture!("wild-mix-5"), fixture!("wild-mix-6"), fixture!("wild-mix-7"),
     ];
     for (id, manifest, mesh, field) in fixtures {
         let manifest: Value = serde_json::from_str(manifest).unwrap();
@@ -216,5 +221,40 @@ fn studio_graphs_compile_to_valid_kernels() {
             let steps = m["steps"].as_u64().unwrap_or(1) as u32;
             check(mesh, field, kind, steps).unwrap_or_else(|d| panic!("{id}: {d:?}"));
         }
+        for pass in manifest["stage"]["post"]["passes"].as_array().into_iter().flatten() {
+            if let Some(code) = pass["code"].as_str() {
+                assert!(super::post::check_custom(code).is_empty(), "{id}: {:?}", super::post::check_custom(code));
+            }
+        }
+    }
+}
+
+/// The new mesh kinds (SDF surfaces, simulations, a dancer scatter) run frame after frame on a real GPU.
+#[test]
+fn sdf_surfaces_simulations_and_scatters_run_on_the_gpu() {
+    let Some(gpu) = gpu() else { return };
+    let (device, queue) = (&gpu.device, &gpu.queue);
+    for id in ["picture-kit-1", "swarm-kit-1"] {
+        let manifest: Value = serde_json::from_str(&std::fs::read_to_string(format!("src/ghost_forge/apparition/fixtures/{id}.manifest.json")).unwrap()).unwrap();
+        let mesh = std::fs::read_to_string(format!("src/ghost_forge/apparition/fixtures/{id}.mesh.wgsl")).unwrap();
+        let field = std::fs::read_to_string(format!("src/ghost_forge/apparition/fixtures/{id}.field.wgsl")).unwrap();
+        let meshes: Vec<Value> = manifest["meshes"].as_array().unwrap().iter().map(|m| {
+            let mut v = m.clone();
+            v["strips"] = m["maxStrips"].clone();
+            v
+        }).collect();
+        let spec = producer(&mesh, &field, json!(meshes));
+        assert!(check_spec(&spec).is_ok(), "{id}: {:?}", check_spec(&spec).err());
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut runtime = Runtime::default();
+        for f in 0..6 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            runtime.update(device, queue, &mut encoder, &spec, f as f32 / 60.0, [0.; 4]);
+            queue.submit([encoder.finish()]);
+        }
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        assert!(runtime.error.is_none(), "{id}: {:?}", runtime.error);
+        assert!(runtime.live(), "{id}");
+        assert!(pollster::block_on(scope.pop()).is_none(), "{id}: validation errors");
     }
 }

@@ -47,10 +47,13 @@ describe('the .apparition manifest', () => {
   it('holds the vertex, mesh and control caps', () => {
     const big = validateManifest(manifest({ meshes: [{ kind: 'strip', maxStrips: 16384, steps: 192, lanes: 33 }] }));
     expect(big.issues[0].message).toContain(MAX_VERTICES.toLocaleString('en-US'));
-    const three = validateManifest(manifest({ meshes: [{}, {}, {}] }));
-    expect(three.issues.some((i) => i.message.includes('limit is 2'))).toBe(true);
-    const many = validateManifest(manifest({ controls: Array.from({ length: 17 }, (_, i) => ({ kind: 'toggle', key: `t${i}` })) }));
-    expect(many.issues.some((i) => i.message.includes('limit is 16'))).toBe(true);
+    // Eight meshes and 64 controls: the caps the core holds.
+    expect(validateManifest(manifest({ meshes: Array.from({ length: 8 }, () => ({})) })).issues).toEqual([]);
+    const nine = validateManifest(manifest({ meshes: Array.from({ length: 9 }, () => ({})) }));
+    expect(nine.issues.some((i) => i.message.includes('limit is 8'))).toBe(true);
+    expect(validateManifest(manifest({ controls: Array.from({ length: 64 }, (_, i) => ({ kind: 'toggle', key: `t${i}` })) })).issues).toEqual([]);
+    const many = validateManifest(manifest({ controls: Array.from({ length: 65 }, (_, i) => ({ kind: 'toggle', key: `t${i}` })) }));
+    expect(many.issues.some((i) => i.message.includes('limit is 64'))).toBe(true);
   });
 
   it('points a JSON syntax error at its line', () => {

@@ -15,6 +15,7 @@ import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { liveMatterFields } from '../forge/forgeMatter';
 import { GOO_GROUP_ORDER, gooSettings, gooStageControls } from './gooControls';
 import { DANCER_BARS_OPTIONS, DANCER_OPTIONS, DANCER_TEMPO_OPTIONS } from '../dancer/dancerField';
+import { SIGNAL_SLOTS, bindSignals, restSignals } from './signals';
 import { BODY_OPTIONS } from '../dancer/bodies';
 import { GOO_NUMBERS, PARAM_SLOTS, POUR_SETTINGS, pourGroup, type PourKey, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
@@ -254,8 +255,11 @@ export function packParams(manifest: ApparitionManifest, values: Record<string, 
 }
 
 /** `live`: fingers on the Touch Stage, read by kernels as u.conduct (x, y, 0, pressure). */
-export function apparitionParams(bundle: ApparitionBundle, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null, motion?: AudioMotion | null): { forge: Record<string, unknown> } {
-  const { manifest } = bundle;
+export function apparitionParams(bundle: ApparitionBundle, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null, motion?: AudioMotion | null, signals?: ArrayLike<number> | null): { forge: Record<string, unknown> } {
+  // The signal bus: every `{ $sig }` binding takes this frame's value (or the slot's rest value).
+  const slots = bundle.manifest.signals;
+  const sigValues = slots?.length ? (signals ?? restSignals(slots)) : null;
+  const manifest = sigValues ? bindSignals(bundle.manifest, sigValues) : bundle.manifest;
   const p = values ?? {};
   const controls = allControls(manifest);
   const value = (key: string) => {
@@ -317,13 +321,27 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     if (!Array.isArray(rgb) || rgb.length < 3) return [255, 255, 255];
     return [0, 1, 2].map((i) => Math.round(Math.pow(Math.min(1, Math.max(0, Number(rgb[i]) || 0)), 1 / 2.2) * 255)) as [number, number, number];
   };
+  // Picture effects, with this frame's signals for custom fx code.
+  function postOf() {
+    const postDecl = manifest.stage.post;
+    return postDecl ? {
+      passes: postDecl.passes.map((pass) => ({
+        kind: pass.kind, params: pass.params.map((v) => num(v as Ref<number>, 0)), mix: num(pass.mix as Ref<number> | undefined, 1), ...(pass.code ? { code: pass.code } : {}),
+      })),
+      ...(postDecl.picture ? { picture: postDecl.picture } : {}),
+      ...(sigValues ? { signals: Array.from({ length: Math.min(SIGNAL_SLOTS, slots!.length) }, (_, i) => Math.round(Number(sigValues[i]) * 1e5) / 1e5) } : {}),
+    } : undefined;
+  }
   const plate = manifest.stage.inkPlate;
   if (plate && typeof plate.sceneId === 'string' && isInk(plate.sceneId)) {
     const settings = Object.fromEntries(Object.entries(plate).map(([key, v]) => {
       const x = resolve<unknown>(v, 0);
       return [key, Array.isArray(x) ? linearToSrgb255(x) : x];
     }));
-    return inkParams(plate.sceneId, settings, plate.music ? motion ?? null : null);
+    const ink = inkParams(plate.sceneId, settings, plate.music ? motion ?? null : null);
+    // Picture effects ride over the illustration too.
+    const post = postOf();
+    return post ? { forge: { ...ink.forge, post } } : ink;
   }
   // The finish object passes through; a preset name (older bundles) is converted here.
   const finishOf = (mat?: MeshMaterial): Record<string, unknown> => {
@@ -430,6 +448,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       };
     }),
     params: packParams(manifest, p),
+    ...(sigValues ? { signals: Array.from({ length: Math.min(SIGNAL_SLOTS, slots!.length) }, (_, i) => Math.round(Number(sigValues[i]) * 1e5) / 1e5) } : {}),
     conduct: {
       forces: (live?.emitters ?? []).slice(0, 4).map((e) => ({ position: [e.x, e.y, 0], strength: Math.min(40, Math.max(0.001, e.force)) })),
       shake: live?.shake ?? 0,
@@ -640,7 +659,9 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
   // the particles are the only bright thing in frame.
   const darkStage = !!manifest.stage.field && !env;
   const hasAmbient = darkStage || !!(env?.ambientSky || env?.ambientGround || env?.ambientStrips !== undefined);
+  const post = postOf();
   return { forge: {
+    ...(post ? { post } : {}),
     camera,
     environment: env
       ? { kind: env.kind ?? 'studio', sun: [env.azimuth ?? 1.12, env.elevation ?? 0.35, env.sunIntensity ?? 40, env.strips ?? 6] }

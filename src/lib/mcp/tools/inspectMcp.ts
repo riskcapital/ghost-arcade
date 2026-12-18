@@ -7,7 +7,8 @@ import { mapBlocksPresets } from '../../stores/mapBlocksPresets';
 import { apparitionSystems } from '../../apparition/registry';
 import { MAP_BLOCKS_LOOKS } from '../../forge/mapBlocks';
 import { PICKER_GPU_SHADER_CATALOG } from '../../renderer/gpuShaderCatalog';
-import { renderAndJudge } from '../../apparition/studio/judgeRender';
+import { frameDelta, renderAndJudge } from '../../apparition/studio/judgeRender';
+import { heldCoreAudio, heldSignals, normalizeAudio, type SyntheticAudio } from '../../apparition/studio/syntheticAudio';
 import { agentMayCast } from '../agentSurface';
 import { runHistory, historyStatus } from '../mcpHistory';
 import { lastAgentBatchSteps, undoLastAgentBatch } from '../mcpAudit';
@@ -84,6 +85,27 @@ async function jpegToPng(b64: string, maxWidth: number): Promise<string | null> 
   return scaled(img, maxWidth);
 }
 
+/** Two preview frames side by side, as one PNG. */
+async function sideBySide(a: string, b: string, maxWidth: number): Promise<string | null> {
+  if (typeof document === 'undefined') return null;
+  const load = async (x: string) => {
+    const img = new Image();
+    img.src = 'data:image/jpeg;base64,' + x;
+    await img.decode();
+    return img;
+  };
+  const [ia, ib] = await Promise.all([load(a), load(b)]);
+  const c = document.createElement('canvas');
+  c.width = ia.width + ib.width + 8;
+  c.height = Math.max(ia.height, ib.height);
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(ia, 0, 0);
+  g.drawImage(ib, ia.width + 8, 0);
+  return scaled(c, maxWidth);
+}
+
 /** The core may answer a readback on a later frame: ask a few times within a budget. */
 async function snapshotWithRetry(options: { layer_id?: string; max_dim: number }, budgetMs = 4000) {
   const deadline = performance.now() + budgetMs;
@@ -113,14 +135,45 @@ async function previewFrame(input: Record<string, unknown>): Promise<McpToolResu
   }
 
   if (target === 'studio') {
-    const draft = draftScene();
-    if (draft.error) return fail(draft.error);
-    const verdict = await renderAndJudge(draft.scene, () => false, { settle: 1200, gap: 250, limit: 15000 }).catch(() => null);
+    // A held moment of music: the draft's signals and the preview's bands follow it.
+    const audioIn = input.audio && typeof input.audio === 'object' ? (input.audio as Record<string, unknown>) : null;
+    const held = audioIn ? normalizeAudio(audioIn) : null;
+    const render = async (a: SyntheticAudio | null) => {
+      const draft = draftScene(a ? (b) => (b.manifest.signals?.length ? heldSignals(b.manifest.signals, a) : null) : undefined);
+      if (draft.error) return { error: draft.error } as const;
+      const verdict = await renderAndJudge(draft.scene, () => false, { settle: 1200, gap: 250, limit: 15000, ...(a ? { audio: heldCoreAudio(a) } : {}) }).catch(() => null);
+      const slots = draft.bundle?.manifest.signals;
+      const readouts = a && slots?.length ? Array.from(heldSignals(slots, a).slice(0, Math.min(32, slots.length)), (v) => Math.round(v * 1000) / 1000) : undefined;
+      return { verdict, readouts } as const;
+    };
+    if (held && audioIn?.compareQuiet === true) {
+      const quiet = await render(normalizeAudio({ t: held.t, beatPhase: held.beatPhase }));
+      if ('error' in quiet) return fail(quiet.error!);
+      const hit = await render(held);
+      if ('error' in hit) return fail(hit.error!);
+      if (!quiet.verdict || !hit.verdict) return fail('The render core gave no preview of the draft (is the native output running?).');
+      const delta = await frameDelta(quiet.verdict.jpeg, hit.verdict.jpeg);
+      const png = await sideBySide(quiet.verdict.jpeg, hit.verdict.jpeg, maxWidth);
+      if (!png) return fail('Could not encode the frames.');
+      const strip = (v: Record<string, unknown>) => {
+        const { jpeg: _j, ...rest } = v;
+        return rest;
+      };
+      return frame(JSON.stringify({
+        frame: 'Left: quiet. Right: the given moment of music. Studio draft, private preview session (not on program).',
+        audio: held, motion: delta, quiet: strip(quiet.verdict as unknown as Record<string, unknown>), hit: strip(hit.verdict as unknown as Record<string, unknown>),
+        signals: { quiet: quiet.readouts, hit: hit.readouts },
+        reacts: delta.meanDelta >= 2 || delta.changed >= 0.02,
+      }), png);
+    }
+    const r = await render(held);
+    if ('error' in r) return fail(r.error!);
+    const verdict = r.verdict;
     if (!verdict) return fail('The render core gave no preview of the draft (is the native output running?).');
     const png = await jpegToPng(verdict.jpeg, maxWidth);
     if (!png) return fail('Could not encode the frame.');
     const { jpeg: _j, ...judged } = verdict as unknown as Record<string, unknown>;
-    return frame(JSON.stringify({ frame: 'Studio draft, private preview session (not on program).', judged }), png);
+    return frame(JSON.stringify({ frame: 'Studio draft, private preview session (not on program).', judged, ...(held ? { audio: held, signals: r.readouts } : {}) }), png);
   }
 
   if (target === 'sim') {

@@ -14,6 +14,7 @@
 //! reports the error once (`Runtime::error`), so a bad save never blanks
 //! the stage or reaches the GPU.
 
+pub(crate) mod post;
 pub(crate) mod rpc;
 mod preview;
 pub(crate) mod validate;
@@ -26,12 +27,21 @@ use serde_json::Value;
 use std::hash::{Hash, Hasher};
 use validate::MeshKind;
 
-pub(crate) const MAX_MESHES: usize = 2;
-pub(crate) const MAX_VERTICES: u64 = 400_000;
+/// Meshes one system may draw (each its own kernel).
+pub(crate) const MAX_MESHES: usize = 8;
+/// Vertices one mesh may hold (a 100,000-block scatter is 2.4 million).
+pub(crate) const MAX_VERTICES: u64 = 2_400_000;
 pub(crate) const MAX_STEPS: u32 = 192;
 pub(crate) const MAX_LANES: u32 = 33;
-pub(crate) const PARAM_SLOTS: usize = 16;
-const UNIFORM_WORDS: usize = 12 + 4 * 3 + 4 * 4 + 4 * PARAM_SLOTS;
+/// Bytes one simulated particle holds; a simulation holds at most `SIM_MAX` (16 MiB a buffer).
+pub(crate) const SIM_PARTICLE_BYTES: u64 = 64;
+pub(crate) const SIM_MAX: u32 = 100_000;
+/// The finest SDF surface grid (64³ cells: 262,144 vertices).
+pub(crate) const SDF_MAX_RES: u32 = 64;
+pub(crate) const PARAM_SLOTS: usize = 64;
+/// The signal bus's live values (`u.signals`, read with `sig(i)`).
+pub(crate) const SIGNAL_SLOTS: usize = 256;
+const UNIFORM_WORDS: usize = 12 + 4 * 3 + 4 * 4 + 4 * PARAM_SLOTS + SIGNAL_SLOTS;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MeshSpec {
@@ -51,6 +61,9 @@ impl MeshSpec {
         match kind {
             MeshKind::Strip => u64::from(capacity) * u64::from(steps + 1) * u64::from(lanes),
             MeshKind::Blocks => u64::from(capacity) * 24,
+            // One vertex per grid cell (`capacity` is the grid's resolution).
+            MeshKind::Sdf => u64::from(capacity).pow(3),
+            MeshKind::Sim => u64::from(capacity) * 24,
         }
     }
 
@@ -63,12 +76,40 @@ impl MeshSpec {
         };
         let (steps, lanes) = match kind {
             MeshKind::Strip => (int("steps", 2, MAX_STEPS, 64), int("lanes", 3, MAX_LANES, 9)),
-            MeshKind::Blocks => (1, 1),
+            MeshKind::Blocks | MeshKind::Sim => (1, 1),
+            // Resolution in the low byte, the half extent in cm above it.
+            MeshKind::Sdf => {
+                let res = int("strips", 8, SDF_MAX_RES, 48);
+                let extent = v.get("extent").and_then(Value::as_f64).filter(|n| n.is_finite()).map_or(125, |n| (n * 100.0).round().clamp(20.0, 600.0) as u32);
+                (res | (extent << 8), 1)
+            }
         };
+        if kind == MeshKind::Sdf {
+            let res = steps & 0xff;
+            let m = v.get("material").unwrap_or(&Value::Null);
+            let mut spec = Self::parse_material(m, v);
+            spec.kind = kind;
+            spec.capacity = res;
+            spec.count = res;
+            spec.steps = steps;
+            spec.lanes = lanes;
+            return spec;
+        }
         let per = Self::vertices(kind, 1, steps, lanes);
-        let capacity = int("strips", 1, 16_384, 64).min((MAX_VERTICES / per) as u32).max(1);
+        let most = if kind == MeshKind::Strip { 16_384 } else { 100_000 };
+        let capacity = int("strips", 1, most, 64).min((MAX_VERTICES / per) as u32).max(1);
         let count = int("count", 0, capacity, capacity);
         let m = v.get("material").unwrap_or(&Value::Null);
+        let mut spec = Self::parse_material(m, v);
+        spec.kind = kind;
+        spec.capacity = capacity;
+        spec.count = count;
+        spec.steps = steps;
+        spec.lanes = lanes;
+        spec
+    }
+
+    fn parse_material(m: &Value, v: &Value) -> Self {
         let num = |key: &str, lo: f32, hi: f32, d: f32| {
             m.get(key).and_then(Value::as_f64).map(|n| n as f32).filter(|n| n.is_finite()).map_or(d, |n| n.clamp(lo, hi))
         };
@@ -88,7 +129,7 @@ impl MeshSpec {
             finish: super::layer::finish(m, super::gbuffer::Finish::NONE),
         };
         let shadow = v.get("shadow").and_then(Value::as_bool).unwrap_or(true);
-        Self { kind, capacity, count, steps, lanes, material, shadow }
+        Self { kind: MeshKind::Strip, capacity: 1, count: 1, steps: 1, lanes: 1, material, shadow }
     }
 
     fn shape(&self) -> (MeshKind, u32, u32, u32) {
@@ -110,6 +151,8 @@ pub(crate) struct Spec {
     pub seed: u32,
     /// level, bass, mid, high / kick, snare, beat phase, bpm (from the core's audio).
     pub audio: [[f32; 4]; 2],
+    /// This frame's signal bus values (the app evaluates them; 0 when absent).
+    pub signals: Box<[f32; SIGNAL_SLOTS]>,
 }
 
 impl Spec {
@@ -142,6 +185,12 @@ impl Spec {
         for (dst, src) in fingers.iter_mut().zip(conduct.forces.iter()) {
             *dst = *src;
         }
+        let mut signals = Box::new([0.; SIGNAL_SLOTS]);
+        if let Some(list) = v.get("signals").and_then(Value::as_array) {
+            for (dst, x) in signals.iter_mut().zip(list) {
+                *dst = finite(x).unwrap_or(0.).clamp(-1e6, 1e6);
+            }
+        }
         Self {
             id: text("id"),
             mesh_src: text("mesh"),
@@ -158,6 +207,7 @@ impl Spec {
             conduct: fingers,
             seed: v.get("seed").and_then(Value::as_u64).unwrap_or(0) as u32,
             audio: [[0.; 4]; 2],
+            signals,
         }
     }
 
@@ -205,6 +255,12 @@ pub(crate) struct Kernel {
     pub mesh: GpuMesh,
     pipeline: wgpu::ComputePipeline,
     group: wgpu::BindGroup,
+    /// A simulation's other bind group (state buffers swapped), and which one runs this frame.
+    flipped: Option<wgpu::BindGroup>,
+    flip: bool,
+    state: Option<[wgpu::Buffer; 2]>,
+    /// A simulation's frames since it was built: it spawns again after a rebuild.
+    age: u32,
     uniforms: wgpu::Buffer,
 }
 
@@ -241,31 +297,52 @@ impl Kernel {
         let indices = match spec.kind {
             MeshKind::Strip => strip_indices(spec.capacity, spec.steps, spec.lanes),
             MeshKind::Blocks => block_indices(spec.capacity),
+            // The kernel writes the surface's quads every frame.
+            MeshKind::Sdf => vec![0u32; (u64::from(spec.capacity).pow(3) * 18) as usize],
+            MeshKind::Sim => block_indices(spec.capacity),
         };
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Apparition topology"),
             contents: bytemuck::cast_slice(&indices),
             usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
         });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Apparition"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: vertices.as_entire_binding() },
-            ],
-        });
+        let mut entries = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: vertices.as_entire_binding() },
+        ];
+        if spec.kind == MeshKind::Sdf {
+            entries.push(wgpu::BindGroupEntry { binding: 2, resource: indices.as_entire_binding() });
+        }
+        // A simulation's state: two buffers, read last frame's, write this frame's, swapped each frame.
+        let mut state = None;
+        if spec.kind == MeshKind::Sim {
+            let size = u64::from(spec.capacity) * SIM_PARTICLE_BYTES;
+            let buf = |label| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+            state = Some([buf("Apparition sim state A"), buf("Apparition sim state B")]);
+        }
+        let make = |prev: Option<&wgpu::Buffer>, next: Option<&wgpu::Buffer>| {
+            let mut e = entries.clone();
+            if let (Some(p), Some(n)) = (prev, next) {
+                e.push(wgpu::BindGroupEntry { binding: 3, resource: p.as_entire_binding() });
+                e.push(wgpu::BindGroupEntry { binding: 4, resource: n.as_entire_binding() });
+            }
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("Apparition"), layout: &pipeline.get_bind_group_layout(0), entries: &e })
+        };
+        let group = make(state.as_ref().map(|s| &s[0]), state.as_ref().map(|s| &s[1]));
+        let flipped = state.as_ref().map(|s| make(Some(&s[1]), Some(&s[0])));
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(error.to_string());
         }
-        Ok(Self { spec: spec.clone(), mesh: GpuMesh { vertices, indices, index_count: 0, generation: 0 }, pipeline, group, uniforms })
+        Ok(Self { spec: spec.clone(), mesh: GpuMesh { vertices, indices, index_count: 0, generation: 0 }, pipeline, group, flipped, flip: false, state, age: 0, uniforms })
     }
 
-    pub(crate) fn dispatch(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, words: &[u32; UNIFORM_WORDS], count: u32) {
+    pub(crate) fn dispatch(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, words: &[u32; UNIFORM_WORDS], count: u32, timing: &str) {
         let count = count.min(self.spec.capacity);
         let next_count = match self.spec.kind {
             MeshKind::Strip => count * self.spec.steps * (self.spec.lanes - 1) * 6,
             MeshKind::Blocks => count * 36,
+            MeshKind::Sdf => self.spec.capacity.pow(3) * 18,
+            MeshKind::Sim => count * 36,
         };
         if self.mesh.index_count != next_count {
             self.mesh.bump_topology();
@@ -274,13 +351,31 @@ impl Kernel {
         if count == 0 {
             return;
         }
-        queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(words));
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Apparition kernel"), ..Default::default() });
+        if self.state.is_some() {
+            let mut own = *words;
+            own[11] = self.age;
+            self.age = self.age.saturating_add(1);
+            queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&own));
+        } else {
+            queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(words));
+        }
+        // Timed per mesh (`apparition-mesh-<i>`), so the Studio can show each block's GPU cost.
+        let slot = crate::pass_timing::slot(timing);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Apparition kernel"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.group, &[]);
+        let group = match (&self.flipped, self.flip) {
+            (Some(other), true) => other,
+            _ => &self.group,
+        };
+        pass.set_bind_group(0, group, &[]);
+        if self.flipped.is_some() {
+            self.flip = !self.flip;
+        }
         match self.spec.kind {
             MeshKind::Strip => pass.dispatch_workgroups(count, 1, 1),
             MeshKind::Blocks => pass.dispatch_workgroups(count.div_ceil(64), 1, 1),
+            MeshKind::Sdf => pass.dispatch_workgroups(self.spec.capacity.pow(3).div_ceil(64), 1, 1),
+            MeshKind::Sim => pass.dispatch_workgroups(count.div_ceil(64), 1, 1),
         }
     }
 }
@@ -300,8 +395,14 @@ pub(crate) fn uniforms(spec: &Spec, motion: [f32; 4], time: f32, dt: f32, core: 
             w[12 + i * 4 + k] = f(v[k]);
         }
     }
+    let at = UNIFORM_WORDS - SIGNAL_SLOTS;
+    for (dst, x) in w[at..].iter_mut().zip(spec.signals.iter()) {
+        *dst = f(*x);
+    }
     w
 }
+
+const MESH_TIMING: [&str; 8] = ["apparition-mesh-0", "apparition-mesh-1", "apparition-mesh-2", "apparition-mesh-3", "apparition-mesh-4", "apparition-mesh-5", "apparition-mesh-6", "apparition-mesh-7"];
 
 /// One layer's live bundle.
 #[derive(Default)]
@@ -350,7 +451,7 @@ impl Runtime {
             let words = uniforms(spec, motion, time, dt, core, i as u32, &shape, frame);
             kernel.spec.material = shape.material;
             kernel.spec.shadow = shape.shadow;
-            kernel.dispatch(queue, encoder, &words, shape.count);
+            kernel.dispatch(queue, encoder, &words, shape.count, MESH_TIMING.get(i).copied().unwrap_or("apparition-mesh"));
         }
     }
 

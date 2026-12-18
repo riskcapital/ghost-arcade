@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 1,
+  "id": "picture-kit-1",
+  "label": "Picture Kit 1",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "SDF surface",
+      "kind": "sdf",
+      "maxStrips": 48,
+      "steps": 1,
+      "lanes": 1,
+      "extent": 1.25,
+      "count": 48,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.62,
+          0.64,
+          0.7
+        ],
+        "metallic": 0.6,
+        "roughness": 0.22,
+        "clearcoat": 0.5,
+        "glow": 1
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "signals": [
+    {
+      "kind": "source",
+      "source": "onset:vocal",
+      "feel": {
+        "smooth": 0.25,
+        "punch": 0.3,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 0,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "onset:bass",
+      "feel": {
+        "smooth": 0.25,
+        "punch": 0.3,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 2,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "onset:kick",
+      "feel": {
+        "smooth": 0.25,
+        "punch": 0.3,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 4,
+      "range": [
+        0,
+        1
+      ]
+    }
+  ],
+  "stage": {
+    "lights": [
+      {
+        "position": [
+          -2,
+          3.9,
+          1.4
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1100,
+        "angle": 0.47
+      }
+    ],
+    "post": {
+      "passes": [
+        {
+          "kind": "custom",
+          "params": [
+            0.5,
+            0.3,
+            0.5,
+            {
+              "$sig": 5
+            },
+            0.5,
+            0.5
+          ],
+          "mix": 1,
+          "code": "// Turing patterns that grow out of the picture's bright parts and bloom on D.\n// The pattern lives in this pass's alpha, so it carries from frame to frame.\nfn fx(uv: vec2f) -> vec4f {\n    let px = texel() * (1.0 + P(1u) * 2.0);\n    let s = prev(uv).a;\n    var near = 0.0;\n    var far = 0.0;\n    for (var i = 0; i < 8; i++) {\n        let d = vec2f(cos(f32(i) * TAU / 8.0), sin(f32(i) * TAU / 8.0));\n        near += prev(uv + d * px * 1.5).a;\n        far += prev(uv + d * px * 5.0).a;\n    }\n    let seed = smoothstep(0.3, 0.9, luma(src(uv).rgb)) * (0.1 + P(3u));\n    // Grows where there is pattern nearby or light to seed it; fades where neither.\n    let alive = smoothstep(0.02, 0.2, near);\n    var b = clamp(s + sign(near - far) * 0.04 * (0.5 + P(0u)) * alive + seed * 0.08 - 0.004 + (hash21(uv * u.res + u.time) - 0.5) * 0.01 * alive, 0.0, 1.0);\n    if (u.frame < 3.0) { b = 0.0; }\n    let ink = hueRotate(vec3f(1.0, 0.42, 0.18), P(2u) * TAU) * b * 1.6;\n    return vec4f(mix(src(uv).rgb, ink, 0.55 * b), b);\n}"
+        },
+        {
+          "kind": "feedback",
+          "params": [
+            0.93,
+            {
+              "$sig": 3
+            },
+            0.15,
+            0.3,
+            0,
+            0
+          ],
+          "mix": 1
+        },
+        {
+          "kind": "warp",
+          "params": [
+            1,
+            0.6,
+            1,
+            0.5,
+            6
+          ],
+          "mix": 1
+        }
+      ],
+      "picture": "fft"
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}
