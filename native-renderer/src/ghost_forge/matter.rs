@@ -109,7 +109,7 @@ impl Matter {
         {
             let mut pass = targets.begin_pass_timed(encoder, true, "matter-opaque (meshes + SDF)");
             self.backdrop.draw(&mut pass);
-            forge.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws, frame.mirror_instances);
+            forge.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws, frame.mirror_instances, false);
             for field in &frame.fields {
                 forge.field_pass.draw_surfaces(&mut pass, &frame.lit_group, field);
             }
