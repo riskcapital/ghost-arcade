@@ -10,7 +10,8 @@ export const WORLD_EFFECT_KINDS = ['balls3d', 'drips', 'fluid', 'flames'] as con
 export type WorldEffectKind = (typeof WORLD_EFFECT_KINDS)[number];
 export type EffectKind = FlatEffectKind | WorldEffectKind;
 export const isWorldEffect = (kind: EffectKind): kind is WorldEffectKind => (WORLD_EFFECT_KINDS as readonly string[]).includes(kind);
-export type InteractiveEffect = {id:string;kind:EffectKind;name:string;enabled:boolean;target:string;emission:'continuous'|'pulse'|'burst';burst:number;params:Record<string,number>;mods:Record<string,ParamModulation>;paramAuto?:Record<string,AutoConfig>};
+/** `target`: the object the effect starts from (or 'point'); `also`: more objects it reacts to the same way (Reacts to). */
+export type InteractiveEffect = {id:string;kind:EffectKind;name:string;enabled:boolean;target:string;also?:string[];emission:'continuous'|'pulse'|'burst';burst:number;params:Record<string,number>;mods:Record<string,ParamModulation>;paramAuto?:Record<string,AutoConfig>};
 export type EffectParam = {key:string;label:string;min:number;max:number;step:number;value:number;slot?:number;group?:string};
 const p=(key:string,label:string,min:number,max:number,value:number,slot?:number,group='Look'):EffectParam=>({key,label,min,max,value,slot,group,step:max>20?1:.01});
 export const EFFECT_NAMES:Record<EffectKind,string>={architecture:'Living Architecture',garden:'Gravity Garden',walls:'Contour Waves',ribbons:'Silk Flow',orbit:'Orbital Bloom',electric:'Neural Web',light:'Volumetric Light',balls:'Kinetic Balls',smoke:'Rising Smoke',cloud:'Point Swarm',liquid:'Liquid',fire:'Fire',balls3d:'Bouncing Balls',drips:'Drip Blobs',fluid:'Fluid',flames:'Fire & Smoke'};
@@ -25,11 +26,11 @@ export function effectParams(kind:EffectKind):EffectParam[]{
  if(kind==='balls3d')return [
   p('hue','Color',0,360,205),p('variety','Variety',0,1,.6),p('shine','Shine',0,1,.8),p('glow','Glow',0,1,.2),p('clear','Glass',0,1,.25),
   p('x','Emitter X',0,1,.5,undefined,'Emitter'),p('y','Emitter Y',0,1,.03,undefined,'Emitter'),p('radius','Emitter width',.005,.5,.32,undefined,'Emitter'),p('speed','Launch speed',0,1,.08,undefined,'Emitter'),p('direction','Direction',-180,180,90,undefined,'Emitter'),p('flow','Flow rate',0,1,.55,undefined,'Emitter'),p('period','Pulse interval (s)',.2,12,2,undefined,'Emitter'),p('duration','Burst duration (s)',.05,4,.4,undefined,'Emitter'),
-  p('size','Ball size',0,1,.3,undefined,'Physics'),p('bounce','Bounce',0,1,.6,undefined,'Physics'),p('friction','Friction',0,1,.25,undefined,'Physics'),p('lifetime','Lifetime (s)',1,40,14,undefined,'Physics'),p('amount','Most balls',8,256,110,undefined,'Physics'),
+  p('size','Ball size',0,1,.3,undefined,'Physics'),p('bounce','Bounce',0,1,.6,undefined,'Physics'),p('friction','Friction',0,1,.25,undefined,'Physics'),p('lifetime','Lifetime (s)',1,40,14,undefined,'Physics'),p('amount','Most balls',8,512,110,undefined,'Physics'),
  ];
  if(kind==='drips')return [
   p('hue','Color',0,360,318),p('variety','Variety',0,1,.3),p('size','Drop size',0,1,.25),p('gloss','Gloss',0,1,.8),p('glow','Glow',0,1,0),p('clear','Translucency',0,1,0),
-  p('x','Emitter X',0,1,.5,undefined,'Emitter'),p('y','Emitter Y',0,1,.04,undefined,'Emitter'),p('radius','Emitter width',.005,.5,.3,undefined,'Emitter'),p('flow','Flow rate',0,1,.4,undefined,'Emitter'),p('period','Pulse interval (s)',.2,12,2,undefined,'Emitter'),p('duration','Burst duration (s)',.05,4,.4,undefined,'Emitter'),
+  p('x','Emitter X',0,1,.5,undefined,'Emitter'),p('y','Emitter Y',0,1,.04,undefined,'Emitter'),p('radius','Emitter width',.005,.5,.3,undefined,'Emitter'),p('flow','Flow rate',0,1,.4,undefined,'Emitter'),p('period','Pulse interval (s)',.2,12,2,undefined,'Emitter'),p('duration','Burst duration (s)',.05,4,.4,undefined,'Emitter'),p('scatter','Scatter',0,1,0,undefined,'Emitter'),
   p('viscosity','Viscosity',0,1,.5,undefined,'Paint'),p('stick','Stickiness',0,1,.7,undefined,'Paint'),p('lifetime','Lifetime (s)',1,40,12,undefined,'Paint'),p('dry','Stain fades (s)',1,90,12,undefined,'Paint'),p('amount','Most drops',64,8192,700,undefined,'Paint'),
  ];
  if(kind==='fluid')return [
@@ -105,6 +106,8 @@ export function soundDefaults(kind:EffectKind):Record<string,ParamModulation>{
 }
 /** A new effect. `reactive: false` for one rebuilt from an older scene, which keeps how it behaved. */
 export function makeEffect(kind:EffectKind,target='point',reactive=true):InteractiveEffect{return{id:crypto.randomUUID(),kind,name:EFFECT_NAMES[kind],enabled:true,target,emission:'continuous',burst:0,params:Object.fromEntries(effectParams(kind).map(d=>[d.key,d.value])),mods:reactive?soundDefaults(kind):{}};}
+/** Every object an effect reacts to: its target and the rest of Reacts to. None: it starts at a point. */
+export function reactsTo(e:Pick<InteractiveEffect,'target'|'also'>):string[]{return e.target==='point'?[]:[e.target,...(e.also??[]).filter(x=>x!==e.target)];}
 /** Migrate once at the editor boundary. Legacy render descriptors retain their old path. */
 export function editableEffects(scene:InteractiveScene):InteractiveEffect[]{
  if(scene.effects)return structuredClone(scene.effects);
@@ -117,7 +120,7 @@ export function validateEffects(raw:unknown,surfaceIds:Set<string>):InteractiveE
  if(!Array.isArray(raw)||raw.length>MAX_INTERACTIVE_EFFECTS)throw Error('Use up to eight interactive effects.');const ids=new Set<string>();
  return raw.map((e:any)=>{if(!e||typeof e.id!=='string'||!/^[\w-]{1,100}$/.test(e.id)||ids.has(e.id)||!EFFECT_KINDS.includes(e.kind)||!['continuous','pulse','burst'].includes(e.emission))throw Error('Invalid interactive effect.');ids.add(e.id);const params:Record<string,number>={},mods:Record<string,ParamModulation>={};
   for(const d of effectParams(e.kind)){const v=e.params?.[d.key]??d.value;if(!Number.isFinite(v))throw Error('Invalid effect parameter.');params[d.key]=Math.max(d.min,Math.min(d.max,v));const m=e.mods?.[d.key];if(m){if(!MOD_SOURCES.includes(m.source)||['amount','speed','rangeMin','rangeMax'].some(k=>m[k]!==undefined&&!Number.isFinite(m[k])))throw Error('Invalid effect modulation.');mods[d.key]={source:m.source,amount:Math.max(0,Math.min(1,m.amount??.5)),speed:Math.max(.01,Math.min(20,m.speed??.15)),invert:!!m.invert,bpmSync:!!m.bpmSync,...(m.rangeMin!==undefined&&m.rangeMax!==undefined?{rangeMin:Math.max(0,Math.min(1,m.rangeMin)),rangeMax:Math.max(0,Math.min(1,m.rangeMax))}:{})};}}
-  return{id:e.id,kind:e.kind,name:effectName(e.name,e.kind),enabled:e.enabled!==false,target:surfaceIds.has(e.target)?e.target:'point',emission:e.emission,burst:Number.isSafeInteger(e.burst)?Math.max(0,Math.min(1e6,e.burst)):0,params,mods,paramAuto:validateInteractiveAuto(e.paramAuto,e.kind)};
+  return{id:e.id,kind:e.kind,name:effectName(e.name,e.kind),enabled:e.enabled!==false,target:surfaceIds.has(e.target)?e.target:'point',...(Array.isArray(e.also)&&surfaceIds.has(e.target)?{also:[...new Set(e.also.filter((x:unknown)=>typeof x==='string'&&surfaceIds.has(x)&&x!==e.target))].slice(0,15) as string[]}:{}),emission:e.emission,burst:Number.isSafeInteger(e.burst)?Math.max(0,Math.min(1e6,e.burst)):0,params,mods,paramAuto:validateInteractiveAuto(e.paramAuto,e.kind)};
  });
 }
 /** A flat effect as the single-style scene the 2D simulations draw. World effects have none. */

@@ -1405,3 +1405,47 @@
   cursor: pointer;
 }
 .interactive-workspace .header-title .back-action:hover { border-color: var(--ga-line-3); }
+
+/* The four steps across the top: Objects, Effects, Look & light, Play. */
+.interactive-workspace .studio-steps {
+  display: flex;
+  gap: 2px;
+  margin: 0 auto;
+  padding: 3px;
+  border: 1px solid var(--ga-line-2, #34383f);
+  border-radius: 8px;
+  background: var(--ga-bg-0, #0a0a0c);
+}
+.interactive-workspace .studio-steps button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ga-ink-1, #a0a0a0);
+  font: inherit;
+  cursor: pointer;
+}
+.interactive-workspace .studio-steps button b {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ga-line-2, #2c2c33);
+  font-size: 11px;
+  font-weight: 600;
+}
+.interactive-workspace .studio-steps button.active {
+  background: var(--ga-card, #15171b);
+  color: var(--ga-ink-0, #e8e8e8);
+}
+.interactive-workspace .studio-steps button.active b {
+  background: var(--accent-primary, #ff725f);
+  color: #1a0c09;
+}
+.interactive-workspace.handheld .studio-steps button {
+  padding: 5px 9px;
+}

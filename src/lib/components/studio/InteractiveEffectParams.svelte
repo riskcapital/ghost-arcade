@@ -4,7 +4,7 @@
   import type { AutoConfig } from '../../types';
   import type { ParamModulation } from '../../audio/modulationControls';
   import type { InteractiveSurface } from '../../mobile/studio/interactive';
-  import { effectParams, type EffectParam, type InteractiveEffect } from '../../mobile/studio/interactiveEffects';
+  import { effectParams, reactsTo, type EffectParam, type InteractiveEffect } from '../../mobile/studio/interactiveEffects';
   import { isEmitter } from '../../mobile/studio/editorActions';
   import { liveParamsTick } from '../../audio/liveParams';
 
@@ -18,6 +18,8 @@
   export let supportsCrossfader = false;
   /** Offer the keyframe button on each parameter. */
   export let keyframes = false;
+  /** The Apparition stage draws the scene: only the params it plays are shown (its orbs' look and physics sit in Orbs above), without per-param modulation, which the stage does not read. */
+  export let onStage = false;
 
   export let onmove: (delta: number) => void;
   export let onremove: () => void;
@@ -35,6 +37,14 @@
   /** The value an engine plays on a param now (Auto): shown in place of the stored one. */
   export let liveValue: ((effectId: string, key: string) => number | undefined) | undefined = undefined;
 
+  /** Effects that run along their objects' edges: they react to any number of objects. */
+  const SPREADS = ['drips', 'flames'];
+  function toggleReact(id: string) {
+    if (!effect) return;
+    const now = reactsTo(effect);
+    const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
+    onpatch({ target: next[0] ?? 'point', also: next.slice(1) });
+  }
   /** What a slider shows: the playing value, at most 15 times a second (liveParamsTick), or the stored one. */
   function shown(_tick: number, e: InteractiveEffect, def: EffectParam): number {
     return liveValue?.(e.id, def.key) ?? e.params[def.key] ?? def.value;
@@ -56,10 +66,14 @@
     'haze',
   ];
 
-  $: definitions = effect ? effectParams(effect.kind) : [];
-  $: basicDefinitions = definitions.filter((d) => essentialKeys.includes(d.key)).slice(0, 7);
+  /** The Bouncing Balls params the stage plays here: where the orbs fall from. */
+  const STAGE_KEYS = ['x', 'y', 'radius'];
+  /** The orbs on the stage: only what the stage plays of them. Flat effects keep all their controls (they play as before, thrown as light). */
+  $: stageOrbs = onStage && effect?.kind === 'balls3d';
+  $: definitions = effect ? effectParams(effect.kind).filter((d) => !stageOrbs || STAGE_KEYS.includes(d.key)) : [];
+  $: basicDefinitions = stageOrbs ? definitions : definitions.filter((d) => essentialKeys.includes(d.key)).slice(0, 7);
   $: advancedDefinitions = definitions.filter((d) => !basicDefinitions.includes(d));
-  $: positionable = definitions.some((d) => d.key === 'x' || d.key === 'lightX');
+  $: positionable = definitions.some((d) => d.key === 'x' || d.key === 'lightX') && !(effect && SPREADS.includes(effect.kind) && reactsTo(effect).length);
 
   /** Pulse interval only applies to repeating bursts, burst duration to any burst. */
   const applies = (def: EffectParam, emission: InteractiveEffect['emission']) =>
@@ -77,7 +91,20 @@
         <button class="danger" onclick={onremove} aria-label="Remove effect">×</button>
       </div>
     </div>
-    {#if isEmitter(current.kind)}
+    {#if SPREADS.includes(current.kind)}
+      {@const on = reactsTo(current)}
+      <div class="reacts">
+        <span>Reacts to</span>
+        <div class="chips" role="group" aria-label="Reacts to">
+          {#each surfaces.filter((s) => s.behavior === 'solid') as s}
+            <button class="chip" class:on={on.includes(s.id)} aria-pressed={on.includes(s.id)} onclick={() => toggleReact(s.id)}>{s.name}</button>
+          {/each}
+        </div>
+      </div>
+      {#if !on.length}<p class="hint">No object picked: it starts at the emitter position on the canvas.</p>{/if}
+    {/if}
+    {#if isEmitter(current.kind) && !stageOrbs}
+      {#if !SPREADS.includes(current.kind)}
       <label>
         Emit from
         <select value={current.target} onchange={(e) => onpatch({ target: e.currentTarget.value })}>
@@ -85,6 +112,7 @@
           {#each surfaces as s}<option value={s.id}>{s.name} · outline</option>{/each}
         </select>
       </label>
+      {/if}
       <label>
         Emission
         <select
@@ -109,13 +137,13 @@
             : '◎ Position emitter on canvas'}
       </button>
     {/if}
-    {#each [{ defs: basicDefinitions, extra: false }, { defs: advancedDefinitions, extra: true }] as section}
+    {#each [{ defs: basicDefinitions, extra: false }, { defs: advancedDefinitions, extra: true }].filter((x) => x.defs.length) as section}
       {#if section.extra}
         <button class="wide disclosure" aria-expanded={advanced} onclick={() => (advanced = !advanced)}>
           {advanced ? '−' : '＋'} Advanced controls <span>{section.defs.length}</span>
         </button>
       {:else}
-        <div class="group-label">Look & motion</div>
+        <div class="group-label">{stageOrbs ? 'Where they fall from' : 'Look & motion'}</div>
       {/if}
       {#if !section.extra || advanced}
         {#each section.defs.filter((d) => applies(d, current.emission)) as def}
@@ -129,6 +157,7 @@
             auto={current.paramAuto?.[def.key]}
             onauto={(v) => onauto(def.key, v)}
             {supportsCrossfader}
+            modulate={!stageOrbs}
             onkeyframe={keyframes ? () => onkeyframe(def) : undefined}
           />
         {/each}
@@ -138,3 +167,36 @@
 {:else}
   <p class="empty">Add an effect to start building your scene.</p>
 {/if}
+
+<style>
+  .reacts {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: start;
+    gap: 10px;
+    margin: 4px 0 8px;
+  }
+  .reacts > span {
+    padding-top: 4px;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .chip {
+    padding: 3px 10px;
+    border: 1px solid var(--ga-line-2, #34383f);
+    border-radius: 12px;
+    background: none;
+    color: var(--ga-ink-1, #a0a0a0);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .chip.on {
+    border-color: var(--accent-primary, #ff725f);
+    background: rgba(255, 114, 95, 0.09);
+    color: var(--ga-ink-0, #e8e8e8);
+  }
+</style>

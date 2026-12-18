@@ -1405,7 +1405,7 @@ fn splat_spot(i: u32, world: vec3f, to_l: vec3f, spin: f32) -> vec3f {
     if (li.pos.w >= 0.0) {
         let layer = i32(li.pos.w);
         let texel = frame.misc.y * li.params.y * 1.6;
-        let reference = ndc.z - li.params.w;
+        let reference = ndc.z - abs(li.params.w);
         let c = cos(spin); let s = sin(spin);
         let r = mat2x2f(c, s, -s, c);
         visibility = 0.0;

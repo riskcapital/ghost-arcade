@@ -97,10 +97,20 @@ export type ZoneTrigger = {
 export const ZONE_REARM_MIN = 0.1;
 export const ZONE_REARM_MAX = 60;
 export const defaultZoneTrigger = (): ZoneTrigger => ({ actions: [{ kind: 'burst' }], rearm: 1 });
+/**
+ * What a real object is to the effects (a solid's role): fire catches on a
+ * painting's edges, rain runs down glass, snow piles on a ledge, and
+ * everything bounces off a solid. Every role is also solid. Unset: solid.
+ */
+export const OBJECT_ROLES = ['burns', 'glass', 'ledge', 'solid'] as const;
+export type ObjectRole = (typeof OBJECT_ROLES)[number];
+export const objectRole = (s: { role?: ObjectRole }): ObjectRole => s.role ?? 'solid';
 export type InteractiveSurface = {
   id: string;
   name: string;
   behavior: Behavior;
+  /** Solids only: what the object is to the effects. */
+  role?: ObjectRole;
   points: Point[];
   material?: SurfaceMaterial;
   height?: number;
@@ -164,6 +174,8 @@ export type InteractiveScene = {
   /** The 3D world the objects stand out of (worldModel.ts). Without it the
    *  scene is flat, exactly as before. */
   world?: ReliefWorld;
+  /** The real-objects scene preset last applied (realObjectPresets.ts), to show it chosen. */
+  recipe?: string;
   surfaces: InteractiveSurface[];
   energy: number;
   gravity: number;
@@ -287,6 +299,7 @@ export function validateScene(raw: unknown): InteractiveScene {
       throw Error('Invalid surface material.');
     if (p.height !== undefined && (!Number.isFinite(p.height) || p.height < 0.02 || p.height > 0.9))
       throw Error('Invalid blocker depth.');
+    if (p.role !== undefined && !(OBJECT_ROLES as readonly string[]).includes(p.role)) throw Error('Invalid object role.');
     if (p.look !== undefined) {
       const look = p.look;
       if (
@@ -315,6 +328,7 @@ export function validateScene(raw: unknown): InteractiveScene {
     points: p.points.map((v) => ({ x: v.x, y: v.y })),
     ...(p.material !== undefined ? { material: p.material } : {}),
     ...(p.height !== undefined ? { height: p.height } : {}),
+    ...(p.role !== undefined && p.role !== 'solid' && p.behavior === 'solid' ? { role: p.role } : {}),
     ...(p.look !== undefined
       ? {
           look: {
@@ -342,6 +356,7 @@ export function validateScene(raw: unknown): InteractiveScene {
     ...(animation ? { animation } : {}),
     ...(s.input !== undefined && s.input !== null ? { input: validateInteractiveInput(s.input) } : {}),
     ...(world ? { world } : {}),
+    ...(typeof s.recipe === 'string' && /^[a-z0-9-]{1,40}$/.test(s.recipe) ? { recipe: s.recipe } : {}),
     surfaces,
     energy: Math.max(0, Math.min(1, s.energy)),
     gravity: Math.max(-1, Math.min(1, s.gravity)),

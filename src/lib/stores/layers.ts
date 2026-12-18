@@ -1,13 +1,13 @@
 import { normalizeShowPads, type ShowPadLayout } from '../showpad/showPad';
+import { applyRealObjectPreset } from '../interactive/realObjectPresets';
 import { hasShaderContent } from '$lib/types';
 import { migrateSplatForgeMode } from '../splat/splatForge';
 import { migrateCreative3dLayer } from '../forge/creative3d';
 import { layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
-import {sanitizeStoredInteractive} from '../mobile/studio/interactive';
+import {sanitizeStoredInteractive, validateScene, type InteractiveScene} from '../mobile/studio/interactive';
 import { safetyList } from '../community/blocklist';
 import { dropRetiredLayerSource, isRetiredEffectClip } from '../plugins/retiredEffects';
 import { addonUsable, checkAddons } from '../addons/addonAccess';
-import {introScene} from '../mobile/studio/interactiveLibrary';
 import { buildWorld, WORLDS, type StageShape, type WorldId } from '../scene3d/worlds';
 import { interactiveFromScene3D, reliefStarterScene } from '../scene3d/reliefStarter';
 import { checkScene3D, type Scene3D } from '../scene3d/sceneModel';
@@ -819,8 +819,8 @@ void main() {
         );
         const newLayer = createLayer(id, type==='interactive'?(name||'Interactive Studio'):layerName, type);
         if(type==='interactive'){
-          // The opening scene: a torch-lit monolith and a vortex drawing in a stream of points.
-          const scene=introScene();
+          // The opening scene: a painting on fire, its outline a starting point to move onto a real one.
+          const scene=applyRealObjectPreset(undefined,'painting-fire');
           newLayer.source={id:generateUUID(),type:'effect',src:'plugin://performer-world',name:'Interactive Studio',effectSource:{effectType:'performer-world',interactiveScene:scene}};
           // A finish from the start: the glow that makes light read as light.
           newLayer.effects=[{id:generateUUID(),type:'bloom',enabled:true,params:{amount:.45,amount2:.55,threshold:.45}}];
@@ -857,7 +857,7 @@ void main() {
     addInteractive3DLayer(): string | undefined {
       const current = get({ subscribe });
       const scene = reliefStarterScene(stageShapes(current.layers));
-      const id = this.addLayer('Interactive 3D', 'interactive');
+      const id = this.addLayer('Interactive', 'interactive');
       if (!id) return undefined;
       update((project) => ({
         ...project,
@@ -871,6 +871,58 @@ void main() {
       // Add and fill are one step: undo removes the layer at once.
       amendLastHistoryStep();
       return id;
+    },
+
+    /**
+     * Replace an Interactive layer's scene (its inline panel). With `gesture`
+     * (a slider drag) the edits of that gesture are one undo step; without,
+     * this edit is one step. The scene is validated first; a bad one is refused.
+     */
+    setInteractiveScene(layerId: string, scene: InteractiveScene, gesture?: string): boolean {
+      let next: InteractiveScene;
+      try {
+        next = validateScene(scene);
+      } catch (error) {
+        console.warn('[Store] Interactive scene refused:', error);
+        return false;
+      }
+      let changed = false;
+      update((project) => ({
+        ...project,
+        layers: project.layers.map((l) => {
+          if (l.id !== layerId || !l.source?.effectSource?.interactiveScene) return l;
+          changed = true;
+          return { ...l, source: { ...l.source, effectSource: { ...l.source.effectSource, interactiveScene: next } } };
+        }),
+      }));
+      if (!changed) return false;
+      if (gesture) scheduleHistorySnapshot(editKey('interactive', layerId, gesture));
+      else recordDiscreteAction();
+      return true;
+    },
+
+    /**
+     * The stage's blocks from the shapes mapped now (each visible
+     * corner-mapped layer's outline), keeping the stage's look: each new
+     * block takes an old block's finish in turn, zones stay. One undo step.
+     * Returns how many shapes came in (0: nothing mapped, nothing changed).
+     */
+    syncInteractiveStageShapes(layerId: string, gesture?: string): number {
+      const current = get({ subscribe });
+      const scene = current.layers.find((l) => l.id === layerId)?.source?.effectSource?.interactiveScene as InteractiveScene | undefined;
+      if (!scene?.world) return 0;
+      const fresh = reliefStarterScene(stageShapes(current.layers, layerId)).surfaces.filter((s) => s.behavior === 'solid');
+      if (!stageShapes(current.layers, layerId).length) return 0;
+      const old = scene.surfaces.filter((s) => s.behavior === 'solid');
+      const blocks = fresh.map((b, i) => ({ ...b, finish: old.length ? old[i % old.length].finish : b.finish, height: old.length ? old[i % old.length].height : b.height }));
+      const kept = scene.surfaces.filter((s) => s.behavior !== 'solid');
+      return this.setInteractiveScene(layerId, { ...scene, surfaces: [...blocks, ...kept].slice(0, 32) }, gesture) ? blocks.length : 0;
+    },
+
+    /** A 2D Interactive layer onto the Apparition stage: the new-layer stage from the shapes mapped now. One undo step. */
+    startInteractiveStage(layerId: string): boolean {
+      const current = get({ subscribe });
+      return this.setInteractiveScene(layerId, reliefStarterScene(stageShapes(current.layers, layerId)));
     },
 
     /**
@@ -8442,3 +8494,35 @@ registerMacroAssignmentWriter((target, value) => {
     vjClipLauncher.updateClipEffectParamsById(target.clipId, target.effectId, patch, target.bank);
   }
 });
+
+
+/**
+ * Auto-follow mapped layers: an Interactive stage set to follow
+ * (`world.apparition.follow`) takes the corner-mapped layers' outlines again
+ * whenever one of them moves, its look kept. A drag of a mapping handle is
+ * one undo step with the mapping it follows. Returns the unsubscribe.
+ */
+export function startInteractiveStageFollow(): () => void {
+  const seen = new Map<string, string>();
+  let busy = false;
+  return project.subscribe((p) => {
+    if (busy) return;
+    for (const layer of p.layers) {
+      const scene = layer.source?.effectSource?.interactiveScene as InteractiveScene | undefined;
+      if (!scene?.world?.apparition?.follow) {
+        seen.delete(layer.id);
+        continue;
+      }
+      const shapes = JSON.stringify(stageShapes(p.layers, layer.id));
+      const before = seen.get(layer.id);
+      seen.set(layer.id, shapes);
+      if (before === undefined || before === shapes || shapes === '[]') continue;
+      busy = true;
+      try {
+        project.syncInteractiveStageShapes(layer.id, 'follow');
+      } finally {
+        busy = false;
+      }
+    }
+  });
+}

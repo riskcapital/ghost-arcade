@@ -18,6 +18,8 @@
   export let selectedEffect = '';
   /** The scene's 3D world is on: its elements are offered too, first. */
   export let world = false;
+  /** The Apparition stage draws the scene: only its own elements are offered, so nothing added drops it to Classic. */
+  export let onStage = false;
 
   export let onadd: (kind: EffectKind) => void;
   export let onselect: (id: string) => void;
@@ -40,7 +42,15 @@
   let menu: HTMLDivElement | undefined;
 
   $: full = effects.length >= MAX_INTERACTIVE_EFFECTS;
-  $: groups = world
+  $: stageKinds = (effects.some((e) => e.enabled && e.kind === 'balls3d') ? [] : ['balls3d']) as EffectKind[];
+  // One list: the stage's own elements, then the flat effects, which the
+  // stage throws onto its world as projector light.
+  $: groups = onStage
+    ? [
+        ...(stageKinds.length ? [{ label: '3D stage', kinds: stageKinds }] : []),
+        { label: 'Flat effects, thrown as light', kinds: OFFERED_EFFECT_KINDS as EffectKind[] },
+      ]
+    : world
     ? [
         { label: '3D world', kinds: OFFERED_WORLD_EFFECT_KINDS as EffectKind[] },
         { label: 'On the picture', kinds: OFFERED_EFFECT_KINDS as EffectKind[] },

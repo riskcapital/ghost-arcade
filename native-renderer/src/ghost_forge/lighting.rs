@@ -103,7 +103,7 @@ pub(crate) fn pack_lights_with_layers(lights: &[SpotLight], layers: &[Option<usi
                     spot.color[2] * spot.intensity,
                     spot.inner_angle.cos(),
                 ],
-                params: [spot.gobo, spot.softness, spot.gobo_scale, 0.0006],
+                params: [spot.gobo, spot.softness.abs(), spot.gobo_scale, if spot.softness < 0.0 { -0.0006 } else { 0.0006 }],
                 gobo: [-1.0, 0.0, 0.0, 0.0],
             }
         })

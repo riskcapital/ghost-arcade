@@ -1,9 +1,9 @@
 <script lang="ts">
   /** Scenes tab: starter scenes and the scenes saved on this device. */
   import Icon from './StudioIcon.svelte';
+  import { REAL_OBJECT_PRESETS } from '../../interactive/realObjectPresets';
   import {
     INTERACTIVE_STARTERS,
-    isWorldStarter,
     type InteractiveStarter,
     type SavedInteractiveScene,
   } from '../../mobile/studio/interactiveLibrary';
@@ -15,6 +15,9 @@
   export let persistDraft = false;
 
   export let onstarter: (id: InteractiveStarter) => void;
+  /** Desktop: the real-object scenes (realObjectPresets.ts), put on this scene's own objects. */
+  export let apparition = false;
+  export let onpreset: (id: string) => void = () => {};
   export let onsave: () => void;
   export let onrecall: (id: string) => void;
   export let onremove: (id: string) => void;
@@ -23,20 +26,28 @@
 
 <div class="panel-heading"><strong>Start with a scene</strong><span>Ready to play</span></div>
 <p class="hint">
-  Choose a starting point. Add effects, move objects, make it yours. Undo brings your previous scene back.
+  Pick a scene: its effects go onto your objects by their role. Undo brings your previous scene back.
 </p>
-{#each [{ label: '', world: false }, { label: 'In the 3D world', world: true }] as group}
-  {#if group.label}<div class="group-label">{group.label}</div>{/if}
-  <div class="starter-grid">
-    {#each INTERACTIVE_STARTERS.filter((s) => isWorldStarter(s.id) === group.world) as starter}
-      <button class="starter" onclick={() => onstarter(starter.id)}>
-        <Icon name={starter.icon} size={18} />
-        <strong>{starter.name}</strong>
-        <span>{starter.description}</span>
+{#if apparition}
+  <div class="scene-grid">
+    {#each REAL_OBJECT_PRESETS as preset}
+      <button class="scene-tile" title={preset.description} onclick={() => onpreset(preset.id)}>
+        <img src={`interactive-presets/${preset.thumb}.jpg`} alt="" loading="lazy" />
+        <strong>{preset.name}</strong>
       </button>
     {/each}
   </div>
-{/each}
+{:else}
+<div class="starter-grid">
+  {#each INTERACTIVE_STARTERS as starter}
+    <button class="starter" onclick={() => onstarter(starter.id)}>
+      <Icon name={starter.icon} size={18} />
+      <strong>{starter.name}</strong>
+      <span>{starter.description}</span>
+    </button>
+  {/each}
+</div>
+{/if}
 <div class="panel-heading saved-heading">
   <strong>Your scenes</strong>
   <button onclick={onsave}><Icon name="save" size={16} />Save current</button>
@@ -68,3 +79,52 @@
 {#if removedScene}
   <button class="wide" onclick={onundoremove}>Undo removing {removedScene.scene.name}</button>
 {/if}
+
+<style>
+  .scene-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin: 8px 0 14px;
+  }
+  .scene-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--ga-line-2, #34383f);
+    border-radius: 6px;
+    background: var(--ga-card, #15171b);
+    text-align: left;
+    cursor: pointer;
+  }
+  .scene-tile img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+  }
+  .scene-tile strong {
+    padding: 5px 8px 6px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .scene-tile:hover {
+    border-color: var(--accent-primary, #ff725f);
+  }
+
+  /* The swatch stands where a starter's icon does; name and description sit beside it. */
+  .desc {
+    grid-column: 2;
+  }
+  .swatch {
+    display: block;
+    grid-row: span 2;
+    margin-top: 1px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #fff 0, var(--swatch) 45%, #000 100%);
+  }
+</style>

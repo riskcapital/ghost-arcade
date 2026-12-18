@@ -1,6 +1,6 @@
 import { defaultInteractive, validateScene, type InteractiveScene, type InteractiveSurface, type ZoneTrigger } from './interactive';
 import { makeEffect, type EffectKind } from './interactiveEffects';
-import { defaultReliefWorld, type SurfaceFinish } from '../../scene3d/worldModel';
+import { defaultReliefWorld, type ApparitionStage, type ReliefWorld, type StageSurface, type SurfaceFinishPreset } from '../../scene3d/worldModel';
 
 export const INTERACTIVE_STARTERS = [
   {
@@ -38,45 +38,12 @@ export const INTERACTIVE_STARTERS = [
     color: '#79dccb',
     description: 'Soft trails and contour waves. Drag to bend the flow.',
   },
-  {
-    id: 'cascade',
-    name: 'Cascade',
-    icon: 'trails',
-    color: '#8fb4ff',
-    description: 'Balls bounce down a stack of ledges. Touch the top corner to drop a handful.',
-    world: true,
-  },
-  {
-    id: 'firewall',
-    name: 'Fire wall',
-    icon: 'smoke',
-    color: '#ff9a5c',
-    description: 'Four plinths burning, embers and smoke. Touch the band above them to set more alight.',
-    world: true,
-  },
-  {
-    id: 'gallery',
-    name: 'Paint gallery',
-    icon: 'paint',
-    color: '#ff7ac8',
-    description: 'Paint runs down three white panels. Touch the top band to pour more.',
-    world: true,
-  },
-  {
-    id: 'marbles',
-    name: 'Marbles',
-    icon: 'flux',
-    color: '#9fe3e0',
-    description: 'Glass and chrome marbles pile up in a bowl. Throw more in, or push them round.',
-    world: true,
-  },
 ] as const;
 /** Starters with the 3D world on. */
 export const isWorldStarter = (id: InteractiveStarter): boolean =>
   !!(INTERACTIVE_STARTERS.find((s) => s.id === id) as { world?: boolean } | undefined)?.world;
 export type InteractiveStarter = (typeof INTERACTIVE_STARTERS)[number]['id'];
 export function starterScene(id: InteractiveStarter): InteractiveScene {
-  if (isWorldStarter(id)) return worldStarterScene(id);
   const scene = defaultInteractive();
   scene.name = INTERACTIVE_STARTERS.find((s) => s.id === id)!.name;
   scene.preset = id as InteractiveScene['preset'];
@@ -208,68 +175,204 @@ export function introScene(): InteractiveScene {
   return validateScene(scene);
 }
 
-// ── Starters in the 3D world ──────────────────────────────────────────────
+// ── Apparition stage presets ──────────────────────────────────────────────
 
 type Pt = { x: number; y: number };
 const box = (x0: number, y0: number, x1: number, y1: number): Pt[] => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
-const solid = (id: string, name: string, points: Pt[], height: number, finish: SurfaceFinish): InteractiveSurface => ({ id, name, behavior: 'solid', points, height, finish });
-/** A touch zone, drawn as a faint outline, that does something to the world. */
-const worldZone = (id: string, name: string, points: Pt[], what: 'ignite' | 'pour' | 'balls'): InteractiveSurface => ({
-  id, name, behavior: 'trigger', points,
-  look: { fill: 'none', brightness: 0, scale: 0.5, speed: 0.5, outline: 0.35 },
-  trigger: { actions: [{ kind: 'world', what }], rearm: 0.8 } satisfies ZoneTrigger,
-});
+const pts = (list: [number, number][]): Pt[] => list.map(([x, y]) => ({ x, y }));
 
-function worldStarterScene(id: InteractiveStarter): InteractiveScene {
-  const scene = defaultInteractive();
-  scene.name = INTERACTIVE_STARTERS.find((s) => s.id === id)!.name;
-  scene.world = defaultReliefWorld();
-  const effect = (kind: EffectKind, params: Record<string, number> = {}, target = 'point') => {
-    const e = makeEffect(kind, target);
-    Object.assign(e.params, params);
-    return e;
-  };
-  // A faint glow on the outlines, thrown onto the world.
-  const glow = effect('architecture', { opacity: 0.45, hue: 210 });
-  const stone: SurfaceFinish = { preset: 'stone', color: '#7a746c' };
-  if (id === 'cascade') {
-    // Ledges that slope one way, then the other, down the wall; each ends
-    // just above the next, so balls drop from one to the next.
-    const ledges = Array.from({ length: 5 }, (_, i) => {
-      const left = i % 2 === 0, y = 0.12 + i * 0.16, tilt = left ? 0.08 : -0.08;
-      const [x0, x1] = left ? [0.16, 0.56] : [0.44, 0.84];
-      const pts = [{ x: x0, y }, { x: x1, y: y + tilt }, { x: x1, y: y + tilt + 0.035 }, { x: x0, y: y + 0.035 }];
-      return solid(`ledge-${i}`, `Ledge ${i + 1}`, pts, 0.4, i % 2 ? { preset: 'chrome', color: '#d8dce4' } : stone);
-    });
-    scene.surfaces = [...ledges, worldZone('drop', 'Drop', box(0.86, 0.03, 0.98, 0.15), 'balls')];
-    scene.effects = [effect('balls3d', { x: 0.24, y: 0.02, radius: 0.05, flow: 0.6, size: 0.28, bounce: 0.5, friction: 0.08, variety: 0.8, clear: 0.3 }), glow];
-  } else if (id === 'firewall') {
-    scene.surfaces = [0.2, 0.4, 0.6, 0.8].map((x, i) => solid(`plinth-${i}`, `Plinth ${i + 1}`, box(x - 0.06, 0.55, x + 0.06, 0.9), 0.3, stone));
-    scene.surfaces.push(worldZone('band', 'Ignite', box(0.1, 0.08, 0.9, 0.2), 'ignite'));
-    scene.effects = [
-      ...[24, 12, 36, 200].map((hue, i) => effect('flames', { hue, flow: 0.55, embers: i === 1 ? 0.8 : 0.4, amount: 1100 }, `plinth-${i}`)),
-      glow,
-    ];
-  } else if (id === 'gallery') {
-    const panels = [[0.16, 0.36], [0.4, 0.6], [0.64, 0.84]];
-    scene.surfaces = panels.map(([x0, x1], i) => solid(`panel-${i}`, `Panel ${i + 1}`, box(x0, 0.18, x1, 0.82), 0.2, { preset: 'matte', color: '#e8e4dc' }));
-    scene.surfaces.push(worldZone('pour', 'Pour', box(0.12, 0.04, 0.88, 0.14), 'pour'));
-    scene.effects = [
-      ...[318, 190, 46].map((hue, i) => effect('drips', { hue, flow: 0.35, amount: 500, gloss: 0.9 }, `panel-${i}`)),
-      glow,
-    ];
-  } else {
-    // A bowl: two walls and a base, a bump in the middle.
-    scene.surfaces = [
-      solid('left', 'Left wall', box(0.22, 0.42, 0.27, 0.86), 0.45, stone),
-      solid('right', 'Right wall', box(0.73, 0.42, 0.78, 0.86), 0.45, stone),
-      solid('base', 'Base', box(0.22, 0.86, 0.78, 0.92), 0.45, stone),
-      solid('bump', 'Bump', [{ x: 0.44, y: 0.86 }, { x: 0.5, y: 0.74 }, { x: 0.56, y: 0.86 }], 0.45, { preset: 'chrome', color: '#d8dce4' }),
-      worldZone('more', 'More', box(0.4, 0.04, 0.6, 0.16), 'balls'),
-    ];
-    scene.effects = [effect('balls3d', { x: 0.5, y: 0.05, radius: 0.18, flow: 0.7, amount: 220, size: 0.18, bounce: 0.25, friction: 0.5, variety: 0.9, clear: 0.5, lifetime: 40 }), glow];
+/**
+ * Looks made for the Apparition stage: each is one Bouncing Balls on
+ * beveled blocks, nothing only Classic draws, so choosing one never falls
+ * back to Classic. A block names its own stage material (`stage`), with a
+ * legacy finish beside it for Classic and phones.
+ */
+export const APPARITION_INTERACTIVE_PRESETS = [
+  { id: 'obsidian-cascade', name: 'Obsidian cascade', color: '#ff5fb8', description: 'Dark obsidian ledges and crystal shards; mercury orbs rain down under a warm key and a magenta rim.' },
+  { id: 'crystal-pinball', name: 'Crystal pinball', color: '#5fd8ff', description: 'Refracting crystal prisms and bumpers; orbs with glowing cyan bands ricochet through cool shafts.' },
+  { id: 'alabaster-gallery', name: 'Alabaster gallery', color: '#ffc878', description: 'Warm, translucent alabaster plinths raked by a low golden key; volcanic orbs glow as they land.' },
+  { id: 'chrome-vault', name: 'Chrome vault', color: '#c8d4ff', description: 'Mirror chrome frames under crisp patterned beams; soap-film orbs shimmer as they fall.' },
+  { id: 'brass-monoliths', name: 'Brass monoliths', color: '#ffb060', description: 'Brushed brass columns in amber haze; crystal orbs leave long wet trails.' },
+  { id: 'limestone-bowl', name: 'Limestone bowl', color: '#d8ccb4', description: 'A stone basin that fills with mercury and heavy hero orbs, low bounce, piling up.' },
+  { id: 'object-catcher', name: 'Real object catcher', color: '#9aa4b4', description: 'Black catchers that show only light and shadow, for projecting onto real props.' },
+  { id: 'hand-arena', name: 'Hand-tracked arena', color: '#ff6ad0', description: 'An open, framed arena of floating glowing orbs; hands and bodies on camera swirl them.' },
+] as const;
+export type ApparitionPresetId = (typeof APPARITION_INTERACTIVE_PRESETS)[number]['id'];
+
+type Block = { name: string; points: Pt[]; depth: number; stage: StageSurface; legacy: SurfaceFinishPreset };
+const LEGACY_OF: Record<StageSurface, SurfaceFinishPreset> = {
+  obsidian: 'ink', limestone: 'stone', chrome: 'chrome', brass: 'chrome', 'crystal-glass': 'glass', alabaster: 'matte', 'real-object': 'light',
+};
+const block = (name: string, points: Pt[], depth: number, stage: StageSurface): Block => ({ name, points, depth, stage, legacy: LEGACY_OF[stage] });
+/** A diamond (a prism seen face-on). */
+const diamond = (cx: number, cy: number, rx: number, ry: number): Pt[] => pts([[cx, cy - ry], [cx + rx, cy], [cx, cy + ry], [cx - rx, cy]]);
+/** A triangle pointing up. */
+const wedge = (cx: number, cy: number, rx: number, ry: number): Pt[] => pts([[cx - rx, cy + ry], [cx + rx, cy + ry], [cx, cy - ry]]);
+
+type PresetSpec = {
+  blocks: Block[];
+  stage: Partial<ApparitionStage> & Pick<ApparitionStage, 'surface' | 'orbs'>;
+  balls: Record<string, number>;
+  world?: Partial<ReliefWorld>;
+  input?: InteractiveScene['input'];
+  drop?: Pt[];
+};
+
+function presetSpec(id: ApparitionPresetId): PresetSpec {
+  switch (id) {
+    case 'obsidian-cascade':
+      return {
+        blocks: [
+          block('Upper ledge', pts([[0.08, 0.26], [0.42, 0.3], [0.42, 0.35], [0.08, 0.31]]), 0.34, 'obsidian'),
+          block('Second ledge', pts([[0.52, 0.42], [0.9, 0.38], [0.9, 0.43], [0.52, 0.47]]), 0.34, 'obsidian'),
+          block('Third ledge', pts([[0.12, 0.6], [0.5, 0.64], [0.5, 0.69], [0.12, 0.65]]), 0.34, 'obsidian'),
+          block('Low ledge', pts([[0.5, 0.8], [0.88, 0.77], [0.88, 0.82], [0.5, 0.85]]), 0.34, 'obsidian'),
+          block('Crystal shard', diamond(0.68, 0.2, 0.035, 0.1), 0.3, 'crystal-glass'),
+          block('Crystal spire', wedge(0.3, 0.86, 0.04, 0.1), 0.36, 'crystal-glass'),
+        ],
+        stage: { surface: 'obsidian', orbs: 'mercury', heroShare: 0.14, bevel: 0.04, haze: 0.6, wet: 10 },
+        balls: { x: 0.3, y: 0.03, radius: 0.36, amount: 220, size: 0.28, variety: 0.6, bounce: 0.6, friction: 0.2, lifetime: 16 },
+        world: { sun: { azimuth: -40, elevation: 38, color: '#ffcf9a', power: 1.5, sway: 4 }, fill: { color: '#ff3fb4', power: 1.1 } },
+      };
+    case 'crystal-pinball':
+      return {
+        blocks: [
+          block('Bumper 1', diamond(0.3, 0.3, 0.05, 0.08), 0.32, 'crystal-glass'),
+          block('Bumper 2', diamond(0.5, 0.42, 0.05, 0.08), 0.32, 'crystal-glass'),
+          block('Bumper 3', diamond(0.7, 0.3, 0.05, 0.08), 0.32, 'crystal-glass'),
+          block('Prism left', wedge(0.22, 0.62, 0.06, 0.08), 0.36, 'crystal-glass'),
+          block('Prism right', wedge(0.78, 0.62, 0.06, 0.08), 0.36, 'crystal-glass'),
+          block('Flipper left', pts([[0.1, 0.78], [0.42, 0.86], [0.42, 0.89], [0.1, 0.81]]), 0.3, 'obsidian'),
+          block('Flipper right', pts([[0.58, 0.86], [0.9, 0.78], [0.9, 0.81], [0.58, 0.89]]), 0.3, 'obsidian'),
+        ],
+        stage: { surface: 'crystal-glass', orbs: 'emissive', orbGlowColor: '#2fe0ff', wallSurface: 'limestone', heroShare: 0.08, practical: 1.1, gobo: 0.85, haze: 0.45, wet: 6 },
+        balls: { x: 0.5, y: 0.03, radius: 0.3, amount: 160, size: 0.24, variety: 0.4, bounce: 0.88, friction: 0.08, lifetime: 18 },
+        world: { sun: { azimuth: -30, elevation: 38, color: '#bcd6ff', power: 1.3, sway: 4 }, fill: { color: '#8a5cff', power: 1.3 } },
+      };
+    case 'alabaster-gallery':
+      return {
+        blocks: [0.16, 0.38, 0.6, 0.82].map((x, i) => block(`Plinth ${i + 1}`, box(x - 0.07, [0.5, 0.42, 0.56, 0.46][i], x + 0.07, 0.9), 0.4, 'alabaster')),
+        stage: { surface: 'alabaster', orbs: 'obsidian', wallSurface: 'obsidian', keyAzimuth: -72, keyElevation: 14, heroShare: 0.12, haze: 0.3, practical: 0.4, wet: 8 },
+        balls: { x: 0.5, y: 0.03, radius: 0.42, amount: 180, size: 0.3, variety: 0.55, bounce: 0.5, friction: 0.3, lifetime: 16 },
+        world: { sun: { azimuth: -40, elevation: 38, color: '#ffc878', power: 1.7, sway: 4 }, fill: { color: '#ff9a5a', power: 0.8 } },
+      };
+    case 'chrome-vault':
+      return {
+        blocks: [
+          block('Left pier', box(0.14, 0.28, 0.2, 0.9), 0.38, 'chrome'),
+          block('Right pier', box(0.8, 0.28, 0.86, 0.9), 0.38, 'chrome'),
+          block('Lintel', box(0.14, 0.22, 0.86, 0.28), 0.38, 'chrome'),
+          block('Inner left', box(0.34, 0.46, 0.38, 0.9), 0.3, 'chrome'),
+          block('Inner right', box(0.62, 0.46, 0.66, 0.9), 0.3, 'chrome'),
+          block('Keystone', diamond(0.5, 0.4, 0.04, 0.06), 0.34, 'chrome'),
+        ],
+        stage: { surface: 'chrome', orbs: 'soap', wallSurface: 'limestone', practical: 1.4, gobo: 0.95, haze: 0.4, heroShare: 0.1, bevel: 0.03, wet: 6 },
+        balls: { x: 0.5, y: 0.03, radius: 0.4, amount: 200, size: 0.3, variety: 0.6, bounce: 0.62, friction: 0.18, lifetime: 16 },
+        world: { sun: { azimuth: -40, elevation: 38, color: '#f2f4ff', power: 1.4, sway: 4 }, fill: { color: '#6fc8ff', power: 1.1 } },
+      };
+    case 'brass-monoliths':
+      return {
+        blocks: [
+          block('Monolith 1', box(0.12, 0.34, 0.2, 0.92), 0.45, 'brass'),
+          block('Monolith 2', box(0.32, 0.5, 0.4, 0.92), 0.45, 'brass'),
+          block('Monolith 3', box(0.6, 0.42, 0.68, 0.92), 0.45, 'brass'),
+          block('Monolith 4', box(0.8, 0.58, 0.88, 0.92), 0.45, 'brass'),
+        ],
+        stage: { surface: 'brass', orbs: 'crystal', wallSurface: 'alabaster', haze: 0.5, wet: 22, practical: 0.9, gobo: 0.5, heroShare: 0.12 },
+        balls: { x: 0.5, y: 0.03, radius: 0.44, amount: 180, size: 0.3, variety: 0.55, bounce: 0.55, friction: 0.25, lifetime: 18 },
+        world: { sun: { azimuth: -40, elevation: 38, color: '#ffb060', power: 1.6, sway: 4 }, fill: { color: '#ff6a3c', power: 1.0 } },
+      };
+    case 'limestone-bowl':
+      return {
+        blocks: [
+          block('Left wall', pts([[0.16, 0.36], [0.22, 0.36], [0.3, 0.86], [0.24, 0.86]]), 0.5, 'limestone'),
+          block('Right wall', pts([[0.78, 0.36], [0.84, 0.36], [0.76, 0.86], [0.7, 0.86]]), 0.5, 'limestone'),
+          block('Basin', box(0.24, 0.86, 0.76, 0.92), 0.5, 'limestone'),
+          block('Rock', pts([[0.44, 0.86], [0.5, 0.76], [0.56, 0.86]]), 0.46, 'limestone'),
+        ],
+        stage: { surface: 'limestone', orbs: 'mercury', wallSurface: 'obsidian', heroShare: 0.3, haze: 0.45, wet: 12 },
+        balls: { x: 0.5, y: 0.03, radius: 0.22, amount: 360, size: 0.24, variety: 0.8, bounce: 0.22, friction: 0.55, lifetime: 40 },
+        world: { sun: { azimuth: -40, elevation: 38, color: '#ffe0b8', power: 1.5, sway: 4 }, fill: { color: '#7fb0ff', power: 0.9 } },
+      };
+    case 'object-catcher':
+      return {
+        blocks: [
+          block('Prop 1', box(0.2, 0.4, 0.38, 0.88), 0.45, 'real-object'),
+          block('Prop 2', box(0.46, 0.56, 0.6, 0.88), 0.4, 'real-object'),
+          block('Prop 3', pts([[0.68, 0.88], [0.76, 0.46], [0.84, 0.88]]), 0.45, 'real-object'),
+        ],
+        stage: { surface: 'real-object', orbs: 'mercury', wallSurface: 'catcher', heroShare: 0.1, practical: 0.35, gobo: 0.7 },
+        balls: { x: 0.5, y: 0.03, radius: 0.4, amount: 160, size: 0.3, variety: 0.5, bounce: 0.55, friction: 0.25, lifetime: 14 },
+        world: { exposure: -1.2, sun: { azimuth: -40, elevation: 38, color: '#fff0dc', power: 1.0, sway: 4 }, fill: { color: '#9ad0ff', power: 0.9 }, wall: { color: '#2a2826', rough: 0.85, catcher: true } },
+      };
+    case 'hand-arena':
+      return {
+        blocks: [
+          block('Top rail', box(0.06, 0.08, 0.94, 0.11), 0.3, 'chrome'),
+          block('Floor rail', box(0.06, 0.89, 0.94, 0.92), 0.3, 'chrome'),
+          block('Left rail', box(0.06, 0.11, 0.09, 0.89), 0.3, 'chrome'),
+          block('Right rail', box(0.91, 0.11, 0.94, 0.89), 0.3, 'chrome'),
+          block('Core', diamond(0.5, 0.5, 0.045, 0.08), 0.34, 'crystal-glass'),
+        ],
+        stage: { surface: 'obsidian', orbs: 'emissive', orbGlowColor: '#ff4fd0', wallSurface: 'limestone', haze: 0.45, practical: 0.8, gobo: 0.6, heroShare: 0.1, wet: 0 },
+        balls: { x: 0.5, y: 0.2, radius: 0.35, amount: 240, size: 0.22, variety: 0.5, bounce: 0.8, friction: 0.05, lifetime: 40 },
+        world: { gravity: 0.08, floor: false, sun: { azimuth: -40, elevation: 38, color: '#d8c8ff', power: 1.2, sway: 4 }, fill: { color: '#ff4fd0', power: 1.3 } },
+        input: { tracking: 'both', force: 'vortex', strength: 0.9 },
+      };
   }
+}
+
+/** A preset as a scene: its blocks, one Bouncing Balls, a drop zone over the top. */
+export function apparitionPresetScene(id: ApparitionPresetId): InteractiveScene {
+  const meta = APPARITION_INTERACTIVE_PRESETS.find((p) => p.id === id) ?? APPARITION_INTERACTIVE_PRESETS[0];
+  const spec = presetSpec(meta.id);
+  const scene = defaultInteractive();
+  scene.name = meta.name;
+  scene.surfaces = [
+    ...spec.blocks.map((b, i): InteractiveSurface => ({
+      id: `block-${i}`, name: b.name, behavior: 'solid', points: b.points, height: b.depth,
+      finish: { preset: b.legacy, color: b.stage === 'chrome' || b.stage === 'crystal-glass' ? '#d8dce4' : '#7a746c', stage: b.stage },
+    })),
+    {
+      id: 'drop', name: 'Drop zone', behavior: 'trigger', points: spec.drop ?? box(0.3, 0.02, 0.7, 0.13),
+      look: { fill: 'none', brightness: 0, scale: 0.5, speed: 0.5, outline: 0.35 },
+      trigger: { actions: [{ kind: 'world', what: 'balls' }], rearm: 0.8 } satisfies ZoneTrigger,
+    },
+  ];
+  const balls = makeEffect('balls3d');
+  Object.assign(balls.params, spec.balls);
+  scene.effects = [balls];
+  const base = defaultReliefWorld();
+  scene.world = {
+    ...base,
+    ...spec.world,
+    apparition: { engine: 'apparition', ...spec.stage },
+  } as ReliefWorld;
+  if (spec.input) scene.input = spec.input;
   return validateScene(scene);
+}
+
+/** Which preset a scene was made from, by name (none once renamed). */
+export function apparitionPresetOf(scene: InteractiveScene | null | undefined): ApparitionPresetId | undefined {
+  return APPARITION_INTERACTIVE_PRESETS.find((p) => p.name === scene?.name)?.id;
+}
+
+/**
+ * A preset's look on a scene: its materials, light and orbs over the
+ * scene's own blocks (each takes a preset block's material in turn), so a
+ * stage built from mapped layers keeps its shapes.
+ */
+export function applyPresetLook(scene: InteractiveScene, id: ApparitionPresetId): InteractiveScene {
+  const preset = apparitionPresetScene(id);
+  const solids = preset.surfaces.filter((s) => s.behavior === 'solid');
+  let k = 0;
+  const surfaces = scene.surfaces.map((s) => (s.behavior !== 'solid' ? s : { ...s, finish: solids[k++ % solids.length].finish }));
+  const presetBalls = preset.effects!.find((e) => e.kind === 'balls3d')!;
+  const hasBalls = (scene.effects ?? []).some((e) => e.kind === 'balls3d');
+  const effects = hasBalls
+    ? (scene.effects ?? []).map((e) => (e.kind === 'balls3d' ? { ...e, params: { ...e.params, ...presetBalls.params, x: e.params.x ?? presetBalls.params.x, y: e.params.y ?? presetBalls.params.y } } : e))
+    : [...(scene.effects ?? []), presetBalls];
+  return validateScene({ ...scene, name: preset.name, surfaces, effects, world: { ...preset.world!, source: scene.world?.source ?? 'wall', room: scene.world?.room, lens: scene.world?.lens ?? preset.world!.lens, depthScale: scene.world?.depthScale ?? preset.world!.depthScale }, input: preset.input ?? scene.input });
 }
 
 type SceneStorage = Pick<Storage, 'getItem' | 'setItem'>;

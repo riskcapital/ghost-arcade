@@ -16,6 +16,8 @@
 
   /** The scene's 3D world is on: its balls can be thrown and pushed. */
   export let world = false;
+  /** The Apparition stage draws the world: Pour and Ignite are Classic's (the stage would only sweep). */
+  export let stage = false;
   /** The depth setup step whose control is on the stage, if any. */
   export let depthStep: 'faces' | 'down' | 'projector' | null = null;
   const DEPTH_HINTS = {
@@ -28,7 +30,8 @@
   export let onfinish: () => void;
 
   const TOOL_LABELS: Record<TouchTool, string> = { throw: 'Throw', push: 'Push', pour: 'Pour', ignite: 'Ignite', attract: 'Attract', repel: 'Repel', vortex: 'Vortex' };
-  $: tools = (world ? ['throw', 'push', 'pour', 'ignite', 'attract', 'repel', 'vortex'] : ['attract', 'repel', 'vortex']) as TouchTool[];
+  $: tools = (world ? (stage ? ['throw', 'push', 'attract', 'repel', 'vortex'] : ['throw', 'push', 'pour', 'ignite', 'attract', 'repel', 'vortex']) : ['attract', 'repel', 'vortex']) as TouchTool[];
+  $: if (!tools.includes(tool)) tool = tools.includes('push') ? 'push' : tools[0];
   const PLAY_HINTS: Record<TouchTool, string> = {
     throw: 'Press to throw a ball, hold to keep throwing, flick to fling.',
     push: 'Drag through the balls to sweep them along.',
