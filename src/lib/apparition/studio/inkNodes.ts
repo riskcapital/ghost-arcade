@@ -7,6 +7,9 @@ import type { PortType } from './graph';
 const controls = inkDefs.flatMap((d) => d.paramSchema);
 function settings(keys: string): ParamDef[] {
   return keys.split(' ').map((key): ParamDef => {
+    // The layer panel picks landmark kinds with checkboxes now; a Studio graph
+    // still routes one kind (0 off, 1–4), which ink.ts's structureMask reads.
+    if (key === 'shrine') return { key, kind: 'int', label: '0 Off · 1 Abbey · 2 Spires · 3 Eye · 4 Rings', min: 0, max: 4, step: 1, default: 0 };
     const p = controls.find((c) => c.key === key);
     if (p?.kind === 'color') return { key, kind: 'color', label: p.label, default: p.default };
     if (p?.kind !== 'slider') throw new Error('Unknown Ink setting ' + key);
