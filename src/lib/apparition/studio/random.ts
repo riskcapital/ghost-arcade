@@ -50,6 +50,8 @@ export interface RandomOptions {
   selection?: string | null;
   /** Surprise: which recipes to draw from (default: the Specters'). */
   set?: RecipeSet;
+  /** The person's own models, splats and SVGs Wild mix may bring in (mediaSources.ts). */
+  media?: Array<{ kind: 'model' | 'splat' | 'svg' | 'text'; source: string }>;
 }
 
 /** mulberry32: small, fast, and fixed across generator versions. */
@@ -172,7 +174,7 @@ export function landmarks(rand: () => number): Record<string, boolean> {
 }
 
 /** A whole new draft from a built-in recipe (recipes.ts); locked aspects come from the base graph. */
-function surpriseGraph(seed: number, rand: () => number, intensity: Intensity, base: ApparitionGraph | null, locks: Set<Lock>, set: RecipeSet) {
+function surpriseGraph(seed: number, rand: () => number, intensity: Intensity, base: ApparitionGraph | null, locks: Set<Lock>, set: RecipeSet, media?: RandomOptions['media']) {
   // A world set draws exactly what its seed gives there, so a seed replays it.
   const g = set === 'ink' ? inkGraph(pick(rand, [...INK_IDS]), {
     seed: 1 + Math.floor(rand() * 9998), travel: 0.4 + rand() * 1.6, flight: 1,
@@ -181,7 +183,7 @@ function surpriseGraph(seed: number, rand: () => number, intensity: Intensity, b
     reach: rand(), build: rand(), turn: 0.4 + rand() * 0.6, echo: 0.4 + rand() * 0.6,
     fracture: intensity === 'wild' ? 0.76 : 0.12 + rand() * 0.3, keyLight: rand() * 2 - 1,
     weather: rand(), grain: 0.1 + rand() * 0.5, disc: 0.5 + rand(), relief: 0.72 + rand() * 0.64,
-  }) : set === 'specters' ? recipeGraph(rand, intensity, seed) : set === 'mix' ? wildMixGraph(rand, intensity, seed) : randomGraph(seed, set);
+  }) : set === 'specters' ? recipeGraph(rand, intensity, seed) : set === 'mix' ? wildMixGraph(rand, intensity, seed, media) : randomGraph(seed, set);
   if (base) carryLocked(g, base, locks);
   // A new form gets the recipe's name; with the silhouette locked it is still the same piece.
   if (base && locks.has('silhouette')) {
@@ -355,7 +357,7 @@ export function randomize(base: ApparitionGraph | null, opts: RandomOptions): Ra
     const rand = prng(seed);
     const g =
       opts.mode === 'surprise' || !base
-        ? surpriseGraph(set === 'specters' ? opts.seed : seed, rand, intensity, base, locks, set)
+        ? surpriseGraph(set === 'specters' ? opts.seed : seed, rand, intensity, base, locks, set, opts.media)
         : mutateGraph(base, rand, { ...opts, intensity }, locks);
     ensureWireIds(g);
     const compiled = compileGraph(g);

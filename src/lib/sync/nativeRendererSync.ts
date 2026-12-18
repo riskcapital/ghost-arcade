@@ -1,3 +1,4 @@
+import { referencedMediaModels } from '$lib/apparition/studio/mediaSources';
 import { isApparitionShaderId as isBuiltinApparition } from '../forge/apparition';
 import { hasShaderContent } from '$lib/types';
 import { engineDate } from '../recording/renderClock';
@@ -169,6 +170,7 @@ import {
 import { model3dApparitionSourceId, model3dUsesApparition, setModel3dMeshDiagonal } from '$lib/renderer/model3dApparition';
 import { splatClassicOnlyReason, splatForgeMaxSplats, splatUsesForge } from '$lib/splat/splatForge';
 import { apparitionAvailable } from '$lib/features';
+import { noteApparitionLayers } from '$lib/forge/apparitionWarmup';
 import { forgeSplatHandoff, forgeSplatLoadFor, forgeSplatLoads, forgeSplatWantsPreload } from '$lib/splat/forgeSplatLoads';
 import {
   buildSmoke3DNativeComputeGraph,
@@ -5652,7 +5654,11 @@ export class NativeRendererSync {
       });
     }
 
+    // Models that Apparition systems show as Media forms: their meshes, once, by the same upload.
+    for (const layer of referencedMediaModels(layers)) this.queueApparitionModelUploads(layer, commands);
     const claimedSharedGraphs = new Set<string>();
+    // Layers Apparition draws this frame (the start-up loader watches them).
+    const apparitionLayerIds = new Set<string>();
     layers.forEach((layer, index) => {
       const rawVjIndex = layer.vjLayerIndex == null ? NaN : Number(layer.vjLayerIndex);
       const vjLayerIndex = Number.isFinite(rawVjIndex) ? Math.round(rawVjIndex) : null;
@@ -5759,6 +5765,7 @@ export class NativeRendererSync {
           : null;
       const isSharedGraphFollower = !!sharedGraphKey && claimedSharedGraphs.has(sharedGraphKey);
       if (sharedGraphKey && !isSharedGraphFollower) claimedSharedGraphs.add(sharedGraphKey);
+      if (effectiveVisible && nativeGraphRoute?.kind === 'forge' && !isSharedGraphFollower) apparitionLayerIds.add(layer.id);
       const snap: LayerSnapshot = {
         id: layer.id,
         z: index,
@@ -6743,6 +6750,7 @@ export class NativeRendererSync {
       }
     });
 
+    noteApparitionLayers(apparitionLayerIds);
     this.nativeBlockedLayerCount = blockedLayerCount;
     this.nativeBlockedEffectLayerCount = blockedEffectLayerCount;
     this.nativeBlockedSourceLayerCount = blockedSourceLayerCount;

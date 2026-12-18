@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
   import { tick } from 'svelte';
+  import { keepInside } from './keepInside';
   import { CATEGORY_COLORS, familyCategory, type Category } from './graph';
   import type { NodeDef } from './nodes';
 
@@ -72,7 +73,7 @@
   const short = (s: string) => (s.length > 92 ? s.slice(0, 90).replace(/\s+\S*$/, '') + '…' : s);
 </script>
 
-<div class="picker" style="left: {x}px; top: {y}px" onpointerdown={(e) => e.stopPropagation()} role="dialog" aria-label={title} tabindex="-1">
+<div class="picker" use:keepInside={[x, y]} style="left: {x}px; top: {y}px" onpointerdown={(e) => e.stopPropagation()} role="dialog" aria-label={title} tabindex="-1">
   <div class="h">{title}</div>
   <!-- svelte-ignore a11y_autofocus -->
   <input class="search" placeholder="Search blocks" bind:value={query} autofocus onkeydown={key} aria-label="Search blocks" />
@@ -129,7 +130,7 @@
     border-color: var(--ga-focus);
   }
   .list {
-    max-height: 360px;
+    max-height: min(360px, 52vh);
     overflow: auto;
   }
   .grp {

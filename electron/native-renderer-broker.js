@@ -3282,6 +3282,8 @@ export function normalizeStatus(status, previous = makeDefaultStatus()) {
     audio_visual_cloud_loads: status.audio_visual_cloud_loads && typeof status.audio_visual_cloud_loads === 'object' ? status.audio_visual_cloud_loads : {},
     // Apparition's reads of Splat layers' files by layer ({ path, state, stage, progress, points, reason }).
     forge_splat_loads: status.forge_splat_loads && typeof status.forge_splat_loads === 'object' ? status.forge_splat_loads : {},
+    // Frames each Apparition layer has drawn, by layer (the start-up loader waits for the first).
+    forge_layer_frames: status.forge_layer_frames && typeof status.forge_layer_frames === 'object' ? status.forge_layer_frames : {},
     // The core's own verdict, else the adapter's name (a core that predates
     // the flag): the renderer tells the user when no GPU is doing the work.
     adapter_is_software: typeof status.adapter_is_software === 'boolean'

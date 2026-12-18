@@ -119,7 +119,7 @@ pub(crate) fn judge(reports: &[MeshReport]) -> Vec<Diagnostic> {
 fn engine_only(params: &Value) -> bool {
     let kind = params.get("kind").and_then(Value::as_str);
     let kernel_mesh = params.get("mesh").is_some_and(|m| kind != Some("particleField") || !m.is_array());
-    matches!(kind, Some("inkPlate" | "matter" | "cloth" | "primitive" | "particles" | "goo" | "particleField"))
+    matches!(kind, Some("inkPlate" | "matter" | "cloth" | "primitive" | "particles" | "goo" | "particleField" | "model" | "splat" | "creative"))
         && params.get("meshes").is_none()
         && !kernel_mesh
 }
