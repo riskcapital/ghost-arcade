@@ -3059,6 +3059,8 @@ export interface Model3DContent {
   /** Off: the classic model3d graph draws it. Default on. */
   apparition?: boolean;
   apparitionFinish?: Model3DApparitionFinish;
+  /** The room its reflections and ambient light come from (forge/environmentRooms.ts); unset: the dark studio. */
+  apparitionRoom?: string;
   /** Video Projection: the layer whose live frame the projector throws onto the model. */
   apparitionProjectionLayerId?: string;
   /** Floor, back wall and haze under the model (opaque); off keeps the background see-through. */

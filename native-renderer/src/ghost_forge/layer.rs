@@ -264,27 +264,6 @@ pub(crate) const TAA_BY_DEFAULT: bool = false;
 /// Screen-space reflections (0..1) when a scene does not say (`optics.ssr`).
 pub(crate) const SSR_BY_DEFAULT: f32 = 0.0;
 
-/// Ambient occlusion (strength, work) and wide contact shadows by the app's
-/// quality tier (`qualityTier`): off on Low (it must not get slower),
-/// lighter work on Balanced (and when no tier is sent), full on High and
-/// above. A scene may still say: `optics.ambientOcclusion` (0..1 or a
-/// switch) and `optics.contactShadows`.
-fn cinema_lighting(tier: Option<&str>, o: &Value) -> (f32, super::gtao::GtaoQuality, bool) {
-    use super::gtao::GtaoQuality;
-    let (on, quality) = match tier.map(str::trim) {
-        Some("low" | "performance") => (false, GtaoQuality::Balanced),
-        Some("high" | "ultra" | "insane") => (true, GtaoQuality::High),
-        _ => (true, GtaoQuality::Balanced),
-    };
-    let ao = match o.get("ambientOcclusion") {
-        Some(Value::Bool(yes)) => if *yes { 1.0 } else { 0.0 },
-        Some(v) => v.as_f64().map_or(if on { 1.0 } else { 0.0 }, |x| (x as f32).clamp(0.0, 1.0)),
-        None => if on { 1.0 } else { 0.0 },
-    };
-    let contact = o.get("contactShadows").and_then(Value::as_bool).unwrap_or(on);
-    (ao, quality, contact)
-}
-
 impl Producer {
     fn parse(v: &Value) -> Option<Self> {
         let transform = Transform::parse(v);
@@ -595,7 +574,7 @@ pub(crate) struct ForgeSceneDesc {
     /// A generated sky (`dusk_hdri`: azimuth, elevation, sun, strips; a
     /// negative sun is a dark studio); `None` is the ambient studio.
     pub(crate) environment: Option<[f32; 4]>,
-    /// A preset room instead (`environment.preset`, ibl.rs), which wins.
+    /// A preset room instead (`environment.preset` or `.kind`, ibl.rs), which wins.
     pub(crate) room: Option<super::ibl::PresetRoom>,
     /// Camera motion: orbit (rad/s about the target), dolly (m, toward and
     /// away from the target), dolly period (s), drift (m of slow wander).
@@ -796,7 +775,9 @@ impl ForgeSceneDesc {
         let o = p.get("optics").unwrap_or(&null);
         let d = OpticsSettings::default();
         let tier = params.get("qualityTier").or_else(|| p.get("qualityTier")).and_then(Value::as_str);
-        let (ambient_occlusion, ao_quality, contact_shadows) = cinema_lighting(tier, o);
+        let offline = params.get("offlineRender").or_else(|| p.get("offlineRender")).and_then(Value::as_bool).unwrap_or(false);
+        let mut cinema = super::cinema::CinemaLighting::parse_render(tier, o, offline);
+        cinema.mist = f(fog_v, "mist", 0.0, 1.0, 0.0);
         let optics = OpticsSettings {
             bloom: f(o, "bloom", 0.0, 1.0, d.bloom),
             streak: f(o, "streak", 0.0, 1.0, d.streak),
@@ -840,9 +821,7 @@ impl ForgeSceneDesc {
                 Some(Value::Bool(on)) => if *on { 1.0 } else { 0.0 },
                 _ => f(o, "ssr", 0.0, 1.0, SSR_BY_DEFAULT),
             },
-            ambient_occlusion,
-            ao_quality,
-            contact_shadows,
+            cinema,
         };
         let a = p.get("ambient").unwrap_or(&null);
         let ambient = Ambient {
@@ -855,7 +834,8 @@ impl ForgeSceneDesc {
             None => default_stage(),
         };
         let room = p.get("environment").and_then(|e| {
-            let preset = super::ibl::IblPreset::parse(e.get("preset")?.as_str()?)?;
+            // `preset`, or a room named as the environment's `kind`.
+            let preset = super::ibl::IblPreset::parse(e.get("preset").or_else(|| e.get("kind"))?.as_str()?)?;
             Some(super::ibl::PresetRoom {
                 preset,
                 intensity: f(e, "intensity", 0.0, 16.0, 1.0),
@@ -1130,6 +1110,8 @@ pub(crate) struct ForgeLayer {
     last_angle: Option<f32>,
     stage_owner: Option<String>,
     glass_budget: GlassBudget,
+    /// Live render scale steps under GPU load (resolution.rs).
+    pub(crate) resolution: super::resolution::Governor,
     /// Last frame's camera and model matrices, for velocity.
     prev: Option<(Camera, Vec<Mat4>)>,
     /// A one-thread no-op dispatch that carries the `forge-layer` timestamps
@@ -1248,6 +1230,7 @@ impl ForgeLayer {
             last_angle: None,
             stage_owner: None,
             glass_budget: GlassBudget::default(),
+            resolution: Default::default(),
         }
     }
 
@@ -1445,7 +1428,8 @@ impl ForgeLayer {
         backdrop: Option<(&wgpu::TextureView, [f32; 4])>,
         collider: Option<(&wgpu::Buffer, &wgpu::Buffer, u32)>,
     ) {
-        self.forge.set_render_scale(device, desc.optics.render_scale);
+        let o = &desc.optics;
+        self.forge.set_render_scale(device, super::resolution::render_scale(o.render_scale, o.cinema.auto_scale, o.cinema.offline, self.height, &self.resolution));
         if desc.ambient != self.ambient || desc.environment != self.environment || desc.room != self.env_room {
             self.ambient = desc.ambient;
             self.environment = desc.environment;
@@ -2438,6 +2422,7 @@ impl crate::App {
         let quality = scene_params(&graph_layer.params).get("secondaryGlass").and_then(Value::as_str);
         let (_, last, _, _, sample, _) = renderer.gpu_timing_stats();
         layer.glass_budget.observe(quality, sample, last.max(renderer.frame_gpu_ms()), self.target_fps);
+        layer.resolution.observe(sample, last.max(renderer.frame_gpu_ms()), self.target_fps);
         // The frame is stretched to the output: draw at the output's shape.
         let (out_w, out_h) = (renderer.config.width.max(1), renderer.config.height.max(1));
         layer.set_display_aspect(((target.width, target.height) != (out_w, out_h)).then_some(out_w as f32 / out_h as f32));

@@ -157,7 +157,7 @@ fn cinema_stills() {
         return;
     };
     crate::pass_timing::init(&gpu.device, &gpu.queue);
-    let (width, height) = (1920u32, 1080u32);
+    let (width, height) = review_size();
     let out = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Cinema Stills"),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
@@ -328,6 +328,11 @@ fn cinema_stills() {
     assert!(gpu.errors.lock().unwrap().is_empty(), "uncaptured errors: {:?}", gpu.errors.lock().unwrap());
 }
 
+/// The output size (`GA_CINEMA_SIZE=2560x1440`; 1080p by default).
+fn review_size() -> (u32, u32) {
+    std::env::var("GA_CINEMA_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))).unwrap_or((1920, 1080))
+}
+
 /// The scenes the harness draws: `GA_CINEMA_SCENES`' files, then the
 /// built-in Lines and text looks (filtered by `GA_CINEMA_ONLY`).
 fn review_scenes() -> Vec<(String, Value)> {
@@ -424,7 +429,7 @@ fn cinema_ab() {
         return;
     };
     crate::pass_timing::init(&gpu.device, &gpu.queue);
-    let (width, height) = (1920u32, 1080u32);
+    let (width, height) = review_size();
     let (_out, view) = output(&gpu, width, height);
     let tier = std::env::var("GA_CINEMA_TIER").unwrap_or_else(|_| "high".into());
     let blocks: usize = std::env::var("GA_CINEMA_BLOCKS").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
@@ -490,7 +495,7 @@ fn cinema_presets() {
         eprintln!("no GPU adapter: skipped");
         return;
     };
-    let (width, height) = (1920u32, 1080u32);
+    let (width, height) = review_size();
     let (out, view) = output(&gpu, width, height);
     let dir = std::path::PathBuf::from(std::env::var("GA_CINEMA_OUT").unwrap_or_else(|_| format!("{}/target/cinema-stills", env!("CARGO_MANIFEST_DIR"))));
     std::fs::create_dir_all(&dir).unwrap();
@@ -553,7 +558,7 @@ fn forge_frames_reuse_their_bind_groups() {
             { "kind": "goo", "count": 64, "seed": 3 },
         ],
     } }));
-    assert!(desc.optics.ambient_occlusion > 0.0 && desc.optics.contact_shadows);
+    assert!(desc.optics.cinema.ambient_occlusion > 0.0 && desc.optics.cinema.contact_shadows);
     let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
     let live = || {
         let c = gpu.device.get_internal_counters();
@@ -613,7 +618,7 @@ fn perfect_loop_closes_with_occlusion_and_contact_shadows() {
         scene["forge"]["loopPeriod"] = json!(period);
         scene["qualityTier"] = json!(if on { "high" } else { "low" });
         let desc = ForgeSceneDesc::from_params(&scene);
-        assert_eq!(on, desc.optics.ambient_occlusion > 0.0 && desc.optics.contact_shadows);
+        assert_eq!(on, desc.optics.cinema.ambient_occlusion > 0.0 && desc.optics.cinema.contact_shadows);
         let mut layer = layer_for(&gpu, &desc, width, height);
         let n = (period * 60.0).round() as i32;
         let (mut head, mut tail) = (Vec::new(), Vec::new());
@@ -641,4 +646,18 @@ fn perfect_loop_closes_with_occlusion_and_contact_shadows() {
     let total = (width * height * 4) as usize;
     assert!(on_mean <= off_mean + 0.01 && on_worst <= off_worst + total / 2000, "the loop does not close with occlusion on");
     assert!(gpu.errors.lock().unwrap().is_empty(), "uncaptured errors: {:?}", gpu.errors.lock().unwrap());
+}
+
+/// The rooms are picked by name as the environment's kind (what the Studio
+/// node and the model panel send) or as `preset`; studio and dusk stay skies.
+#[test]
+fn environment_rooms_parse_by_kind() {
+    use super::ibl::IblPreset;
+    let room = |env: Value| ForgeSceneDesc::from_params(&json!({ "forge": { "environment": env } })).room.map(|r| r.preset);
+    for preset in IblPreset::ALL {
+        assert_eq!(room(json!({ "kind": preset.name(), "sun": [1.0, 0.3, 40, 6] })), Some(preset));
+        assert_eq!(room(json!({ "preset": preset.name() })), Some(preset));
+    }
+    assert_eq!(room(json!({ "kind": "studio", "sun": [1.0, 0.3, 40, 6] })), None);
+    assert_eq!(room(json!({ "kind": "dusk", "sun": [1.0, 0.3, 40, 6] })), None);
 }

@@ -348,11 +348,12 @@ impl IblPreset {
 
     pub(crate) fn parse(name: &str) -> Option<Self> {
         Some(match name.trim() {
-            "studio-softbox" | "studio" => Self::StudioSoftbox,
-            "cathedral" | "clerestory" => Self::Cathedral,
-            "neon-corridor" | "neon" => Self::NeonCorridor,
-            "brutalist" | "concrete" => Self::Brutalist,
-            "stage-rig" | "stage" => Self::StageRig,
+            // Only these names: `studio` and `dusk` stay the generated skies.
+            "studio-softbox" => Self::StudioSoftbox,
+            "cathedral" => Self::Cathedral,
+            "neon-corridor" => Self::NeonCorridor,
+            "brutalist" => Self::Brutalist,
+            "stage-rig" => Self::StageRig,
             "void" => Self::Void,
             _ => return None,
         })

@@ -35,6 +35,7 @@
   import { createAssetRefFromFile } from '../storage/assetRegistry';
   import { applyModel3dLook, MODEL3D_APPARITION_FINISHES, MODEL3D_LIT_PREFIX, model3dClassicReason, model3dLookValue } from '../renderer/model3dApparition';
   import { apparitionAvailable } from '../features';
+  import { ENVIRONMENT_ROOMS } from '../forge/environmentRooms';
 
   // Material types with descriptions
   const materialTypes: { value: Model3DMaterialType; label: string; description: string }[] = [
@@ -816,6 +817,22 @@
               </div>
             {/if}
             <div class="lit-options" class:paused={litPaused}>
+              <div class="property-row">
+                <label>Room</label>
+                <select
+                  value={mc.apparitionRoom ?? ''}
+                  disabled={litPaused}
+                  onchange={(e) => updateContent({ apparitionRoom: (e.target as HTMLSelectElement).value || undefined })}
+                  data-midi-path="map:model3d:apparitionRoom"
+                  data-midi-label="Room"
+                  data-midi-discrete=",studio-softbox,cathedral,neon-corridor,brutalist,stage-rig,void"
+                >
+                  <option value="">Dark studio</option>
+                  {#each ENVIRONMENT_ROOMS as room}
+                    <option value={room.value}>{room.label}</option>
+                  {/each}
+                </select>
+              </div>
               <div class="property-row">
                 <label>Reflections</label>
                 <input type="range" min="0" max="1" step="0.01" value={mc.apparitionReflections ?? 0.8} disabled={litPaused}

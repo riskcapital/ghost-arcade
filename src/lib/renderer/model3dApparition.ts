@@ -20,6 +20,7 @@
 import type { Layer, Model3DApparitionFinish, Model3DContent } from '$lib/types';
 import { MUSIC_BAND, musicBandSignals } from '$lib/audio/audioMotion';
 import { apparitionFinish } from '$lib/forge/apparitionLook';
+import { isEnvironmentRoom } from '$lib/forge/environmentRooms';
 import { MODEL3D_DEFORM_ORDER, model3dDeformAxisIndex } from '$lib/model3d/model3dDeforms';
 import { animatedTransform } from './model3dNative';
 import { modelLayerLook } from '$lib/forge/forgeMatter';
@@ -389,9 +390,10 @@ export function model3dApparitionParams(layer: Layer, audio: Model3DApparitionAu
         // Thin lens: Focus 0 is all sharp (f/22), 1 shallow (f/1.4), focused on the model.
         focalLength: (36 / (16 / 9) / 2) / Math.tan(deg(cam.fovY) / 2), fStop: 22 * Math.pow(1.4 / 22, focus), focusDistance: cam.distance,
       },
-      // No `environment`: the core's studio IBL (ibl.rs `studio`), a dark
-      // room with bright softbox strips, is what chrome, brass and glass mirror.
+      // No room: the core's studio IBL (ibl.rs `studio`), a dark room with
+      // bright softbox strips, is what chrome, brass and glass mirror.
       // The preset tints and scales the room (Unlit: none, the surface glows its own colour).
+      ...(isEnvironmentRoom(c.apparitionRoom) ? { environment: { kind: c.apparitionRoom } } : {}),
       ambient: { sky: [0.006, 0.0065, 0.008].map((v, i) => v * clamp(finite(c.ambientIntensity, 0.4), 0, 3) / 0.4 * lit.ambient * lit.ambientTint[i]), ground: [0.002, 0.002, 0.002].map((v) => v * lit.ambient), strips: lit.strips },
       lights,
       // Haze lit only by the beams (a dark room), not glowing on its own.

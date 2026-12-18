@@ -2,7 +2,7 @@
 //!
 //! A 160x90x64 frustum-aligned grid (slices spaced exponentially in view
 //! depth) is filled with in-scattered light per froxel: fog density (height
-//! falloff and gentle noise) times each spot light through its shadow map
+//! falloff and gentle noise, and an optional low floor mist) times each spot light through its shadow map
 //! and gobo, with Henyey-Greenstein phase, plus a little ambient. Samples
 //! are jittered inside the froxel every frame (one shadow tap each) and
 //! blended into the previous frame's volume, reprojected (about 90%
@@ -105,7 +105,14 @@ fn density_at(p: vec3f) -> f32 {
         drift = vec3f(cos(ang) * r, sin(ang) * r * 0.5, sin(ang) * r);
     }
     let n = fbm(p * 0.35 + drift);
-    return max(base * mix(1.0, 0.55 + n * 0.9, frame.fog.w), 0.0);
+    var mist = 0.0;
+    if (frame.cinema2.z > 0.0) {
+        // A low mist on the floor (`fog.mist`): wisps that lie flat and
+        // thin out within a metre, drifting with the haze (loops with it).
+        let wisp = fbm(p * vec3f(0.16, 0.45, 0.16) + drift * 1.6);
+        mist = frame.cinema2.z * exp(-height / 0.8) * smoothstep(0.3, 0.75, wisp);
+    }
+    return max(base * mix(1.0, 0.55 + n * 0.9, frame.fog.w) + mist, 0.0);
 }
 
 // The R2 sequence: well-spread jitter per frame.
