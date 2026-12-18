@@ -12,10 +12,10 @@
     {
       "name": "Media form",
       "kind": "blocks",
-      "maxStrips": 1024,
+      "maxStrips": 1536,
       "steps": 1,
       "lanes": 1,
-      "count": 1024,
+      "count": 1536,
       "castsShadow": true,
       "material": {
         "albedo": [
