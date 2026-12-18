@@ -125,6 +125,9 @@ type CommonParam = {
   resets?: boolean;
   /** A toggle drawn as a momentary button: each press flips it (Trigger). */
   button?: boolean;
+  /** Toggles in this set (keys, its own included) keep at least one on:
+   *  the last one ticked can't be cleared. */
+  keepOne?: string[];
 };
 
 export type ParamControl =

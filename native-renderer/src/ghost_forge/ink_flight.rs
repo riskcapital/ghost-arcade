@@ -146,7 +146,7 @@ impl Plate<'_> {
             let center = bend(z);
             let alt = 1.68 + s.altitude * 2.28;
             let t = self.t;
-            let surface = |i: i32| {
+            let raw = |i: i32| {
                 let u = i as f32 * 0.092;
                 let lateral = (u - center).abs();
                 let height = noise(u * 0.18, key) * 2.88
@@ -162,7 +162,24 @@ impl Plate<'_> {
                 let flex = (u * 1.98 + z * 0.69 - t * 2.4).sin()
                     * (s.warp * 0.24 + s.quake * s.energy * 0.51)
                     + s.quake * s.hit * 0.34 * (z * 0.76 - t * 3.).cos();
-                let relief = (erosion + flex) * s.relief * shoulder;
+                ((erosion + flex) * s.relief * shoulder, shoulder)
+            };
+            // A monument row levels a terrace under its footprint, so the
+            // plinth stands on rock instead of bridging a slope.
+            let site = (row.rem_euclid(3) == 0 && h(row, s.seed + 8) < s.ruins && s.shrine > 0.5).then(|| {
+                let sign = if row.rem_euclid(6) == 0 { -1. } else { 1. };
+                ((center + sign * (1.59 + h(key, 3) * 1.54)) / 0.092).round() as i32
+            });
+            let span = 1.5 * (0.34 + 1.12 * s.spire_size) / 0.092;
+            let terrace = site.map(|i| raw(i).0);
+            let surface = |i: i32| {
+                let u = i as f32 * 0.092;
+                let (mut relief, shoulder) = raw(i);
+                if let (Some(at), Some(level)) = (site, terrace) {
+                    let d = (i - at).abs() as f32;
+                    let q = 1. - ((d - span) / 7.).clamp(0., 1.);
+                    relief += (level - relief) * q * q * (3. - 2. * q);
+                }
                 let screen = [(u - cam) * k, horizon + k * (alt - relief)];
                 (screen, shoulder)
             };
@@ -197,12 +214,12 @@ impl Plate<'_> {
                 p = q;
             }
             // Anchor to a specific vertex, never to a sampled screen-space pixel.
-            if row.rem_euclid(3) == 0 && h(row, s.seed + 8) < s.ruins && s.shrine > 0.5 {
-                let sign = if row.rem_euclid(6) == 0 { -1. } else { 1. };
-                let i = ((center + sign * (1.59 + h(key, 3) * 1.54)) / 0.092).round() as i32;
+            if let Some(i) = site {
                 let [x, y] = surface(i).0;
                 if x.abs() < w + k * 3. && y > self.top - 10. {
-                    self.temple(x, y + 4., k * 0.0085, key, rock);
+                    let r = k * 0.0085 * (0.34 + 1.12 * s.spire_size);
+                    self.footing(x, y, r, span * 0.092 * k, key, rock, edge);
+                    self.temple(x, y + 1., k * 0.0085, key, rock);
                 }
             }
             if dist < 29. {
@@ -303,6 +320,30 @@ impl Plate<'_> {
     }
 }
 impl Plate<'_> {
+    /// A masonry plinth sunk into the terrace. It never reaches past the
+    /// levelled ground, so nothing overhangs the falling slope; its courses
+    /// run on below the rock line and a contact wash darkens its foot.
+    pub(super) fn footing(&mut self, x: f32, y: f32, r: f32, half: f32, key: i32, rock: C, edge: C) {
+        let line = (1.6 * r).clamp(0.55, 4.);
+        let top = half.min(178. * r) * 0.96;
+        let deep = 140. * r;
+        self.rect(x - top, y - 2., top * 2., deep, rock);
+        for n in 1..6 {
+            let v = y + deep * n as f32 / 6.;
+            self.line([x - top, v], [x + top, v], line * 0.7, alpha(edge, 0.32));
+            for m in 0..7 {
+                let u = x - top + 2. * top * (m as f32 + 0.5 * (n % 2) as f32 + h(key + m, n) * 0.2) / 7.;
+                if (u - x).abs() < top {
+                    self.line([u, v - deep / 6.], [u, v], line * 0.5, alpha(edge, 0.18));
+                }
+            }
+        }
+        for sign in [-1., 1.] {
+            self.line([x + sign * top, y - 2.], [x + sign * top, y + deep], line, alpha(edge, 0.55));
+        }
+        self.fade(x - top, y - 1., top * 2., 26. * r, alpha(self.black, 0.45), alpha(self.black, 0.));
+        self.line([x - top, y - 1.5], [x + top, y - 1.5], line * 1.3, alpha(edge, 0.7));
+    }
     fn orbit(&mut self, x: f32, y: f32, r: f32, flatten: f32, angle: f32, c: C, width: f32) {
         let (sn, cs) = angle.sin_cos();
         let point = |i: i32| {
@@ -325,7 +366,13 @@ impl Plate<'_> {
         if r < 0.03 {
             return;
         }
-        let style = s.shrine.round() as i32;
+        // Mix the selected landmark kinds, one per site.
+        let style = if s.shrines == 0 {
+            s.shrine.round() as i32
+        } else {
+            let kinds: Vec<i32> = (0..4).filter(|b| s.shrines & (1 << b) != 0).map(|b| b + 1).collect();
+            kinds[((h(key, 77) * kinds.len() as f32) as usize).min(kinds.len() - 1)]
+        };
         let trim = mix(rock, self.white, 0.6);
         let lamp = mix(self.red, self.white, 0.15 + s.hit * 0.76);
         let fill = mix(rock, self.white, 0.17);
@@ -445,6 +492,12 @@ impl Plate<'_> {
                 self.line(p(51. * sign, 23.), p(67. * sign, 325.), line * 2., lamp);
             }
             let v = y - (235. + 24. * (self.t + key as f32).sin()) * r;
+            // Tension stays from both blades hold the eye in place.
+            for sign in [-1., 1.] {
+                for (a, b) in [(66., 330.), (60., 210.), (56., 110.)] {
+                    self.cable(p(a * sign, b), [x + sign * 40. * r, v], 4. * r, line * 0.8, trim);
+                }
+            }
             self.oval(x, v, 54. * r, 54. * r, rock);
             self.oval(x, v, 31. * r, 31. * r, self.white);
             self.oval(x, v, 14. * r, 30. * r, self.red);
@@ -463,6 +516,25 @@ impl Plate<'_> {
                 let height = (80. + h(j, key) * 86.) * r;
                 self.line([u, v + 66. * r], [u, v + height], line * 1.5, rock);
                 self.oval(u, v + height, 2. * r, 3. * r, lamp);
+            }
+            // Moored, not adrift: a lattice mast from the belfry and four
+            // stays from the lowest ring down to anchor blocks on the terrace.
+            let low = v + 68. * r;
+            for sign in [-1., 1.] {
+                self.line([x + sign * 9. * r, y - 80. * r], [x + sign * 6. * r, low], line * 1.2, rock);
+            }
+            let rungs = ((y - 80. * r - low) / (14. * r)).max(1.) as i32;
+            for n in 0..rungs {
+                let a = low + 14. * r * n as f32;
+                let sign = if n % 2 == 0 { 1. } else { -1. };
+                self.line([x - sign * 7. * r, a], [x + sign * 8. * r, a + 14. * r], line * 0.6, trim);
+            }
+            for (sign, reach) in [(-1., 150.), (-1., 108.), (1., 108.), (1., 150.)] {
+                let ground = [x + sign * reach * r, y - 4. * r];
+                let rim = [x + sign * reach * 0.62 * r, low - 4. * r];
+                self.line(rim, ground, line, trim);
+                self.rect(ground[0] - 7. * r, ground[1] - 6. * r, 14. * r, 10. * r, rock);
+                self.line([ground[0] - 7. * r, ground[1] - 6. * r], [ground[0] + 7. * r, ground[1] - 6. * r], line, trim);
             }
             self.beam(x, v + 64. * r, key as f32, 3.14, self.white);
             self.oval(x, v - 5. * r, 36. * r, 33. * r, self.white);

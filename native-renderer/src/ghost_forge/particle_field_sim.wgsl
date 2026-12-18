@@ -149,6 +149,29 @@ fn skeleton_target(s: u32) -> vec4f {
     return vec4f(ja.xyz + axis * t + d * r, field.goal.y * presence);
 }
 
+/// A rest point moved by one body bone: rows of its rest-to-posed transform
+/// in nuclei 3 + 3 b .. 5 + 3 b (particle_field_skin.rs, dancer/bodies.ts).
+fn bone_point(b: u32, p: vec3f) -> vec3f {
+    let k = 3u + 3u * min(b, 14u);
+    let r0 = field.nuclei[k];
+    let r1 = field.nuclei[k + 1u];
+    let r2 = field.nuclei[k + 2u];
+    return vec3f(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);
+}
+
+/// A dancer body (topology 4): the particle's rest place on the skin
+/// (home) moved by up to three bones, blended by their weights (home_b).
+fn skin_target(i: u32) -> vec4f {
+    if (field.goal2.y <= 0.0 || field.nuclei[0].w <= 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+    let rest = home[i];
+    let w = home_b[i];
+    let packed = u32(rest.w + 0.5);
+    let wc = max(0.0, 1.0 - w.x - w.y);
+    var q = bone_point(packed & 15u, rest.xyz) * w.x + bone_point((packed >> 4u) & 15u, rest.xyz) * w.y;
+    if (wc > 1e-4) { q += bone_point((packed >> 8u) & 15u, rest.xyz) * wc; }
+    return vec4f(q, field.goal.y * field.goal2.y);
+}
+
 // The particle's age, for targets that move along its life (the disc).
 var<private> g_age: f32 = 0.0;
 
@@ -304,7 +327,8 @@ fn target_of(i: u32, seed: f32, p: vec3f) -> vec4f {
     }
     if (mode == 4u) {
         var g = vec4f(0.0, 0.0, 0.0, -1.0);
-        if (field.goal.w > 2.5) { g = disc_target(s); }
+        if (field.goal.w > 3.5) { g = skin_target(i); }
+        else if (field.goal.w > 2.5) { g = disc_target(s); }
         else if (field.goal.w > 1.5) { g = curtain_target(s); }
         else { g = skeleton_target(s); }
         if (g.w < 0.0) { return vec4f(p, 0.0); }

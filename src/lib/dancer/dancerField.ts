@@ -14,6 +14,7 @@ import { BODY_RADII } from '$lib/forge/apparitionFx';
 import { dancerBeatClock, dancerClipFor, dancerFrame, dancerLoopTime } from './dancerSource';
 import { DANCER_LIBRARY, DEFAULT_DANCER } from './catalog';
 import { J, MIRROR_OF, JOINT_COUNT, STANDARD_STATURE, bodyJointsOf, samplePose, type Vec3 } from './motion';
+import { onBody, resolveBodyModel } from './bodies';
 
 export type DancerSpec = {
   /** A bundled loop id, or 'imported' for `motion`. */
@@ -36,6 +37,8 @@ export type DancerSpec = {
   mirror: boolean;
   /** Limb thickness (1 = the body looks' own). */
   thickness: number;
+  /** The body it dances in: 'auto' (the dancer's own), a model, or 'skeleton' (dancer/bodies.ts). */
+  body?: string;
   /** Bear the field's waiting particles on the body at once on each beat (emission mode 4). */
   shed?: boolean;
   /** Beats between sheds (1, 2 or 4). */
@@ -75,6 +78,7 @@ export function dancerSpec(raw: Record<string, unknown> | null | undefined, plac
     facing: num(r.facing, -180, 180, 0),
     mirror: r.mirror === true || r.mirror === 'on',
     thickness: num(r.thickness, 0.2, 4, 1),
+    body: typeof r.body === 'string' ? r.body : 'auto',
     ...(r.shed ? { shed: true, shedBeats: num(r.shedBeats, 1, 8, 1) } : {}),
   };
 }
@@ -179,6 +183,7 @@ export function applyDancerFields<T>(scene: T, input: DancerFrameInput): T {
     delete p.dancer;
     const body = dancerBody(spec, input.time, input.aspect);
     p.nuclei = dancerNuclei(body, spec.thickness);
+    const model = resolveBodyModel(spec.body, spec.dancer);
     const target = Array.isArray(p.target) ? [...p.target] : [4, 8, 1, 0];
     target[0] = 4;
     target[3] = 0;
@@ -186,6 +191,7 @@ export function applyDancerFields<T>(scene: T, input: DancerFrameInput): T {
     const target2 = Array.isArray(p.target2) ? [...p.target2] : [4, 1, 0, 0];
     target2[1] = body ? Number(raw.presence ?? 1) : 0;
     p.target2 = target2;
+    if (model) Object.assign(p, onBody(p, body?.joints ?? null, model, spec.thickness));
     if (spec.shed) {
       const at = Array.isArray(p.emitCenter) ? [...p.emitCenter] : [0, 0, 0, 1];
       at[0] = body ? shedGate(`${input.key}#${index}`, input.time, spec.shedBeats ?? 1, input.pulse ?? 0) : 0;

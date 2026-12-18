@@ -2265,6 +2265,11 @@
     color: #fbbf24;
   }
 
+  .clip-placeholder.map-blocks {
+    background: linear-gradient(135deg, #2e2c28, #1a1917);
+    color: #e8e2d6;
+  }
+
   .clip-plugin {
     position: relative;
     width: 100%;
@@ -2931,6 +2936,13 @@
   }
   .clip-cell.file-missing .clip-thumb,
   .clip-cell.file-missing .clip-placeholder {
+    opacity: 0.3;
+    filter: grayscale(1);
+  }
+
+  /* A Map Blocks clip in a build without the Apparition engine. */
+  .clip-cell.unavailable .clip-thumb,
+  .clip-cell.unavailable .clip-placeholder {
     opacity: 0.3;
     filter: grayscale(1);
   }
