@@ -446,10 +446,11 @@ describe('layer param audit', () => {
     // layer from this packer to the core's `forge` graph layer
     // (nativeGraphRouteForLayer; its params are covered in splatForge.test).
     // apparition / apparitionFinish do the same for a model (model3dApparition.ts,
-    // covered in splatForgeParity.test).
+    // covered in splatForgeParity.test), and so does the lit look's Room
+    // (apparitionRoom: the Forge scene's environment).
     const skipMidi: Record<string, Set<string>> = {
       splat: new Set(['textureType', 'showTransformGizmo', 'cameraOrbitEnabled', 'forgeMode']),
-      model3d: new Set(['useFileAnimation', 'fileAnimationSpeed', 'apparition', 'apparitionFinish']),
+      model3d: new Set(['useFileAnimation', 'fileAnimationSpeed', 'apparition', 'apparitionFinish', 'apparitionRoom']),
     };
     const kinds: Array<{ kind: string; controls: Control[] }> = [
       {

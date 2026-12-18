@@ -108,6 +108,14 @@ describe('Apparition alignment parity', () => {
     }
   });
 
+  it("a model's Room reaches its lit scene as the environment", () => {
+    const layer = createLayer('m', 'm', 'model3d') as Layer;
+    layer.model3dContent = { ...createDefaultModel3DContent(), modelData: 'blob:x' };
+    expect((model3dApparitionParams(layer) as any).forge.environment).toBeUndefined();
+    layer.model3dContent = { ...layer.model3dContent, apparitionRoom: 'neon-corridor' };
+    expect((model3dApparitionParams(layer) as any).forge.environment).toEqual({ kind: 'neon-corridor' });
+  });
+
   it('writes the fixture the Rust parser checks (GA_WRITE_PARITY_FIXTURE=1)', () => {
     if (!process.env.GA_WRITE_PARITY_FIXTURE) return;
     const content = autoMapSplat();
