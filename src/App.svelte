@@ -4915,6 +4915,8 @@
         // It names one open Screen and a frame; every other open Screen goes
         // black so only that projector lights the wall.
         const requestId = msg.requestId, seq = msg.seq;
+        // The owner of the projector stripes for this request (see screenOutputStatus).
+        const patternOwner = String(requestId);
         const open = get(openScreenOutputList);
         // Desktop-driven run: the phone's camera is open and takes a photo
         // whenever asked. window.__gaAutoMap is the handle a run uses.
@@ -4943,7 +4945,7 @@
           }
           // The pairing server says so when the phone of a running scan disconnects: stop the stripes now.
           if (remote.showing === requestId) remote.showing = null;
-          releaseScreenPattern(requestId);
+          releaseScreenPattern(patternOwner);
           break;
         }
         if (msg.op === 'frame') { const done = remote.pending.get(seq as number); remote.pending.delete(seq as number); done?.(msg); break; }
@@ -4951,19 +4953,19 @@
           sendPhoneVisionSignal({ type: 'studio_automap_reply', requestId, seq, screens: open, cells: STRIPE_CELLS });
         } else if (msg.op === 'show' && open.some(s => s.id === msg.screenId) && Number.isInteger(msg.frame) && (msg.frame as number) >= 0 && (msg.frame as number) < STRIPE_FRAME_LIMIT) {
           // The projectors are this request's until it ends or another scan takes them over.
-          const shownSeq = showScreenPattern(requestId, Object.fromEntries(open.map(s => [s.id, s.id === msg.screenId ? (msg.frame as number) : STRIPE_BLACK])));
+          const shownSeq = showScreenPattern(patternOwner, Object.fromEntries(open.map(s => [s.id, s.id === msg.screenId ? (msg.frame as number) : STRIPE_BLACK])));
           remote.showing = requestId;
           // Answer once the projector has had time to show it, with the raster it is drawn at now, so the
           // phone can tell if the Screen changed size after it planned the stripes (their bit counts would differ).
           // A show replaced in the meantime is not acknowledged as shown.
           const target = open.find(s => s.id === msg.screenId)!;
-          setTimeout(() => sendPhoneVisionSignal(screenPatternIsCurrent(requestId, shownSeq)
+          setTimeout(() => sendPhoneVisionSignal(screenPatternIsCurrent(patternOwner, shownSeq)
             ? { type: 'studio_automap_reply', requestId, seq, shown: true, width: target.width, height: target.height }
             : { type: 'studio_automap_reply', requestId, seq, error: 'Another scan took over the projector.' }), 120);
         } else if (msg.op === 'end') {
           if (remote.showing === requestId) remote.showing = null;
           // Only the scan that owns the stripes clears them.
-          releaseScreenPattern(requestId);
+          releaseScreenPattern(patternOwner);
           sendPhoneVisionSignal({ type: 'studio_automap_reply', requestId, seq, done: true });
         } else {
           sendPhoneVisionSignal({ type: 'studio_automap_reply', requestId, seq, error: open.length ? 'That Screen is not open on a display.' : 'Nothing is on a projector. Open the output (or a Screen, for several projectors) first.' });
