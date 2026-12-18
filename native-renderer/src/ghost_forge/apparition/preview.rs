@@ -124,6 +124,14 @@ fn run(
         if *rev != revision {
             continue;
         }
+        // Models a Media form shows: their meshes, uploaded by the app (forge_models.rs).
+        for producer in &desc.producers {
+            if let super::super::layer::Producer::Model { source_id, .. } = producer {
+                if let Some(asset) = super::super::forge_models::get(source_id) {
+                    layer.set_model_asset(&device, source_id, &asset);
+                }
+            }
+        }
         let mut encoder = device.create_command_encoder(&Default::default());
         layer.render(
             &device,

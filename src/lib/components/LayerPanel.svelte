@@ -1,6 +1,8 @@
 <script lang="ts">
   import { hasShaderContent } from '$lib/types';
   import { forgeSplatLoadFor, forgeSplatLoads, type ForgeSplatLoad } from '../splat/forgeSplatLoads';
+  import { apparitionLoaders } from '../forge/apparitionWarmup';
+  import ApparitionLoader from './ApparitionLoader.svelte';
   import { splatUsesForge } from '../splat/splatForge';
   import { splatForgeLayerPath } from '../sync/native/media';
   import { dropSpecterOnLayerRow } from '../specters/specterMapping';
@@ -1876,6 +1878,10 @@
                 <path d="M21 15l-5-5L5 21"/>
               </svg>
             </div>
+          {/if}
+          {#if $apparitionLoaders[layer.id]}
+            <!-- Apparition is still starting this layer's engine. -->
+            <ApparitionLoader compact active={$apparitionLoaders[layer.id].active} since={$apparitionLoaders[layer.id].since} />
           {/if}
         </div>
 
@@ -4887,6 +4893,7 @@
   }
 
   .layer-thumbnail {
+    position: relative;
     width: 40px;
     height: 25px;
     flex-shrink: 0;

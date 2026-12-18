@@ -43,10 +43,10 @@
   "signals": [
     {
       "kind": "source",
-      "source": "clock:bars/4",
+      "source": "clock:beat",
       "feel": {
-        "smooth": 0.21,
-        "punch": 0.59,
+        "smooth": 0.35,
+        "punch": 0.72,
         "threshold": 0,
         "beatLock": 0
       }
@@ -63,49 +63,23 @@
       "kind": "map",
       "of": 0,
       "range": [
-        0.832,
-        1.612
+        0.01,
+        0.312
       ]
     },
     {
       "kind": "source",
-      "source": "clock:bars/4",
+      "source": "motion:energy",
       "feel": {
-        "smooth": 0.58,
-        "punch": 0.55,
-        "threshold": 0,
-        "beatLock": 0
-      }
-    },
-    {
-      "kind": "map",
-      "of": 3,
-      "range": [
-        0,
-        1
-      ]
-    },
-    {
-      "kind": "map",
-      "of": 3,
-      "range": [
-        0.832,
-        2.11
-      ]
-    },
-    {
-      "kind": "source",
-      "source": "visual:air",
-      "feel": {
-        "smooth": 0.11,
-        "punch": 0.93,
+        "smooth": 0.37,
+        "punch": 0.23,
         "threshold": 0.04,
-        "beatLock": 0
+        "beatLock": 4
       }
     },
     {
       "kind": "map",
-      "of": 6,
+      "of": 3,
       "range": [
         0,
         1
@@ -113,10 +87,10 @@
     },
     {
       "kind": "map",
-      "of": 6,
+      "of": 3,
       "range": [
-        -0.85,
-        4.573
+        0.1,
+        4.375
       ]
     }
   ],
@@ -212,9 +186,7 @@
       "count": 38,
       "sizeMin": 0.015,
       "sizeMax": 0.045,
-      "spread": {
-        "$sig": 2
-      },
+      "spread": 1.1542432585731148,
       "flow": 0.7,
       "flowScale": 1.3,
       "speed": 1,
@@ -226,56 +198,73 @@
       "drag": 0.9,
       "splash": 3,
       "react": 0.6,
-      "roughness": 0.12,
+      "roughness": {
+        "$sig": 2
+      },
       "glow": 0,
       "ior": 1.33,
       "pictureMix": 0,
-      "pictureScale": 1,
+      "pictureScale": {
+        "$sig": 5
+      },
       "seed": 7,
       "flatten": 0.8,
       "beads": 0.3,
       "beadMetal": 0.45,
-      "backdrop": {
-        "$sig": 5
-      },
+      "backdrop": 1,
       "tip": 0.3,
       "beadSize": 1.3,
       "beadVariety": 0,
       "vortexWidth": 1,
       "centreSize": 0.55,
       "centreHeight": 0,
-      "centreSpin": {
-        "$sig": 8
-      },
+      "centreSpin": 0.3,
       "centreReact": 0.8,
       "centreGlow": 0
     },
     "post": {
       "passes": [
         {
-          "kind": "warp",
+          "kind": "custom",
           "params": [
-            4,
-            0.35351713430136444,
-            2.0114560704678297,
+            0.7557280352339149,
             0.10438856878317893,
-            10
+            0.9511112081818283,
+            0.8859090032055974,
+            0.5,
+            0.5
           ],
-          "mix": 0.954363601282239
+          "mix": 1,
+          "code": "// Turing patterns that grow out of the picture's bright parts and bloom on D.\n// The pattern lives in this pass's alpha, so it carries from frame to frame.\nfn fx(uv: vec2f) -> vec4f {\n    let px = texel() * (1.0 + P(1u) * 2.0);\n    let s = prev(uv).a;\n    var near = 0.0;\n    var far = 0.0;\n    for (var i = 0; i < 8; i++) {\n        let d = vec2f(cos(f32(i) * TAU / 8.0), sin(f32(i) * TAU / 8.0));\n        near += prev(uv + d * px * 1.5).a;\n        far += prev(uv + d * px * 5.0).a;\n    }\n    let seed = smoothstep(0.3, 0.9, luma(src(uv).rgb)) * (0.1 + P(3u));\n    // Grows where there is pattern nearby or light to seed it; fades where neither.\n    let alive = smoothstep(0.02, 0.2, near);\n    var b = clamp(s + sign(near - far) * 0.04 * (0.5 + P(0u)) * alive + seed * 0.08 - 0.004 + (hash21(uv * u.res + u.time) - 0.5) * 0.01 * alive, 0.0, 1.0);\n    if (u.frame < 3.0) { b = 0.0; }\n    let ink = hueRotate(vec3f(1.0, 0.42, 0.18), P(2u) * TAU) * b * 1.6;\n    return vec4f(mix(src(uv).rgb, ink, 0.55 * b), b);\n}"
         },
         {
-          "kind": "feedback",
+          "kind": "custom",
           "params": [
-            0.976985210897401,
-            0.024402114786207685,
-            -0.0551008659414947,
-            0.04436418600380421,
-            -0.04912552186287939,
-            2
+            0.40816522343084216,
+            0.05545523250475526,
+            0.41812413022853434,
+            0.9554508533328772,
+            0.5,
+            0.5
           ],
-          "mix": 0.9466674781404435
+          "mix": 1,
+          "code": "// Turing patterns that grow out of the picture's bright parts and bloom on D.\n// The pattern lives in this pass's alpha, so it carries from frame to frame.\nfn fx(uv: vec2f) -> vec4f {\n    let px = texel() * (1.0 + P(1u) * 2.0);\n    let s = prev(uv).a;\n    var near = 0.0;\n    var far = 0.0;\n    for (var i = 0; i < 8; i++) {\n        let d = vec2f(cos(f32(i) * TAU / 8.0), sin(f32(i) * TAU / 8.0));\n        near += prev(uv + d * px * 1.5).a;\n        far += prev(uv + d * px * 5.0).a;\n    }\n    let seed = smoothstep(0.3, 0.9, luma(src(uv).rgb)) * (0.1 + P(3u));\n    // Grows where there is pattern nearby or light to seed it; fades where neither.\n    let alive = smoothstep(0.02, 0.2, near);\n    var b = clamp(s + sign(near - far) * 0.04 * (0.5 + P(0u)) * alive + seed * 0.08 - 0.004 + (hash21(uv * u.res + u.time) - 0.5) * 0.01 * alive, 0.0, 1.0);\n    if (u.frame < 3.0) { b = 0.0; }\n    let ink = hueRotate(vec3f(1.0, 0.42, 0.18), P(2u) * TAU) * b * 1.6;\n    return vec4f(mix(src(uv).rgb, ink, 0.55 * b), b);\n}"
+        },
+        {
+          "kind": "custom",
+          "params": [
+            0.18746575922705233,
+            0.07365431659854949,
+            0.7879843227565289,
+            0.7560134583618492,
+            0.5,
+            0.5
+          ],
+          "mix": 1,
+          "code": "// Ink bleed: the picture smears down like wet print.\nfn fx(uv: vec2f) -> vec4f {\n    let px = texel();\n    let drip = noise2(vec2f(uv.x * 80.0, u.time * 0.3)) * (2.0 + P(0u) * 6.0);\n    let p = prev(uv - vec2f(0.0, px.y * drip));\n    return mix(max(src(uv), p * (0.94 + P(1u) * 0.05)), src(uv), 0.35);\n}"
         }
-      ]
+      ],
+      "picture": "fft"
     },
     "fog": {
       "density": 0.008

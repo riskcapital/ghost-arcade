@@ -26,7 +26,7 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     }
     // Inner Reveal Glow (glow)
     {
-    s.glow += vec3f(0.7818, 0.4878, 0.2468) * exp(-abs(t - fract(u.phase * 0.346243 + hashU(strip + 3u))) * 22.0) * sig(2u);
+    s.glow += vec3f(0.7818, 0.4878, 0.2468) * exp(-abs(t - fract(u.phase * 0.346243 + hashU(strip + 3u))) * 22.0) * 0.233924;
     }
     return s;
 }

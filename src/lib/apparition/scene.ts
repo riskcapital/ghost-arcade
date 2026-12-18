@@ -16,6 +16,7 @@ import { liveMatterFields } from '../forge/forgeMatter';
 import { GOO_GROUP_ORDER, gooSettings, gooStageControls } from './gooControls';
 import { DANCER_BARS_OPTIONS, DANCER_OPTIONS, DANCER_TEMPO_OPTIONS } from '../dancer/dancerField';
 import { SIGNAL_SLOTS, bindSignals, restSignals } from './signals';
+import { svgCreative3dMask, textCreative3dMask } from '../forge/creative3d';
 import { BODY_OPTIONS } from '../dancer/bodies';
 import { GOO_NUMBERS, PARAM_SLOTS, POUR_SETTINGS, pourGroup, type PourKey, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
@@ -240,6 +241,19 @@ function controlValue(control: ParamControl, raw: unknown): number | boolean | s
     default:
       return Number(raw) || 0;
   }
+}
+
+/** Where a media form's source lives: a project layer, looked up by its name or id (the app sets this). */
+export interface ResolvedMedia {
+  id: string;
+  sourceId?: string;
+  diagonal?: number;
+  path?: string;
+  svg?: unknown;
+}
+let resolveMedia: ((source: string, kind: string) => ResolvedMedia | null) | null = null;
+export function setMediaResolver(fn: typeof resolveMedia) {
+  resolveMedia = fn;
 }
 
 /** The 16 vec4 kernel slots: slider/toggle/select in x, colors in xyz. */
@@ -535,6 +549,26 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       colliders,
       ...(g.floor !== false && background === 'stage' ? { floor: plane ? plane.position[1] : 0 } : {}),
     });
+  }
+
+  // Media forms: the person's own models, splats, SVGs and text, by the core's own producers.
+  for (const m of manifest.stage.media ?? []) {
+    const found = m.kind === 'text' ? null : resolveMedia?.(m.source, m.kind) ?? null;
+    const scale = num(m.scale, 1);
+    const turn = num(m.turn, 0);
+    const position = m.position.map((v) => num(v, 0));
+    if (m.kind === 'model' && found?.sourceId) {
+      const k = (2 / Math.max(1e-3, found.diagonal ?? 4 * Math.sqrt(3))) * scale;
+      producers.push({ kind: 'model', sourceId: found.sourceId, position, scale: [k, k, k], rotationY: turn, spin: num(m.spin, 0), shadow: true });
+    } else if (m.kind === 'splat' && found?.path) {
+      // Within budget: a system's splat shows at most 600,000 points.
+      producers.push({ kind: 'splat', id: `studio-media:${found.id}`, path: found.path, maxSplats: 600_000, position, scale: [scale, scale, scale], rotationY: turn, spin: num(m.spin, 0), fit: 'box' });
+    } else if (m.kind === 'text' || (m.kind === 'svg' && found?.svg)) {
+      const mask = m.kind === 'text'
+        ? textCreative3dMask({ text: m.text ?? '', fontFamily: m.font ?? 'Inter', fontWeight: m.weight ?? 700, fontSize: 160, alignment: 'center' } as Parameters<typeof textCreative3dMask>[0])
+        : svgCreative3dMask(found!.svg as Parameters<typeof svgCreative3dMask>[0]);
+      if (mask) producers.push({ kind: 'creative', mode: 'extrude', material: 'chrome', depth: num(m.depth, 0.06), bevel: num(m.depth, 0.06) * 0.2, color: [1, 0.42, 0.2], glow: 1, mask });
+    }
   }
 
   // Practical lamps: the bulb you see, glowing in the light's color.

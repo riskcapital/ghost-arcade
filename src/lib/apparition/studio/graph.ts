@@ -14,6 +14,8 @@ export type PortType =
   | 'pfield' | 'pemit' | 'pforce' | 'prender' | 'pfinish' | 'pquality'
   // A picture (2D effects).
   | 'texture'
+  // One of the person's own models, splats, SVGs or a text (mediaNodes.ts).
+  | 'media'
   // A reroute dot: whatever runs through it.
   | 'any';
 export type Family = 'ink' | 'world' | 'particle' | 'form' | 'deform' | 'look' | 'signal' | 'fx' | 'custom' | 'output';
@@ -50,6 +52,7 @@ const PORT_CATEGORY: Record<PortType, Category> = {
   inkLighting: 'look', inkCamera: 'look', inkPrint: 'look',
   any: 'forms',
   texture: 'atmosphere',
+  media: 'forms',
 };
 
 /** A port type's kind of block. */
