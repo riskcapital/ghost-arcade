@@ -16,6 +16,7 @@
  */
 import type { PoseLandmark, SignalFrame } from '$lib/mediapipe/signals';
 import { PointTrack } from '$lib/tracking/smoothTracking';
+import type { DancerFrame } from '$lib/dancer/dancerSource';
 
 /** The stage plane (creative3d.rs `SURFACE_H`, `SURFACE_Y`). */
 const SURFACE_H = 2;
@@ -30,6 +31,10 @@ export const HANDFX_APPARITION_LOOKS = [
   { value: 'singularity', label: 'Singularity' },
   { value: 'smoke', label: 'Ink smoke' },
   { value: 'phantombody', label: 'Phantom body' },
+  { value: 'bodywaves', label: 'Wave shedding' },
+  { value: 'bodyribbons', label: 'Light ribbons' },
+  { value: 'bodyecho', label: 'Time echo' },
+  { value: 'bodydust', label: 'Dust dancer' },
 ] as const;
 export type HandFxApparitionLook = typeof HANDFX_APPARITION_LOOKS[number]['value'];
 
@@ -53,8 +58,9 @@ export function isGhostFxApparitionScene(scene: unknown): scene is GhostFxAppari
   return typeof scene === 'string' && GHOST_SCENES.has(scene.trim().toLowerCase());
 }
 /** HandFX looks that follow a body rather than hands. */
+const BODY_LOOKS = new Set(['phantombody', 'bodywaves', 'bodyribbons', 'bodyecho', 'bodydust']);
 export function handFxApparitionTracksBody(mode: unknown): boolean {
-  return mode === 'phantombody';
+  return typeof mode === 'string' && BODY_LOOKS.has(mode);
 }
 
 export type ApparitionFxAudio = {
@@ -70,6 +76,8 @@ export type ApparitionFxInput = {
   mirror?: boolean;
   hands?: SignalFrame['hands'] | null;
   pose?: PoseLandmark[] | null;
+  /** A dancer loop on the stage, followed instead of the camera (dancer/dancerSource.ts). */
+  dancer?: DancerFrame | null;
   audio?: Partial<ApparitionFxAudio> | null;
 };
 
@@ -81,6 +89,12 @@ export type ApparitionFxState = {
   trails: number[][];
   /** Whether each trail's hand was seen last frame (a hand back starts a new trail). */
   trailLive: boolean[];
+  /** Recent body poses, oldest first (Time echo). */
+  history: Array<{ t: number; joints: Vec3[]; presence: number; scale: number }>;
+  /** Where Dust dancer's grains settle (eased). */
+  lastFloor: number;
+  /** Last frame's beat pulse (Wave shedding fires on its rise). */
+  lastPulse: number;
   lastTime: number;
 };
 
@@ -91,6 +105,9 @@ export function createApparitionFxState(look: string): ApparitionFxState {
     body: new PointTrack(BODY_JOINTS),
     trails: Array.from({ length: 10 }, () => []),
     trailLive: Array.from({ length: 10 }, () => false),
+    history: [],
+    lastFloor: Number.NaN,
+    lastPulse: 0,
     lastTime: Number.NaN,
   };
 }
@@ -209,7 +226,9 @@ export function trackHands(state: ApparitionFxState, input: ApparitionFxInput, p
   const aspect = Math.max(0.2, input.width / Math.max(1, input.height));
   const depth = aspect * SURFACE_H * 0.55;
   const found: Record<'Left' | 'Right', number[] | null> = { Left: null, Right: null };
-  for (const hand of (input.hands ?? []).slice(0, 2)) {
+  // A dancer's hands are already on the stage, exact: no filtering.
+  for (const hand of input.dancer?.hands ?? []) found[hand.side] = hand.points.flat();
+  for (const hand of input.dancer ? [] : (input.hands ?? []).slice(0, 2)) {
     const side = hand.handedness === 'Right' ? 'Right' : 'Left';
     if (found[side] || hand.landmarks.length < 21) continue;
     const raw: number[] = [];
@@ -219,7 +238,7 @@ export function trackHands(state: ApparitionFxState, input: ApparitionFxInput, p
     }
     found[side] = raw;
   }
-  const options = trackOptions(params);
+  const options = input.dancer ? { smoothing: 0, predict: 0 } : trackOptions(params);
   const out: TrackedHand[] = [];
   for (const side of ['Left', 'Right'] as const) {
     const track = state.hands[side];
@@ -264,8 +283,8 @@ export const BODY_JOINTS = 18;
 export function trackBody(state: ApparitionFxState, input: ApparitionFxInput, params: Record<string, unknown>): { joints: Vec3[]; presence: number; scale: number } | null {
   const aspect = Math.max(0.2, input.width / Math.max(1, input.height));
   const pose = input.pose && input.pose.length >= 29 ? input.pose : null;
-  let raw: number[] | null = null;
-  if (pose) {
+  let raw: number[] | null = input.dancer ? input.dancer.body.flat() : null;
+  if (pose && !input.dancer) {
     const P = (i: number): Vec3 => {
       const lm = pose[i];
       const u = input.mirror === false ? lm.x : 1 - lm.x;
@@ -282,7 +301,7 @@ export function trackBody(state: ApparitionFxState, input: ApparitionFxInput, pa
     raw = joints.flat();
   }
   const track = state.body;
-  track.update(raw, input.dt, trackOptions(params));
+  track.update(raw, input.dt, input.dancer ? { smoothing: 0, predict: 0 } : trackOptions(params));
   if (track.presence <= 0) return null;
   const joints: Vec3[] = [];
   for (let i = 0; i < BODY_JOINTS; i += 1) joints.push([track.points[i * 3], track.points[i * 3 + 1], track.points[i * 3 + 2]]);
@@ -654,6 +673,210 @@ function inkSmoke(params: Record<string, unknown>, input: ApparitionFxInput, sta
   }, [field], 5.6);
 }
 
+// ------------------------------------------------------------ body looks
+
+/** A body's skeleton nuclei (joint xyz, radius); zero radius when no body. */
+function bodyNuclei(body: { joints: Vec3[]; scale: number } | null, thickness: number, offset: Vec3 = [0, 0, 0]): number[][] {
+  const nuclei: number[][] = Array.from({ length: BODY_JOINTS }, () => [0, 0, 0, 0]);
+  if (body) body.joints.forEach((j, i) => { nuclei[i] = [round(j[0] + offset[0]), round(j[1] + offset[1]), round(j[2] + offset[2]), round(BODY_RADII[i] * body.scale * thickness)]; });
+  return nuclei;
+}
+
+/** The music's beat (0..1, decaying); a slow steady pulse when no music plays. */
+function beatPulse(input: ApparitionFxInput, params: Record<string, unknown>): number {
+  const response = clamp(params.handfxAudioResponse, 0, 2, 0.65);
+  if (input.audio && Number.isFinite(input.audio.beatPulse)) return Math.min(1, Math.max(0, Number(input.audio.beatPulse) * (0.4 + response)));
+  const phase = (input.time * 2) % 1;
+  return Math.pow(1 - phase, 4);
+}
+
+/** A palette (cosine form) that runs from `color` at birth to black at `life` seconds (colour by age). */
+function ageFade(color: Rgb, life: number) {
+  const half = color.map((c) => round(c * 0.5));
+  return { a: [...half, 4], b: [...half, round(0.5 / life)], c: [1, 1, 1, 0], d: [0, 0, 0, 0] };
+}
+
+function waveShedding(params: Record<string, unknown>, input: ApparitionFxInput, state: ApparitionFxState, aspect: number, bg: number): Scene {
+  const body = trackBody(state, input, params);
+  const [key, accent] = handPalette(params, input.time);
+  const thickness = clamp(params.handfxScale, 0.3, 3, 1);
+  const swirl = clamp(params.handfxSwirl, 0, 1, 0.5);
+  const reach = clamp(params.handfxTrails, 0, 1, 0.5);
+  const bright = clamp(params.handfxBrightness, 0, 2, 1);
+  const presence = round(body?.presence ?? 0);
+  const nuclei = bodyNuclei(body, thickness);
+  const pulse = beatPulse(input, params);
+  const count = handFxParticleCount(params);
+  const scale = body?.scale ?? 0.3;
+  const core = phantomField(Math.round(count * 0.85), nuclei, [presence, 0], 0, key, accent, aspect, 0.15, swirl);
+  // A beat (the pulse rising) bears every waiting grain at once on the skin,
+  // thrown out from the chest: the body's outline leaves as a shell of light
+  // that spreads, slows and fades. Grains wait out of sight between beats.
+  const fire = pulse >= 0.5 && state.lastPulse < 0.5 ? 1 : 0;
+  state.lastPulse = pulse;
+  const life = 0.4 + 0.7 * reach;
+  const waves = {
+    kind: 'particleField', count: Math.round(count * 0.15),
+    start: { shape: 'ball', size: 0.35, center: [0, SURFACE_Y - 40, 0] },
+    volumeCenter: [0, SURFACE_Y, 0.2], volumeHalf: round(Math.max(1.2, aspect * 1.05)), volumeRes: 16,
+    density: 0, extinction: 0,
+    curl: [round(0.06 + 0.2 * swirl), 1.6, 0.4, 0.4], drift: [0, 0.04, 0, 0.3],
+    target: [4, 0, 1.0, 0], target2: [0, presence, 0, 0],
+    emit: [4, round(life * 0.8), round(life), 0.004],
+    emitCenter: [fire, 0, 0, round((0.6 + 0.8 * reach) * scale * 5)],
+    phys: [0, -1e3, 0, 2.2],
+    palette: ageFade(mix3(accent, [1, 1, 1], 0.2), life),
+    sparkTint: 1,
+    look: [1, round(3 * bright), 1, 0], look2: [0.22, 0.02, 0.9, 0], look3: [0, 0, 0, 0],
+    modes: { grainSize: 0.001 }, nuclei, seed: 29,
+  };
+  return handScene(aspect, bg, {
+    lights: [rimLight(accent, 140 * bright, aspect)],
+    optics: { exposure: bright, bloom: 0.2, streak: 0.04 },
+  }, [{ ...core, coreIntensity: round(4 + 5 * pulse), coreSize: 0.12 }, waves]);
+}
+
+/** The limbs Light ribbons draws, by body joint, and each one's width. */
+const RIBBON_JOINTS: Array<[number, number]> = [[16, 1], [17, 1], [14, 0.75], [15, 0.75], [8, 0.4], [9, 0.4]];
+
+function lightRibbons(params: Record<string, unknown>, input: ApparitionFxInput, state: ApparitionFxState, aspect: number, bg: number): Scene {
+  const body = trackBody(state, input, params);
+  const [key, accent] = handPalette(params, input.time);
+  const bright = clamp(params.handfxBrightness, 0, 2, 1);
+  const linger = clamp(params.handfxTrailFade, 0.9, 0.999, 0.985);
+  // A whole body draws a lot: shorter tails than Comet silk's (0.25..1.25 s).
+  const tailSeconds = 0.25 + (linger - 0.9) / 0.099;
+  const width = clamp(params.handfxTrailThickness, 1, 8, 3) / 3;
+  const STRIDE = 4;
+  const strokes: unknown[] = [];
+  const vel = state.body.velocity;
+  RIBBON_JOINTS.forEach(([joint, w], k) => {
+    let trail = state.trails[k];
+    const seen = !!body && body.presence > 0.05;
+    if (seen) {
+      if (!state.trailLive[k] && trail.length) trail = state.trails[k] = [];
+      const [u, v] = stageUv(aspect, body!.joints[joint]);
+      const sp = Math.hypot(vel[joint * 3], vel[joint * 3 + 1]);
+      trail.push(u, v, sp, input.time);
+    }
+    state.trailLive[k] = seen;
+    while (trail.length && (input.time - trail[3] > tailSeconds || trail[3] > input.time + 1e-3)) trail.splice(0, STRIDE);
+    const n = trail.length / STRIDE;
+    if (n < 3) return;
+    const p: number[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const age = i / (n - 1);
+      const sp = trail[i * STRIDE + 2];
+      const pressure = Math.min(1, Math.pow(age, 1.3) * (0.5 + Math.min(0.5, sp * 0.25)));
+      p.push(round(trail[i * STRIDE]), round(trail[i * STRIDE + 1]), round(pressure), round(Math.sin(i * 0.12 + k) * 0.6), round(Math.min(1, sp * 0.35)));
+    }
+    const c = mix3(key, accent, k < 2 ? 0 : k < 4 ? 0.6 : 1);
+    strokes.push({ p, w: round(0.008 * width * w * Math.max(0.6, (body?.scale ?? 0.3) / 0.3)), c: c.map((x) => round(x * 2.4 * bright)) });
+  });
+  // The dancer itself, a faint figure of grains the ribbons leave from.
+  const nuclei = bodyNuclei(body, 0.8);
+  const figure = phantomField(131_072, nuclei, [round((body?.presence ?? 0) * 0.6), 0], 0, key, accent, aspect, 0.2, 0.3);
+  const dust = {
+    kind: 'particleField', count: 196_608,
+    start: { shape: 'ball', size: round(aspect * 0.9), center: [0, SURFACE_Y, -2.2] },
+    volumeCenter: [0, SURFACE_Y, -2], volumeHalf: round(Math.max(1.4, aspect * 1.1)), volumeRes: 48,
+    density: 0.002, extinction: 2, curl: [0.05, 0.8, 0.05, 0.5], drift: [0, 0.02, 0, 0.6],
+    palette: { a: [0.7, 0.72, 0.78, 0], b: [0, 0, 0, 0], c: [0, 0, 0, 0], d: [0, 0, 0, 0] },
+    look: [0.02, 3, 0.6, 0], look2: [0.35, 0.02, 1, 0], look3: [0.6, 0, 0, 0.8], modes: { grainSize: 0.0012 }, seed: 5,
+  };
+  const lights = body ? [16, 17].map((j) => ({
+    position: [body.joints[j][0], body.joints[j][1], body.joints[j][2] + 0.3], target: [body.joints[j][0] * 1.3, body.joints[j][1], -5],
+    color: key, intensity: round(40 * body.presence * bright), angle: 1.0, innerAngle: 0.3, softness: 2, shadow: false,
+  })) : [];
+  return handScene(aspect, bg, {
+    lights,
+    fog: { density: 0.006, anisotropy: 0.7, noise: 0.8, heightFalloff: 0.05, ambient: 0, far: 30 },
+    optics: { exposure: bright, bloom: 0.22, streak: 0.05 },
+  }, [{ kind: 'creative', mode: 'paint', aspect: round(aspect), material: 'neon', color: mix3(key, accent, 0.3).map((x) => round(x * 2.4 * bright)), glow: 2.5, wall: 0, strokes }, { ...figure, coreIntensity: 0, look: [0.05, 2.5, 0.5, 0] }, dust]);
+}
+
+const ECHOES = 4;
+
+function timeEcho(params: Record<string, unknown>, input: ApparitionFxInput, state: ApparitionFxState, aspect: number, bg: number): Scene {
+  const body = trackBody(state, input, params);
+  const [key, accent] = handPalette(params, input.time);
+  const thickness = clamp(params.handfxScale, 0.3, 3, 1);
+  const spacing = 0.12 + 0.45 * clamp(params.handfxTrails, 0, 1, 0.5);
+  const swirl = clamp(params.handfxSwirl, 0, 1, 0.5);
+  const bright = clamp(params.handfxBrightness, 0, 2, 1);
+  const history = state.history;
+  // A seek back clears it.
+  while (history.length && history[history.length - 1].t > input.time + 1e-3) history.pop();
+  if (body) history.push({ t: input.time, joints: body.joints.map((j) => [...j] as Vec3), presence: body.presence, scale: body.scale });
+  while (history.length > 2 && input.time - history[1].t > spacing * ECHOES + 0.1) history.shift();
+  const at = (age: number) => {
+    let best = history[history.length - 1];
+    for (const h of history) if (input.time - h.t <= age) { best = h; break; }
+    return best;
+  };
+  const count = handFxParticleCount(params);
+  const producers: unknown[] = [];
+  for (let k = 0; k < ECHOES; k += 1) {
+    const h = body ? at(k * spacing) : null;
+    const fade = 1 - k / ECHOES;
+    // Each echo sits a little further back and cooler.
+    const nuclei = bodyNuclei(h ? { joints: h.joints, scale: h.scale } : null, thickness * (1 - 0.1 * k), [0, 0, round(-0.3 * k)]);
+    const share = k === 0 ? 0.43 : 0.19;
+    const color = k === 0 ? key : mix3(accent, [0.55, 0.12, 1], (k - 1) / (ECHOES - 2));
+    const field = phantomField(Math.round(count * share), nuclei, [round((h?.presence ?? 0) * (body?.presence ?? 0)), 0], 0, color, k === 0 ? accent : color, aspect, 0.1, swirl * 0.6);
+    producers.push({
+      ...field,
+      seed: 7 + k * 13,
+      // The echoes glow in their own hue rather than catch the light.
+      look: k === 0 ? [0.05, 5, 0.9, 0] : [0.4, round(7 * fade), round(0.5 * fade), 0],
+      look2: [k === 0 ? 0.55 : 0.35, 0.03, 1, 0.55],
+      sparkTint: k === 0 ? 0 : 0.6,
+      coreIntensity: k === 0 ? 5 : 0, coreSize: 0.12,
+    });
+  }
+  return handScene(aspect, bg, {
+    lights: [rimLight(accent, 140 * bright, aspect)],
+    optics: { exposure: bright, bloom: 0.16 },
+  }, producers);
+}
+
+function dustDancer(params: Record<string, unknown>, input: ApparitionFxInput, state: ApparitionFxState, aspect: number, bg: number): Scene {
+  const body = trackBody(state, input, params);
+  const [key, accent] = handPalette(params, input.time);
+  const bright = clamp(params.handfxBrightness, 0, 2, 1);
+  const thickness = clamp(params.handfxScale, 0.3, 3, 1);
+  const trails = clamp(params.handfxTrails, 0, 1, 0.5);
+  const swirl = clamp(params.handfxSwirl, 0, 1, 0.5);
+  const nuclei = bodyNuclei(body, thickness);
+  const presence = round(body?.presence ?? 0);
+  // The grains settle on a floor at the dancer's feet.
+  const floor = body ? Math.min(body.joints[14][1], body.joints[15][1]) - 0.25 * body.scale : SURFACE_Y - 1.2;
+  state.lastFloor = Number.isFinite(state.lastFloor) ? state.lastFloor + (floor - state.lastFloor) * 0.05 : floor;
+  // A loose spring: a fast limb leaves its grains behind, the wind takes them.
+  const seek = 4 - 3 * trails;
+  const sand = mix3([0.92, 0.6, 0.34], key, 0.12);
+  const field = {
+    kind: 'particleField', count: handFxParticleCount(params),
+    start: { shape: 'ball', size: 0.35, center: [0, SURFACE_Y, 0] },
+    volumeCenter: [0, SURFACE_Y, 0], volumeHalf: round(Math.max(1.3, aspect * 1.05)), volumeRes: 64,
+    density: 0.01, extinction: 22, occlusion: 1,
+    curl: [round(0.45 + 0.6 * swirl), 1.7, 0.35, 0.6], drift: [0.35, 0.05, 0, 0.9],
+    target: [4, round(seek), 1.05, 0], target2: [round(2 * Math.sqrt(seek) * 0.45), presence, 0.02, 0],
+    emit: [1, round(2.5 + 4 * trails), round(5 + 6 * trails), 0.01], emitCenter: [0, 0, 0, 0.04],
+    phys: [0.25, round(state.lastFloor), 0.05, 0.2],
+    palette: { a: [...sand.map(round), 0], b: [...mix3(sand, accent, 0.5).map((c) => round(c * 0.18)), 1], c: [1, 1, 1, 0], d: [0, 0.1, 0.2, 0] },
+    look: [0.015, 3, 1, 0.1], look2: [0.5, 0.04, 1, 0.75], look3: [0.45, 0.55, 0, 0.45],
+    modes: { grainSize: 0.0015 }, nuclei, seed: 31,
+  };
+  return handScene(aspect, bg, {
+    lights: [
+      { position: [-aspect * 1.3, SURFACE_Y + 2.2, 1.5], target: [0, SURFACE_Y, 0], color: [1, 0.93, 0.84], intensity: round(1400 * bright), angle: 0.75, innerAngle: 0.35, softness: 1.4, shadow: false },
+      { position: [aspect * 1.2, SURFACE_Y - 0.2, -3], target: [0, SURFACE_Y, 0], color: accent, intensity: round(1000 * bright), angle: 0.7, innerAngle: 0.3, softness: 1.4, shadow: false },
+    ],
+    optics: { exposure: bright, bloom: 0.08, streak: 0 },
+  }, [field], 5.6);
+}
+
 /** A HandFX look's Forge scene for this frame (`state` carries the tracking). */
 export function handFxApparitionParams(params: Record<string, unknown>, input: ApparitionFxInput, state: ApparitionFxState): Scene {
   const look = String(params.handfxMode ?? 'phantom');
@@ -667,6 +890,10 @@ export function handFxApparitionParams(params: Record<string, unknown>, input: A
     case 'singularity': return singularity(params, input, state, aspect, bg);
     case 'smoke': return inkSmoke(params, input, state, aspect, bg);
     case 'phantombody': return phantomBody(params, input, state, aspect, bg);
+    case 'bodywaves': return waveShedding(params, input, state, aspect, bg);
+    case 'bodyribbons': return lightRibbons(params, input, state, aspect, bg);
+    case 'bodyecho': return timeEcho(params, input, state, aspect, bg);
+    case 'bodydust': return dustDancer(params, input, state, aspect, bg);
     default: return phantomHands(params, input, state, aspect, bg);
   }
 }
