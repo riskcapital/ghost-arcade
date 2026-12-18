@@ -1096,7 +1096,7 @@
         : def.outputs.some((p) => compatible(p.type, d.type));
     };
     const rank = (def: NodeDef) => (d && d.fixed === 'from' && ['geo', 'strands', 'blocks'].includes(d.type) ? (def.family === 'deform' ? 0 : 1) : 0);
-    return NODE_DEFS.filter((def) => def.type !== 'reroute' && fits(def)).sort((a, b) => rank(a) - rank(b));
+    return NODE_DEFS.filter((def) => def.type !== 'reroute' && def.type !== SUB_BLOCK && fits(def)).sort((a, b) => rank(a) - rank(b));
   }
   function placeNode(def: NodeDef, at: { x: number; y: number }) {
     // A saved sub-block from My blocks.
@@ -1574,7 +1574,7 @@
     ? ['ink', 'signal', 'world', 'particle', 'form', 'deform', 'look', 'output'] as const
     : ['world', 'ink', 'particle', 'form', 'deform', 'look', 'signal', 'output'] as const);
   const shownDefs = $derived(
-    NODE_DEFS.filter((d) => d.type !== 'output' || !graph.nodes.some((n) => n.type === 'output')).filter(
+    NODE_DEFS.filter((d) => d.type !== 'reroute' && d.type !== SUB_BLOCK && (d.type !== 'output' || !graph.nodes.some((n) => n.type === 'output'))).filter(
       (d) => !libQuery || `${d.label} ${d.description}`.toLowerCase().includes(libQuery.toLowerCase()),
     ),
   );

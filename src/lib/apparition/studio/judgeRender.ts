@@ -20,6 +20,10 @@ async function pixels(b64: string): Promise<ImageData> {
   return g.getImageData(0, 0, canvas.width, canvas.height);
 }
 
+/** Renders in flight: the Studio's monitor holds while one runs (the core keeps one private preview). */
+let busy = 0;
+export const previewBusy = () => busy > 0;
+
 /** Two frames `gap` ms apart after `settle` ms; null when the renderer gives none or `cancelled()` turns true. */
 export async function renderAndJudge(
   scene: unknown,
@@ -30,6 +34,7 @@ export async function renderAndJudge(
   const ask = (data: Record<string, unknown>) =>
     invoke<Frame | null>('native_renderer_apparition_validate', { studioPreview: { session, ...data } });
   const shots: string[] = [];
+  busy++;
   const start = performance.now();
   let sent = false;
   let last = 0;
@@ -48,6 +53,7 @@ export async function renderAndJudge(
     }
   } finally {
     await ask({ close: true }).catch(() => {});
+    busy--;
   }
   if (shots.length < 2 || cancelled()) return null;
   const a = await pixels(shots[0]);
