@@ -15,6 +15,7 @@ import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { liveMatterFields } from '../forge/forgeMatter';
 import { GOO_GROUP_ORDER, gooSettings, gooStageControls } from './gooControls';
 import { DANCER_BARS_OPTIONS, DANCER_OPTIONS, DANCER_TEMPO_OPTIONS } from '../dancer/dancerField';
+import { SIGNAL_SLOTS, bindSignals, restSignals } from './signals';
 import { GOO_NUMBERS, PARAM_SLOTS, POUR_SETTINGS, pourGroup, type PourKey, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
 /** The mirror room's Reflections controls, defaulting to what the system authored. */
@@ -251,8 +252,11 @@ export function packParams(manifest: ApparitionManifest, values: Record<string, 
 }
 
 /** `live`: fingers on the Touch Stage, read by kernels as u.conduct (x, y, 0, pressure). */
-export function apparitionParams(bundle: ApparitionBundle, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null, motion?: AudioMotion | null): { forge: Record<string, unknown> } {
-  const { manifest } = bundle;
+export function apparitionParams(bundle: ApparitionBundle, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null, motion?: AudioMotion | null, signals?: ArrayLike<number> | null): { forge: Record<string, unknown> } {
+  // The signal bus: every `{ $sig }` binding takes this frame's value (or the slot's rest value).
+  const slots = bundle.manifest.signals;
+  const sigValues = slots?.length ? (signals ?? restSignals(slots)) : null;
+  const manifest = sigValues ? bindSignals(bundle.manifest, sigValues) : bundle.manifest;
   const p = values ?? {};
   const controls = allControls(manifest);
   const value = (key: string) => {
@@ -427,6 +431,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       };
     }),
     params: packParams(manifest, p),
+    ...(sigValues ? { signals: Array.from({ length: Math.min(SIGNAL_SLOTS, slots!.length) }, (_, i) => Math.round(Number(sigValues[i]) * 1e5) / 1e5) } : {}),
     conduct: {
       forces: (live?.emitters ?? []).slice(0, 4).map((e) => ({ position: [e.x, e.y, 0], strength: Math.min(40, Math.max(0.001, e.force)) })),
       shake: live?.shake ?? 0,

@@ -20,6 +20,8 @@ import { INK_NODES } from './inkNodes';
 import { PARTICLE_NODES } from './particleNodes';
 import { GOO_BACKGROUND_OPTIONS, GOO_CENTRE_FINISH_OPTIONS, GOO_CENTRE_OPTIONS } from '../gooControls';
 import type { Family, ParamValue, PortType } from './graph';
+import type { SigArg, SignalSlot } from '../signals';
+import { SOUND_NODES } from './soundNodes';
 
 export interface ParamDef {
   key: string;
@@ -30,6 +32,8 @@ export interface ParamDef {
   step?: number;
   default: ParamValue;
   options?: { value: string; label: string }[];
+  /** false: a setting of the block itself, never an input pin (a Sound & Motion block's feel). */
+  pin?: false;
 }
 
 export interface PortDef {
@@ -60,8 +64,10 @@ export interface EmitContext {
   col(key: string): string;
   /** A setting's compile-time value. */
   v(key: string): ParamValue;
-  /** A manifest-level number: the literal, or `$key` when an Expose node feeds it. */
+  /** A manifest-level number: the literal, `$key` when an Expose node feeds it, or a signal binding (`{ $sig }`) when a live signal does. */
   m(key: string): number | string;
+  /** A manifest-level number that is never a layer control: the literal, or a signal binding when wired. */
+  s(key: string): number;
   /** The same for colors (linear RGB, or `$key`). */
   mc(key: string): [number, number, number] | string;
   /** The parameter slot of this control node (Expose / Color Control). */
@@ -75,6 +81,17 @@ export interface MeshShape {
   maxStrips: number;
   steps: number;
   lanes: number;
+}
+
+/** What a node's host-side signal (the signal bus, ../signals.ts) can ask. */
+export interface HostContext {
+  v(key: string): ParamValue;
+  /** A setting: the slot of the signal wired into it, or its number. */
+  arg(key: string): SigArg;
+  /** Add a slot; returns its index. */
+  push(slot: SignalSlot): number;
+  /** A Sound & Motion output: its 0..1 slot (with feel), then mapped to `range`. Returns the mapped slot. */
+  out(norm: SignalSlot, range: [number, number]): number;
 }
 
 export interface NodeDef {
@@ -96,6 +113,10 @@ export interface NodeDef {
   field?(c: EmitContext, fields: Record<string, string>): string;
   /** A signal output as a WGSL expression. */
   signal?(c: EmitContext, port: string): string;
+  /** The same output as a signal-bus slot, evaluated once a frame on the host; null when it cannot be (it varies per point). */
+  host?(c: HostContext, port: string): number | null;
+  /** A Sound & Motion block: its outputs exist only on the signal bus (kernels read them through `sig()`). */
+  bus?: true;
   material?(c: EmitContext): MeshMaterial;
   glass?(c: EmitContext): GlassDecl;
   matter?(c: EmitContext): MatterDecl;
@@ -1094,7 +1115,7 @@ const looks: NodeDef[] = [
     ],
     camera: (c) => {
       const out: Record<string, number> = Object.fromEntries(
-        ['orbit', 'distance', 'height', 'targetY', 'lens', 'focus', 'fStop', 'bloom', 'exposure'].map((k) => [k, Number(c.v(k))]),
+        ['orbit', 'distance', 'height', 'targetY', 'lens', 'focus', 'fStop', 'bloom', 'exposure'].map((k) => [k, c.s(k)]),
       );
       const orbitSpeed = Number(c.v('orbitSpeed'));
       const dolly = Number(c.v('dolly'));
@@ -1109,17 +1130,24 @@ const looks: NodeDef[] = [
 
 // ── Signals & Live Control ─────────────────────────────────────────────
 const scalarOut = (key: string, label: string): PortDef => ({ key, label, type: 'scalar' });
+/** A host slot times the node's Gain setting. */
+const mulGain = (c: HostContext, slot: number) => {
+  const g = c.arg('gain');
+  return typeof g === 'number' && g === 1 ? slot : c.push({ kind: 'math', op: 'multiply', args: [{ s: slot }, g] });
+};
 const signals: NodeDef[] = [
   {
     type: 'audioBands', label: 'Audio Bands', family: 'signal', description: 'The music\'s level and bass, mid and high bands, 0 to 1.',
     inputs: [], outputs: [scalarOut('level', 'Level'), scalarOut('bass', 'Bass'), scalarOut('mid', 'Mid'), scalarOut('high', 'High')],
     params: [num('gain', 'Gain', 0, 4, 1)],
     signal: (c, port) => `(u.audio.${({ level: 'x', bass: 'y', mid: 'z', high: 'w' } as Record<string, string>)[port] ?? 'x'} * ${c.n('gain')})`,
+    host: (c, port) => mulGain(c, c.push({ kind: 'source', source: `visual:${['level', 'bass', 'mid', 'high'].includes(port) ? port : 'level'}`, raw: true })),
   },
   {
     type: 'kickSnare', label: 'Kick & Snare', family: 'signal', description: 'Drum hits: each jumps to 1 on a hit and falls away.',
     inputs: [], outputs: [scalarOut('kick', 'Kick'), scalarOut('snare', 'Snare')], params: [num('gain', 'Gain', 0, 4, 1)],
     signal: (c, port) => `(${port === 'snare' ? 'snare()' : 'kick()'} * ${c.n('gain')})`,
+    host: (c, port) => mulGain(c, c.push({ kind: 'source', source: port === 'snare' ? 'visual:snare' : 'visual:kick', raw: true })),
   },
   {
     type: 'memory', label: 'Asymmetric Memory', family: 'signal',
@@ -1138,11 +1166,13 @@ const signals: NodeDef[] = [
       const w: Record<string, string> = { sine: `sin(${ph} * TAU)`, triangle: `(abs(${ph} * 2.0 - 1.0) * 2.0 - 1.0)`, saw: `(${ph} * 2.0 - 1.0)`, square: `select(-1.0, 1.0, ${ph} < 0.5)` };
       return `(${c.n('offset')} + ${c.n('depth')} * ${w[String(c.v('shape'))] ?? w.sine})`;
     },
+    host: (c) => c.push({ kind: 'lfo', shape: (['sine', 'triangle', 'saw', 'square'].includes(String(c.v('shape'))) ? String(c.v('shape')) : 'sine') as 'sine', rate: c.arg('rate'), depth: c.arg('depth'), offset: c.arg('offset') }),
   },
   {
     type: 'beatEnvelope', label: 'Beat Envelope', family: 'signal', description: 'Peaks on each beat of the tempo and decays before the next.',
     inputs: [], outputs: [scalarOut('out', 'Value')], params: [num('decay', 'Decay', 0.5, 20, 5)],
     signal: (c) => `exp(-u.transients.z * ${c.n('decay')})`,
+    host: (c) => c.push({ kind: 'beat', decay: c.arg('decay') }),
   },
   {
     type: 'touch', label: 'Touch Stage (Conduct)', family: 'signal', description: 'A finger on the iPad Touch Stage or the mouse: position and pressure.',
@@ -1154,6 +1184,7 @@ const signals: NodeDef[] = [
     type: 'time', label: 'Time', family: 'signal', description: 'Seconds since start, and the motion phase (time at the system\'s speed).',
     inputs: [], outputs: [scalarOut('time', 'Seconds'), scalarOut('phase', 'Phase')], params: [],
     signal: (_c, port) => (port === 'phase' ? 'u.phase' : 'u.time'),
+    host: (c, port) => (port === 'time' ? c.push({ kind: 'time' }) : null),
   },
   {
     type: 'strandCoords', label: 'Strand Coordinates', family: 'signal', description: 'Where a point is: along its strand (0 root, 1 tip), which strand, and a random number per strand.',
@@ -1191,6 +1222,11 @@ const signals: NodeDef[] = [
         clamp: `clamp(${a}, 0.0, 1.0)`,
       };
       return ops[String(c.v('op'))] ?? ops.multiply;
+    },
+    host: (c) => {
+      const op = String(c.v('op'));
+      const known = ['add', 'subtract', 'multiply', 'divide', 'min', 'max', 'mix', 'sin', 'cos', 'abs', 'pow', 'fract', 'smoothstep', 'clamp'];
+      return c.push({ kind: 'math', op: (known.includes(op) ? op : 'multiply') as 'add', args: [c.arg('a'), c.arg('b'), c.arg('mixT')] });
     },
   },
   {
@@ -1237,6 +1273,7 @@ const signals: NodeDef[] = [
     inputs: [], outputs: [scalarOut('out', 'Value')],
     params: [num('in', 'Input', -10, 10, 0), num('inMin', 'From min', -10, 10, 0), num('inMax', 'From max', -10, 10, 1), num('outMin', 'To min', -10, 10, 0), num('outMax', 'To max', -10, 10, 1)],
     signal: (c) => `mix(${c.n('outMin')}, ${c.n('outMax')}, clamp((${c.n('in')} - ${c.n('inMin')}) / max(${c.n('inMax')} - ${c.n('inMin')}, 1e-5), 0.0, 1.0))`,
+    host: (c) => c.push({ kind: 'math', op: 'remap', args: [c.arg('in'), c.arg('inMin'), c.arg('inMax'), c.arg('outMin'), c.arg('outMax')] }),
   },
   {
     type: 'expose', label: 'Expose Control', family: 'signal',
@@ -1553,7 +1590,7 @@ const worlds: NodeDef[] = [
     worldSettings('audioDrive', 'impact', 'bassForce', 'spark', 'release')),
 ];
 
-export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...signals, output];
+export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, output];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 /** Nodes that become a parameter slot (an inspector control). */
 export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc']);
@@ -1583,6 +1620,7 @@ export function inputPins(def: NodeDef): PortDef[] {
   // Flight optics become the common layer camera controls.
   if (def.type === 'flight' || def.type === 'coating') return def.inputs;
   return [...def.inputs, ...def.params.flatMap((p) => {
+    if (p.pin === false) return [];
     const type = paramPinType(p);
     return type ? [{ key: p.key, label: p.label, type }] : [];
   })];

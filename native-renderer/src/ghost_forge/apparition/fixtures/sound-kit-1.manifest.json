@@ -1,0 +1,206 @@
+{
+  "schemaVersion": 1,
+  "id": "sound-kit-1",
+  "label": "Sound Kit 1",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Ribbon / Cable Array",
+      "kind": "strip",
+      "maxStrips": 120,
+      "steps": 96,
+      "lanes": 9,
+      "count": 120,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.4878,
+          0.5114,
+          0.5605
+        ],
+        "metallic": 1,
+        "roughness": 0.1,
+        "clearcoat": 0.3,
+        "glow": {
+          "$sig": 1
+        }
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "signals": [
+    {
+      "kind": "source",
+      "source": "clock:beat",
+      "feel": {
+        "smooth": 0.05,
+        "punch": 0.3,
+        "threshold": 0,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 0,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "motion:swell",
+      "feel": {
+        "smooth": 0.25,
+        "punch": 0.3,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 2,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "dancer:aist-house/spread",
+      "feel": {
+        "smooth": 0.12,
+        "punch": 0.3,
+        "threshold": 0,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 4,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "onset:kick",
+      "feel": {
+        "smooth": 0.25,
+        "punch": 0.3,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 6,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "onset:snare",
+      "feel": {
+        "smooth": 0.25,
+        "punch": 0.3,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 8,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "step",
+      "trigger": 9,
+      "every": 4,
+      "steps": 4,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "sensor:cam.palm.right.x",
+      "feel": {
+        "smooth": 0.25,
+        "punch": 0.3,
+        "threshold": 0,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 11,
+      "range": [
+        0,
+        1
+      ]
+    }
+  ],
+  "stage": {
+    "camera": {
+      "orbit": {
+        "$sig": 12
+      },
+      "distance": 3.3,
+      "height": 0.25,
+      "target": [
+        0,
+        0.85,
+        0
+      ],
+      "lens": 50,
+      "focus": 3.2,
+      "fStop": 3.2
+    },
+    "lights": [
+      {
+        "position": [
+          -2,
+          3.9,
+          1.4
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": {
+          "$sig": 10
+        },
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}

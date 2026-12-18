@@ -16,7 +16,8 @@ import type { BundleFiles } from './api';
 import { STAGE_CONTROL_KEYS, PARAM_SLOTS, MAX_VERTICES, meshVertices, parseBundle, type ApparitionBundle, type ApparitionCapability, type MeshMaterial } from './schema';
 import { PARTICLE_BUDGET, mergeField } from './studio/particleNodes';
 import { compatible, type ApparitionGraph, type GraphNode, type ParamValue, type PortType } from './studio/graph';
-import { CONTROL_NODE_TYPES, NODE_BY_TYPE, inputPins, type EmitContext, type FieldAccess, type MeshShape, type NodeDef } from './studio/nodes';
+import { CONTROL_NODE_TYPES, NODE_BY_TYPE, inputPins, type EmitContext, type FieldAccess, type HostContext, type MeshShape, type NodeDef } from './studio/nodes';
+import { SIGNAL_SLOTS, type SigArg, type SigRef, type SignalSlot } from './signals';
 
 export interface CompileIssue {
   node?: string;
@@ -161,6 +162,85 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
   }
   if (controls.length > PARAM_SLOTS) issues.push({ message: `${controls.length} controls; a system can expose ${PARAM_SLOTS}` });
 
+  // The signal bus: live signals evaluated once a frame on the host, for
+  // settings the kernels do not compute (a Goo's glow, a light's power, a
+  // particle field's speed) and for Sound & Motion blocks everywhere.
+  const hostSlots: SignalSlot[] = [];
+  const hostMemo = new Map<string, number | null>();
+  const normOf = new Map<number, number>();
+  const pushSlot = (slot: SignalSlot) => {
+    if (hostSlots.length >= SIGNAL_SLOTS) {
+      issues.push({ message: `more than ${SIGNAL_SLOTS} live signals; simplify the wiring` });
+      return SIGNAL_SLOTS - 1;
+    }
+    hostSlots.push(slot);
+    return hostSlots.length - 1;
+  };
+  const hostVisiting = new Set<string>();
+  function hostSignal(nodeId: string, port: string): number | null {
+    const memo = `${nodeId}:${port}`;
+    if (hostMemo.has(memo)) return hostMemo.get(memo)!;
+    const node = nodes.get(nodeId);
+    const def = defs.get(nodeId);
+    if (!node || !def || hostVisiting.has(memo)) return null;
+    hostVisiting.add(memo);
+    let slot: number | null = null;
+    if (controlKeys.has(nodeId) && node.type !== 'colorControl') {
+      slot = pushSlot({ kind: 'source', source: `param:${controlKeys.get(nodeId)}`, raw: true });
+    } else if (def.host) {
+      const hc: HostContext = {
+        v: (key) => valueOf(node, def, key),
+        arg: (key): SigArg => {
+          const from = source(nodeId, key);
+          if (from) {
+            const at = hostSignal(from.node, from.port);
+            if (at === null) throw new HostUnavailable();
+            return { s: at };
+          }
+          return Number(valueOf(node, def, key)) || 0;
+        },
+        push: pushSlot,
+        out: (norm, range) => {
+          const n = pushSlot(norm);
+          const mapped = pushSlot({ kind: 'map', of: n, range });
+          normOf.set(mapped, n);
+          return mapped;
+        },
+      };
+      try {
+        slot = def.host(hc, port);
+      } catch (e) {
+        if (!(e instanceof HostUnavailable)) throw e;
+        slot = null;
+      }
+    }
+    hostVisiting.delete(memo);
+    hostMemo.set(memo, slot);
+    return slot;
+  }
+  /** The slot a wire into `node.key` follows: its own sweep when the wire has a range. */
+  function wireSlot(node: GraphNode, key: string, from: { node: string; port: string }): number | null {
+    const slot = hostSignal(from.node, from.port);
+    if (slot === null) return null;
+    const wire = graph.wires.find((w) => w.to.node === node.id && w.to.port === key && w.from.node === from.node && w.from.port === from.port);
+    const norm = normOf.get(slot);
+    if (wire?.range && norm !== undefined && wire.range.every(Number.isFinite)) {
+      const memo = `${slot}>${wire.range[0]},${wire.range[1]}`;
+      if (!hostMemo.has(memo)) hostMemo.set(memo, pushSlot({ kind: 'map', of: norm, range: [wire.range[0], wire.range[1]] }));
+      return hostMemo.get(memo)!;
+    }
+    return slot;
+  }
+  const FIXED_KEYS = new Set(['count', 'seed']);
+  const liveRef = (node: GraphNode, def: NodeDef, key: string, from: { node: string; port: string }): SigRef | null => {
+    if (FIXED_KEYS.has(key)) {
+      issues.push({ node: node.id, message: `${def.label}: ${def.params.find((p) => p.key === key)?.label ?? key} is fixed when the system builds, so it cannot follow a live signal` });
+      return null;
+    }
+    const slot = wireSlot(node, key, from);
+    return slot === null ? null : { $sig: slot };
+  };
+
   const live = new Map<string, LayerSetting>();
   for (const setting of plan ?? []) {
     if (setting.slot === undefined) continue;
@@ -202,6 +282,10 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
       v: (key) => valueOf(node, def, key),
       n: (key) => {
         const from = wired(key);
+        if (from && defs.get(from.node)?.bus) {
+          const slot = wireSlot(node, key, from);
+          return slot === null ? '0.0' : `sig(${slot}u)`;
+        }
         if (from) return signal(from.node, from.port, 'scalar', geoPos);
         const setting = binding(node, key);
         return setting ? `param(${setting.slot}u)` : lit(Number(valueOf(node, def, key)));
@@ -218,10 +302,21 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
         const from = wired(key);
         if (from) {
           if (controlKeys.has(from.node) && nodes.get(from.node)?.type !== 'colorControl') return `$${controlKeys.get(from.node)}`;
-          issues.push({ node: node.id, message: `${def.label}: ${def.params.find((p) => p.key === key)?.label ?? key} can follow an Expose Control, not a live signal` });
+          const ref = liveRef(node, def, key, from);
+          if (ref) return ref as unknown as number;
+          if (!FIXED_KEYS.has(key)) issues.push({ node: node.id, message: `${def.label}: ${def.params.find((p) => p.key === key)?.label ?? key} can follow a Sound & Motion block, an Expose Control or math on them, not a signal that changes along the shape` });
         }
         const setting = binding(node, key);
         return setting ? '$' + setting.control.key : Number(valueOf(node, def, key));
+      },
+      s: (key) => {
+        const from = wired(key);
+        if (from) {
+          const ref = liveRef(node, def, key, from);
+          if (ref) return ref as unknown as number;
+          if (!FIXED_KEYS.has(key)) issues.push({ node: node.id, message: `${def.label}: ${def.params.find((p) => p.key === key)?.label ?? key} can follow a Sound & Motion block or math on one, not a signal that changes along the shape` });
+        }
+        return Number(valueOf(node, def, key));
       },
       mc: (key) => {
         const from = wired(key);
@@ -577,6 +672,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
     motion,
     controls,
     looks: [],
+    ...(hostSlots.length ? { signals: hostSlots } : {}),
     stage: {
       ...services,
       ...(cam ? {
@@ -671,3 +767,6 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   for (const i of parsed.issues) issues.push({ message: `${i.file}: ${i.message}` });
   return done({ files, bundle: parsed.bundle, issues, settings: plan });
 }
+
+/** A signal that cannot be evaluated on the host (it changes along the shape). */
+class HostUnavailable extends Error {}

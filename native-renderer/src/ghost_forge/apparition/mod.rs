@@ -31,7 +31,9 @@ pub(crate) const MAX_VERTICES: u64 = 400_000;
 pub(crate) const MAX_STEPS: u32 = 192;
 pub(crate) const MAX_LANES: u32 = 33;
 pub(crate) const PARAM_SLOTS: usize = 16;
-const UNIFORM_WORDS: usize = 12 + 4 * 3 + 4 * 4 + 4 * PARAM_SLOTS;
+/// The signal bus's live values (`u.signals`, read with `sig(i)`).
+pub(crate) const SIGNAL_SLOTS: usize = 256;
+const UNIFORM_WORDS: usize = 12 + 4 * 3 + 4 * 4 + 4 * PARAM_SLOTS + SIGNAL_SLOTS;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MeshSpec {
@@ -110,6 +112,8 @@ pub(crate) struct Spec {
     pub seed: u32,
     /// level, bass, mid, high / kick, snare, beat phase, bpm (from the core's audio).
     pub audio: [[f32; 4]; 2],
+    /// This frame's signal bus values (the app evaluates them; 0 when absent).
+    pub signals: Box<[f32; SIGNAL_SLOTS]>,
 }
 
 impl Spec {
@@ -142,6 +146,12 @@ impl Spec {
         for (dst, src) in fingers.iter_mut().zip(conduct.forces.iter()) {
             *dst = *src;
         }
+        let mut signals = Box::new([0.; SIGNAL_SLOTS]);
+        if let Some(list) = v.get("signals").and_then(Value::as_array) {
+            for (dst, x) in signals.iter_mut().zip(list) {
+                *dst = finite(x).unwrap_or(0.).clamp(-1e6, 1e6);
+            }
+        }
         Self {
             id: text("id"),
             mesh_src: text("mesh"),
@@ -158,6 +168,7 @@ impl Spec {
             conduct: fingers,
             seed: v.get("seed").and_then(Value::as_u64).unwrap_or(0) as u32,
             audio: [[0.; 4]; 2],
+            signals,
         }
     }
 
@@ -299,6 +310,10 @@ pub(crate) fn uniforms(spec: &Spec, motion: [f32; 4], time: f32, dt: f32, core: 
         for k in 0..4 {
             w[12 + i * 4 + k] = f(v[k]);
         }
+    }
+    let at = UNIFORM_WORDS - SIGNAL_SLOTS;
+    for (dst, x) in w[at..].iter_mut().zip(spec.signals.iter()) {
+        *dst = f(*x);
     }
     w
 }

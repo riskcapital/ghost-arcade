@@ -92,6 +92,8 @@ export interface GraphWire {
   id?: string;
   from: WireEnd;
   to: WireEnd;
+  /** A Sound & Motion wire's own sweep on the setting it drives: the signal's 0..1 maps to [low, high]. */
+  range?: [number, number];
 }
 
 export interface ApparitionGraph {

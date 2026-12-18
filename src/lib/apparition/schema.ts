@@ -14,6 +14,7 @@ import { isInk } from '../forge/inkIds';
  */
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { isEnvironmentRoom, type EnvironmentRoom } from '$lib/forge/environmentRooms';
+import { SIGNAL_SLOTS, isSigRef, normalizeSlots, type SignalSlot } from './signals';
 
 export const APPARITION_SCHEMA_VERSION = 1;
 /** Kernel parameter slots: the first 16 controls, in order, are param(0)..param(15). */
@@ -356,6 +357,8 @@ export interface ApparitionManifest {
   looks: ApparitionLook[];
   stage: StageDecl;
   capabilities?: ApparitionCapability[];
+  /** The signal bus's slots (signals.ts): live numbers settings follow through `{ "$sig": slot }`. */
+  signals?: SignalSlot[];
 }
 
 export interface ApparitionBundle {
@@ -440,8 +443,14 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
     }
   });
 
+  const signalCount = Array.isArray(raw.signals) ? Math.min(SIGNAL_SLOTS, raw.signals.length) : 0;
+  if (Array.isArray(raw.signals) && raw.signals.length > SIGNAL_SLOTS) bad(`declares ${raw.signals.length} signals; the limit is ${SIGNAL_SLOTS}`);
   const refOk = (where: string, v: unknown, check: (v: unknown) => boolean) => {
     if (v === undefined) return;
+    if (isSigRef(v)) {
+      if (v.$sig >= signalCount) bad(`${where}: signal ${v.$sig} is not declared in signals`);
+      return;
+    }
     if (typeof v === 'string' && v.startsWith('$')) {
       if (!keys.has(v.slice(1))) bad(`${where}: "${v}" names no control`);
       return;
@@ -558,6 +567,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
       category: typeof raw.category === 'string' && raw.category ? raw.category.slice(0, 32) : 'Custom',
       tags: Array.isArray(raw.tags) ? raw.tags.filter((t: unknown) => typeof t === 'string').slice(0, 12) : [],
       meshes, glass, motion, controls, looks, stage, capabilities,
+      ...(signalCount ? { signals: normalizeSlots(raw.signals) } : {}),
     },
   };
 }
@@ -572,7 +582,7 @@ function normalizeStage(
     const c = s.camera;
     out.camera = {};
     for (const k of ['orbit', 'distance', 'height', 'lens', 'focus', 'fStop', 'orbitSpeed', 'dolly', 'dollyPeriod', 'drift'] as const) {
-      if (isNum(c[k])) out.camera[k] = c[k];
+      if (isNum(c[k]) || isSigRef(c[k])) out.camera[k] = c[k] as number;
     }
     if (isVec3(c.target)) out.camera.target = c.target;
   }
@@ -610,12 +620,12 @@ function normalizeStage(
       }];
     });
   }
-  if (isObject(s.fog) && isNum(s.fog.density)) out.fog = { density: s.fog.density };
+  if (isObject(s.fog) && (isNum(s.fog.density) || isSigRef(s.fog.density))) out.fog = { density: s.fog.density as number };
   if (isObject(s.optics)) {
     const o = s.optics;
     out.optics = {
-      bloom: isNum(o.bloom) ? o.bloom : undefined,
-      exposure: isNum(o.exposure) ? o.exposure : undefined,
+      bloom: isNum(o.bloom) || isSigRef(o.bloom) ? (o.bloom as number) : undefined,
+      exposure: isNum(o.exposure) || isSigRef(o.exposure) ? (o.exposure as number) : undefined,
       ...(typeof o.taa === 'boolean' ? { taa: o.taa } : {}),
       ...(o.mirrorRoom === true ? { mirrorRoom: true } : {}),
       ...(['off', 'mirror', 'water'].includes(o.mirrorFloor) ? { mirrorFloor: o.mirrorFloor } : {}),
@@ -638,6 +648,7 @@ function normalizeStage(
     const fields: Record<string, Ref<number>> = {};
     for (const [name, v] of Object.entries(data)) {
       if (isNum(v) || (typeof v === 'string' && v.startsWith('$'))) fields[name] = v;
+      else if (isSigRef(v)) fields[name] = v as unknown as Ref<number>;
     }
     out[key] = fields;
   }
