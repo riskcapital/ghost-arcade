@@ -745,7 +745,17 @@ fn drip_step(d: ptr<function, Drip>, k: u32, h: f32) {
       (*d).info.z = 1.0;
       v += n * 0.05;
     } else {
-      let along = g - n * dot(g, n);
+      var along = g - n * dot(g, n);
+      // On a top (a box lid, a shelf) gravity has no slope to follow: the
+      // paint spreads out from where it landed and creeps toward the open
+      // front edge, pooling as it queues there, then overflows and runs down
+      // the face below. Each drop leans a little to its own side.
+      if (-dot(n, phys.down.xyz) > 0.8) {
+        let fwd = -settings.proj_fwd.xyz;
+        let front = normalize(fwd - n * dot(fwd, n) + vec3f(1e-5, 0.0, 0.0));
+        let side = normalize(cross(n, front));
+        along = (front * (0.55 + 0.45 * fract(seed * 13.1)) + side * (fract(seed * 7.7) - 0.5) * 0.9) * length(g) * 0.55;
+      }
       // Runs and stops: each drop has its own stutter.
       let stutter = 0.5 + 0.5 * sin((*d).vel.w * (2.0 + 3.0 * fract(seed * 17.3)) + seed * 40.0);
       let mobility = mix(0.12, 0.012, clamp(dparam(k, D_VISCOSITY), 0.0, 1.0)) * (0.2 + 0.8 * stutter) * (0.6 + 0.8 * fract(seed * 29.7));
