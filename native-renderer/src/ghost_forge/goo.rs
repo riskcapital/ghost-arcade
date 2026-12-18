@@ -823,6 +823,9 @@ mod tests {
             eprintln!("no GPU adapter: skipped");
             return;
         };
+        if super::super::skip_full_frames_on_software(&gpu) {
+            return;
+        }
         let (width, height) = (1920u32, 1080u32);
         let format = wgpu::TextureFormat::Rgba16Float;
         let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, format);
