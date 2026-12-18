@@ -366,14 +366,16 @@ export function model3dApparitionParams(layer: Layer, audio: Model3DApparitionAu
   }
   // Beat flash and the emissive pump, on top of the layer's own emission.
   const pump = clamp(finite(c.beatColorFlash, 0), 0, 4) * beat * 3 + level * clamp(finite(au?.emissiveResponse, 0), 0, 4) * 2;
-  const model = producers[producers.length - 1] as { material?: { emissive?: number[]; albedo?: number[] } };
+  // The model itself (Glass adds its matter after it).
+  const model = producers.find((p) => p.kind === 'model') as { material?: { emissive?: number[]; albedo?: number[] } };
   // Unlit: the surface's own colour as light (flat, no shading), as the classic graph draws it.
   // Its own materials carry a look: the shader lights the surface by its
   // own colour and texture (gbuffer.rs, look3.w). A finish glows its albedo.
   const modelLook = (model as { look?: { aux?: number[] } }).look;
   if (lit.unlit && modelLook?.aux) {
     modelLook.aux = [modelLook.aux[0] ?? 0, modelLook.aux[1] ?? 0, modelLook.aux[2] ?? 0, 1];
-  } else if (lit.unlit && model.material) {
+  } else if (lit.unlit && model.material && !(finish === 'projection' && c.apparitionProjectionLayerId)) {
+    // (A projection's white screen is not made to glow: that would wash the picture out.)
     const albedo = model.material.albedo ?? [1, 1, 1];
     model.material = { ...model.material, emissive: albedo.map((a, i) => a + (model.material!.emissive?.[i] ?? 0)), metallic: 0, roughness: 1 } as typeof model.material;
   }
