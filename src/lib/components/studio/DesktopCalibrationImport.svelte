@@ -12,7 +12,7 @@
  import {phoneMeshLayer} from '../../output/mobileMeshImport';
  import {lastAutoMapRun} from '../../output/autoMapDiagnostics';
  import {canMakeProjectorCloud,makeProjectorCloudLayer} from '../../output/autoMapSplatLayer';
- import {rasterToComposition,placementCaveats,type OutputPath} from '../../output/autoMapPlacement';
+ import {rasterToComposition,placementCaveats,placementExact,simplifyOutline,type OutputPath} from '../../output/autoMapPlacement';
  import {settings,masterWarpIsActive} from '../../stores/settings';
  import type {Layer,MeshWarpGrid} from '../../types';
  import {invoke} from '../../bridge';
@@ -102,10 +102,11 @@
   return{...fields,corners:{topLeft:{x:0,y:1},topRight:{x:1,y:1},bottomRight:{x:1,y:0},bottomLeft:{x:0,y:0}},meshGrid};
  }
  async function createLayersNow(){
-  let made=0,skipped=0,straightened=false,pictures=0,pictureFailed=false,meshes=0,shaped=0,outside=0;
+  let made=0,skipped=0,straightened=false,pictures=0,pictureFailed=false,meshes=0,shaped=0,outside=0,inexact=0;
   const caveats=new Set<string>();
-  // A new scan replaces the layers the last one made, unless asked to keep them.
-  if(replaceOld)for(const layer of $project.layers.filter(mappedLayer))project.removeLayer(layer.id);
+  // A new scan replaces the layers the last one made, unless asked to keep them: but only once its own
+  // layers are in, so a scan that places nothing leaves the earlier ones where they were.
+  const earlier=replaceOld?$project.layers.filter(mappedLayer).map(l=>l.id):[];
   for(const [index,surface] of mappedSurfaces.entries()){
    if(off.has(index))continue;
    const {path,screen}=outputPathOf(surface);
@@ -127,6 +128,8 @@
    const id=project.addLayer(`${surface.name} (mapped)`,'media');
    const layerId=id;if(!layerId){skipped++;continue;}
    project.updateLayer(layerId,{autoMap:PHONE_AUTO_MAP});
+   // Placed through an output chain that is only approximated: never offered as verified-exact later.
+   if(!placementExact(path))inexact++;
    if(curved){project.updateLayer(layerId,{warpMode:'mesh',...curved,contentFit:'fill'});meshes++;}
    else if(at.length===4){
     const [topLeft,topRight,bottomRight,bottomLeft]=at;
@@ -138,9 +141,11 @@
     // Not four corners (a traced outline): the layer covers the outline's box and is masked to the outline.
     const xs=at.map(p=>p.x),ys=at.map(p=>p.y),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
     const w=Math.max(1e-6,x1-x0),h=Math.max(1e-6,y1-y0);
-    const step=Math.ceil(at.length/32);
+    // Simplified to a third of an output pixel (not every n-th point, which can skip a narrow detail).
+    const W=$project.width||1920,H=$project.height||1080;
+    const kept=simplifyOutline(at.map(p=>({x:p.x*W,y:p.y*H,src:p})),1/3).map(q=>q.src);
     project.updateLayer(layerId,{warpMode:'corners',corners:{topLeft:{x:x0,y:y1},topRight:{x:x1,y:y1},bottomRight:{x:x1,y:y0},bottomLeft:{x:x0,y:y0}},
-     layerShape:{type:'custom',enabled:true,params:{customPoints:at.filter((_,i)=>i%step===0).map(p=>({x:(p.x-x0)/w,y:(p.y-y0)/h})),customClosed:true,customShapeFit:'mask',feather:0.002,rotation:0}}} as Partial<Layer>);
+     layerShape:{type:'custom',enabled:true,params:{customPoints:kept.map(p=>({x:(p.x-x0)/w,y:(p.y-y0)/h})),customClosed:true,customShapeFit:'mask',feather:0.002,rotation:0}}} as Partial<Layer>);
     shaped++;
    }
    made++;
@@ -159,8 +164,9 @@
    verifyKeys.set(layerId,surfaceKey(surface));
   }
   verifyKeys=verifyKeys;
+  if(made)for(const id of earlier)project.removeLayer(id);
   recordDiscreteAction();createdFor=incoming;
-  message=`${made} layer${made===1?'':'s'} created and pinned in place.${meshes?` ${meshes===made?(meshes===1?'It follows':'They follow'):meshes===1?'One follows':`${meshes} follow`} a curved surface with a mesh, masked to its edge.`:''}${shaped?` ${shaped===1?'One outline that is not four corners is':`${shaped} outlines that are not four corners are`} masked to ${shaped===1?'its':'their'} shape.`:''}${skipped?` ${skipped} skipped.`:''}${outside?` ${outside} left out: ${outside===1?'it falls':'they fall'} outside what the output shows of the composition.`:''} ${pictures?`The painting’s photo is on its layer, lined up and cropped: add effects to it.`:'Drop a shader or video on each one.'}${pictureFailed?' The photo could not be saved; the layer is in place without it.':''}${straightened?' The Screen’s own corner correction was turned off so the layers sit where they were measured.':''}${caveats.size?` Approximate: ${[...caveats].join('; ')}.`:''}`;
+  message=`${made} layer${made===1?'':'s'} created and pinned in place.${meshes?` ${meshes===made?(meshes===1?'It follows':'They follow'):meshes===1?'One follows':`${meshes} follow`} a curved surface with a mesh, masked to its edge.`:''}${shaped?` ${shaped===1?'One outline that is not four corners is':`${shaped} outlines that are not four corners are`} masked to ${shaped===1?'its':'their'} shape.`:''}${skipped?` ${skipped} skipped.`:''}${outside?` ${outside} left out: ${outside===1?'it falls':'they fall'} outside what the output shows of the composition.`:''} ${pictures?`The painting’s photo is on its layer, lined up and cropped: add effects to it.`:'Drop a shader or video on each one.'}${pictureFailed?' The photo could not be saved; the layer is in place without it.':''}${straightened?' The Screen’s own corner correction was turned off so the layers sit where they were measured.':''}${caveats.size?` Approximate: ${[...caveats].join("; ")}${inexact?` (${inexact===1?"that layer is":`those ${inexact} layers are`} placed by an approximation, so it cannot be verified as exact)`:""}.`:""}`;
  }
  // Verification: each mapped layer shows a checker in its own colour with a white edge, the phone
  // photographs it from where it scanned, and both photos (plain and with the measured outlines) are kept
