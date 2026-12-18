@@ -65,6 +65,14 @@ describe('MCP permission groups', () => {
     for (const [name, input] of free) expect(isStructuralCall(name, input), `${name} ${JSON.stringify(input)}`).toBe(false);
   });
 
+  it('waits longer for the calls that render on the GPU, so a save is never reported as failed after it happened', async () => {
+    const { createRequire } = await import('node:module');
+    const { callTimeoutMs } = createRequire(import.meta.url)('../../../electron/mcp-tool-groups.cjs');
+    expect(callTimeoutMs('save_apparition_specter')).toBeGreaterThanOrEqual(45_000);
+    expect(callTimeoutMs('get_preview_frame')).toBeGreaterThanOrEqual(45_000);
+    expect(callTimeoutMs('set_layer')).toBe(20_000);
+  });
+
   it('marks remapping, rebuilding and undo as structural, and fading and reading as not', () => {
     expect(isStructuralCall('create_layer', {})).toBe(true);
     expect(isStructuralCall('update_layer', { layerId: 'a', corners: {} })).toBe(true);
