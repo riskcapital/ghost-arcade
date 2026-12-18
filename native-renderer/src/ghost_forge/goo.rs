@@ -300,6 +300,8 @@ struct Uniform {
 pub(crate) struct Engine {
     /// Pixels a side of a screen tile (the shader's `TILE`).
     tile: u32,
+    /// The trace's group of pixels (the shader's `GROUP_W` x `GROUP_H`).
+    group: (u32, u32),
     /// Ping-pong: the step reads one and writes the other (`current`
     /// holds this frame's blobs after the step).
     blobs: [wgpu::Buffer; 2],
@@ -367,6 +369,11 @@ fn sources() -> (String, String, String) {
     (step, draw, bin)
 }
 
+/// A `const NAME: u32 = Nu;` from the shader (8 when absent).
+fn shader_u32(source: &str, name: &str) -> u32 {
+    source.split_once(&format!("const {name}: u32 = ")).and_then(|(_, rest)| rest.split_once("u;")).and_then(|(n, _)| n.trim().parse().ok()).unwrap_or(8)
+}
+
 /// Pixels a side of a screen tile: the shader's `TILE`, read from it.
 fn tile_px(source: &str) -> u32 {
     source.split_once("const TILE: f32 = ").and_then(|(_, rest)| rest.split_once(';')).and_then(|(n, _)| n.trim().parse::<f32>().ok()).map_or(32, |n| n as u32)
@@ -389,6 +396,7 @@ impl Engine {
         let module = |label: &str, src: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
         let (step_src, draw_src, bin_src) = sources();
         let tile = tile_px(&draw_src);
+        let group = (shader_u32(&draw_src, "GROUP_W"), shader_u32(&draw_src, "GROUP_H"));
         let step_module = module("Goo Step", step_src);
         let draw_module = module("Goo Draw", draw_src);
         let bin_module = module("Goo Bin", bin_src);
@@ -549,6 +557,7 @@ impl Engine {
         }).create_view(&Default::default());
         Self {
             tile,
+            group,
             blobs, current: 0, bounds, uniform, step, step_groups, draw, trace_layout, draw_layout, bin, bin_layout, tiles: None, composite, composite_layout, half: None,
             backdrop, hero, hero_glow, hero_state: [0.0; 3],
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -754,7 +763,7 @@ impl Engine {
             pass.set_pipeline(&self.draw);
             pass.set_bind_group(0, lit_group, &[]);
             pass.set_bind_group(1, &trace_group, &[]);
-            pass.dispatch_workgroups(hw.div_ceil(8), hh.div_ceil(8), 1);
+            pass.dispatch_workgroups(hw.div_ceil(self.group.0), hh.div_ceil(self.group.1), 1);
         }
         let composite = crate::gpu_object_cache::bind_group(device, Some("Goo Composite"), &self.composite_layout, &[
             wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(half_color) },
