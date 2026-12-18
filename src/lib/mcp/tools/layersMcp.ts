@@ -16,7 +16,7 @@ import { isNativeSelectableEffect } from '../../renderer/nativeEffectCoverage';
 import { getShaderDef, isArchivedGpuShaderId, isApparition3DShaderId } from '../../renderer/gpuShaderCatalog';
 import type { ParamControl } from '../../renderer/gpuShaderTypes';
 import { getApparitionDef, apparitionShaderId, apparitionSystems } from '../../apparition/registry';
-import { MAP_BLOCKS_LOOKS, MAP_BLOCKS_PARAMS, applyMapBlocksLook, normalizeMapBlocksContent } from '../../forge/mapBlocks';
+import { MAP_BLOCKS_LOOKS, MAP_BLOCKS_PARAMS, applyMapBlocksLook, normalizeMapBlocksContent, type MapBlocksContent } from '../../forge/mapBlocks';
 import { jsAnimationFromHtml } from '../../renderer/jsAnimationPage';
 import { mcpSketchOrigin } from '../../renderer/js-animation';
 import {
@@ -482,21 +482,7 @@ async function setLayerSource(input: Record<string, unknown>): Promise<McpToolRe
         else if (MAP_BLOCKS_LOOKS.some((l) => l.id === ref)) content = applyMapBlocksLook(content, ref, true);
         else return fail(`No Map Blocks look "${ref}". Use list_media_library kind=map-blocks.`);
       }
-      const errors: Record<string, string> = {};
-      const patch: Record<string, unknown> = {};
-      for (const [key, v] of Object.entries(params)) {
-        const def = MAP_BLOCKS_PARAMS.find((p) => p.key === key);
-        if (def) {
-          const e = inRange(key, v, def.min, def.max);
-          if (e) errors[key] = e;
-          else if (def.integer && !Number.isInteger(v)) errors[key] = `${key} must be a whole number`;
-          else patch[key] = v;
-        } else if (key in content && typeof (content as unknown as Record<string, unknown>)[key] === typeof v) {
-          patch[key] = v;
-        } else {
-          errors[key] = 'no such Map Blocks setting (get_schema("map-blocks"))';
-        }
-      }
+      const { patch, errors } = checkMapBlocksSettings(content, params);
       if (Object.keys(errors).length) return fail('Nothing was changed.', errors);
       const next = normalizeMapBlocksContent({ ...content, ...patch });
       oneStep(() => project.updateLayer(layer.id, { mapBlocksContent: next }));
@@ -810,4 +796,24 @@ export async function executeLayersTool(name: string, input: Record<string, unkn
     case 'bind_signal': return bindSignal(input);
     default: return fail(`Unknown tool: ${name}`);
   }
+}
+
+/** Map Blocks settings an agent sent, checked against their ranges and kinds. */
+export function checkMapBlocksSettings(content: MapBlocksContent, params: Record<string, unknown>): { patch: Record<string, unknown>; errors: Record<string, string> } {
+  const errors: Record<string, string> = {};
+  const patch: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(params)) {
+    const def = MAP_BLOCKS_PARAMS.find((p) => p.key === key);
+    if (def) {
+      const e = inRange(key, v, def.min, def.max);
+      if (e) errors[key] = e;
+      else if (def.integer && !Number.isInteger(v)) errors[key] = `${key} must be a whole number`;
+      else patch[key] = v;
+    } else if (key in content && typeof (content as unknown as Record<string, unknown>)[key] === typeof v) {
+      patch[key] = v;
+    } else {
+      errors[key] = 'no such Map Blocks setting (get_schema("map-blocks"))';
+    }
+  }
+  return { patch, errors };
 }
