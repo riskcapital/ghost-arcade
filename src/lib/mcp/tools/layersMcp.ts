@@ -394,7 +394,7 @@ export async function isfSourceFor(ref: string, values: Record<string, unknown>)
   const check = checkShaderValues(inputs, values);
   return {
     source: {
-      id: `mcp:${id}-${Date.now().toString(36)}`,
+      id: `mcp:${id}-${crypto.randomUUID().slice(0, 13)}`,
       type: 'shader', src, name, shaderCode: code, shaderInputs: inputs,
       shaderValues: { ...defaults, ...check.applied }, shaderImageInputs: {},
     } as MediaSource,
@@ -433,7 +433,7 @@ async function setLayerSource(input: Record<string, unknown>): Promise<McpToolRe
       // back with get_preview_frame.
       const item = get(mediaLibrary).find((m) => m.id === ref || m.name === ref || (m._assetRef as { originalPath?: string } | undefined)?.originalPath === ref);
       if (!item) return fail(`No media "${ref}" in the library. Use list_media_library; the person imports files themselves.`);
-      const source = { id: `mcp-media-${Date.now().toString(36)}`, type: item.type, name: item.name, src: item.src, ...(item._assetRef ? { _assetRef: item._assetRef } : {}) } as MediaSource;
+      const source = { id: `mcp-media-${crypto.randomUUID().slice(0, 13)}`, type: item.type, name: item.name, src: item.src, ...(item._assetRef ? { _assetRef: item._assetRef } : {}) } as MediaSource;
       oneStep(() => project.setLayerSource(layer.id, source));
       return ok({ layerId: layer.id, source: { type: source.type, name: source.name } });
     }
@@ -511,7 +511,7 @@ async function setLayerSource(input: Record<string, unknown>): Promise<McpToolRe
       // An agent's own sketch runs walled wherever it plays.
       const own = saved.tags?.includes('mcp') === true;
       const jsAnimation = own ? { ...jsAnimationFromHtml(saved.code), origin: mcpSketchOrigin(saved.name) } : jsAnimationFromHtml(saved.code);
-      const source = { id: `mcp-js-${Date.now().toString(36)}`, type: want, src: `library-shader:${saved.id}`, name: saved.name, jsAnimation } as unknown as MediaSource;
+      const source = { id: `mcp-js-${crypto.randomUUID().slice(0, 13)}`, type: want, src: `library-shader:${saved.id}`, name: saved.name, jsAnimation } as unknown as MediaSource;
       oneStep(() => project.setLayerSource(layer.id, source));
       return ok({ layerId: layer.id, sketch: saved.name, params: jsAnimation.params?.map((p) => p.name) ?? [] });
     }

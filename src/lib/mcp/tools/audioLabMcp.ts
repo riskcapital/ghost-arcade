@@ -254,7 +254,7 @@ async function editTrack(input: Record<string, unknown>): Promise<McpToolResult>
         }
         const kit = isObj(input.clip) && typeof input.clip.kit === 'string' ? input.clip.kit : undefined;
         if (kit && !L.kits.kitById(kit)) errors.push(`no kit "${kit}"`);
-        clip = L.session.normalizeClip({ kind: 'beat', id: `mcp-${Date.now().toString(36)}`, name: String((isObj(input.clip) && input.clip.name) || 'Agent beat'), pattern: L.pattern.normalizePattern(p), ...(kit ? { kit } : {}) });
+        clip = L.session.normalizeClip({ kind: 'beat', id: `mcp-${crypto.randomUUID().slice(0, 13)}`, name: String((isObj(input.clip) && input.clip.name) || 'Agent beat'), pattern: L.pattern.normalizePattern(p), ...(kit ? { kit } : {}) });
       }
     } else {
       const c = isObj(input.clip) ? input.clip : null;
@@ -270,7 +270,7 @@ async function editTrack(input: Record<string, unknown>): Promise<McpToolResult>
           }
         });
         if (c.tone !== undefined && !L.tones.toneById(String(c.tone))) errors.push(`no tone "${c.tone}"`);
-        clip = L.session.normalizeClip({ kind: 'notes', id: `mcp-${Date.now().toString(36)}`, name: String(c.name ?? 'Agent part'), beats, notes: c.notes, key: s.key, instrument: null, ...(c.tone ? { tone: String(c.tone) } : {}) });
+        clip = L.session.normalizeClip({ kind: 'notes', id: `mcp-${crypto.randomUUID().slice(0, 13)}`, name: String(c.name ?? 'Agent part'), beats, notes: c.notes, key: s.key, instrument: null, ...(c.tone ? { tone: String(c.tone) } : {}) });
       }
     }
     if (!errors.length && !clip) errors.push('the clip could not be read');
@@ -341,7 +341,9 @@ async function live(input: Record<string, unknown>): Promise<McpToolResult> {
     }
     case 'launch_section': {
       const s = get(L.store.musicStudio);
-      const song = s.songs.find((x) => x.id === (input.songId ?? s.currentSongId));
+      // Sections launch rows of the song that is up; another song's would play this one's rows.
+      if (input.songId !== undefined && input.songId !== s.currentSongId) return fail('That song is not the one up: play_song it first, then launch its sections.');
+      const song = s.songs.find((x) => x.id === s.currentSongId);
       const sections = song?.grid?.sections ?? [];
       const i = Number(input.section ?? 0);
       if (!song) return fail('No song: give songId, or call one up first.');
@@ -470,7 +472,7 @@ async function cables(input: Record<string, unknown>): Promise<McpToolResult> {
       if (!errors.length && !L.sets.canConnect(from, to)) errors.push('an audio output goes to fx:in, a control output to a dest: input');
       const sh = shape(c, errors);
       if (errors.length) return fail('No cable was added.', errors);
-      const id = `mcp-${Date.now().toString(36)}`;
+      const id = `mcp-${crypto.randomUUID().slice(0, 13)}`;
       st.connectCable({ id, from, to, ...sh } as never);
       L.history.closeStep();
       const added = (get(st).cables[s.set] ?? []).find((x) => x.from === from && x.to === to);
