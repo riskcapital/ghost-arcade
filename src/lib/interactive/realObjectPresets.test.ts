@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { REAL_OBJECT_PRESETS, STARTER_OBJECTS, applyRealObjectPreset } from './realObjectPresets';
 import { defaultInteractive, validateScene, type InteractiveScene } from '../mobile/studio/interactive';
 import { reactsTo } from '../mobile/studio/interactiveEffects';
+import { interactiveStageBlockers, interactiveStageDescription } from '../forge/interactiveStage';
 
 const box = (id: string, x: number, y: number, role?: 'burns' | 'glass' | 'ledge') => ({
   id, name: id, behavior: 'solid' as const, ...(role ? { role } : {}), points: [{ x, y }, { x: x + 0.1, y }, { x: x + 0.1, y: y + 0.1 }, { x, y: y + 0.1 }],
@@ -40,5 +41,19 @@ describe('real-object scene presets', () => {
     stored.effects[0].also = ['b', 'gone'];
     expect(validateScene(stored).effects![0].also).toEqual(['b']);
     expect(() => validateScene({ ...stored, surfaces: [{ ...stored.surfaces[0], role: 'lava' }, stored.surfaces[1]] })).toThrow();
+  });
+
+  it('pick their engine by their effects: fire and paint on the world, floating things on the stage', () => {
+    const empty = { ...defaultInteractive(), surfaces: [] };
+    expect(interactiveStageBlockers(applyRealObjectPreset(empty, 'painting-fire')).length).toBeGreaterThan(0);
+    for (const id of ['ghost-gallery', 'snow-piling', 'plexus']) {
+      const scene = applyRealObjectPreset(empty, id);
+      expect(interactiveStageBlockers(scene)).toEqual([]);
+      const d = interactiveStageDescription(scene) as Record<string, any>;
+      expect(d.look).toBe('realObjects');
+      expect(d.shadows.light).toBeGreaterThan(0);
+    }
+    expect((interactiveStageDescription(applyRealObjectPreset(empty, 'plexus')) as any).swarm.links).toBeGreaterThan(0);
+    expect((interactiveStageDescription(applyRealObjectPreset(empty, 'ghost-gallery')) as any).swarm.center.length).toBe(3);
   });
 });

@@ -14,6 +14,8 @@ export type TracedObject = { name: string; role: string; points: { x: number; y:
 export type TracedWall = { width: number; height: number; objects: Record<string, TracedObject> };
 
 /** Metres of protrusion to a relief height (the frame is 4 units tall, the photo's wall about 2.5 m, depth = height × 1.6). */
+/** The traced files' roles as the scene's. */
+const ROLE: Record<string, 'burns' | 'glass' | 'ledge' | undefined> = { burnable: 'burns', glass: 'glass', ledge: 'ledge' };
 const HEIGHT_BY_ROLE: Record<string, number> = { burnable: 0.05, glass: 0.06, ledge: 0.22, solid: 0.17 };
 
 export function tracedSurfaces(wall: TracedWall): InteractiveSurface[] {
@@ -23,6 +25,7 @@ export function tracedSurfaces(wall: TracedWall): InteractiveSurface[] {
     behavior: 'solid',
     points: o.points,
     height: Math.max(0.02, Math.min(0.9, o.height ?? HEIGHT_BY_ROLE[o.role] ?? 0.1)),
+    ...(ROLE[o.role] ? { role: ROLE[o.role] } : {}),
   }));
 }
 
