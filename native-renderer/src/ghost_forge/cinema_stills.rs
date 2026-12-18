@@ -539,6 +539,9 @@ fn forge_frames_reuse_their_bind_groups() {
         eprintln!("no GPU adapter: skipped");
         return;
     };
+    if crate::ghost_forge::skip_full_frames_on_software(&gpu) {
+        return;
+    }
     let (width, height) = (320u32, 180u32);
     let out = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Churn"),

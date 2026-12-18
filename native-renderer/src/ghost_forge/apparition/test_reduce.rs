@@ -224,19 +224,23 @@ mod tests {
         read(&gpu.device, &readback, (floats.len() / 8) as u64, std::time::Instant::now() + std::time::Duration::from_secs(10)).unwrap()
     }
 
-    fn matches(a: &MeshReport, b: &MeshReport) -> bool {
+    fn same_bounds(a: &MeshReport, b: &MeshReport) -> bool {
         a.vertices == b.vertices && a.finite == b.finite && a.min == b.min && a.max == b.max
-            && (a.at_origin - b.at_origin).abs() < 1e-6
     }
 
     /// WGSL lets a GPU flush denormals to zero (WARP does, Metal does not),
-    /// so the GPU result must equal the CPU reference either as is or with
-    /// denormals flushed. Everything else must match exactly.
+    /// and WARP flushes them in arithmetic but not in a bit test, so a
+    /// denormal-only vertex can be flushed in the bounds and still not count
+    /// as sitting at the origin. The GPU result must match the CPU reference
+    /// with denormals kept or flushed, for the bounds and for the origin
+    /// share independently. Everything else must match exactly.
     fn same(gpu: &MeshReport, floats: &[f32]) {
         let exact = cpu_reference(floats);
         let flushed: Vec<f32> = floats.iter().map(|x| if x.is_subnormal() { 0.0f32.copysign(*x) } else { *x }).collect();
         let ftz = cpu_reference(&flushed);
-        assert!(matches(gpu, &exact) || matches(gpu, &ftz), "gpu {gpu:?}\nreference {exact:?}\nflushed {ftz:?}");
+        let bounds = same_bounds(gpu, &exact) || same_bounds(gpu, &ftz);
+        let origin = (gpu.at_origin - exact.at_origin).abs() < 1e-6 || (gpu.at_origin - ftz.at_origin).abs() < 1e-6;
+        assert!(bounds && origin, "gpu {gpu:?}\nreference {exact:?}\nflushed {ftz:?}");
     }
 
     #[test]

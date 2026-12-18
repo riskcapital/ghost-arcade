@@ -54,8 +54,8 @@ fn grid_point(gx: u32, gy: u32) -> vec2<f32> {
     let world = centre + rotated * (1.0 - amt * 0.25) + drift;
     o.pos = view_proj(world);
     o.normal = n;
-    var b = vec3<f32>(0.0); b[vi] = 1.0;
-    o.bary = b;
+    // By select: FXC (D3D12) cannot write a vector at a dynamic index.
+    o.bary = select(vec3<f32>(0.0), vec3<f32>(1.0), vec3<u32>(0u, 1u, 2u) == vec3<u32>(u32(vi)));
     o.info = vec4<f32>(clamp((centre.z - 0.8) / 3.0, 0.0, 1.0), amt, fract(n.x * 0.35 + n.y * 0.2 + 0.5), 1.0);
     return o;
 }

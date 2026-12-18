@@ -1589,6 +1589,19 @@ pub(crate) struct TestGpu {
     _software_serial: Option<std::sync::MutexGuard<'static, ()>>,
 }
 
+/// Whole Forge frames (every pass, at stills sizes) take a CPU rasterizer
+/// (WARP, lavapipe) past the driver's timeout, which removes the device for
+/// every test. Such tests skip on a software adapter, saying so; the
+/// kernel-level tests still run there.
+#[cfg(test)]
+pub(crate) fn skip_full_frames_on_software(gpu: &TestGpu) -> bool {
+    let software = gpu.adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+    if software {
+        eprintln!("[ghost-forge test] skipped on a software adapter: whole Forge frames exceed its driver timeout");
+    }
+    software
+}
+
 #[cfg(test)]
 static SOFTWARE_GPU_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -1658,7 +1671,12 @@ fn test_gpu_with(limits: impl Fn(&wgpu::Adapter) -> wgpu::Limits) -> Option<Test
         eprintln!("[ghost-forge test] device lost ({reason:?}): {message}");
     });
     let software = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
-    let _software_serial = software.then(|| SOFTWARE_GPU_SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    let _software_serial = software.then(|| {
+        let guard = SOFTWARE_GPU_SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Which test holds the software GPU, so a device loss names its test.
+        eprintln!("[ghost-forge test] software GPU: {}", std::thread::current().name().unwrap_or("?"));
+        guard
+    });
     Some(TestGpu { device, queue, adapter, errors, _software_serial })
 }
 
