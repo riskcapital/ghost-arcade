@@ -114,6 +114,7 @@ function apparitionSchema(family?: string) {
     'Sound & Motion blocks (musicMotion, beatStems, audioLabLive, dancerSignal, liveInput, stepSwitch) drive ANY number setting of any block: kernels, Goo, particle fields, lights, camera, materials. Each has smooth, punch, threshold, beatLock and rangeMin/rangeMax. A wire may carry its own sweep: { from, to, range: [low, high] }.',
     'Settings that size buffers (count, seed) cannot follow a live signal. Per-point signals (strandCoords, fieldProbe) only drive kernel settings.',
     'customWgsl code sees the prelude: u.time, u.phase, u.audio (level, bass, mid, high), kick(), snare(), sig(i) (signal bus slot i), param(i), noise3(p), curl3(p), rot3(v, a), smin(a, b, k), hashU(n), PI, TAU.',
+    'mediaForm shows one of the person\'s own models, splats or SVGs (source: the name or id of the project layer that holds it; nothing else is read) or a text: out.media draws it as itself, shape gives pieces for scatter and deformers, points feeds a particleField.',
     'Check audio reactivity before saving: get_preview_frame target studio with audio { kick: 1, bass: 0.8, compareQuiet: true }.',
     'expose, colorControl and midiCc become controls on the layer. Saving also picks the key settings as layer controls automatically.',
     'Colours are [r, g, b] with each 0..255. Settings outside their range are refused, with the node id.',

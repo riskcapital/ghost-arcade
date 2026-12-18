@@ -105,32 +105,6 @@
     },
     {
       "kind": "source",
-      "source": "dancer:cmu-05-13/bounce",
-      "feel": {
-        "smooth": 0.25,
-        "punch": 0.84,
-        "threshold": 0,
-        "beatLock": 1
-      }
-    },
-    {
-      "kind": "map",
-      "of": 3,
-      "range": [
-        0,
-        1
-      ]
-    },
-    {
-      "kind": "map",
-      "of": 3,
-      "range": [
-        0.002,
-        0.451
-      ]
-    },
-    {
-      "kind": "source",
       "source": "clock:beat",
       "feel": {
         "smooth": 0.39,
@@ -141,7 +115,7 @@
     },
     {
       "kind": "map",
-      "of": 6,
+      "of": 3,
       "range": [
         0,
         1
@@ -149,7 +123,7 @@
     },
     {
       "kind": "map",
-      "of": 6,
+      "of": 3,
       "range": [
         0.622,
         2.361
@@ -287,7 +261,7 @@
       "beads": 0,
       "beadMetal": 0.5,
       "backdrop": {
-        "$sig": 8
+        "$sig": 5
       },
       "tip": 0.12,
       "beadSize": 1.3,

@@ -16,8 +16,11 @@ function familyOf(type: string): string {
   if (type === 'matterSystem') return 'matter';
   if (type === 'clothSheet') return 'cloth';
   if (type === 'sdfSurface' || type === 'customMagic') return 'custom-sdf';
+  if (type === 'mediaForm') return 'media';
   return def.family;
 }
+
+const MEDIA = [{ kind: 'model' as const, source: 'Statue' }, { kind: 'splat' as const, source: 'Forest scan' }, { kind: 'svg' as const, source: 'Logo' }];
 
 describe('Random draws (fuzz)', () => {
   it('2,000 draws across every recipe set all compile, spanning the node families', () => {
@@ -32,7 +35,7 @@ describe('Random draws (fuzz)', () => {
     if (dump) mkdirSync(dump, { recursive: true });
     for (let i = 0; i < N; i++) {
       const [set] = RECIPE_SETS[i % RECIPE_SETS.length];
-      const r = randomize(null, { mode: 'surprise', seed: 7919 * i + 13, intensity: intensities[i % 3], set });
+      const r = randomize(null, { mode: 'surprise', seed: 7919 * i + 13, intensity: intensities[i % 3], set, media: i % 2 ? MEDIA : [] });
       if (!r.graph) {
         failures.push(`${set} #${i}: ${r.reason}`);
         continue;
@@ -53,7 +56,7 @@ describe('Random draws (fuzz)', () => {
     console.log('family coverage (draws containing each):', JSON.stringify(coverage));
     console.log('wild mix families:', [...(perSet.get('mix') ?? [])].sort().join(', '));
     console.log(`draws with signal-bus wiring: ${wired}, with picture effects: ${effects}`);
-    for (const f of ['ink', 'particle', 'goo', 'matter', 'cloth', 'world', 'form', 'look', 'sound-motion', 'dancer', 'fx', 'custom-sdf']) expect(families.get(f) ?? 0, f).toBeGreaterThan(0);
+    for (const f of ['ink', 'particle', 'goo', 'matter', 'cloth', 'world', 'form', 'look', 'sound-motion', 'dancer', 'fx', 'custom-sdf', 'media']) expect(families.get(f) ?? 0, f).toBeGreaterThan(0);
     expect(perSet.get('mix')!.size).toBeGreaterThanOrEqual(10);
   }, 600_000);
 

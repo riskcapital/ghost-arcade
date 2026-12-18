@@ -1,3 +1,4 @@
+import { referencedMediaModels } from '$lib/apparition/studio/mediaSources';
 import { isApparitionShaderId as isBuiltinApparition } from '../forge/apparition';
 import { hasShaderContent } from '$lib/types';
 import { engineDate } from '../recording/renderClock';
@@ -5652,6 +5653,8 @@ export class NativeRendererSync {
       });
     }
 
+    // Models that Apparition systems show as Media forms: their meshes, once, by the same upload.
+    for (const layer of referencedMediaModels(layers)) this.queueApparitionModelUploads(layer, commands);
     const claimedSharedGraphs = new Set<string>();
     layers.forEach((layer, index) => {
       const rawVjIndex = layer.vjLayerIndex == null ? NaN : Number(layer.vjLayerIndex);
