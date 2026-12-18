@@ -42,6 +42,35 @@ describe('VJ decks', () => {
     expect(get(vjClipLauncher).clipGrid[0][1]?.type).toBe('color');
   });
 
+  it('puts a Map Blocks look in a cell with its own wall, and checks its settings', async () => {
+    const look = (await import('../../forge/mapBlocks')).MAP_BLOCKS_LOOKS.find((l) => l.featured)!;
+    const r = await call('edit_vj_deck', { action: 'set_clip', deck: 'B', layer: 1, column: 2, source: { kind: 'map-blocks', look: look.id, params: { depth: 1.8, cols: 12 } } });
+    expect(r.isError).toBeFalsy();
+    expect(json(r).clip).toEqual({ name: look.label, type: 'map-blocks' });
+    const clip = get(vjClipLauncher).bankBClipGrid[1][2]!;
+    expect(clip).toMatchObject({ type: 'map-blocks', mapBlocksLookId: look.id });
+    expect(clip.mapBlocksContent).toMatchObject({ look: look.id, depth: 1.8, cols: 12, facadeLayerId: null, revealLayerId: null });
+    // The same look again is its own copy.
+    await call('edit_vj_deck', { action: 'set_clip', deck: 'B', layer: 1, column: 3, source: { kind: 'map-blocks', look: look.id } });
+    expect(get(vjClipLauncher).bankBClipGrid[1][3]!.mapBlocksContent).not.toBe(clip.mapBlocksContent);
+    expect(get(vjClipLauncher).bankBClipGrid[1][3]!.mapBlocksContent!.depth).not.toBe(1.8);
+    expect(json(await call('edit_vj_deck', { action: 'list', deck: 'B' })).grid[1].clips).toContainEqual({ column: 2, name: look.label, type: 'map-blocks' });
+    expect((await call('edit_vj_deck', { action: 'set_clip', layer: 0, column: 0, source: { kind: 'map-blocks', look: 'no-such-look' } })).text).toMatch(/No Map Blocks look/);
+    expect((await call('edit_vj_deck', { action: 'set_clip', layer: 0, column: 0, source: { kind: 'map-blocks', look: look.id, params: { depth: 40 } } })).isError).toBe(true);
+    expect((await call('edit_vj_deck', { action: 'set_clip', layer: 0, column: 0, source: { kind: 'map-blocks', look: look.id, params: { wobble: 1 } } })).isError).toBe(true);
+    expect((await call('history_action', { action: 'undo', scope: 'journal' })).isError).toBeFalsy();
+    expect(get(vjClipLauncher).bankBClipGrid[1][3]).toBeNull();
+  });
+
+  it('snapshots a Map Blocks layer into a cell', async () => {
+    const { layerId } = json(await call('create_layer', { type: 'map-blocks', name: 'Wall' }));
+    const r = await call('edit_vj_deck', { action: 'set_clip', layer: 0, column: 3, source: { kind: 'layer', layerId } });
+    expect(r.isError).toBeFalsy();
+    const clip = get(vjClipLauncher).clipGrid[0][3]!;
+    expect(clip).toMatchObject({ type: 'map-blocks', sourceLayerId: layerId });
+    expect(clip.mapBlocksContent).not.toBe(layer(layerId).mapBlocksContent);
+  });
+
   it('refuses cells outside the grid and strobing shaders', async () => {
     expect((await call('edit_vj_deck', { action: 'set_clip', layer: 99, column: 0, source: { kind: 'shader', ref: 'GA2-Eclipse.fs' } })).isError).toBe(true);
     const strobe = await call('edit_vj_deck', { action: 'set_clip', layer: 0, column: 0, source: { kind: 'shader', ref: 'StrobeFlash.fs' } });
