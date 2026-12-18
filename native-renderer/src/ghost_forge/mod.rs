@@ -1582,10 +1582,24 @@ pub(crate) struct TestGpu {
     pub(crate) queue: wgpu::Queue,
     pub(crate) adapter: wgpu::Adapter,
     pub(crate) errors: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    /// On a software adapter (WARP, lavapipe on CI) GPU tests run one at a
+    /// time: several heavy ones at once on a CPU rasterizer can keep a
+    /// submission running past the driver's timeout, and the device removed
+    /// then invalidates every test's device at once.
+    _software_serial: Option<std::sync::MutexGuard<'static, ()>>,
 }
 
 #[cfg(test)]
+static SOFTWARE_GPU_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 pub(crate) fn test_gpu() -> Option<TestGpu> {
+    // GA_TEST_DEFAULT_LIMITS=1: run on the portable WebGPU default limits
+    // (the smallest a D3D12/Vulkan software adapter offers), to check a
+    // test or a pass does not lean on the Mac's larger ones.
+    if std::env::var("GA_TEST_DEFAULT_LIMITS").as_deref() == Ok("1") {
+        return test_gpu_with(|adapter| wgpu::Limits { max_texture_array_layers: adapter.limits().max_texture_array_layers, ..wgpu::Limits::default() });
+    }
     test_gpu_with(wgpu::Adapter::limits)
 }
 
@@ -1635,9 +1649,17 @@ fn test_gpu_with(limits: impl Fn(&wgpu::Adapter) -> wgpu::Limits) -> Option<Test
     let errors = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let sink = errors.clone();
     device.on_uncaptured_error(std::sync::Arc::new(move |error: wgpu::Error| {
+        eprintln!("[ghost-forge test] GPU error: {error}");
         sink.lock().unwrap().push(error.to_string());
     }));
-    Some(TestGpu { device, queue, adapter, errors })
+    // Say so when the driver removes the device: every later buffer reads
+    // as "invalid", which otherwise hides the cause.
+    device.set_device_lost_callback(|reason, message| {
+        eprintln!("[ghost-forge test] device lost ({reason:?}): {message}");
+    });
+    let software = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+    let _software_serial = software.then(|| SOFTWARE_GPU_SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    Some(TestGpu { device, queue, adapter, errors, _software_serial })
 }
 
 /// Read a texture's level 0 (2D, or every slice of a volume) back to bytes,
