@@ -7,6 +7,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke } from '$lib/bridge';
+  import { previewBusy } from './judgeRender';
 
   interface Props {
     /** The scene JSON to render, or '' when there is nothing to show. */
@@ -63,7 +64,9 @@
       if (closed) return;
       const current = revision;
       const value = scene;
-      if (!paused && !hold && value) {
+      // Another private render (an agent's preview, a thumbnail) has the core's one preview: wait, then send again.
+      if (previewBusy()) sent = -1;
+      if (!paused && !hold && !previewBusy() && value) {
         try {
           const live = liveScene?.();
           const audio = liveAudio?.();
