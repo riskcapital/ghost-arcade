@@ -167,6 +167,16 @@
           {#each ORBS as o}<option value={o.value}>{o.label}</option>{/each}
         </select><i></i>
       </label>
+      {#if stage.orbs === 'snow'}
+        <label class="row"><span>Melts on</span>
+          <select value={stage.snowMelt ?? 'either'} onchange={(e) => setStage({ snowMelt: e.currentTarget.value as ApparitionStage['snowMelt'] }, true)}>
+            <option value="either">A beat or a touch</option>
+            <option value="beat">A strong beat</option>
+            <option value="touch">A touch</option>
+            <option value="never">Never</option>
+          </select><i></i>
+        </label>
+      {/if}
       {#if stage.orbs === 'emissive'}
         <label class="row"><span>Band color</span>
           <input type="color" value={look.orbGlowColor} onfocus={onstart} oninput={(e) => setStage({ orbGlowColor: e.currentTarget.value })} /><i></i>

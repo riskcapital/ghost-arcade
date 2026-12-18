@@ -231,7 +231,7 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
             ...(stage.swarm.links ? { links: stage.swarm.links } : {}),
             // Held over a point on the output, `float` metres off the wall: the same unprojection as the orbs' spawn.
             ...(stage.swarm.at
-              ? { center: unprojectAt(geo, stage.swarm.at, wall ? Math.min(Math.max(0.3, (geo.pane || 1) * 0.9), 0.3 + (stage.swarm.float ?? 0.6)) : Math.min(geo.deepest, 0.6)), spread: stage.swarm.spread ?? 0.4 }
+              ? { form: stage.swarm.form ?? 'cloud', center: unprojectAt(geo, stage.swarm.at, wall ? Math.min(Math.max(0.3, (geo.pane || 1) * 0.9), 0.3 + (stage.swarm.float ?? 0.6)) : Math.min(geo.deepest, 0.6)), spread: stage.swarm.spread ?? 0.4 }
               : {}),
           },
         }
@@ -262,6 +262,7 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
       bounce: clamp01(param('bounce', 0.6)),
       friction: clamp01(param('friction', 0.25)),
       finish: stage.orbs,
+      ...(stage.orbs === 'snow' ? { melt: stage.snowMelt ?? 'either' } : {}),
       ...(stage.heroShare !== undefined ? { hero: stage.heroShare } : {}),
       ...(stage.orbGlowColor !== undefined ? { glow: glowRgb(stage.orbGlowColor) } : {}),
       spawn: { center: spawnAt, extent: [Math.max(0.05, width), 0.08, 0.2] },

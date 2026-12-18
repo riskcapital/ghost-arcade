@@ -105,7 +105,7 @@ export type RealObjectPreset = {
 const realStage = (patch: Partial<ApparitionStage>): ApparitionStage => ({
   ...defaultApparitionStage(), surface: 'real-object', wallSurface: 'catcher', practical: 0, gobo: 0, haze: 0, wet: 0, ...patch,
 });
-const SHADOWS = { light: 0.3, soft: 0.45, azimuth: -30, elevation: 32, color: '#ffe6cc' };
+const SHADOWS = { light: 0.55, soft: 0.45, azimuth: -30, elevation: 32, color: '#ffe6cc' };
 const centreOf = (s: InteractiveSurface | undefined) => s
   ? { x: s.points.reduce((a, p) => a + p.x, 0) / s.points.length, y: s.points.reduce((a, p) => a + p.y, 0) / s.points.length }
   : { x: 0.5, y: 0.4 };
@@ -159,13 +159,13 @@ REAL_OBJECT_PRESETS.push(
     effects: () => [noBalls()],
     stage: (s) => {
       const c = centreOf(pick(s, ['burns'], 'largest', 1)[0]);
-      return { shadows: SHADOWS, swarm: { count: 5000, color: '#d6e4ff', glow: 1.2, size: 0.18, drift: 0.03, gravity: 0, at: { x: Math.min(0.9, c.x + 0.08), y: c.y - 0.05 }, float: 0.9, spread: 0.8 } };
+      return { shadows: SHADOWS, swarm: { count: 9000, color: '#d9e6ff', glow: 1.5, size: 0.1, drift: 0.02, gravity: 0, at: { x: Math.min(0.9, c.x + 0.1), y: c.y - 0.08 }, float: 0.9, spread: 1.1, form: 'figure' } };
     },
   },
   {
     id: 'snow-piling', name: 'Snow piling up', description: 'Snow settles and builds on every ledge, slides off when heavy, melts away.', starter: 'wall', thumb: 'snow-piling',
-    effects: () => [Object.assign(makeEffect('balls3d', 'point', true), { name: 'Snow', params: { ...makeEffect('balls3d', 'point', false).params, x: 0.5, y: 0.03, radius: 0.5, size: 0, amount: 420, bounce: 0.05, friction: 1, lifetime: 60, variety: 0.4, flow: 1 } })],
-    stage: () => ({ orbs: 'snow', orbGlowColor: '#ffffff', heroShare: 0, shadows: { ...SHADOWS, light: 0.2 } }),
+    effects: () => [Object.assign(makeEffect('balls3d', 'point', true), { name: 'Snow', params: { ...makeEffect('balls3d', 'point', false).params, x: 0.5, y: 0.03, radius: 0.5, size: 0.06, amount: 520, bounce: 0.05, friction: 1, lifetime: 60, variety: 0.9, flow: 1 } })],
+    stage: () => ({ orbs: 'snow', orbGlowColor: '#ffffff', heroShare: 0, shadows: { ...SHADOWS, light: 0.4 }, snowMelt: 'either' }),
   },
   {
     id: 'plexus', name: 'Plexus web', description: 'Glowing nodes joined by lines bounce round the objects, casting their web on the wall.', starter: 'boxes', thumb: 'plexus',
