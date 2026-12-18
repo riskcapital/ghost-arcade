@@ -17,6 +17,7 @@ import { projectAspect } from './deckLayer';
 import { newDeckId, type DeckStageShapeId, type PresentationDeck } from './deckTypes';
 import { STAGE_SHAPES, applyStage, deckStage, screensInOrder } from './deckStage';
 import { project } from '../stores/layers';
+import { oneStep } from '../mcp/tools/common';
 import { fillIconDrawings, iconsByName } from './deckIcons';
 
 export const DECK_MCP_TOOL_NAMES = [
@@ -162,15 +163,19 @@ ${DECK_SHADERS[1].code}` };
     case 'create_deck': {
       const template = DECK_TEMPLATES.find((t) => t.id === input.template);
       const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 120) : '';
-      const layerId = template && input.deck === undefined
-        ? addDeckLayer(name || template.name, { ...deckFromTemplate(template, projectAspect()), ...(name ? { name } : {}) })
-        : addDeckLayer(typeof input.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 120) : undefined);
+      // The deck is read first, so the layer and its deck are one undo step.
+      const given = input.deck === undefined ? null : normalizeDeck(await fillIconDrawings(input.deck, null));
+      let layerId: string | null = null;
+      oneStep(() => {
+        layerId = template && !given
+          ? addDeckLayer(name || template.name, { ...deckFromTemplate(template, projectAspect()), ...(name ? { name } : {}) })
+          : addDeckLayer(name || undefined);
+        if (layerId && given) setLayerDeck(layerId, given.deck);
+      });
       if (!layerId) return fail('A layer could not be added.');
-      if (template && input.deck === undefined) return { text: `Created deck layer ${layerId} from the ${template.name} template.` };
-      if (input.deck === undefined) return { text: `Created deck layer ${layerId} with a starter deck.` };
-      const { deck, problems } = normalizeDeck(await fillIconDrawings(input.deck, null));
-      setLayerDeck(layerId, deck);
-      return { text: `Created deck layer ${layerId}: ${deck.slides.length} slides.${fixed(problems)}` };
+      if (template && !given) return { text: `Created deck layer ${layerId} from the ${template.name} template.` };
+      if (!given) return { text: `Created deck layer ${layerId} with a starter deck.` };
+      return { text: `Created deck layer ${layerId}: ${given.deck.slides.length} slides.${fixed(given.problems)}` };
     }
 
     case 'write_deck': {
@@ -223,8 +228,10 @@ ${DECK_SHADERS[1].code}` };
       if (!shape) return fail(`shape must be one of ${STAGE_SHAPES.map((s) => s.id).join(', ')}.`);
       const next = applyStage(found.deck, shape.id as DeckStageShapeId);
       // The canvas is the stage: each screen's part sits on it at its own shape.
-      project.setProjectDimensions(next.aspect.width, next.aspect.height);
-      setLayerDeck(found.layer.id, next);
+      oneStep(() => {
+        project.setProjectDimensions(next.aspect.width, next.aspect.height);
+        setLayerDeck(found.layer.id, next);
+      });
       const screens = screensInOrder(deckStage(next)).map((s) => ({ name: s.name, rect: s.rect, pixels: `${s.width}x${s.height}` }));
       return {
         text: `${shape.name}: the deck and the project are now ${next.aspect.width}x${next.aspect.height}. Screens: ${JSON.stringify(screens)}. `

@@ -7,7 +7,7 @@
    */
   import { onDestroy } from 'svelte';
   import { mcpStore } from '../mcp/mcpStore';
-  import { mcpAudit, lastAgentBatchSteps, undoLastAgentBatch } from '../mcp/mcpAudit';
+  import { agentBatchUndoable, mcpAudit, undoLastAgentBatch } from '../mcp/mcpAudit';
 
   const ACTIVE_MS = 120_000;
   let now = $state(Date.now());
@@ -21,7 +21,7 @@
   const latest = $derived($mcpAudit[0] ?? null);
   const visible = $derived($mcpStore.running && !!latest && now - latest.at < ACTIVE_MS);
   const busy = $derived(!!latest && now - latest.at < 8000);
-  const canUndoBatch = $derived($mcpAudit.length > 0 && lastAgentBatchSteps().length > 0);
+  const canUndoBatch = $derived($mcpAudit.length > 0 && $agentBatchUndoable);
 
   function ago(at: number): string {
     const s = Math.max(0, Math.round((now - at) / 1000));

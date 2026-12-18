@@ -37,6 +37,22 @@ let seq = 0;
 let batch = 0;
 let lastAt = 0;
 const batchSteps = new Map<number, number[]>();
+/** Whether there is an agent batch to undo, for the button (updated with the steps). */
+export const agentBatchUndoable = writable(false);
+function publishUndoable(): void {
+  agentBatchUndoable.set(lastAgentBatchSteps().length > 0);
+}
+
+/**
+ * History steps agent calls made themselves (oneStep notes each), so a slow
+ * call never claims an edit the person made while it waited.
+ */
+const agentSteps: number[] = [];
+export function noteAgentStep(step: number | null): void {
+  if (step === null) return;
+  agentSteps.push(step);
+  if (agentSteps.length > 512) agentSteps.splice(0, agentSteps.length - 512);
+}
 
 function summarize(input: Record<string, unknown>): string {
   const parts: string[] = [];
@@ -51,12 +67,14 @@ function summarize(input: Record<string, unknown>): string {
   return parts.slice(0, 3).join(' · ');
 }
 
-export function beginAudit(): { stepBefore: number | null; startedAt: number } {
-  return { stepBefore: currentHistoryStep(), startedAt: Date.now() };
+type AuditStart = { stepBefore: number | null; startedAt: number; noted: number };
+
+export function beginAudit(): AuditStart {
+  return { stepBefore: currentHistoryStep(), startedAt: Date.now(), noted: agentSteps.length };
 }
 
 export function endAudit(
-  started: { stepBefore: number | null; startedAt: number },
+  started: AuditStart,
   name: string,
   group: McpGroup | null,
   input: Record<string, unknown>,
@@ -67,10 +85,16 @@ export function endAudit(
   if (now - lastAt > BATCH_GAP_MS || batch === 0) batch += 1;
   lastAt = now;
   const stepAfter = currentHistoryStep();
-  const madeStep = stepAfter !== null && stepAfter !== started.stepBefore && name !== 'history_action';
+  // The call's own step: one it noted, or (a store action that records its
+  // own) the step it ended on, but never for a read, which makes none.
+  const noted = agentSteps.slice(Math.min(started.noted, agentSteps.length)).filter((st) => st !== started.stepBefore);
+  const made = name === 'history_action' ? []
+    : noted.length ? [...new Set(noted)]
+    : group !== 'observe' && stepAfter !== null && stepAfter !== started.stepBefore ? [stepAfter] : [];
+  const madeStep = made.length > 0;
   if (madeStep) {
     const list = batchSteps.get(batch) ?? [];
-    list.push(stepAfter!);
+    list.push(...made);
     batchSteps.set(batch, list);
     // Only recent batches can be undone; forget the rest.
     for (const key of batchSteps.keys()) if (key < batch - 5) batchSteps.delete(key);
@@ -78,9 +102,10 @@ export function endAudit(
   const entry: McpAuditEntry = {
     seq: ++seq, name, group, at: now, ms: now - started.startedAt, ok, summary: summarize(input), batch,
     ...(error ? { error: error.split('\n')[0].slice(0, 200) } : {}),
-    ...(madeStep ? { step: stepAfter! } : {}),
+    ...(madeStep ? { step: made[made.length - 1] } : {}),
   };
   mcpAudit.update((list) => [entry, ...list].slice(0, MAX_AUDIT));
+  publishUndoable();
   return entry;
 }
 
@@ -108,6 +133,7 @@ export function undoLastAgentBatch(): { undone: number; reason?: string } {
   }
   if (undone === 0) return { undone, reason: 'The latest change is not the agent\'s, so nothing was undone.' };
   for (const [key, list] of batchSteps) if (list.some((s) => steps.has(s))) batchSteps.delete(key);
+  publishUndoable();
   return { undone };
 }
 
