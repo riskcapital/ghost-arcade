@@ -73,6 +73,15 @@ impl FrameTargets {
 
     /// `begin_pass` with its own label in GPU pass timing.
     pub(crate) fn begin_pass_timed<'e>(&self, encoder: &'e mut wgpu::CommandEncoder, clear: bool, timing: &str) -> wgpu::RenderPass<'e> {
+        self.begin_pass_with(encoder, clear, clear, timing)
+    }
+
+    /// The geometry pass after a depth prepass: colours cleared, depth kept.
+    pub(crate) fn begin_pass_prepassed<'e>(&self, encoder: &'e mut wgpu::CommandEncoder) -> wgpu::RenderPass<'e> {
+        self.begin_pass_with(encoder, true, false, "forge-gbuffer")
+    }
+
+    fn begin_pass_with<'e>(&self, encoder: &'e mut wgpu::CommandEncoder, clear: bool, clear_depth: bool, timing: &str) -> wgpu::RenderPass<'e> {
         let slot = crate::pass_timing::slot(timing);
         let op = |color: wgpu::Color| wgpu::Operations {
             load: if clear { wgpu::LoadOp::Clear(color) } else { wgpu::LoadOp::Load },
@@ -91,7 +100,7 @@ impl FrameTargets {
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.depth.1,
                 depth_ops: Some(wgpu::Operations {
-                    load: if clear { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load },
+                    load: if clear_depth { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load },
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
@@ -373,7 +382,8 @@ fn wet_film(world: vec3f) -> f32 {
 }
 
 struct VsOut {
-    @builtin(position) clip: vec4f,
+    // Invariant: the depth prepass and the shading pass agree to the bit.
+    @invariant @builtin(position) clip: vec4f,
     @location(0) world: vec3f,
     @location(1) normal: vec3f,
     @location(2) cur: vec4f,
@@ -1084,10 +1094,103 @@ fn mesh_shader_body() -> String {
     format!("{}{}{}{}{}{}{MESH_SHADER}", include_str!("pelagic.wgsl"), super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::lighting::LIGHTING_WGSL, super::gtao::GTAO_WGSL, super::finish::FINISH_WGSL)
 }
 
+/// The look a draw takes the lean mesh pipeline for: plain materials (no
+/// model look) and the Map Blocks surface.
+pub(crate) fn lean_look(look: Option<&ModelLook>) -> bool {
+    look.is_none_or(|l| l.mode == super::blocks::LOOK_MODE)
+}
+
+/// Test switch: draw without the depth prepass (A/B benches).
+#[cfg(test)]
+pub(crate) static PREPASS_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A draw the depth prepass takes: lean, opaque (no fading floor), drawn
+/// on screen (not shadow only), so the shading pass never discards it.
+pub(crate) fn prepassed(draw: &MeshDraw) -> bool {
+    lean_look(draw.look.as_ref()) && draw.material.fade <= 0.0 && !draw.material.finish.shadow_only
+}
+
+/// A draw without the layered finishes (sheen, anisotropy, thin film,
+/// subsurface): the bare mesh pipeline, which compiles them out.
+pub(crate) fn bare_finish(material: &Material) -> bool {
+    let f = &material.finish;
+    f.sheen <= 0.0 && f.anisotropy == 0.0 && f.iridescence <= 0.0 && f.sss <= 0.0
+}
+
+/// The lean body without the layered finishes (`bare_finish` draws).
+fn bare_mesh_body(lean: &str) -> String {
+    let swaps = [
+        ("let sheen = draw.params.z * (1.0 - metal);", "let sheen = 0.0;"),
+        ("let aniso = clamp(draw.finish0.w, -0.95, 0.95);", "let aniso = 0.0;"),
+        ("let irid = clamp(draw.finish0.x, 0.0, 1.0);", "let irid = 0.0;"),
+        ("let sss = clamp(draw.finish1.y, 0.0, 1.0);", "let sss = 0.0;"),
+    ];
+    let mut out = lean.to_string();
+    for (from, to) in swaps {
+        assert!(out.contains(from), "mesh shader changed: {from}");
+        out = out.replace(from, to);
+    }
+    out
+}
+
+/// The mesh pass for plain materials and Map Blocks only: every other
+/// model look's branch is compiled out (`mode == N` reads `false`), so the
+/// shader the GPU runs for the common surfaces needs far fewer registers
+/// than the whole look library and keeps more pixels in flight. Same
+/// picture: those branches never run for these draws.
+fn lean_mesh_body(full: &str) -> String {
+    let keep = super::blocks::LOOK_MODE as i64;
+    let bytes = full.as_bytes();
+    let mut out = String::with_capacity(full.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let ident_before = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_' || bytes[i - 1] == b'.');
+        if !ident_before && full[i..].starts_with("mode") {
+            let rest = &full[i + 4..];
+            let trimmed = rest.trim_start();
+            let ops = ["==", "<=", ">=", "<", ">"];
+            if let Some(op) = ops.iter().find(|op| trimmed.starts_with(**op)) {
+                let after = trimmed[op.len()..].trim_start();
+                let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+                let next = after[digits.len()..].chars().next();
+                if !digits.is_empty() && !next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
+                    let n: i64 = digits.parse().unwrap();
+                    let consumed = 4 + (rest.len() - after.len()) + digits.len();
+                    // Over the values a lean draw can take (-1 or `keep`).
+                    let holds = |m: i64| match *op { "==" => m == n, "<=" => m <= n, ">=" => m >= n, "<" => m < n, _ => m > n };
+                    let text = match (holds(-1), holds(keep)) {
+                        (true, true) => "true".to_string(),
+                        (false, false) => "false".to_string(),
+                        (true, false) => format!("(mode != {keep})"),
+                        (false, true) => format!("(mode == {keep})"),
+                    };
+                    out.push_str(&text);
+                    i += consumed;
+                    continue;
+                }
+            }
+        }
+        let ch = full[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 /// The whole mesh pass as compiled, for validation tests.
 #[cfg(test)]
 pub(crate) fn mesh_shader_source() -> String {
     format!("{FRAME_PRELUDE}{LIGHT_FNS}{DRAW_STRUCT}{}", mesh_shader_body())
+}
+
+#[cfg(test)]
+pub(crate) fn lean_mesh_shader_source() -> String {
+    format!("{FRAME_PRELUDE}{LIGHT_FNS}{DRAW_STRUCT}{}", lean_mesh_body(&mesh_shader_body()))
+}
+
+#[cfg(test)]
+pub(crate) fn bare_mesh_shader_source() -> String {
+    format!("{FRAME_PRELUDE}{LIGHT_FNS}{DRAW_STRUCT}{}", bare_mesh_body(&lean_mesh_body(&mesh_shader_body())))
 }
 
 const SHADOW_SHADER: &str = r#"
@@ -1450,6 +1553,14 @@ pub(crate) struct GeometryPasses {
     dry: wgpu::Buffer,
     poses: Vec<Pose>,
     mesh: wgpu::RenderPipeline,
+    /// Plain materials and Map Blocks (`lean_mesh_body`).
+    mesh_lean: wgpu::RenderPipeline,
+    /// The lean pass without the layered finishes (`bare_mesh_body`).
+    mesh_bare: wgpu::RenderPipeline,
+    /// The same two after the depth prepass (`encode_prepass`), and the prepass.
+    mesh_lean_eq: wgpu::RenderPipeline,
+    mesh_bare_eq: wgpu::RenderPipeline,
+    prepass: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     particles: wgpu::RenderPipeline,
     sculpt_marks: wgpu::RenderPipeline,
@@ -1598,11 +1709,11 @@ impl GeometryPasses {
         });
         // Alpha over: every surface writes 1 but a fading floor's rim.
         let opaque = gbuffer_targets(Some(wgpu::BlendState::ALPHA_BLENDING), true);
-        let mesh = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Forge Mesh"),
+        let mesh_pipeline = |label: &str, module: &wgpu::ShaderModule, compare: wgpu::CompareFunction, shade: bool| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
             layout: Some(&mesh_layout),
             vertex: wgpu::VertexState {
-                module: &mesh_module,
+                module,
                 entry_point: Some("vs_mesh"),
                 compilation_options: Default::default(),
                 buffers: &[Some(VERTEX_LAYOUT), Some(wgpu::VertexBufferLayout {
@@ -1614,10 +1725,10 @@ impl GeometryPasses {
                 })],
             },
             primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
-            depth_stencil: depth(true, wgpu::CompareFunction::Less),
+            depth_stencil: depth(true, compare),
             multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &mesh_module,
+            fragment: shade.then(|| wgpu::FragmentState {
+                module,
                 entry_point: Some("fs_mesh"),
                 compilation_options: Default::default(),
                 targets: &opaque,
@@ -1625,6 +1736,17 @@ impl GeometryPasses {
             multiview_mask: None,
             cache: None,
         });
+        use wgpu::CompareFunction::{Less, LessEqual};
+        let mesh = mesh_pipeline("Forge Mesh", &mesh_module, Less, true);
+        let lean_body = lean_mesh_body(&mesh_shader_body());
+        let lean_module = module("Forge Mesh Lean", &lean_body);
+        let mesh_lean = mesh_pipeline("Forge Mesh Lean", &lean_module, Less, true);
+        let bare_module = module("Forge Mesh Bare", &bare_mesh_body(&lean_body));
+        let mesh_bare = mesh_pipeline("Forge Mesh Bare", &bare_module, Less, true);
+        // After the depth prepass: only the nearest surface passes (equal depth).
+        let mesh_lean_eq = mesh_pipeline("Forge Mesh Lean Prepassed", &lean_module, LessEqual, true);
+        let mesh_bare_eq = mesh_pipeline("Forge Mesh Bare Prepassed", &bare_module, LessEqual, true);
+        let prepass = mesh_pipeline("Forge Depth Prepass", &bare_module, Less, false);
 
         let shadow_module = module("Forge Shadow", SHADOW_SHADER);
         let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1729,7 +1851,7 @@ impl GeometryPasses {
         let dry = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Dry surface"), size: 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false,
         });
-        Self { film: None, dry, facade: None, poses: Vec::new(), mesh, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None, draw_uniforms: Default::default() }
+        Self { film: None, dry, facade: None, poses: Vec::new(), mesh, mesh_lean, mesh_bare, mesh_lean_eq, mesh_bare_eq, prepass, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None, draw_uniforms: Default::default() }
     }
 
     /// What this frame's reflections read: last frame's picture and depth
@@ -1873,15 +1995,64 @@ impl GeometryPasses {
         swarm: Option<(&wgpu::BindGroup, &wgpu::Buffer, bool)>,
     ) {
         let mut pass = targets.begin_pass(encoder, true);
-        self.draw_meshes(&mut pass, frame_group, draws, 1);
+        self.draw_meshes(&mut pass, frame_group, draws, 1, false);
         self.draw_particles(&mut pass, frame_group, particles, swarm);
     }
 
     /// The opaque meshes into an open G-buffer pass.
-    pub(crate) fn draw_meshes(&self, pass: &mut wgpu::RenderPass, frame_group: &wgpu::BindGroup, draws: &[(&MeshDraw, wgpu::BindGroup)], copies: u32) {
+    /// The depth of every opaque plain or Map Blocks surface, before the
+    /// shading pass: that pass then shades each pixel once, for its nearest
+    /// surface, however many surfaces overlap there (the mesh pass blends,
+    /// so the GPU cannot drop hidden pixels itself). True when it ran.
+    pub(crate) fn encode_prepass(&self, encoder: &mut wgpu::CommandEncoder, depth: &wgpu::TextureView, frame_group: &wgpu::BindGroup, draws: &[(&MeshDraw, wgpu::BindGroup)], copies: u32) -> bool {
+        #[cfg(test)]
+        if PREPASS_OFF.load(std::sync::atomic::Ordering::Relaxed) { return false; }
+        // Mirror copies are cut by the room (a discard): not with a prepass.
+        if copies != 1 || !draws.iter().any(|(draw, _)| prepassed(draw)) {
+            return false;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Forge Depth Prepass"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: crate::pass_timing::render_writes(&crate::pass_timing::slot("forge-prepass")),
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.prepass);
         pass.set_bind_group(0, frame_group, &[]);
-        pass.set_pipeline(&self.mesh);
+        for (draw, group) in draws.iter().filter(|(draw, _)| prepassed(draw)) {
+            pass.set_bind_group(1, group, &[]);
+            let previous = self.poses.iter().find(|p| p.matches(draw)).map_or(&draw.mesh.vertices, |p| &p.previous);
+            pass.set_vertex_buffer(1, previous.slice(..));
+            pass.set_vertex_buffer(0, draw.mesh.vertices.slice(..));
+            pass.set_index_buffer(draw.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..draw.mesh.index_count, 0, 0..1);
+        }
+        true
+    }
+
+    /// `prepassed`: `encode_prepass` drew the depth of the eligible draws.
+    pub(crate) fn draw_meshes(&self, pass: &mut wgpu::RenderPass, frame_group: &wgpu::BindGroup, draws: &[(&MeshDraw, wgpu::BindGroup)], copies: u32, prepassed_depth: bool) {
+        pass.set_bind_group(0, frame_group, &[]);
+        let mut bound = None;
         for (draw, group) in draws {
+            let eq = prepassed_depth && prepassed(draw);
+            let want = match (lean_look(draw.look.as_ref()), bare_finish(&draw.material), eq) {
+                (false, _, _) => 0,
+                (true, false, false) => 1,
+                (true, true, false) => 2,
+                (true, false, true) => 3,
+                (true, true, true) => 4,
+            };
+            if bound != Some(want) {
+                pass.set_pipeline([&self.mesh, &self.mesh_lean, &self.mesh_bare, &self.mesh_lean_eq, &self.mesh_bare_eq][want]);
+                bound = Some(want);
+            }
             pass.set_bind_group(1, group, &[]);
             let previous = self.poses.iter().find(|p| p.matches(draw)).map_or(&draw.mesh.vertices, |p| &p.previous);
             pass.set_vertex_buffer(1, previous.slice(..));

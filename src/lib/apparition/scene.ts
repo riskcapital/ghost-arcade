@@ -638,7 +638,11 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     }
   }
 
-  if (worldScene) return { forge: { ...worldScene, ...(fluid ? { smoke: fluid } : {}), producers } };
+  if (worldScene) {
+    const mist = manifest.stage.fog?.mist;
+    const fog = mist ? { ...(worldScene.fog as Record<string, unknown> | undefined), mist } : worldScene.fog;
+    return { forge: { ...worldScene, ...(fog !== undefined ? { fog } : {}), ...(fluid ? { smoke: fluid } : {}), producers } };
+  }
   // The empty background: the scene's own, a flat colour (in HDR, so it
   // reads as picked after exposure), or cut out so the layers below show.
   const backgroundOptics = () => {
@@ -672,7 +676,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     } : {}),
     lights,
     ...(fluid ? { smoke: fluid } : {}),
-    fog: { density: n('haze', 0.01) * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1 },
+    fog: { density: n('haze', 0.01) * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1, ...(manifest.stage.fog?.mist ? { mist: manifest.stage.fog.mist } : {}) },
     optics: {
       maxCoc: 13,
       ...(fieldBackground(manifest) ? {
