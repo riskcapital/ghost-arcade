@@ -67,14 +67,54 @@ export function clearScreenAlignmentAids() {
  *  frame numbers). Session-only, like the aids above, and it wins over them. */
 export const screenPatternFrames = writable<Record<string, number>>({});
 let patternWatchdog: ReturnType<typeof setTimeout> | undefined;
+/** Who the stripes on the projectors belong to: one owner at a time (a scan
+ *  request id, or the desktop's own run), and a sequence per show. Only the
+ *  current owner can clear them, and only the current show can be
+ *  acknowledged, so an older scan ending late never blanks a newer one. */
+let patternLease: { owner: string; seq: number } | null = null;
+let patternSeq = 0;
+
+/** Show stripe frames for `owner`, taking the projectors over from any
+ *  earlier owner. Returns this show's sequence. A capture that stops talking
+ *  is cleared after 15 s so a dropped phone never leaves stripes on a
+ *  projector; the watchdog only clears the show that armed it. */
+export function showScreenPattern(owner: string, frames: Record<string, number>): number {
+  clearTimeout(patternWatchdog);
+  const seq = ++patternSeq;
+  patternLease = { owner, seq };
+  screenPatternFrames.set({ ...frames });
+  patternWatchdog = setTimeout(() => {
+    if (patternLease?.seq !== seq) return;
+    patternLease = null;
+    screenPatternFrames.set({});
+  }, 15000);
+  return seq;
+}
+
+/** Give the projectors back, if `owner` still holds them. */
+export function releaseScreenPattern(owner: string): boolean {
+  if (patternLease?.owner !== owner) return false;
+  clearTimeout(patternWatchdog);
+  patternLease = null;
+  screenPatternFrames.set({});
+  return true;
+}
+
+/** Whether `owner`'s show `seq` is still what the projectors are showing. */
+export function screenPatternIsCurrent(owner: string, seq: number): boolean {
+  return patternLease?.owner === owner && patternLease.seq === seq;
+}
 
 /** Show `frame` on one Screen and black on the others, or clear with null.
- *  A capture that stops talking is cleared after 15 s so a dropped phone
- *  never leaves stripes on a projector. */
+ *  Unowned: clearing drops whatever is shown, whoever showed it. */
 export function setScreenPatternFrames(frames: Record<string, number> | null) {
+  if (frames) {
+    showScreenPattern('local', frames);
+    return;
+  }
   clearTimeout(patternWatchdog);
-  screenPatternFrames.set(frames ? { ...frames } : {});
-  if (frames) patternWatchdog = setTimeout(() => screenPatternFrames.set({}), 15000);
+  patternLease = null;
+  screenPatternFrames.set({});
 }
 
 /** Where a Screen's picture sits in the output (0..1), from its crop. */

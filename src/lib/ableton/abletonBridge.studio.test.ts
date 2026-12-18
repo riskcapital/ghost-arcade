@@ -126,3 +126,16 @@ describe('the Ableton connector and the Music Studio', () => {
     expect(get(vjClipLauncher).crossfaderEnabled).toBe(false);
   });
 });
+
+describe('Live readings belong to one connection', () => {
+  it('a reconnect to another set with the same track numbers starts with no old values', async () => {
+    const { abletonBridge } = await load();
+    deliver([hello(0.5), set, { t: 'param', i: 0, j: 0, k: 1, v: 0.9 }, { t: 'lvl', i: 1, v: 0.7 }]);
+    expect(abletonBridge.liveReadingCounts()).toEqual({ params: 1, levels: 1, ranges: 1, colors: 0 });
+    deliver([{ t: 'bye' }]);
+    expect(abletonBridge.liveReadingCounts()).toEqual({ params: 0, levels: 0, ranges: 0, colors: 0 });
+    // The next set's first packets are its own.
+    deliver([hello(0.5), set, { t: 'param', i: 0, j: 0, k: 1, v: 0.1 }]);
+    expect(abletonBridge.liveReadingCounts().params).toBe(1);
+  });
+});

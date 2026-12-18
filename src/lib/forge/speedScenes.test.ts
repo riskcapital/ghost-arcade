@@ -31,7 +31,7 @@ describe('speed scenes', () => {
       put(`blocks-${look}`, mapBlocksForgeParams({ id: 'blocks', mapBlocksContent: mapBlocksLookContent(look) } as any));
     }
     put('interactive-default', { apparition: { interactiveStage: interactiveStageDescription(reliefStarterScene([])) }, qualityTier: tier });
-    for (const id of ['goo-reliquary', 'goo-chrome', 'goo-paint-splash', 'goo-pastel-vortex']) {
+    for (const id of ['goo-reliquary', 'goo-chrome', 'goo-paint-splash', 'goo-pastel-vortex', 'goo-milk', 'goo-iridescent', 'goo-glass', 'goo-glow']) {
       const t = GRAPH_TEMPLATES.find((x) => x.id === id)!;
       put(id, apparitionParams(compileGraph(t.make()).bundle!));
     }

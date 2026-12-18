@@ -805,6 +805,46 @@ impl WindowsVideoEncoder {
     }
 }
 
+impl crate::outputs::StoppableRecorder for WindowsVideoEncoder {
+    fn has_pending(&self) -> bool {
+        // Frames are queued to the encoder thread as they are rendered.
+        false
+    }
+
+    fn drain_completed(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Close the queue: the encoder thread writes what is left and
+    /// finalizes on its own, without the render thread joining it.
+    fn begin_finish(&mut self) -> Result<(), String> {
+        if self.finished.is_none() {
+            drop(self.jobs.take());
+        }
+        Ok(())
+    }
+
+    /// Join only once the encoder thread has already returned, so the join
+    /// itself never waits.
+    fn poll_finish(&mut self) -> Option<Result<(), String>> {
+        if let Some(result) = &self.finished {
+            return Some(result.clone());
+        }
+        if self.thread.as_ref().is_some_and(|thread| !thread.is_finished()) {
+            return None;
+        }
+        Some(self.finish())
+    }
+
+    fn frames_encoded(&self) -> u64 {
+        WindowsVideoEncoder::frames_encoded(self)
+    }
+
+    fn duration_seconds(&self) -> f64 {
+        WindowsVideoEncoder::duration_seconds(self)
+    }
+}
+
 impl Drop for WindowsVideoEncoder {
     fn drop(&mut self) {
         // A dropped encoder still owes the file its moov atom.

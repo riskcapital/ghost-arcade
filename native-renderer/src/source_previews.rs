@@ -142,10 +142,17 @@ impl App {
     /// happen on a worker, so a preview refresh never holds up an output frame.
     pub(crate) fn start_source_preview(&mut self, req: &RpcRequest) -> Result<(), String> {
         let request = SourcePreviewRequest::from_params(&req.params);
-        let pending = self.prepare_source_preview(&req.params, &request)?;
+        // A full worker queue drops this preview before its GPU copy is queued.
+        if !preview_workers::has_room() {
+            return Err("preview readback queue is full; drop this preview frame".to_string());
+        }
+        let mut pending = self.prepare_source_preview(&req.params, &request)?;
+        if !bool_at(&req.params, &["metrics"]).unwrap_or(false) {
+            pending = pending.without_metrics();
+        }
         let response_tx = self.response_tx.clone();
         let id = req.id;
-        thread::spawn(move || {
+        preview_workers::spawn(move || {
             let (result, blobs) = ipc_frames::capture_outbound(|| pending.finish().and_then(|frame| request.encode(&frame)));
             if id != 0 {
                 let _ = response_tx.send(ipc_frames::Reply::result(id, result, blobs));
@@ -280,7 +287,7 @@ mod tests {
         let frame = FrameSnapshotReadback {
             timestamp_ms: 0, width, height, format: wgpu::TextureFormat::Rgba8Unorm,
             bytes_per_row: width * 4, padded_bytes_per_row: 256,
-            metrics: snapshot_metrics(&pixels, wgpu::TextureFormat::Rgba8Unorm), pixels,
+            metrics: Some(snapshot_metrics(&pixels, wgpu::TextureFormat::Rgba8Unorm)), pixels,
         };
         let jpeg = SourcePreviewRequest::from_params(&json!({"encoding":"jpeg"})).encode(&frame).unwrap();
         assert!(jpeg.get("rgba_b64").is_none());

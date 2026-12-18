@@ -46,10 +46,13 @@ unsafe extern "C" {
         error: *mut c_char,
         error_capacity: usize,
     ) -> i32;
-    fn ghost_mac_recorder_finish(
+    fn ghost_mac_recorder_begin_finish(
         recorder: *mut c_void,
-        frames: *mut u64,
-        duration_seconds: *mut f64,
+        error: *mut c_char,
+        error_capacity: usize,
+    ) -> i32;
+    fn ghost_mac_recorder_poll_finish(
+        recorder: *mut c_void,
         error: *mut c_char,
         error_capacity: usize,
     ) -> i32;
@@ -238,8 +241,18 @@ impl MacVideoRecorder {
     pub fn duration_seconds(&self) -> f64 {
         unsafe { ghost_mac_recorder_duration(self.handle) }
     }
+}
 
-    pub fn finish(&mut self) -> Result<(), String> {
+impl crate::outputs::StoppableRecorder for MacVideoRecorder {
+    fn has_pending(&self) -> bool {
+        MacVideoRecorder::has_pending(self)
+    }
+
+    fn drain_completed(&mut self) -> Result<(), String> {
+        MacVideoRecorder::drain_completed(self)
+    }
+
+    fn begin_finish(&mut self) -> Result<(), String> {
         if self.finished {
             return Ok(());
         }
@@ -248,18 +261,29 @@ impl MacVideoRecorder {
         self.unsubmitted.clear();
         let mut error = [0 as c_char; ERROR_CAPACITY];
         let result = unsafe {
-            ghost_mac_recorder_finish(
-                self.handle,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                error.as_mut_ptr(),
-                ERROR_CAPACITY,
-            )
+            ghost_mac_recorder_begin_finish(self.handle, error.as_mut_ptr(), ERROR_CAPACITY)
         };
         if result < 0 {
             return Err(take_error(&error, "native recording: could not finish the file"));
         }
         Ok(())
+    }
+
+    fn poll_finish(&mut self) -> Option<Result<(), String>> {
+        let mut error = [0 as c_char; ERROR_CAPACITY];
+        match unsafe { ghost_mac_recorder_poll_finish(self.handle, error.as_mut_ptr(), ERROR_CAPACITY) } {
+            0 => None,
+            1 => Some(Ok(())),
+            _ => Some(Err(take_error(&error, "native recording: could not finish the file"))),
+        }
+    }
+
+    fn frames_encoded(&self) -> u64 {
+        MacVideoRecorder::frames_encoded(self)
+    }
+
+    fn duration_seconds(&self) -> f64 {
+        MacVideoRecorder::duration_seconds(self)
     }
 }
 
@@ -267,5 +291,122 @@ impl Drop for MacVideoRecorder {
     fn drop(&mut self) {
         // free() finalizes an unfinished file rather than leaving it headless.
         unsafe { ghost_mac_recorder_free(self.handle) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::outputs::{RecordingStopJob, StopPhase};
+    use std::time::{Duration, Instant};
+
+    /// The real writer: Stop returns at once, the render thread keeps
+    /// submitting frames while the file finalizes, and success arrives only
+    /// once AVAssetWriter reports the file complete.
+    #[test]
+    fn stopping_a_real_take_never_blocks_the_render_thread() {
+        let Some(gpu) = crate::ghost_forge::test_gpu() else {
+            eprintln!("no GPU; skipping");
+            return;
+        };
+        let (width, height) = (320u32, 180u32);
+        let slots = (0..4)
+            .map(|_| {
+                crate::RenderState::create_iosurface_texture(
+                    &gpu.device,
+                    width,
+                    height,
+                    wgpu::TextureFormat::Bgra8Unorm,
+                    "recorder test slot",
+                    wgpu::TextureUsages::COPY_DST,
+                    wgpu::TextureUses::COPY_DST,
+                )
+                .map(|(surface, texture)| CaptureSlot { surface, texture })
+                .expect("capture slot")
+            })
+            .collect::<Vec<_>>();
+        let path = std::env::temp_dir().join(format!("ga-mac-recorder-stop-{}.mp4", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut recorder = MacVideoRecorder::new(&path, width, height, 30, "high", slots).expect("open recorder");
+        let source = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("recorder test source"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8Unorm,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let frame = |recorder: &mut MacVideoRecorder| {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            recorder.capture(&mut encoder, &source, width, height);
+            gpu.queue.submit([encoder.finish()]);
+            recorder.submitted(&gpu.queue);
+        };
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(700) {
+            frame(&mut recorder);
+            let _ = gpu.device.poll(wgpu::PollType::Poll);
+            recorder.drain_completed().expect("drain");
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        let stop_at = Instant::now();
+        let mut job = RecordingStopJob::new(1, recorder, stop_at, None);
+        let mut longest_step = Duration::ZERO;
+        let mut steps = 0u32;
+        loop {
+            // The render loop keeps going: other work submits while the
+            // writer finalizes, and no step may hold it.
+            let encoder = gpu.device.create_command_encoder(&Default::default());
+            gpu.queue.submit([encoder.finish()]);
+            let _ = gpu.device.poll(wgpu::PollType::Poll);
+            let t = Instant::now();
+            let phase = job.step(Instant::now()).clone();
+            longest_step = longest_step.max(t.elapsed());
+            steps += 1;
+            if phase.terminal() {
+                match phase {
+                    StopPhase::Complete { frames, duration_seconds } => {
+                        assert!(frames > 5, "frames {frames}");
+                        assert!(duration_seconds > 0.3);
+                    }
+                    other => panic!("expected a complete file, got {other:?}"),
+                }
+                break;
+            }
+            assert!(stop_at.elapsed() < Duration::from_secs(20), "stop never finished");
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        eprintln!("[recorder test] stop took {:?} over {steps} steps; longest step {:?}", stop_at.elapsed(), longest_step);
+        assert!(longest_step < Duration::from_millis(50), "a stop step held the render thread for {longest_step:?}");
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        assert!(size > 1000, "file is {size} bytes");
+        drop(job);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A take with no frames must fail, not report success.
+    #[test]
+    fn an_empty_take_is_never_success() {
+        let Some(gpu) = crate::ghost_forge::test_gpu() else {
+            return;
+        };
+        let slots = vec![crate::RenderState::create_iosurface_texture(
+            &gpu.device, 64, 64, wgpu::TextureFormat::Bgra8Unorm, "slot",
+            wgpu::TextureUsages::COPY_DST, wgpu::TextureUses::COPY_DST,
+        )
+        .map(|(surface, texture)| CaptureSlot { surface, texture })
+        .expect("slot")];
+        let path = std::env::temp_dir().join(format!("ga-mac-recorder-empty-{}.mp4", std::process::id()));
+        let recorder = MacVideoRecorder::new(&path, 64, 64, 30, "high", slots).expect("open");
+        let mut job = RecordingStopJob::new(1, recorder, Instant::now(), None);
+        let t0 = Instant::now();
+        while !job.step(Instant::now()).terminal() {
+            assert!(t0.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(job.phase(), StopPhase::Failed { .. }));
+        let _ = std::fs::remove_file(&path);
     }
 }

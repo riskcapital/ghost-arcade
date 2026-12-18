@@ -101,13 +101,10 @@
   import DataHubPanel from './lib/components/datahub/DataHubPanel.svelte'; // W5 DataHub: opens from Settings → Data Feeds
   import InteractiveStudio from './lib/components/studio/InteractiveStudio.svelte';
   import {readMobileCalibration} from './lib/output/mobileCalibrationImport';
-  import { openScreenOutputList, screenPatternFrames, setScreenPatternFrames } from './lib/stores/screenOutputStatus';
+  import { openScreenOutputList, releaseScreenPattern, screenPatternIsCurrent, showScreenPattern } from './lib/stores/screenOutputStatus';
   import { fluxRegionsFor, receivePhoneFlux, setFluxRegionsSource } from './lib/output/phoneFlux';
   import { STRIPE_BLACK, STRIPE_CELLS, STRIPE_FRAME_LIMIT } from './lib/mobile/studio/structuredLightCodes';
   import { calibrationAssembler, offeredCalibration } from './lib/mobile/studio/calibrationTransfer';
-  import { PatternLease } from './lib/output/patternLease';
-  /** Who holds the projectors for scan patterns (one owner, an expiring lease, restored on release). */
-  const patternLease = new PatternLease(() => { const f = get(screenPatternFrames); return Object.keys(f).length ? { ...f } : null; }, setScreenPatternFrames);
   import {tick as studioTick} from 'svelte';
   import {defaultInteractive,validateScene as validateInteractiveScene,type InteractiveScene,type Interaction} from './lib/mobile/studio/interactive';
   import {liveWorldView, queueWorldAction, setLivePointer, setLiveWorldView} from './lib/interactive/interactiveLive';
@@ -750,6 +747,7 @@
   import { history, canUndo, canRedo, outputHistoryPatch, showHistoryRestore, type HistorySnapshot } from './lib/stores/history';
   import { selectedScreenId, selectedScreenMaskId, screenMaskPlacing } from './lib/stores/screens';
   import { clearAutosaveSnapshot, findAutosave, hasAutosave, readAutosave, writeAutosave } from './lib/storage/autosaveStore';
+  import { createAutosaveGate } from './lib/storage/autosaveGate';
   import { recentFiles } from './lib/stores/recentFiles';
   import { initLicense, destroyLicense } from './lib/stores/license';
   import { startUpdateChecker, stopUpdateChecker } from './lib/stores/updateChecker';
@@ -1674,6 +1672,8 @@
 
   // Auto-save & crash recovery state
   let autosaveInterval: ReturnType<typeof setInterval> | null = null;
+  /** The autosave gate's store subscriptions (released with the interval). */
+  let autosaveStoreWatch: Array<() => void> = [];
   // An autosave left by an earlier session that has not been recovered or
   // discarded yet. It is not this session's to clear.
   let autosaveFromEarlierSession = false;
@@ -1796,6 +1796,8 @@
       document.documentElement.classList.remove('native-primary-presenter');
       document.body.classList.remove('native-primary-presenter');
     }
+    for (const stop of autosaveStoreWatch) stop();
+    autosaveStoreWatch = [];
     if (autosaveInterval) {
       clearInterval(autosaveInterval);
       autosaveInterval = null;
@@ -2772,16 +2774,22 @@
     }
 
     // --- Auto-save interval: every 30 seconds ---
-    // A VJ show can have no mapping layers at all; its clips are worth keeping.
-    const hasVjClips = () => {
-      const vj = get(vjClipLauncher);
-      const anyClip = (grid: unknown) => Array.isArray(grid) && grid.some((row) => Array.isArray(row) && row.some(Boolean));
-      return anyClip(vj.clipGrid) || anyClip(vj.bankBClipGrid)
-        || (vj.blocks ?? []).some((block: any) => anyClip(block.clipGrid) || anyClip(block.bankBClipGrid));
-    };
+    // Edit signals for the autosave gate: any of these changing means the
+    // next tick must look; otherwise a clean, quiet project is not exported.
+    const autosaveGate = createAutosaveGate();
+    const touchAutosave = () => autosaveGate.touch();
+    let autosaveStep: unknown = null;
+    autosaveStoreWatch = [project, showTimeline, stage3dScene, vjClipLauncher, musicStudio, layerSequencer, keyframeTimeline,
+      projectionSimHistoryVersion, mediaRelinkVersion, vjEditVersion, automatedRecalls]
+      .map((store) => (store as { subscribe: (fn: () => void) => () => void }).subscribe(touchAutosave));
     autosaveInterval = setInterval(() => {
       // Nothing to recover while the recovery offer is still open.
       if (showRecoveryModal) return;
+      const step = history.currentStepId();
+      if (step !== autosaveStep || hasPendingHistorySnapshot() || studioUnrecordedEdit) autosaveGate.touch();
+      autosaveStep = step;
+      const now = Date.now();
+      if (!autosaveGate.shouldCheck(now)) return;
       // One export serves both the check and the autosave written below.
       let parts: ProjectDirtyParts | undefined;
       try {
@@ -2793,12 +2801,15 @@
       // Only unsaved work is worth recovering. Writing the autosave every
       // 30 s regardless (and clearing it only on Save or New) meant nearly
       // every launch offered to recover a project that had been saved.
-      if (!refreshUnsavedChanges(parts)) {
+      const dirty = refreshUnsavedChanges(parts);
+      autosaveGate.checked(now, dirty);
+      if (!dirty) {
         if (!autosaveFromEarlierSession) clearAutosave();
         return;
       }
-      const proj = get(project);
-      if (proj.layers.length > 0 || hasVjClips()) {
+      // Any unsaved work is kept, not only work with layers or VJ clips: a
+      // show-only, Stage-only or Studio-only project is recoverable too.
+      {
         autosaveFromEarlierSession = false;
         // A project too large for localStorage (a p5.js sketch carrying its
         // sounds, a Stage 3D scene with an inline model) is kept whole in
@@ -4922,17 +4933,16 @@
         // It names one open Screen and a frame; every other open Screen goes
         // black so only that projector lights the wall.
         const requestId = msg.requestId, seq = msg.seq;
-        /** The lease's owner: the scan's request id (one per phone run). */
-        const leaseOwner = String(requestId ?? '');
+        // The owner of the projector stripes for this request (see screenOutputStatus).
+        const patternOwner = String(requestId);
         const open = get(openScreenOutputList);
         // Desktop-driven run: the phone's camera is open and takes a photo
         // whenever asked. window.__gaAutoMap is the handle a run uses.
         const remote = ((window as any).__gaAutoMap ??= {
           camera: null, pending: new Map<number, (frame: any) => void>(), seq: 0, showing: null as unknown,
           screens: () => get(openScreenOutputList),
-          // A run started on this desktop holds the projectors through the same lease as a phone's.
-          show: (screenId: string, frame: number) => { const r = patternLease.show('desktop-run', Object.fromEntries(get(openScreenOutputList).map(s => [s.id, s.id === screenId ? frame : STRIPE_BLACK]))); if (!r.ok) throw new Error(r.error); },
-          clear: () => { patternLease.end('desktop-run'); },
+          show: (screenId: string, frame: number) => showScreenPattern('desktop', Object.fromEntries(get(openScreenOutputList).map(s => [s.id, s.id === screenId ? frame : STRIPE_BLACK]))),
+          clear: () => releaseScreenPattern('desktop'),
           grab() {
             if (!this.camera) return Promise.reject(new Error('No phone camera is waiting.'));
             const seq = ++this.seq;
@@ -4952,26 +4962,28 @@
             remote.pending.clear();
           }
           // The pairing server says so when the phone of a running scan disconnects: stop the stripes now.
-          if (remote.showing === requestId) { remote.showing = null; patternLease.end(leaseOwner); }
+          if (remote.showing === requestId) remote.showing = null;
+          releaseScreenPattern(patternOwner);
           break;
         }
         if (msg.op === 'frame') { const done = remote.pending.get(seq as number); remote.pending.delete(seq as number); done?.(msg); break; }
         if (msg.op === 'screens') {
           sendPhoneVisionSignal({ type: 'studio_automap_reply', requestId, seq, screens: open, cells: STRIPE_CELLS });
         } else if (msg.op === 'show' && open.some(s => s.id === msg.screenId) && Number.isInteger(msg.frame) && (msg.frame as number) >= 0 && (msg.frame as number) < STRIPE_FRAME_LIMIT) {
-          // One scan at a time holds the projectors (patternLease.ts); another is refused, not interleaved.
-          const held = patternLease.show(leaseOwner, Object.fromEntries(open.map(s => [s.id, s.id === msg.screenId ? (msg.frame as number) : STRIPE_BLACK])));
-          if (!held.ok) { sendPhoneVisionSignal({ type: 'studio_automap_reply', requestId, seq, error: held.error }); break; }
+          // The projectors are this request's until it ends or another scan takes them over.
+          const shownSeq = showScreenPattern(patternOwner, Object.fromEntries(open.map(s => [s.id, s.id === msg.screenId ? (msg.frame as number) : STRIPE_BLACK])));
           remote.showing = requestId;
           // Answer once the projector has had time to show it, with the raster it is drawn at now, so the
           // phone can tell if the Screen changed size after it planned the stripes (their bit counts would differ).
-          // A frame replaced (or a lease ended) meanwhile is not vouched for.
+          // A show replaced in the meantime is not acknowledged as shown.
           const target = open.find(s => s.id === msg.screenId)!;
-          setTimeout(() => { if (patternLease.stillShowing(leaseOwner, held.generation)) sendPhoneVisionSignal({ type: 'studio_automap_reply', requestId, seq, shown: true, width: target.width, height: target.height }); }, 120);
+          setTimeout(() => sendPhoneVisionSignal(screenPatternIsCurrent(patternOwner, shownSeq)
+            ? { type: 'studio_automap_reply', requestId, seq, shown: true, width: target.width, height: target.height }
+            : { type: 'studio_automap_reply', requestId, seq, error: 'Another scan took over the projector.' }), 120);
         } else if (msg.op === 'end') {
           if (remote.showing === requestId) remote.showing = null;
-          // Only the scan that holds the projectors puts back what they showed; a late end from another clears nothing.
-          patternLease.end(leaseOwner);
+          // Only the scan that owns the stripes clears them.
+          releaseScreenPattern(patternOwner);
           sendPhoneVisionSignal({ type: 'studio_automap_reply', requestId, seq, done: true });
         } else {
           sendPhoneVisionSignal({ type: 'studio_automap_reply', requestId, seq, error: open.length ? 'That Screen is not open on a display.' : 'Nothing is on a projector. Open the output (or a Screen, for several projectors) first.' });

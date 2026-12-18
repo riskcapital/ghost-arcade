@@ -80,7 +80,7 @@ import {
   type MidiLayer,
   type TrackPhase,
 } from './loopTrack';
-import type { AudioLoopTracks } from './audioLoopTracks';
+import type { AudioLoopTracks, DecodedLoop } from './audioLoopTracks';
 import { encodeWav } from './wav';
 import { showToast } from '../stores/errorToast';
 import { createAssetRefFromGeneratedBlob, pathToFileUrl, resolveAssetRefForRuntime, type AssetRef } from '../storage/assetRegistry';
@@ -230,6 +230,8 @@ const inflight = new Map<number, Promise<void>>();
 const gens: number[] = Array.from({ length: LOOP_TRACK_COUNT }, () => 0);
 const revs: number[] = Array.from({ length: LOOP_TRACK_COUNT }, () => 0);
 const bumpGen = (i: number) => { gens[i]++; revs[i]++; };
+/** Tracks a My loops load has reserved while its audio decodes. */
+const loadingInto = new Set<number>();
 
 /** What changed an audio track's layers, for Audio Lab's undo history. */
 export type AudioLoopCause = 'layer' | 'undo' | 'redo' | 'clear';
@@ -1330,7 +1332,7 @@ export function openTrackInFullEditor(i: number, setEditorId: (id: string | null
 /** The first track with nothing on it, of a kind (or any), or -1. */
 export function firstEmptyTrack(kind?: 'midi' | 'audio'): number {
   for (let i = 0; i < LOOP_TRACK_COUNT; i++) {
-    if (phaseOf(i) === 'empty' && (!kind || track(i).kind === kind)) return i;
+    if (phaseOf(i) === 'empty' && !loadingInto.has(i) && (!kind || track(i).kind === kind)) return i;
   }
   return -1;
 }
@@ -1799,7 +1801,7 @@ export async function loadUserLoopToTrack(id: string, target?: number): Promise<
   if (!loop) return -1;
   const kind = loop.kind;
   let i = target ?? selectedLoopTrack();
-  if (track(i)?.kind !== kind || phaseOf(i) !== 'empty') i = firstEmptyTrack(kind);
+  if (track(i)?.kind !== kind || phaseOf(i) !== 'empty' || loadingInto.has(i)) i = firstEmptyTrack(kind);
   if (i < 0) {
     loopNotice('No empty loop track');
     return -1;
@@ -1808,7 +1810,21 @@ export async function loadUserLoopToTrack(id: string, target?: number): Promise<
     const audio = audioEngine();
     // A new take on this track: writes or restores still under way for it stand down.
     bumpGen(i);
-    if (!audio || !loop.wav || !(await audio.load(i, loop.wav, loop.bars))) return -1;
+    if (!audio || !loop.wav) return -1;
+    // Reserve the track while decoding, so another load picks a different
+    // one. Only this reservation may install: a recording, Clear, a project
+    // change or another load on this track moves its generation on, and a
+    // decode that finishes after that is dropped without touching the track.
+    const gen = gens[i];
+    loadingInto.add(i);
+    let decoded: DecodedLoop | null;
+    try {
+      decoded = await audio.decode(loop.wav);
+    } finally {
+      loadingInto.delete(i);
+    }
+    if (!decoded || gens[i] !== gen || audioEngine() !== audio || phaseOf(i) !== 'empty') return -1;
+    audio.install(i, decoded, loop.bars);
     musicStudio.updateLoopTrack(i, { name: loop.name, savedId: loop.id });
     audio.setLevel(i, track(i).muted ? 0 : track(i).level);
     rts[i].phase = 'stopped';

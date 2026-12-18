@@ -81,8 +81,10 @@
   for(const projector of scan){try{const m=mapSurface(projector,outline);if(!best||m.agree>best.agree)best={projector,...m};}catch(e){why=e instanceof Error?e.message:'';}}
   if(!best)throw new Error(why||'This surface could not be mapped.');return best;}
  let framing=false,preview:HTMLVideoElement,autoCamera:(AutoMapCamera&{stop():void;setTurn?(turn:0|90|180|270):void})|undefined;
- async function openAuto(){clearTimeout(verifyTimer);verifyUntil=0;if(autoCamera)closeAuto();framing=true;message='Starting the camera…';const held=await uprightTurn();await tick();try{autoCamera=await openAutoMapCamera(preview,held.turn);stopRemote=remote?.(autoCamera);message='';}catch(e){framing=false;message=e instanceof Error?e.message:'The camera could not start.';}}
- function closeAuto(){clearTimeout(verifyTimer);clearInterval(verifyTick);verifyUntil=0;stopRemote?.();stopRemote=undefined;autoCamera?.stop();autoCamera=undefined;framing=false;}
+ /** The camera open under way: closing (or leaving the workshop) cancels it, so a camera that arrives late is released rather than installed. */
+ let opening:AbortController|undefined;
+ async function openAuto(){clearTimeout(verifyTimer);verifyUntil=0;closeAuto();const own=new AbortController();opening=own;framing=true;message='Starting the camera…';try{const held=await uprightTurn();if(own.signal.aborted)return;await tick();if(own.signal.aborted)return;const camera=await openAutoMapCamera(preview,held.turn,own.signal);if(own.signal.aborted){camera.stop();return;}opening=undefined;autoCamera=camera;stopRemote=remote?.(autoCamera);message='';}catch(e){if(own.signal.aborted)return;opening=undefined;framing=false;message=e instanceof Error?e.message:'The camera could not start.';}}
+ function closeAuto(){opening?.abort();opening=undefined;clearTimeout(verifyTimer);clearInterval(verifyTick);verifyUntil=0;stopRemote?.();stopRemote=undefined;autoCamera?.stop();autoCamera=undefined;framing=false;}
  /** The scan in progress, so Stop can end it between photos. */
  let running:AbortController|undefined;
  // After a scan the camera stays on for a few minutes while the results show, so the desktop can

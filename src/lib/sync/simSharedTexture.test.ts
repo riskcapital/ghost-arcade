@@ -72,3 +72,23 @@ describe('SimSharedTextureFeed', () => {
     expect(feed.reason).toBe('no core output');
   });
 });
+
+describe('shared texture owners in one window', () => {
+  it('a feed closing does not pull the texture from the loupe; the last owner releases it', async () => {
+    vi.resetModules();
+    const { claimSimSharedTexture, releaseSimSharedTexture, SimSharedTextureFeed } = await import('./simSharedTexture');
+    const detach = vi.fn();
+    install({ available: true, error: () => '', attach: async () => ({ ok: true }), info: () => null, frame: () => null, detach });
+    const feed = new SimSharedTextureFeed(true);
+    feed.texture(); // the Stage Sim feed starts using it
+    const loupe = {};
+    claimSimSharedTexture(loupe);
+    feed.dispose();
+    expect(detach).not.toHaveBeenCalled();
+    releaseSimSharedTexture(loupe);
+    expect(detach).toHaveBeenCalledTimes(1);
+    // Releasing again is a no-op.
+    releaseSimSharedTexture(loupe);
+    expect(detach).toHaveBeenCalledTimes(1);
+  });
+});

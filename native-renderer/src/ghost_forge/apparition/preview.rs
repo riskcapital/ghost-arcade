@@ -12,10 +12,17 @@ const H: u32 = 360;
 // Master bands travel on every poll, including frames without a graph edit.
 type Request = (u64, Option<Value>, [[f32; 4]; 3]);
 
+/// What the monitor's worker hands back: a JPEG of one revision, or why
+/// it could not draw one.
+enum Frame {
+    Jpeg { revision: u64, jpeg: Vec<u8> },
+    Error { revision: u64, error: String },
+}
+
 struct Monitor {
     session: String,
     request: SyncSender<Request>,
-    frame: Receiver<Value>,
+    frame: Receiver<Frame>,
 }
 thread_local! {static MONITOR: std::cell::RefCell<Option<Monitor>> = const {std::cell::RefCell::new(None)};}
 
@@ -41,7 +48,16 @@ pub(super) fn poll(device: &wgpu::Device, queue: &wgpu::Queue, p: &Value, audio:
             });
         }
         let monitor = slot.as_ref().unwrap();
-        let mut reply = monitor.frame.try_recv().unwrap_or_else(|_| json!({}));
+        // `bytes`: the JPEG leaves as raw bytes (`jpeg_b64`, a Buffer with
+        // reply_bytes) instead of base64 text, for a monitor that shows it
+        // as a blob rather than a data URL.
+        let as_bytes = p["bytes"] == true;
+        let mut reply = match monitor.frame.try_recv() {
+            Ok(Frame::Jpeg { revision, jpeg }) if as_bytes => json!({ "revision": revision, "jpeg_b64": crate::ipc_frames::outbound_bytes(jpeg) }),
+            Ok(Frame::Jpeg { revision, jpeg }) => json!({ "revision": revision, "jpeg": base64::engine::general_purpose::STANDARD.encode(jpeg) }),
+            Ok(Frame::Error { revision, error }) => json!({ "revision": revision, "error": error }),
+            Err(_) => json!({}),
+        };
         // The Studio's Audition bar (or an agent's test hit) may stand in for the master bands.
         let audio = audition_audio(p).unwrap_or(audio);
         let req = (p["revision"].as_u64().unwrap_or(0), p.get("scene").cloned(), audio);
@@ -88,7 +104,7 @@ fn run(
     device: wgpu::Device,
     queue: wgpu::Queue,
     rx: Receiver<Request>,
-    tx: SyncSender<Value>,
+    tx: SyncSender<Frame>,
 ) {
     let size = wgpu::Extent3d {
         width: W,
@@ -116,6 +132,9 @@ fn run(
     });
     let mut scene = None;
     let start = Instant::now();
+    // Reused every frame: the packed RGB and the size the last JPEG needed.
+    let mut rgb: Vec<u8> = Vec::with_capacity((W * H * 3) as usize);
+    let mut jpeg_capacity = 64 * 1024;
     while let Ok((revision, update, audio)) = rx.recv_timeout(Duration::from_secs(5)) {
         if let Some(value) = update {
             scene = Some((revision, ForgeSceneDesc::from_params(&value)));
@@ -144,7 +163,7 @@ fn run(
             None,
         );
         if let Some(error) = layer.splat_error.take() {
-            let _ = tx.try_send(json!({"revision":revision,"error":error}));
+            let _ = tx.try_send(Frame::Error { revision, error });
             scene = None;
             continue;
         }
@@ -165,15 +184,15 @@ fn run(
         if device.poll(wgpu::PollType::wait_indefinitely()).is_err() {
             break;
         }
-        let mut jpeg = Vec::new();
+        let mut jpeg = Vec::with_capacity(jpeg_capacity);
         {
             let Ok(bytes) = buffer.slice(..).get_mapped_range() else {
                 break;
             };
-            let rgb: Vec<u8> = bytes
-                .chunks_exact(4)
-                .flat_map(|p| [p[0], p[1], p[2]])
-                .collect();
+            rgb.clear();
+            for p in bytes.chunks_exact(4) {
+                rgb.extend_from_slice(&p[..3]);
+            }
             if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 87)
                 .encode(&rgb, W, H, image::ExtendedColorType::Rgb8)
                 .is_err()
@@ -182,6 +201,45 @@ fn run(
             }
         }
         buffer.unmap();
-        let _=tx.try_send(json!({"revision":revision,"jpeg":base64::engine::general_purpose::STANDARD.encode(jpeg)}));
+        jpeg_capacity = jpeg_capacity.max(jpeg.len());
+        let _ = tx.try_send(Frame::Jpeg { revision, jpeg });
+    }
+}
+
+#[cfg(test)]
+mod monitor_tests {
+    use serde_json::json;
+
+    /// The private monitor answers with raw JPEG bytes when asked (`bytes`),
+    /// and with base64 text otherwise (the Random judge and agent previews).
+    #[test]
+    fn the_monitor_sends_bytes_when_asked_and_text_otherwise() {
+        let Some(gpu) = crate::ghost_forge::test_gpu() else { return };
+        let audio = [[0f32; 4]; 3];
+        let ask = |session: &str, bytes: bool, scene: bool| {
+            let p = json!({ "session": session, "revision": 1, "bytes": bytes,
+                // The cheapest scene: this checks the transport, not how fast
+                // a look renders (a software adapter takes seconds per goo frame).
+                "scene": if scene { json!({ "forge": { "producers": [] } }) } else { serde_json::Value::Null } });
+            let p = if scene { p } else { let mut p = p; p.as_object_mut().unwrap().remove("scene"); p };
+            super::poll(&gpu.device, &gpu.queue, &p, audio)
+        };
+        for (session, bytes, field) in [("bytes", true, "jpeg_b64"), ("text", false, "jpeg")] {
+            // The scene goes along until the worker has taken it (as the Studio's monitor does).
+            let mut sent = ask(session, bytes, true)["accepted"] == true;
+            let start = std::time::Instant::now();
+            let reply = loop {
+                let reply = ask(session, bytes, !sent);
+                sent = sent || reply["accepted"] == true;
+                if reply.get(field).is_some() || start.elapsed() > std::time::Duration::from_secs(90) {
+                    break reply;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            };
+            let value = reply.get(field).and_then(|v| v.as_str()).unwrap_or("");
+            assert!(value.len() > 100, "{session}: {reply}");
+            assert_eq!(reply.get(if bytes { "jpeg" } else { "jpeg_b64" }), None);
+            super::poll(&gpu.device, &gpu.queue, &json!({ "session": session, "close": true }), audio);
+        }
     }
 }

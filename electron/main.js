@@ -4128,12 +4128,21 @@ async function stopCoreNativeRecording(rec) {
   let frames = 0;
   let coreDuration = 0;
   try {
-    const stopped = await nativeRendererBroker.invoke('native_renderer_stop_native_recording', {});
-    frames = Number(stopped?.frames ?? 0);
-    coreDuration = Number(stopped?.duration_seconds ?? 0);
+    // The core answers at once and finalizes off the render loop; this
+    // waits for the writer's own verdict. A failed take keeps its file on
+    // disk for recovery and is never muxed or published.
+    const result = await require('./native-recording-stop.cjs')
+      .stopCoreRecordingJob((method, args) => nativeRendererBroker.invoke(method, args));
+    if (!result.ok) {
+      await rec.audioTap?.cancel().catch(() => null);
+      console.warn(`[NativeRec] take did not finalize (file kept at ${rec.outputPath}): ${result.error}`);
+      return { success: false, error: `Native recording failed to finalize: ${result.error}`, recoveryPath: rec.outputPath };
+    }
+    frames = result.frames;
+    coreDuration = result.durationSeconds;
   } catch (err) {
     await rec.audioTap?.cancel().catch(() => null);
-    return { success: false, error: `Native recording failed to finalize: ${err?.message || err}` };
+    return { success: false, error: `Native recording failed to finalize: ${err?.message || err}`, recoveryPath: rec.outputPath };
   }
   if (frames <= 0) {
     await rec.audioTap?.cancel().catch(() => null);
