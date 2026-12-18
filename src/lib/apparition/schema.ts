@@ -14,17 +14,26 @@ import { isInk } from '../forge/inkIds';
  */
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { isEnvironmentRoom, type EnvironmentRoom } from '$lib/forge/environmentRooms';
+import { SIGNAL_SLOTS, isSigRef, normalizeSlots, type SignalSlot } from './signals';
 
 export const APPARITION_SCHEMA_VERSION = 1;
-/** Kernel parameter slots: the first 16 controls, in order, are param(0)..param(15). */
-export const PARAM_SLOTS = 16;
-export const MAX_MESHES = 2;
-export const MAX_VERTICES = 400_000;
+/** Kernel parameter slots: the first 64 controls, in order, are param(0)..param(63). */
+export const PARAM_SLOTS = 64;
+/** Meshes one system may draw. */
+export const MAX_MESHES = 8;
+/** Vertices all of a system's meshes may hold together (a 100,000-block scatter is 2.4 million). */
+export const MAX_VERTICES = 2_600_000;
+/** Vertices one mesh may hold. */
+export const MAX_MESH_VERTICES = 2_400_000;
 export const MAX_STEPS = 192;
 export const MAX_LANES = 33;
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
 
-export type MeshKind = 'strip' | 'blocks';
+export type MeshKind = 'strip' | 'blocks' | 'sdf' | 'sim';
+/** Particles one simulation may run (64 bytes each, twice: last frame and this). */
+export const SIM_MAX = 100_000;
+/** The finest SDF surface grid (64³ cells). */
+export const SDF_MAX_RES = 64;
 export type GlassCore = 'lattice' | 'blobs' | 'fold' | 'still';
 /** A number, or `$key` for a control's value. */
 export type Ref<T> = T | string;
@@ -90,6 +99,8 @@ export interface MeshDecl {
   count?: number | string;
   castsShadow: boolean;
   material: MeshMaterial;
+  /** SDF surfaces: the grid's half extent around (0, 0.9, 0), metres. */
+  extent?: number;
 }
 
 export interface GlassDecl {
@@ -272,6 +283,8 @@ export interface EnvironmentDecl {
 }
 
 export interface StageDecl {
+  /** 2D passes over the finished picture (Atmosphere & Feedback, custom fx code). */
+  post?: { passes: PostPass[]; picture?: string };
   camera?: {
     orbit?: number;
     distance?: number;
@@ -357,6 +370,8 @@ export interface ApparitionManifest {
   looks: ApparitionLook[];
   stage: StageDecl;
   capabilities?: ApparitionCapability[];
+  /** The signal bus's slots (signals.ts): live numbers settings follow through `{ "$sig": slot }`. */
+  signals?: SignalSlot[];
 }
 
 export interface ApparitionBundle {
@@ -380,6 +395,8 @@ export function issueText(issue: BundleIssue): string {
 }
 
 export function meshVertices(kind: MeshKind, strips: number, steps: number, lanes: number): number {
+  if (kind === 'sdf') return strips ** 3;
+  if (kind === 'sim') return strips * 24;
   return kind === 'blocks' ? strips * 24 : strips * (steps + 1) * lanes;
 }
 
@@ -441,8 +458,14 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
     }
   });
 
+  const signalCount = Array.isArray(raw.signals) ? Math.min(SIGNAL_SLOTS, raw.signals.length) : 0;
+  if (Array.isArray(raw.signals) && raw.signals.length > SIGNAL_SLOTS) bad(`declares ${raw.signals.length} signals; the limit is ${SIGNAL_SLOTS}`);
   const refOk = (where: string, v: unknown, check: (v: unknown) => boolean) => {
     if (v === undefined) return;
+    if (isSigRef(v)) {
+      if (v.$sig >= signalCount) bad(`${where}: signal ${v.$sig} is not declared in signals`);
+      return;
+    }
     if (typeof v === 'string' && v.startsWith('$')) {
       if (!keys.has(v.slice(1))) bad(`${where}: "${v}" names no control`);
       return;
@@ -460,10 +483,10 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
       bad(`${where}: must be an object`);
       return [];
     }
-    const kind: MeshKind = m.kind === 'blocks' ? 'blocks' : 'strip';
-    if (m.kind !== undefined && m.kind !== 'strip' && m.kind !== 'blocks') bad(`${where}: kind must be "strip" or "blocks"`);
+    const kind: MeshKind = m.kind === 'blocks' ? 'blocks' : m.kind === 'sdf' ? 'sdf' : m.kind === 'sim' ? 'sim' : 'strip';
+    if (m.kind !== undefined && !['strip', 'blocks', 'sdf', 'sim'].includes(m.kind)) bad(`${where}: kind must be "strip", "blocks", "sdf" or "sim"`);
     const int = (v: unknown, lo: number, hi: number, d: number) => (isNum(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d);
-    const maxStrips = int(m.maxStrips, 1, 16384, 64);
+    const maxStrips = kind === 'sdf' ? int(m.maxStrips, 8, SDF_MAX_RES, 48) : kind === 'strip' ? int(m.maxStrips, 1, 16384, 64) : int(m.maxStrips, 1, SIM_MAX, 64);
     const steps = kind === 'strip' ? int(m.steps, 2, MAX_STEPS, 64) : 1;
     const lanes = kind === 'strip' ? int(m.lanes, 3, MAX_LANES, 9) : 1;
     vertices += meshVertices(kind, maxStrips, steps, lanes);
@@ -499,6 +522,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
     return [{
       name: typeof m.name === 'string' && m.name ? m.name.slice(0, 40) : `Mesh ${i + 1}`,
       kind, maxStrips, steps, lanes, count,
+      ...(kind === 'sdf' ? { extent: isNum(m.extent) ? Math.min(6, Math.max(0.2, m.extent)) : 1.25 } : {}),
       castsShadow: m.castsShadow !== false,
       material: {
         albedo: mat.albedo, metallic: mat.metallic, roughness: mat.roughness, clearcoat: mat.clearcoat, glow: mat.glow,
@@ -559,6 +583,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
       category: typeof raw.category === 'string' && raw.category ? raw.category.slice(0, 32) : 'Custom',
       tags: Array.isArray(raw.tags) ? raw.tags.filter((t: unknown) => typeof t === 'string').slice(0, 12) : [],
       meshes, glass, motion, controls, looks, stage, capabilities,
+      ...(signalCount ? { signals: normalizeSlots(raw.signals) } : {}),
     },
   };
 }
@@ -573,7 +598,7 @@ function normalizeStage(
     const c = s.camera;
     out.camera = {};
     for (const k of ['orbit', 'distance', 'height', 'lens', 'focus', 'fStop', 'orbitSpeed', 'dolly', 'dollyPeriod', 'drift'] as const) {
-      if (isNum(c[k])) out.camera[k] = c[k];
+      if (isNum(c[k]) || isSigRef(c[k])) out.camera[k] = c[k] as number;
     }
     if (isVec3(c.target)) out.camera.target = c.target;
   }
@@ -611,15 +636,15 @@ function normalizeStage(
       }];
     });
   }
-  if (isObject(s.fog) && isNum(s.fog.density)) {
-    out.fog = { density: s.fog.density };
+  if (isObject(s.fog) && (isNum(s.fog.density) || isSigRef(s.fog.density))) {
+    out.fog = { density: s.fog.density as number };
     if (isNum(s.fog.mist) && s.fog.mist > 0) out.fog.mist = Math.min(1, s.fog.mist);
   }
   if (isObject(s.optics)) {
     const o = s.optics;
     out.optics = {
-      bloom: isNum(o.bloom) ? o.bloom : undefined,
-      exposure: isNum(o.exposure) ? o.exposure : undefined,
+      bloom: isNum(o.bloom) || isSigRef(o.bloom) ? (o.bloom as number) : undefined,
+      exposure: isNum(o.exposure) || isSigRef(o.exposure) ? (o.exposure as number) : undefined,
       ...(typeof o.taa === 'boolean' ? { taa: o.taa } : {}),
       ...(o.mirrorRoom === true ? { mirrorRoom: true } : {}),
       ...(['off', 'mirror', 'water'].includes(o.mirrorFloor) ? { mirrorFloor: o.mirrorFloor } : {}),
@@ -642,6 +667,7 @@ function normalizeStage(
     const fields: Record<string, Ref<number>> = {};
     for (const [name, v] of Object.entries(data)) {
       if (isNum(v) || (typeof v === 'string' && v.startsWith('$'))) fields[name] = v;
+      else if (isSigRef(v)) fields[name] = v as unknown as Ref<number>;
     }
     out[key] = fields;
   }
@@ -784,6 +810,22 @@ function normalizeStage(
     if (isObject(s.inkPlate) && typeof s.inkPlate.sceneId === 'string' && isInk(s.inkPlate.sceneId))
       out.inkPlate = clean(s.inkPlate, 0) as Record<string, unknown>;
   }
+  if (isObject(s.post) && Array.isArray(s.post.passes)) {
+    const passes = s.post.passes.slice(0, POST_PASSES).flatMap((pass: unknown, i: number) => {
+      if (!isObject(pass) || !['feedback', 'warp', 'custom'].includes(pass.kind as string)) {
+        bad(`stage.post.passes[${i}]: kind must be feedback, warp or custom`);
+        return [];
+      }
+      const params = (Array.isArray(pass.params) ? pass.params : []).slice(0, 16);
+      params.forEach((v: unknown, k: number) => refOk(`stage.post.passes[${i}].params[${k}]`, v, isNum));
+      refOk(`stage.post.passes[${i}].mix`, pass.mix, isNum);
+      const code = typeof pass.code === 'string' ? pass.code : '';
+      if (code.length > 64 * 1024) bad(`stage.post.passes[${i}].code is over 64 KB`);
+      return [{ kind: pass.kind as PostPass['kind'], params, ...(pass.mix !== undefined ? { mix: pass.mix } : {}), ...(code ? { code } : {}) }];
+    });
+    const picture = typeof s.post.picture === 'string' && s.post.picture.length <= 80 ? s.post.picture : undefined;
+    if (passes.length) out.post = { passes, ...(picture ? { picture } : {}) };
+  }
   if (isObject(s.particles)) {
     const pt = s.particles;
     for (const k of ['count', 'size', 'flow']) refOk(`stage.particles.${k}`, pt[k], isNum);
@@ -836,6 +878,15 @@ function normalizeStage(
     out.goo = goo;
   }
   return out;
+}
+
+/** 2D passes a system's picture may run through. */
+export const POST_PASSES = 6;
+export interface PostPass {
+  kind: 'feedback' | 'warp' | 'custom';
+  params: Array<Ref<number>>;
+  mix?: Ref<number>;
+  code?: string;
 }
 
 /** Stage controls every bundle gets after its own (not kernel params). */

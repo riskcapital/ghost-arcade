@@ -7,12 +7,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke } from '$lib/bridge';
+  import { previewBusy } from './judgeRender';
 
   interface Props {
     /** The scene JSON to render, or '' when there is nothing to show. */
     scene: string;
     /** Live values share the draft revision, so matching frames stay valid as audio changes. */
     liveScene?: () => Record<string, unknown> | undefined;
+    /** The Audition bar's bands for the core (three rows of four), or null for the master bands. */
+    liveAudio?: () => number[][] | null;
     /** Badge text, e.g. "Result · rev 14". */
     label: string;
     /** Amber warning when the picture is older than the draft. */
@@ -25,7 +28,7 @@
     /** Each new frame (a JPEG data URL) with the scene it shows. */
     onframe?: (jpeg: string, scene: string) => void;
   }
-  let { scene, liveScene, label, warning = '', onwarning, still = '', hold = false, onframe }: Props = $props();
+  let { scene, liveScene, liveAudio, label, warning = '', onwarning, still = '', hold = false, onframe }: Props = $props();
 
   let session = crypto.randomUUID();
   let image = $state('');
@@ -61,10 +64,13 @@
       if (closed) return;
       const current = revision;
       const value = scene;
-      if (!paused && !hold && value) {
+      // Another private render (an agent's preview, a thumbnail) has the core's one preview: wait, then send again.
+      if (previewBusy()) sent = -1;
+      if (!paused && !hold && !previewBusy() && value) {
         try {
           const live = liveScene?.();
-          const reply = await request({ revision: current, ...(live || sent !== current ? { scene: live ?? JSON.parse(value) } : {}) });
+          const audio = liveAudio?.();
+          const reply = await request({ revision: current, ...(audio ? { audio } : {}), ...(live || sent !== current ? { scene: live ?? JSON.parse(value) } : {}) });
           if (!closed && current === revision) {
             if (!reply || reply.restart) {
               sent = -1;

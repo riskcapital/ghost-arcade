@@ -914,9 +914,17 @@ function forgeShaderLayerParams(
   if (forgeShader.startsWith('apparition:')) {
     const params = specterParamsAtBackgroundOpacity(layer.gpuLayerContent?.params, layerBackgroundOpacity(layer));
     // A Dancer node's field: this frame's skeleton (dancer/dancerField.ts).
-    const scene = applyDancerFields(apparitionLayerParams(forgeShader, params, liveEmittersFor(layer.id), motion), {
+    const now = engineNowMs() / 1000;
+    const scene = applyDancerFields(apparitionLayerParams(forgeShader, params, liveEmittersFor(layer.id), motion, { key: layer.id, time: now }), {
       time: engineNowMs() / 1000, aspect: apparitionOutputAspect(), key: layer.id, pulse: motion?.pulse ?? 0,
     });
+    // A Live picture names a layer: its current frame.
+    const post = (scene as { forge?: { post?: { picture?: string } } }).forge?.post;
+    if (post?.picture?.startsWith('layer:')) {
+      const name = post.picture.slice(6);
+      const other = layers?.find((l) => l.id !== layer.id && (l.id === name || l.name === name));
+      post.picture = other ? `layer-frame:${other.id}` : undefined;
+    }
     return withQualityTier(withAudioMotion(scene, motion), quality);
   }
   if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {

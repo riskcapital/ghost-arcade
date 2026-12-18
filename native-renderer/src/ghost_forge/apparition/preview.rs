@@ -42,6 +42,8 @@ pub(super) fn poll(device: &wgpu::Device, queue: &wgpu::Queue, p: &Value, audio:
         }
         let monitor = slot.as_ref().unwrap();
         let mut reply = monitor.frame.try_recv().unwrap_or_else(|_| json!({}));
+        // The Studio's Audition bar (or an agent's test hit) may stand in for the master bands.
+        let audio = audition_audio(p).unwrap_or(audio);
         let req = (p["revision"].as_u64().unwrap_or(0), p.get("scene").cloned(), audio);
         match monitor.request.try_send(req) {
             Ok(()) => reply["accepted"] = json!(true),
@@ -53,6 +55,33 @@ pub(super) fn poll(device: &wgpu::Device, queue: &wgpu::Queue, p: &Value, audio:
         }
         reply
     })
+}
+
+/// `audio`: three rows of four numbers ([level, bass, mid, treble], [high, beat, phase, bpm], [centroid, kick, snare, active]).
+pub(super) fn audition_audio(p: &Value) -> Option<[[f32; 4]; 3]> {
+    let rows = p.get("audio")?.as_array()?;
+    if rows.len() != 3 {
+        return None;
+    }
+    let mut out = [[0f32; 4]; 3];
+    for (dst, row) in out.iter_mut().zip(rows) {
+        let row = row.as_array()?;
+        for (d, x) in dst.iter_mut().zip(row) {
+            *d = x.as_f64().filter(|n| n.is_finite()).unwrap_or(0.).clamp(-1e4, 1e4) as f32;
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod audition_tests {
+    #[test]
+    fn audition_bands_stand_in_for_the_master_bands() {
+        let p = serde_json::json!({ "audio": [[0.5, 1, 0, 0], [0, 1, 0.25, 120], [0, 1, 0, 1]] });
+        assert_eq!(super::audition_audio(&p).unwrap()[2][1], 1.0);
+        assert!(super::audition_audio(&serde_json::json!({})).is_none());
+        assert!(super::audition_audio(&serde_json::json!({ "audio": [[1]] })).is_none());
+    }
 }
 
 fn run(

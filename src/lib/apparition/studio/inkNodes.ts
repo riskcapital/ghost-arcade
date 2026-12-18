@@ -7,10 +7,9 @@ import type { PortType } from './graph';
 const controls = inkDefs.flatMap((d) => d.paramSchema);
 function settings(keys: string): ParamDef[] {
   return keys.split(' ').map((key): ParamDef => {
-    // The layer panel picks landmark kinds with checkboxes now; a Studio graph
-    // still routes one kind (0 off, 1–4), which ink.ts's structureMask reads.
-    if (key === 'shrine') return { key, kind: 'int', label: '0 Off · 1 Abbey · 2 Spires · 3 Eye · 4 Rings', min: 0, max: 4, step: 1, default: 0 };
     const p = controls.find((c) => c.key === key);
+    // Landmark kinds: one checkbox each, several in the same flight (ink.ts structureMask).
+    if (p?.kind === 'toggle') return { key, kind: 'toggle', label: p.label, default: false };
     if (p?.kind === 'color') return { key, kind: 'color', label: p.label, default: p.default };
     if (p?.kind !== 'slider') throw new Error('Unknown Ink setting ' + key);
     const names: Record<string, string> = {
@@ -75,8 +74,8 @@ export const INK_BRANCHES = [
   branch(
     'inkArchitecture',
     'Alien Shrines',
-    'shrine ruins spire_size',
-    'Place abbeys, spires, eyes or suspended rings on the mountain walls in forward flight.',
+    'shrineAbbey shrineSpires shrineEye shrineRings ruins spire_size',
+    'Tick any mix of monasteries, cathedrals, basalt forks and ring sanctuaries for the mountain walls in forward flight.',
   ),
   branch(
     'inkTraffic',

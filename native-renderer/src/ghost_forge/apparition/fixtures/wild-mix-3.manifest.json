@@ -1,0 +1,311 @@
+{
+  "schemaVersion": 1,
+  "capabilities": [
+    "fluid"
+  ],
+  "id": "wild-mix-3",
+  "label": "Wild mix R",
+  "author": "",
+  "description": "A Wild mix draw: goo crossed with other families.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Fault Slabs",
+      "kind": "blocks",
+      "maxStrips": 108,
+      "steps": 1,
+      "lanes": 1,
+      "count": 108,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.68,
+          0.3112,
+          0.3587
+        ],
+        "metallic": 0.35,
+        "roughness": 0.3,
+        "clearcoat": 0.85,
+        "glow": 4
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "signals": [
+    {
+      "kind": "source",
+      "source": "motion:pulse",
+      "feel": {
+        "smooth": 0.53,
+        "punch": 0.15,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 0,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "map",
+      "of": 0,
+      "range": [
+        0.522,
+        1.449
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "onset:vocal",
+      "feel": {
+        "smooth": 0.08,
+        "punch": 0.59,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 3,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "map",
+      "of": 3,
+      "range": [
+        -8.704,
+        10.938
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "onset:bass",
+      "feel": {
+        "smooth": 0.08,
+        "punch": 0.59,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 6,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "map",
+      "of": 6,
+      "range": [
+        0.463,
+        1.453
+      ]
+    }
+  ],
+  "stage": {
+    "camera": {
+      "orbit": 0.2,
+      "distance": 4,
+      "height": 1.05,
+      "target": [
+        0,
+        0.95,
+        0
+      ],
+      "lens": 50,
+      "focus": 3.2,
+      "fStop": 3.2,
+      "orbitSpeed": 0.06
+    },
+    "lights": [
+      {
+        "position": [
+          -2,
+          3.8,
+          2.6
+        ],
+        "color": [
+          1,
+          0.8433697303921693,
+          0.7226724536002546
+        ],
+        "intensity": 1500,
+        "angle": 0.47
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          1,
+          0.5234431552143247,
+          0.6523701054108211
+        ],
+        "intensity": 1700,
+        "angle": 0.47
+      }
+    ],
+    "smoke": {
+      "density": 0.3,
+      "lift": 0.48,
+      "swirl": 0.9,
+      "smokeSpeed": 1,
+      "smokeWind": 0.08,
+      "smokeTurbulence": {
+        "$sig": 2
+      },
+      "smokeWrap": 0.88,
+      "smokeLife": 2.8,
+      "smokeWidth": 0.58,
+      "smokeX": 0,
+      "smokeY": 0.19,
+      "smokeZ": 0.08,
+      "smokeTint": [
+        0.8751,
+        0.5234,
+        0.687
+      ]
+    },
+    "goo": {
+      "finish": "chrome",
+      "motion": "tendrils",
+      "background": "sweep",
+      "centre": "none",
+      "centreFinish": "auto",
+      "colorA": [
+        1,
+        0.4205,
+        0.0478
+      ],
+      "colorB": [
+        0.7667,
+        0.1975,
+        0.0303
+      ],
+      "beadColor": [
+        0.0582,
+        0.3838,
+        0.4647
+      ],
+      "backdropTop": [
+        0.8592,
+        0.8122,
+        0.7969
+      ],
+      "backdropLow": [
+        0.5605,
+        0.4995,
+        0.5114
+      ],
+      "centreColor": [
+        1,
+        1,
+        1
+      ],
+      "center": [
+        0,
+        0.95,
+        0
+      ],
+      "floor": false,
+      "swirl": 0.6,
+      "swirlScale": 1.6,
+      "count": 200,
+      "sizeMin": 0.012,
+      "sizeMax": 0.03,
+      "spread": 1.35,
+      "flow": 1.5,
+      "flowScale": 1.3,
+      "speed": 1,
+      "cohesion": 0.9,
+      "merge": 0.035,
+      "stretch": 0.5,
+      "wobble": 0.3,
+      "gravity": {
+        "$sig": 5
+      },
+      "drag": 0.9,
+      "splash": 3,
+      "react": {
+        "$sig": 8
+      },
+      "roughness": 0.05,
+      "glow": 0,
+      "ior": 1.33,
+      "pictureMix": 0,
+      "pictureScale": 1,
+      "seed": 7,
+      "flatten": 0,
+      "beads": 0,
+      "beadMetal": 0.5,
+      "backdrop": 1,
+      "tip": 0.12,
+      "beadSize": 1.3,
+      "beadVariety": 0,
+      "vortexWidth": 1,
+      "centreSize": 0.55,
+      "centreHeight": 0,
+      "centreSpin": 0.3,
+      "centreReact": 0.8,
+      "centreGlow": 0
+    },
+    "post": {
+      "passes": [
+        {
+          "kind": "feedback",
+          "params": [
+            0.8892222405783832,
+            0.3207169579714537,
+            -0.285748706292361,
+            0.6903396371752024,
+            -0.11491688266396521,
+            1
+          ],
+          "mix": 0.8914863475831225
+        },
+        {
+          "kind": "feedback",
+          "params": [
+            0.8924652892723679,
+            -0.17093585371971132,
+            0.17559072151780128,
+            0.6622198842465878,
+            -0.08762348145246505,
+            1
+          ],
+          "mix": 0.7450747631955892
+        }
+      ],
+      "picture": "fft"
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.05,
+      "exposure": 1
+    }
+  }
+}
