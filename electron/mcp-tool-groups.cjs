@@ -63,4 +63,16 @@ function normalizeGroups(groups) {
   return GROUP_IDS.filter((g) => g === 'observe' || list.includes(g));
 }
 
-module.exports = { TOOL_GROUPS, GROUP_IDS, DEFAULT_GROUPS, groupOf, normalizeGroups };
+/**
+ * How long main waits for the renderer to answer a call. Most answer within
+ * a frame readback; the ones that render and judge on the GPU (a test render
+ * and a thumbnail, a settled preview, a trial run) can take 15 s or more, and
+ * a client that gave up on one before it finished would see a failure for a
+ * save that then happened.
+ */
+const SLOW_TOOLS = new Set(['save_apparition_specter', 'write_apparition_graph', 'get_preview_frame', 'check_custom_code', 'install_custom_code', 'check_background_shader', 'set_deck_background']);
+function callTimeoutMs(name) {
+  return SLOW_TOOLS.has(name) ? 60_000 : 20_000;
+}
+
+module.exports = { TOOL_GROUPS, GROUP_IDS, DEFAULT_GROUPS, groupOf, normalizeGroups, callTimeoutMs };

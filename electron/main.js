@@ -71,6 +71,7 @@ const require = createRequire(import.meta.url);
 const { createNativeMidiHost } = require('./native-midi.cjs');
 const { parseOSCPacket, encodeOSCMessage } = require('./osc-parser.cjs');
 const abletonBridge = require('./ableton-bridge.cjs');
+const { callTimeoutMs: mcpCallTimeoutMs } = require('./mcp-tool-groups.cjs');
 const { createSketchPages, SKETCH_PAGE_SCHEME } = require('./sketch-pages.cjs');
 const { randomUUID } = require('crypto');
 
@@ -7511,7 +7512,7 @@ function mcpCallRenderer(win, name, args) {
     const timer = setTimeout(() => {
       mcpPending.delete(callId);
       reject(new Error(`tool "${name}" timed out`));
-    }, MCP_CALL_TIMEOUT_MS);
+    }, mcpCallTimeoutMs(name) ?? MCP_CALL_TIMEOUT_MS);
     mcpPending.set(callId, { resolve, reject, timer });
     win.webContents.send('mcp-tool-call', { callId, name, args });
   });
