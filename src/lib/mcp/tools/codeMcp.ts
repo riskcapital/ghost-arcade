@@ -219,6 +219,8 @@ async function installTool(input: Record<string, unknown>): Promise<McpToolResul
   const type = LIBRARY_TYPE[kind];
   const existing = get(shaderLibrary).shaders.find((s) => s.name === name && s.type === type && s.source !== 'cloud');
   if (existing && input.overwrite !== true) return fail(`Your library already has a ${kind} called "${name}". Pass overwrite: true to replace it, or pick another name.`);
+  // Only what an agent installed may be replaced: the person's own code is never overwritten.
+  if (existing && !existing.tags?.includes('mcp')) return fail(`"${name}" in the library is the person's own ${kind}, not one an agent installed: pick another name.`);
 
   const check = await checkCode(kind, code);
   if (!check.ok) return fail('Not installed: the code did not pass its check.', { diagnostics: check.diagnostics, notes: check.notes });
