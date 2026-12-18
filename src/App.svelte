@@ -347,6 +347,10 @@
   onMount(() => { const t = setTimeout(() => warnIfOffline(), 4000); return () => clearTimeout(t); });
   // Lines traced from mapped layers follow those layers when they are re-pinned.
   onMount(() => startLinkedLinesSync(project));
+  // The paired iPad's Touch Stage plays the Interactive layer it names (or the selected one).
+  onMount(() => onLiveInput((input) => { routeIpadStageInput(input, get(project)); }));
+  // Interactive stages set to follow the mapping take the mapped outlines again as they move.
+  onMount(() => startInteractiveStageFollow());
   // .svg files dropped on the canvas or the layer list become SVG layers.
   onMount(() => installSvgFileDrop());
   onMount(()=>{
@@ -581,6 +585,18 @@
   /** The operator said yes to a phone's scan: open the Studio on Depth setup and apply it there. */
   async function acceptDepthCapture(phone:string){
     const run=depthOffers.accept(phone);if(!run)return;
+    // One step: with the Studio closed and an Interactive layer selected, the
+    // scan lands straight on that layer's stage as a shadow catcher (one undo step).
+    const chosen=!showInteractiveStudio?get(project).layers.find(l=>l.id===get(project).selectedLayerId&&l.source?.effectSource?.interactiveScene):undefined;
+    if(chosen){
+      if(!depthOffers.applying(phone,run.token))return;
+      const p=get(project);
+      const done=sceneFromScan(chosen.source!.effectSource!.interactiveScene as InteractiveScene,run.offer.capture,(p.width||1920)/(p.height||1080));
+      const result=done.ok&&project.setInteractiveScene(chosen.id,done.scene)?{ok:true as const,message:done.message}:{ok:false as const,message:done.ok?'The scan could not be applied to the layer.':done.message};
+      depthOffers.finish(phone,run.token,result);
+      showToast(result.ok?`${chosen.name}: ${result.message}`:result.message,result.ok?'info':'warning');
+      return;
+    }
     // A layer the desktop owns: a phone's own layer would be taken from it,
     // and the phone's next scene would replace the room anyway.
     if(!showInteractiveStudio)openInteractiveStudio(undefined,true);
@@ -639,7 +655,12 @@
   import { installTimelineLines } from './lib/timeline/lines/timelineLines';
   import { installVjTimelineRecorder } from './lib/timeline/vjRecord/vjTimelineRecorder';
   import { installSignalBus } from './lib/control/signalBusRuntime';
-  import { receiveLiveInput, pencilFromStroke } from './lib/control/liveInput';
+  import { receiveLiveInput, pencilFromStroke, onLiveInput } from './lib/control/liveInput';
+  import { routeIpadStageInput } from './lib/interactive/ipadStageInput';
+  import { playOnCanvas } from './lib/interactive/playOnCanvas';
+  import { sceneFromScan } from './lib/scene3d/stageFromScan';
+  import { startInteractiveStageFollow } from './lib/stores/layers';
+  import InteractivePlayOverlay from './lib/components/InteractivePlayOverlay.svelte';
   import { planRemoteBounce, readRemoteBounce } from './lib/sync/remoteLightBounce';
   import { setPencilSignal } from './lib/control/signalBusSources';
   import ShowPadView from './lib/components/showpad/ShowPadView.svelte';
@@ -1362,6 +1383,8 @@
   let layerShapeControlPoints: Point2D[] = [];
 
   let viewportEl: HTMLDivElement;
+  /** The Interactive layer played on the canvas (Play on canvas), while it is there and shown. */
+  $: playLayer = $playOnCanvas ? $project.layers.find((l) => l.id === $playOnCanvas && l.visible !== false && !!l.source?.effectSource?.interactiveScene) : undefined;
   let viewportWidth = 800;
   let viewportHeight = 600;
 
@@ -8623,6 +8646,14 @@
         class:space-ready={isSpacePressed}
         role="presentation"
       >
+        <!-- Play on canvas: the selected Interactive layer plays under the pointer; the mapping stays put. -->
+        {#if playLayer}
+          <InteractivePlayOverlay
+            layerId={playLayer.id}
+            corners={playLayer.corners}
+            canvas={{ x: viewportPanX + canvasOffsetX * viewportZoom, y: viewportPanY + canvasOffsetY * viewportZoom, width: canvasWidth * viewportZoom, height: canvasHeight * viewportZoom }}
+          />
+        {/if}
         <div
           class="viewport-content"
           style="transform: translate({viewportPanX}px, {viewportPanY}px) scale({viewportZoom}); transform-origin: 0 0; --inv-zoom: {1 / Math.max(0.01, viewportZoom)};"

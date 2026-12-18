@@ -11,7 +11,7 @@
  * writes each frame.
  */
 import type { InteractiveScene } from '../mobile/studio/interactive';
-import { effectParams, MOD_SOURCES, type InteractiveEffect } from '../mobile/studio/interactiveEffects';
+import { effectParams, MOD_SOURCES, reactsTo, type InteractiveEffect } from '../mobile/studio/interactiveEffects';
 import type { WorldInputState } from '../interactive/worldInput';
 import { floorDepth, reliefCamera, type ReliefView } from '../scene3d/relief';
 import { add, dot, length, scale } from '../scene3d/roomModel';
@@ -231,6 +231,11 @@ export function dripLayout(scene: InteractiveScene): DripLayout {
   return { effects, perEffect, count: POURED_DRIPS + perEffect * effects.length };
 }
 
+/** The sites of every object an effect reacts to, at most 16 in all. */
+function effectSites(geo: WorldGeo, e: InteractiveEffect, sides = false): ReturnType<typeof faceSites> {
+  return reactsTo(e).flatMap((id) => faceSites(geo, id, sides)).slice(0, 16);
+}
+
 /** A drop or flame kind's sites: three vec4 each, the edge's ends, then the face's normal and depth. */
 function writeSites(kinds: Float32Array, at: number, sites: ReturnType<typeof faceSites>): void {
   sites.forEach((site, j) => kinds.set([...site.a, 0, ...site.b, 0, ...site.n, site.depth], at + 188 + j * 12));
@@ -243,7 +248,7 @@ export function dripKinds(geo: WorldGeo, layout: DripLayout): Float32Array {
   writeKind(kinds, 0, 'drips', first, [0, POURED_DRIPS, 3, 0], [0, 0, 0, 1]);
   layout.effects.forEach((e, i) => {
     const at = (i + 1) * DRIP_KIND_FLOATS;
-    const sites = e.target !== 'point' ? faceSites(geo, e.target) : [];
+    const sites = effectSites(geo, e);
     writeKind(kinds, at, 'drips', e, [POURED_DRIPS + i * layout.perEffect, layout.perEffect, EMISSIONS.indexOf(e.emission), e.burst], [sites.length, 0, 0, e.enabled ? 1 : 0]);
     writeSites(kinds, at, sites);
   });
@@ -267,7 +272,7 @@ export function flameKinds(geo: WorldGeo, layout: FlameLayout): Float32Array {
   writeKind(kinds, 0, 'flames', first, [0, IGNITED_FLAMES, 3, 0], [0, 0, 0, 1]);
   layout.effects.forEach((e, i) => {
     const at = (i + 1) * FLAME_KIND_FLOATS;
-    const sites = e.target !== 'point' ? faceSites(geo, e.target) : [];
+    const sites = effectSites(geo, e, true);
     writeKind(kinds, at, 'flames', e, [IGNITED_FLAMES + i * layout.perEffect, layout.perEffect, EMISSIONS.indexOf(e.emission), e.burst], [sites.length, 0, 0, e.enabled ? 1 : 0]);
     writeSites(kinds, at, sites);
   });
@@ -295,7 +300,7 @@ export function fireLights(geo: WorldGeo, layout: FlameLayout, input?: WorldInpu
   };
   for (const e of layout.effects) {
     if (!e.enabled || (e.params.glow ?? 0) <= 0) continue;
-    const sites = e.target !== 'point' ? faceSites(geo, e.target) : [];
+    const sites = effectSites(geo, e);
     let pos: number[];
     if (sites.length) {
       // Above the middle of the highest edge, halfway back across the top.

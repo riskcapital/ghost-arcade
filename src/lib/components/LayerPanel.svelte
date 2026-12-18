@@ -6,7 +6,7 @@
   import { dropSpecterOnLayerRow } from '../specters/specterMapping';
   import { isMac } from '../bridge';
   import { duplicateLayerOwnLines } from '../utils/layerCopy';
-  import Scene3DProperties from './scene3d/Scene3DProperties.svelte';
+  import InteractiveLayerPanel from './InteractiveLayerPanel.svelte';
   import MusicMotionMark from './MusicMotionMark.svelte';
   import LayerDomePlacement from './LayerDomePlacement.svelte';
   import VideoPlaybackDirection from './VideoPlaybackDirection.svelte';
@@ -1171,11 +1171,9 @@
               Media layer
             </button>
             {#if interactiveFeatureEnabled()}
-            <button onclick={()=>{const layerId=project.addLayer('Interactive Studio','interactive');showAddLayerMenu=false;if(layerId)window.dispatchEvent(new CustomEvent('open-interactive-studio',{detail:{layerId}}));}}>
+            <!-- One Interactive layer: it opens on the Apparition stage, live, with its controls in Properties. -->
+            <button title="An interactive Apparition stage, built from the shapes mapped so far" onclick={()=>{project.addInteractive3DLayer();showAddLayerMenu=false;}}>
               <PluginIcon effectType="performer-world" size={14}/> Interactive
-            </button>
-            <button onclick={()=>{const id=project.addInteractive3DLayer();showAddLayerMenu=false;if(id)window.dispatchEvent(new CustomEvent('open-interactive-studio',{detail:{layerId:id}}));}}>
-              <PluginIcon effectType="scene3d" size={14}/> Interactive 3D
             </button>
             {/if}
             <button
@@ -2297,7 +2295,7 @@
           {:else}
 
           <div class="layer-properties media-properties">
-        <h4>Properties ({layer.type === 'lines' ? 'Lines' : layer.type === 'svg' ? 'SVG' : layer.type === 'color' ? 'Color' : layer.type === 'splat' ? 'Point cloud' : layer.type === 'model3d' ? '3D model' : layer.type === 'map-blocks' ? 'Map Blocks' : layer.type === 'apparition' ? 'Apparition 3D' : layer.type === 'gpu' ? 'GPU shader' : layer.type === 'interactive' ? (layer.source?.effectSource?.scene3d ? 'Interactive 3D' : 'Interactive') : 'Media'})</h4>
+        <h4>Properties ({layer.type === 'lines' ? 'Lines' : layer.type === 'svg' ? 'SVG' : layer.type === 'color' ? 'Color' : layer.type === 'splat' ? 'Point cloud' : layer.type === 'model3d' ? '3D model' : layer.type === 'map-blocks' ? 'Map Blocks' : layer.type === 'apparition' ? 'Apparition 3D' : layer.type === 'gpu' ? 'GPU shader' : layer.type === 'interactive' ? 'Interactive' : 'Media'})</h4>
         <!-- Source picks where a surface's picture comes from, so it only
              belongs on the layers that route someone else's feed. A media or
              custom-shape layer draws its own content -- video, shader,
@@ -2834,11 +2832,8 @@
             <button class="btn-small" onclick={() => presentingLayerId.set(layer.id)}>Present</button>
           </div>
         {/if}
-        {#if interactiveFeatureEnabled() && layer.source?.effectSource?.interactiveScene}
-          <button class="btn-small" onclick={()=>window.dispatchEvent(new CustomEvent('open-interactive-studio',{detail:{layerId:layer.id}}))}>Edit Interactive Studio</button>
-        {/if}
-        {#if interactiveFeatureEnabled() && layer.source?.effectSource?.scene3d}
-          <Scene3DProperties {layer} />
+        {#if interactiveFeatureEnabled() && (layer.source?.effectSource?.interactiveScene || layer.source?.effectSource?.scene3d)}
+          <InteractiveLayerPanel {layer} />
         {/if}
         <!-- Content Fit Mode (for media/screen/shader layers). A GPU shader
              layer counts as a picture the shape of the canvas: Fill crops it

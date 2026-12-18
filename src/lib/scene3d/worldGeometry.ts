@@ -215,7 +215,8 @@ export function pickWorld(geo: WorldGeo, ray: Ray): GeoHit {
  * no edge facing up, so it is all of its edges: paint runs off every side and
  * fire burns along the whole rim. At most 16.
  */
-export function faceSites(geo: WorldGeo, surfaceId: string): { a: Vec3; b: Vec3; n: Vec3; depth: number }[] {
+/** `sides`: the upright edges too (fire licks up a frame's sides), not only those facing up. */
+export function faceSites(geo: WorldGeo, surfaceId: string, sides = false): { a: Vec3; b: Vec3; n: Vec3; depth: number }[] {
   const f = geoFace(geo, surfaceId);
   if (!f) return [];
   const pts = f.points;
@@ -231,7 +232,7 @@ export function faceSites(geo: WorldGeo, surfaceId: string): { a: Vec3; b: Vec3;
     // Outward: to the right of each edge when the outline runs counterclockwise.
     const ox = (area > 0 ? ey : -ey) / len, oy = (area > 0 ? -ex : ex) / len;
     const out = add(scale(f.u, ox), scale(f.v, oy));
-    if (level || dot(out, up) > 0.35) sites.push({ a: facePoint(f, a), b: facePoint(f, b), n: f.n, depth: f.depth });
+    if (level || dot(out, up) > (sides ? -0.35 : 0.35)) sites.push({ a: facePoint(f, a), b: facePoint(f, b), n: f.n, depth: f.depth });
   });
   return sites.slice(0, 16);
 }
