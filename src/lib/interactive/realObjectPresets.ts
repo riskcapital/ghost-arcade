@@ -155,6 +155,10 @@ export const REAL_OBJECT_PRESETS: RealObjectPreset[] = [
 
 REAL_OBJECT_PRESETS.push(
   {
+    id: 'mist-shelf', name: 'Mist rolling off the shelf', description: 'Soft cold fog gathers on the shelves and sills, then spills over the edges.', starter: 'wall', thumb: 'mist-shelf',
+    effects: (s) => pick(s, ['ledge'], 'highest', 2).map((o) => aimed('flames', [o], { size: 0.35, heat: 0.1, smoke: 0, embers: 0, glow: 0, flow: 1, amount: 3000, hue: 215, turbulence: 1.4, lifetime: 6, mist: 1 }, 'Mist')),
+  },
+  {
     id: 'ghost-gallery', name: 'Ghost in the gallery', description: 'A pale spirit drifts in front of the wall, its shadow falling on the painting.', starter: 'wall', thumb: 'ghost-gallery',
     effects: () => [noBalls()],
     stage: (s) => {

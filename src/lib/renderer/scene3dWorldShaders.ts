@@ -1404,11 +1404,14 @@ fn cs_flames(@builtin(global_invocation_id) gid: vec3u) {
         let up = -phys.down.xyz;
         // The curl noise scrolls down past the flame as it rises.
         let q = p * 1.6 - up * frame.time * 1.2 + vec3f(0.0, 0.0, frame.time * 0.3) + f.info.y * 10.0;
-        let lift = max(fparam(k, F_HEAT), 0.0) * 2.4 * (1.0 - t) + 0.4;
-        v += (up * lift + curl(q) * max(fparam(k, F_TURBULENCE), 0.0) * 1.1) * dt;
-        // Sideways motion dies fast, so the fire rises as a column.
+        // Mist: cold and heavy, it sinks, spreads along what it lies on and
+        // spills off the edges, slowly curling (no rising column).
+        let mist = clamp(fparam(k, F_MIST), 0.0, 1.0);
+        let lift = mix(max(fparam(k, F_HEAT), 0.0) * 2.4 * (1.0 - t) + 0.4, -0.9, mist);
+        v += (up * lift + curl(q * mix(1.0, 0.45, mist)) * max(fparam(k, F_TURBULENCE), 0.0) * mix(1.1, 0.35, mist)) * dt;
+        // Sideways motion dies fast, so the fire rises as a column; mist keeps drifting.
         let rise = up * dot(v, up);
-        v = rise * exp(-dt * 2.6) + (v - rise) * exp(-dt * 4.5);
+        v = rise * exp(-dt * mix(2.6, 1.6, mist)) + (v - rise) * exp(-dt * mix(4.5, 0.7, mist));
         p += v * dt;
         let s = world_sdf(p) - f.pos.w * 0.25;
         if (s < 0.0) {
@@ -1506,6 +1509,16 @@ fn vs_fire(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     out.color = vec4f(vec3f(1.0, 0.45, 0.1) * 4.0 * (1.0 - t), 1.0);
     return out;
   }
+  let mist = clamp(fparam(k, F_MIST), 0.0, 1.0);
+  if (mist > 0.0) {
+    // A soft wide puff of pale vapour that swells as it drifts; faint, so
+    // only their overlap reads as fog (no bright cores, no sparkle).
+    out.clip = sprite(f, vi, f.pos.w * (1.6 + 2.8 * t), 0.0);
+    let fade = smoothstep(0.0, 0.25, t) * (1.0 - smoothstep(0.55, 1.0, t));
+    let tint = mix(vec3f(0.78, 0.84, 0.92), normalize(flame_color(k, 0.6) + vec3f(0.3)) * 0.9, 0.15);
+    out.color = vec4f(tint * fade * 0.006 * mist, 2.0);
+    return out;
+  }
   out.clip = sprite(f, vi, f.pos.w * (0.35 + 0.5 * t), 1.2);
   let strength = smoothstep(0.0, 0.1, t) * (1.0 - smoothstep(0.3, 0.75, t));
   out.color = vec4f(flame_color(k, t) * strength * 0.12, 1.0);
@@ -1516,6 +1529,7 @@ fn vs_fire(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
 fn fs_fire(in: FlameOut) -> @location(0) vec4f {
   let r2 = dot(in.uv, in.uv);
   if (r2 > 1.0) { discard; }
+  if (in.color.a > 1.5) { return vec4f(in.color.rgb * (exp(-3.2 * r2) - exp(-3.2)), 0.0); }
   return vec4f(in.color.rgb * (1.0 - r2) * (1.0 - r2), 0.0);
 }
 
@@ -1526,6 +1540,7 @@ fn vs_smoke(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
   var out: FlameOut;
   if (f.pos.w <= 0.0 || f.info.z > 1.5) { out.clip = OFFSCREEN; return out; }
   let k = u32(f.info.x);
+  if (fparam(k, F_MIST) > 0.0) { out.clip = OFFSCREEN; return out; }
   let t = clamp(f.vel.w / max(f.info.w, 1e-3), 0.0, 1.0);
   out.uv = corner(vi);
   out.clip = sprite(f, vi, f.pos.w * (1.0 + 2.2 * t), 0.0);
