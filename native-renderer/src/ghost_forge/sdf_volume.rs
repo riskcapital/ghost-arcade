@@ -275,6 +275,9 @@ impl GpuForm {
     }
 }
 
+/// Bytes of the volume uniforms (`Volume` in the WGSL), for buffers made elsewhere.
+pub(crate) const VOLUME_UNIFORM_BYTES: usize = std::mem::size_of::<VolumeUniforms>();
+
 /// The volume's uniforms: grid, sculpt and look (one block for build,
 /// render and shadow passes).
 #[repr(C)]
