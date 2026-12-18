@@ -15,6 +15,7 @@ import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { BundleFiles } from './api';
 import { STAGE_CONTROL_KEYS, PARAM_SLOTS, MAX_VERTICES, meshVertices, parseBundle, type ApparitionBundle, type ApparitionCapability, type MeshMaterial } from './schema';
 import { PARTICLE_BUDGET, mergeField } from './studio/particleNodes';
+import { flattenGraph } from './studio/graphPasses';
 import { compatible, type ApparitionGraph, type GraphNode, type ParamValue, type PortType } from './studio/graph';
 import { CONTROL_NODE_TYPES, NODE_BY_TYPE, inputPins, type EmitContext, type FieldAccess, type HostContext, type MeshShape, type NodeDef } from './studio/nodes';
 import { SIGNAL_SLOTS, type SigArg, type SigRef, type SignalSlot } from './signals';
@@ -38,6 +39,16 @@ export interface CompileResult {
   issues: CompileIssue[];
   /** Milliseconds the compile took. */
   ms: number;
+  /** For the Studio's live view: every signal output and wire as a bus slot (sparklines, living wires). Not saved. */
+  monitor?: SignalMonitor;
+}
+
+export interface SignalMonitor {
+  slots: SignalSlot[];
+  /** `node:port` → slot. */
+  outputs: Record<string, number>;
+  /** wire id → the slot the setting it drives follows. */
+  wires: Record<string, number>;
 }
 
 /** A number as a WGSL f32 literal. */
@@ -62,7 +73,7 @@ function controlKey(name: string, taken: Set<string>): string {
 }
 
 export function compileGraph(graph: ApparitionGraph): CompileResult {
-  return emitGraph(graph);
+  return emitGraph(flattenGraph(graph));
 }
 
 // First discover settings actually read by the active mesh/field variant.
@@ -765,7 +776,26 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const files: BundleFiles = { manifest: JSON.stringify(manifest, null, 2), mesh, field };
   const parsed = parseBundle(files);
   for (const i of parsed.issues) issues.push({ message: `${i.file}: ${i.message}` });
-  return done({ files, bundle: parsed.bundle, issues, settings: plan });
+  // The live view's slots, added after the manifest is written so the bundle never carries them.
+  const kept = issues.length;
+  const monitor: SignalMonitor = { slots: hostSlots, outputs: {}, wires: {} };
+  for (const node of graph.nodes) {
+    const def = defs.get(node.id);
+    if (def?.family !== 'signal') continue;
+    for (const o of def.outputs) {
+      if (o.type !== 'scalar') continue;
+      const slot = hostSignal(node.id, o.key);
+      if (slot !== null) monitor.outputs[`${node.id}:${o.key}`] = slot;
+    }
+  }
+  for (const w of graph.wires) {
+    const to = nodes.get(w.to.node);
+    if (!w.id || !to || !defs.get(w.from.node)?.outputs.some((o) => o.key === w.from.port && o.type === 'scalar')) continue;
+    const slot = wireSlot(to, w.to.port, w.from);
+    if (slot !== null) monitor.wires[w.id] = slot;
+  }
+  issues.length = kept;
+  return done({ files, bundle: parsed.bundle, issues, settings: plan, monitor: { ...monitor, slots: [...hostSlots] } });
 }
 
 /** A signal that cannot be evaluated on the host (it changes along the shape). */

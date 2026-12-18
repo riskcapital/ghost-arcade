@@ -1298,6 +1298,13 @@ const signals: NodeDef[] = [
   },
 ];
 
+// ── Reroute ────────────────────────────────────────────────────────────
+const reroute: NodeDef = {
+  type: 'reroute', label: 'Reroute', family: 'output',
+  description: 'A dot that bends a wire, to keep a busy graph tidy.',
+  inputs: [{ key: 'in', label: 'In', type: 'any' }], outputs: [{ key: 'out', label: 'Out', type: 'any' }], params: [],
+};
+
 // ── Output ─────────────────────────────────────────────────────────────
 const output: NodeDef = {
   type: 'output', label: 'Apparition Output', family: 'output',
@@ -1590,7 +1597,7 @@ const worlds: NodeDef[] = [
     worldSettings('audioDrive', 'impact', 'bassForce', 'spark', 'release')),
 ];
 
-export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, output];
+export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, output, reroute];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 /** Nodes that become a parameter slot (an inspector control). */
 export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc']);

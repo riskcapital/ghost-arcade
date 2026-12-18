@@ -75,9 +75,9 @@ const extraFixtures = [
 /** Every Sound & Motion block: into kernels (through sig()) and into the stage. */
 const soundKit = buildGraph('sound-kit-1', 'Sound Kit 1', [
   ['a', 'ribbonArray'], ['w', 'standingWave'], ['t', 'twist'], ['g', 'glowPulse'], ['m', 'pbrMetal'], ['spot', 'spotlight'], ['cam', 'camera'],
-  ['mm', 'musicMotion'], ['bs', 'beatStems'], ['lab', 'audioLabLive'], ['dn', 'dancerSignal'], ['li', 'liveInput'], ['st', 'stepSwitch'], ['out', 'output'],
+  ['mm', 'musicMotion'], ['bs', 'beatStems'], ['lab', 'audioLabLive'], ['dn', 'dancerSignal'], ['li', 'liveInput'], ['st', 'stepSwitch'], ['out', 'output'], ['rr', 'reroute'],
 ], [
-  ['a', 'w.in'], ['w', 't.in'], ['t', 'g.in'], ['g', 'out.meshA'], ['m', 'out.materialA'], ['spot', 'out.lights'], ['cam', 'out.camera'],
+  ['a', 'rr.in'], ['rr', 'w.in'], ['w', 't.in'], ['t', 'g.in'], ['g', 'out.meshA'], ['m', 'out.materialA'], ['spot', 'out.lights'], ['cam', 'out.camera'],
   ['mm.swell', 'w.amplitude'], ['bs.kick', 'g.gain'], ['dn.spread', 't.amount'], ['lab.beat', 'm.glow'], ['bs.snare', 'st.trigger'],
   ['st', 'spot.intensity'], ['li', 'cam.orbit'],
 ]);

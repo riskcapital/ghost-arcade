@@ -65,3 +65,34 @@ export function soloGraph(g: ApparitionGraph, form: GraphNode): ApparitionGraph 
   wire('_soloCam', 'out', 'camera');
   return next;
 }
+
+/** Output inputs that light and frame any branch: kept when one branch is soloed. */
+const STAGING = new Set(['lights', 'camera', 'environment', 'smoke', 'fluid', 'surfaces']);
+
+/**
+ * Solo any block: a form shows alone (soloGraph); anything else shows the
+ * Output branch it belongs to, with the lights and camera, and nothing else.
+ * Null when the block reaches no Output branch.
+ */
+export function soloBranch(g: ApparitionGraph, nodeId: string): ApparitionGraph | null {
+  const form = formFor(g, nodeId);
+  const node = g.nodes.find((n) => n.id === nodeId);
+  if (form && node && NODE_BY_TYPE.get(node.type)?.family !== 'signal') return soloGraph(g, form);
+  const out = g.nodes.find((n) => n.type === 'output');
+  if (!out) return null;
+  // Everything downstream of the block: which Output inputs it reaches.
+  const down = new Set([nodeId]);
+  for (const id of down) for (const w of g.wires) if (w.from.node === id) down.add(w.to.node);
+  const ports = new Set(g.wires.filter((w) => w.to.node === out.id && down.has(w.from.node)).map((w) => w.to.port));
+  if (!ports.size) return null;
+  // A material shows on its own mesh.
+  if (ports.has('materialA')) ports.add('meshA');
+  if (ports.has('materialB')) ports.add('meshB');
+  if ([...ports].every((p) => STAGING.has(p))) {
+    // A light or camera: show it on what the graph has.
+    return null;
+  }
+  const next: ApparitionGraph = JSON.parse(JSON.stringify(g));
+  next.wires = next.wires.filter((w) => w.to.node !== out.id || ports.has(w.to.port) || STAGING.has(w.to.port));
+  return next;
+}
