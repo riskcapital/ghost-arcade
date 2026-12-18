@@ -24,6 +24,7 @@ import type { SigArg, SignalSlot } from '../signals';
 import { SOUND_NODES } from './soundNodes';
 import { FX_NODES } from './fxNodes';
 import { FORM_NODES } from './formNodes';
+import { MEDIA_NODES, type MediaKind } from './mediaNodes';
 
 export interface ParamDef {
   key: string;
@@ -134,6 +135,8 @@ export interface NodeDef {
   fx?(c: EmitContext): { kind: 'feedback' | 'warp' | 'custom'; params: number[]; mix: number; code?: string };
   /** A 2D picture source: 'fft' or 'layer:<name or id>'. */
   picture?(c: EmitContext): string;
+  /** A media form's description (mediaNodes.ts): what it draws and where. */
+  media?(c: EmitContext): { kind: MediaKind; source: string; text?: string; font?: string; weight?: number; position: number[]; scale: number; turn: number; spin: number; depth: number };
   /** Module-level WGSL a node's step needs (declared once, before the mesh functions). */
   helpers?(c: EmitContext): string;
   /** A simulation's code (Custom Magic in Physics mode): spawn and step function bodies. */
@@ -1352,6 +1355,7 @@ const output: NodeDef = {
     { key: 'camera', label: 'Camera', type: 'camera' }, { key: 'smoke', label: 'Haze', type: 'smoke' }, { key:'fluid',label:'Fluid',type:'fluid' },
     { key: 'picture', label: 'Picture effects', type: 'texture' },
     { key: 'forms', label: 'More forms', type: 'geo', multi: true },
+    { key: 'media', label: 'Media', type: 'media', multi: true },
   ],
   outputs: [], params: [],
 };
@@ -1625,7 +1629,7 @@ const worlds: NodeDef[] = [
     worldSettings('audioDrive', 'impact', 'bassForce', 'spark', 'release')),
 ];
 
-export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, ...FORM_NODES, output, reroute, subBlock];
+export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, ...FORM_NODES, ...MEDIA_NODES, output, reroute, subBlock];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 /** Nodes that become a parameter slot (an inspector control). */
 export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc']);

@@ -285,6 +285,8 @@ export interface EnvironmentDecl {
 export interface StageDecl {
   /** 2D passes over the finished picture (Atmosphere & Feedback, custom fx code). */
   post?: { passes: PostPass[]; picture?: string };
+  /** The person's own models, splats, SVGs and text (mediaNodes.ts). */
+  media?: MediaDecl[];
   camera?: {
     orbit?: number;
     distance?: number;
@@ -562,7 +564,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
 
   const stage: StageDecl = isObject(raw.stage) ? normalizeStage(raw.stage, bad, refOk) : {};
   const hasWorld = !!(stage.pelagic && ['mirrors', 'medusae', 'crystals', 'plants'].some(k => stage.pelagic?.[k] !== undefined));
-  const hasSubsystem = !!(stage.matter || stage.cloth?.length || stage.surfaces?.length || stage.particles || stage.goo || stage.field || stage.inkPlate);
+  const hasSubsystem = !!(stage.matter || stage.cloth?.length || stage.surfaces?.length || stage.particles || stage.goo || stage.field || stage.inkPlate || stage.media?.length);
   if (!rawMeshes.length && !hasWorld && !hasSubsystem)
     bad('declares no meshes or Mercurial world');
   const capabilities: ApparitionCapability[] = (Array.isArray(raw.capabilities) ? raw.capabilities : []).flatMap((c: unknown) => {
@@ -826,6 +828,25 @@ function normalizeStage(
     const picture = typeof s.post.picture === 'string' && s.post.picture.length <= 80 ? s.post.picture : undefined;
     if (passes.length) out.post = { passes, ...(picture ? { picture } : {}) };
   }
+  if (Array.isArray(s.media)) {
+    const media = s.media.slice(0, 4).flatMap((m: unknown, i: number) => {
+      if (!isObject(m) || !['model', 'splat', 'svg', 'text'].includes(m.kind as string)) {
+        bad(`stage.media[${i}]: kind must be model, splat, svg or text`);
+        return [];
+      }
+      for (const k of ['scale', 'turn', 'spin', 'depth']) refOk(`stage.media[${i}].${k}`, m[k], isNum);
+      const pos = Array.isArray(m.position) && m.position.length === 3 ? m.position : [0, 0.9, 0];
+      pos.forEach((v: unknown, k: number) => refOk(`stage.media[${i}].position[${k}]`, v, isNum));
+      return [{
+        kind: m.kind as MediaDecl['kind'], source: typeof m.source === 'string' ? m.source.slice(0, 80) : '',
+        ...(typeof m.text === 'string' ? { text: m.text.slice(0, 200) } : {}),
+        ...(typeof m.font === 'string' ? { font: m.font.slice(0, 40) } : {}),
+        ...(isNum(m.weight) ? { weight: m.weight } : {}),
+        position: pos as MediaDecl['position'], scale: m.scale ?? 1, turn: m.turn ?? 0, spin: m.spin ?? 0, depth: m.depth ?? 0.06,
+      }];
+    });
+    if (media.length) out.media = media;
+  }
   if (isObject(s.particles)) {
     const pt = s.particles;
     for (const k of ['count', 'size', 'flow']) refOk(`stage.particles.${k}`, pt[k], isNum);
@@ -878,6 +899,21 @@ function normalizeStage(
     out.goo = goo;
   }
   return out;
+}
+
+/** A media form: one of the person's own models, splats, SVGs, or a text. */
+export interface MediaDecl {
+  kind: 'model' | 'splat' | 'svg' | 'text';
+  /** The project layer holding it (name or id). */
+  source: string;
+  text?: string;
+  font?: string;
+  weight?: number;
+  position: [Ref<number>, Ref<number>, Ref<number>];
+  scale: Ref<number>;
+  turn: Ref<number>;
+  spin: Ref<number>;
+  depth: Ref<number>;
 }
 
 /** 2D passes a system's picture may run through. */

@@ -141,6 +141,10 @@ export function model3dClassicModel(c: Model3DContent, boost = 1, time = 0, turn
 /** Each model layer's mesh diagonal (normalized units), from the loader:
  *  deformations work in the classic graph's space, where it is 2. */
 const meshDiagonals = new Map<string, number>();
+/** A loaded model's bounding-box diagonal (file units), when known. */
+export function model3dMeshDiagonal(layerId: string): number | undefined {
+  return meshDiagonals.get(layerId);
+}
 export function setModel3dMeshDiagonal(layerId: string, diagonal: number | undefined) {
   if (typeof diagonal === 'number' && Number.isFinite(diagonal) && diagonal > 0) meshDiagonals.set(layerId, diagonal);
   else meshDiagonals.delete(layerId);

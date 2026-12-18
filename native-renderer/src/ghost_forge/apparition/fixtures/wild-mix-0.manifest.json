@@ -44,43 +44,17 @@
   "signals": [
     {
       "kind": "source",
-      "source": "motion:energy",
-      "feel": {
-        "smooth": 0.36,
-        "punch": 0.19,
-        "threshold": 0.04,
-        "beatLock": 4
-      }
-    },
-    {
-      "kind": "map",
-      "of": 0,
-      "range": [
-        0,
-        1
-      ]
-    },
-    {
-      "kind": "map",
-      "of": 0,
-      "range": [
-        0,
-        1.563
-      ]
-    },
-    {
-      "kind": "source",
       "source": "dancer:aist-house/kick",
       "feel": {
-        "smooth": 0.47,
-        "punch": 0.58,
+        "smooth": 0.16,
+        "punch": 0.37,
         "threshold": 0,
         "beatLock": 0
       }
     },
     {
       "kind": "map",
-      "of": 3,
+      "of": 0,
       "range": [
         0,
         1
@@ -88,25 +62,25 @@
     },
     {
       "kind": "map",
-      "of": 3,
+      "of": 0,
       "range": [
-        0.02,
-        0.362
+        0.704,
+        1.314
       ]
     },
     {
       "kind": "source",
-      "source": "motion:pulse",
+      "source": "clock:bar",
       "feel": {
-        "smooth": 0.34,
-        "punch": 0.83,
-        "threshold": 0.04,
-        "beatLock": 0
+        "smooth": 0.37,
+        "punch": 0.58,
+        "threshold": 0,
+        "beatLock": 2
       }
     },
     {
       "kind": "map",
-      "of": 6,
+      "of": 3,
       "range": [
         0,
         1
@@ -114,36 +88,10 @@
     },
     {
       "kind": "map",
-      "of": 6,
+      "of": 3,
       "range": [
         0.01,
-        0.11
-      ]
-    },
-    {
-      "kind": "source",
-      "source": "motion:pulse",
-      "feel": {
-        "smooth": 0.16,
-        "punch": 0.37,
-        "threshold": 0.04,
-        "beatLock": 0
-      }
-    },
-    {
-      "kind": "map",
-      "of": 9,
-      "range": [
-        0,
-        1
-      ]
-    },
-    {
-      "kind": "map",
-      "of": 9,
-      "range": [
-        0.598,
-        0.999
+        0.212
       ]
     }
   ],
@@ -154,7 +102,9 @@
       "height": 0.25,
       "target": [
         0,
-        0.85,
+        {
+          "$sig": 2
+        },
         0
       ],
       "lens": 50,
@@ -238,25 +188,21 @@
       "swirlScale": 1.6,
       "count": 54,
       "sizeMin": 0.012,
-      "sizeMax": {
-        "$sig": 5
-      },
+      "sizeMax": 0.03,
       "spread": 0.9849443342536688,
       "flow": 1.5,
       "flowScale": 1.3,
       "speed": 1,
       "cohesion": 0.9,
       "merge": {
-        "$sig": 8
+        "$sig": 5
       },
       "stretch": 0.5,
       "wobble": 0.3,
       "gravity": 0,
       "drag": 0.9,
       "splash": 3,
-      "react": {
-        "$sig": 11
-      },
+      "react": 0.6,
       "roughness": 0.05,
       "glow": 0,
       "ior": 1.33,
@@ -280,30 +226,32 @@
     "post": {
       "passes": [
         {
-          "kind": "warp",
+          "kind": "custom",
           "params": [
-            3,
-            0.8843555545434356,
-            1.8292044159024954,
             0.3722890582866967,
-            8
+            0.6889555216766894,
+            0.6998496393207461,
+            0.4662941787391901,
+            0.5,
+            0.5
           ],
-          "mix": 0.8799398557282985
+          "mix": 1,
+          "code": "// Ink bleed: the picture smears down like wet print.\nfn fx(uv: vec2f) -> vec4f {\n    let px = texel();\n    let drip = noise2(vec2f(uv.x * 80.0, u.time * 0.3)) * (2.0 + P(0u) * 6.0);\n    let p = prev(uv - vec2f(0.0, px.y * drip));\n    return mix(max(src(uv), p * (0.94 + P(1u) * 0.05)), src(uv), 0.35);\n}"
         },
         {
-          "kind": "feedback",
+          "kind": "custom",
           "params": [
-            0.9774565741233527,
-            0.4645995742082596,
-            0.12757024602033198,
-            0.5416968155652285,
-            0.27156883114948865,
-            2
+            0.9526147185824811,
+            0.7651696065440774,
+            0.0568893903400749,
+            0.06615179497748613,
+            0.5,
+            0.5
           ],
-          "mix": 0.7170668171020225
+          "mix": 1,
+          "code": "// Ink bleed: the picture smears down like wet print.\nfn fx(uv: vec2f) -> vec4f {\n    let px = texel();\n    let drip = noise2(vec2f(uv.x * 80.0, u.time * 0.3)) * (2.0 + P(0u) * 6.0);\n    let p = prev(uv - vec2f(0.0, px.y * drip));\n    return mix(max(src(uv), p * (0.94 + P(1u) * 0.05)), src(uv), 0.35);\n}"
         }
-      ],
-      "picture": "fft"
+      ]
     },
     "fog": {
       "density": 0.008

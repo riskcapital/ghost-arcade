@@ -177,3 +177,24 @@ describe('a held moment of music (agent previews)', () => {
     expect(heldCoreAudio(normalizeAudio({ kick: 1 }))[2][1]).toBe(1);
   });
 });
+
+describe('media forms', () => {
+  it('show the person\'s own model through the core\'s model producer, sized by its signal', async () => {
+    const { setMediaResolver } = await import('./scene');
+    const { buildGraph } = await import('./studio/templates');
+    setMediaResolver((source, kind) => (kind === 'model' && source === 'Statue' ? { id: 'L1', sourceId: 'gpu:L1:model3d', diagonal: 2 } : kind === 'splat' && source === 'Scan' ? { id: 'L2', path: '/scans/forest.ply' } : null));
+    const g = buildGraph('m', 'M', [['model', 'mediaForm', { kind: 'model', source: 'Statue', scale: 1 }], ['scan', 'mediaForm', { kind: 'splat', source: 'Scan' }], ['bs', 'beatStems'], ['out', 'output']],
+      [['model', 'out.media'], ['scan', 'out.media'], ['bs.bass', 'model.scale']]);
+    const r = compileGraph(g);
+    expect(r.issues).toEqual([]);
+    const forge = apparitionParams(r.bundle!).forge as { producers: Array<Record<string, unknown>> };
+    const model = forge.producers.find((p) => p.kind === 'model')!;
+    expect(model.sourceId).toBe('gpu:L1:model3d');
+    const splat = forge.producers.find((p) => p.kind === 'splat')!;
+    expect(splat.path).toBe('/scans/forest.ply');
+    expect(Number(splat.maxSplats)).toBeLessThanOrEqual(600_000);
+    // A media form naming something that is not in the project shows nothing (and reads nothing else).
+    setMediaResolver(() => null);
+    expect((apparitionParams(r.bundle!).forge as { producers: Array<Record<string, unknown>> }).producers.some((p) => p.kind === 'model' || p.kind === 'splat')).toBe(false);
+  });
+});
