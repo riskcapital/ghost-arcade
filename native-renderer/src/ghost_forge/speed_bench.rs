@@ -235,3 +235,64 @@ fn merge(into: &mut Value, patch: &Value) {
         (slot, v) => *slot = v.clone(),
     }
 }
+
+/// Interleaved A/B of a goo shader edit: `GA_GOO_A=<old goo.wgsl>`, the
+/// current source as B; per scene, blocks of pipelined frames alternate.
+#[test]
+#[ignore = "benchmark: GA_GOO_A=<file> GA_SPEED_SCENES=<dir> GA_SPEED_ONLY=<goo scenes> cargo test --release goo_ab -- --ignored --nocapture"]
+fn goo_ab() {
+    let Some(gpu) = test_gpu() else { return };
+    let dir = std::path::PathBuf::from(std::env::var("GA_SPEED_SCENES").expect("GA_SPEED_SCENES"));
+    let a_src: &'static str = Box::leak(std::fs::read_to_string(std::env::var("GA_GOO_A").expect("GA_GOO_A")).unwrap().into_boxed_str());
+    let only: Vec<String> = std::env::var("GA_SPEED_ONLY").expect("GA_SPEED_ONLY").split(',').map(str::to_string).collect();
+    for name in only {
+        let params: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap()).unwrap();
+        let mut looks: Vec<Look> = (0..2).map(|_| Look { desc: ForgeSceneDesc::from_params(&params), layer: layer(&gpu), out: output(&gpu) }).collect();
+        // A compiles the old source on its first frame.
+        super::goo::SOURCE_OVERRIDE.with(|o| *o.borrow_mut() = Some(a_src));
+        frame(&gpu, &mut looks[0..1], 3.0, false);
+        super::goo::SOURCE_OVERRIDE.with(|o| *o.borrow_mut() = None);
+        frame(&gpu, &mut looks[1..2], 3.0, false);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let mut ms = [Vec::new(), Vec::new()];
+        for b in 0..14 {
+            let v = b % 2;
+            let block = 20;
+            for f in 0..10 {
+                frame(&gpu, &mut looks[v..v + 1], 3.5 + f as f32 / 60.0, false);
+            }
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            let start = std::time::Instant::now();
+            let mut in_flight = std::collections::VecDeque::new();
+            for f in 0..block {
+                in_flight.push_back(frame(&gpu, &mut looks[v..v + 1], 4.0 + (b * block + f) as f32 / 60.0, false));
+                if in_flight.len() > 2 {
+                    let index = in_flight.pop_front().unwrap();
+                    let _ = gpu.device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None });
+                }
+            }
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            ms[v].push(start.elapsed().as_secs_f64() * 1000.0 / block as f64);
+        }
+        let (a, b) = (stats(&mut ms[0]), stats(&mut ms[1]));
+        // The same run of frames through fresh A and B layers: how far the pictures differ.
+        let mut fresh: Vec<Look> = (0..2).map(|_| Look { desc: ForgeSceneDesc::from_params(&params), layer: layer(&gpu), out: output(&gpu) }).collect();
+        for (v, look) in fresh.iter_mut().enumerate() {
+            super::goo::SOURCE_OVERRIDE.with(|o| *o.borrow_mut() = (v == 0).then_some(a_src));
+            for k in 0..40 {
+                frame(&gpu, std::slice::from_mut(look), 3.0 + k as f32 / 60.0, false);
+                let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            }
+        }
+        super::goo::SOURCE_OVERRIDE.with(|o| *o.borrow_mut() = None);
+        let (pa, pb) = (read_texture(&gpu, &fresh[0].out.0, 4), read_texture(&gpu, &fresh[1].out.0, 4));
+        let diff = pa.iter().zip(&pb).enumerate().filter(|(i, _)| i % 4 != 3).map(|(_, (x, y))| (*x as i32 - *y as i32).unsigned_abs() as f64).sum::<f64>() / (pa.len() as f64 * 0.75);
+        let worst = pa.iter().zip(&pb).map(|(x, y)| (*x as i32 - *y as i32).unsigned_abs()).max().unwrap_or(0);
+        if let Ok(dir) = std::env::var("GA_SPEED_STILLS") {
+            let _ = std::fs::create_dir_all(&dir);
+            image::save_buffer(format!("{dir}/{name}-A.png"), &pa, W, H, image::ColorType::Rgba8).unwrap();
+            image::save_buffer(format!("{dir}/{name}-B.png"), &pb, W, H, image::ColorType::Rgba8).unwrap();
+        }
+        eprintln!("[goo-ab] {name:24} A min={:.2} med={:.2} | B min={:.2} med={:.2} | B/A med={:.3} | stills mean|d|={diff:.3} max={worst}", a.0, a.1, b.0, b.1, b.1 / a.1);
+    }
+}
