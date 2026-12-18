@@ -136,9 +136,7 @@ fn run(gpu: &TestGpu, name: &str, mut looks: Vec<Look>, stills: Option<&std::pat
     let block = 30usize;
     for b in 0..if ab.is_some() { 12 } else { 5 } {
         let variant_b = ab.is_some() && b % 2 == 1;
-        if ab.as_deref() == Some("prepass") {
-            super::gbuffer::PREPASS_OFF.store(variant_b, std::sync::atomic::Ordering::Relaxed);
-        }
+        set_old(ab.as_deref(), variant_b);
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         let start = std::time::Instant::now();
         let mut in_flight = std::collections::VecDeque::new();
@@ -154,10 +152,28 @@ fn run(gpu: &TestGpu, name: &str, mut looks: Vec<Look>, stills: Option<&std::pat
         if variant_b { walls_b.push(ms) } else { walls.push(ms) }
     }
     if ab.is_some() {
-        super::gbuffer::PREPASS_OFF.store(false, std::sync::atomic::Ordering::Relaxed);
+        set_old(ab.as_deref(), false);
+        // The same run of frames, fresh, with the change (A) and without (B).
+        let mut diff = (0.0f64, 0u32);
+        if looks.len() == 1 {
+            let mut px = Vec::new();
+            for old in [false, true] {
+                set_old(ab.as_deref(), old);
+                let mut fresh = vec![Look { desc: looks[0].desc.clone(), layer: layer(gpu), out: output(gpu) }];
+                for k in 0..40 {
+                    frame(gpu, &mut fresh, 3.0 + k as f32 / 60.0, false);
+                    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+                }
+                px.push(read_texture(gpu, &fresh[0].out.0, 4));
+            }
+            set_old(ab.as_deref(), false);
+            let n = px[0].len() as f64 * 0.75;
+            diff = (px[0].iter().zip(&px[1]).enumerate().filter(|(i, _)| i % 4 != 3).map(|(_, (a, b))| (*a as i32 - *b as i32).unsigned_abs() as f64).sum::<f64>() / n,
+                px[0].iter().zip(&px[1]).map(|(a, b)| (*a as i32 - *b as i32).unsigned_abs()).max().unwrap_or(0));
+        }
         let (a_min, a_med) = stats(&mut walls.clone());
         let (b_min, b_med) = stats(&mut walls_b);
-        eprintln!("[speed-ab] {name:28} A(on) min={a_min:.2} med={a_med:.2} | B(off) min={b_min:.2} med={b_med:.2} | ratio med={:.3}", a_med / b_med);
+        eprintln!("[speed-ab] {name:28} A(new) min={a_min:.2} med={a_med:.2} | B(old) min={b_min:.2} med={b_med:.2} | ratio med={:.3} | stills mean|d|={:.3} max={}", a_med / b_med, diff.0, diff.1);
     }
     let (wall_min, wall_med) = stats(&mut walls);
     let mut rows: Vec<(String, f64, f64, usize)> = per.into_iter().map(|(k, mut v)| {
@@ -233,5 +249,75 @@ fn merge(into: &mut Value, patch: &Value) {
             }
         }
         (slot, v) => *slot = v.clone(),
+    }
+}
+
+/// Interleaved A/B of a goo shader edit: `GA_GOO_A=<old goo.wgsl>`, the
+/// current source as B; per scene, blocks of pipelined frames alternate.
+#[test]
+#[ignore = "benchmark: GA_GOO_A=<file> GA_SPEED_SCENES=<dir> GA_SPEED_ONLY=<goo scenes> cargo test --release goo_ab -- --ignored --nocapture"]
+fn goo_ab() {
+    let Some(gpu) = test_gpu() else { return };
+    let dir = std::path::PathBuf::from(std::env::var("GA_SPEED_SCENES").expect("GA_SPEED_SCENES"));
+    let a_src: &'static str = Box::leak(std::fs::read_to_string(std::env::var("GA_GOO_A").expect("GA_GOO_A")).unwrap().into_boxed_str());
+    let only: Vec<String> = std::env::var("GA_SPEED_ONLY").expect("GA_SPEED_ONLY").split(',').map(str::to_string).collect();
+    for name in only {
+        let params: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap()).unwrap();
+        let mut looks: Vec<Look> = (0..2).map(|_| Look { desc: ForgeSceneDesc::from_params(&params), layer: layer(&gpu), out: output(&gpu) }).collect();
+        // A compiles the old source on its first frame.
+        super::goo::SOURCE_OVERRIDE.with(|o| *o.borrow_mut() = Some(a_src));
+        frame(&gpu, &mut looks[0..1], 3.0, false);
+        super::goo::SOURCE_OVERRIDE.with(|o| *o.borrow_mut() = None);
+        frame(&gpu, &mut looks[1..2], 3.0, false);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let mut ms = [Vec::new(), Vec::new()];
+        for b in 0..14 {
+            let v = b % 2;
+            let block = 20;
+            for f in 0..10 {
+                frame(&gpu, &mut looks[v..v + 1], 3.5 + f as f32 / 60.0, false);
+            }
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            let start = std::time::Instant::now();
+            let mut in_flight = std::collections::VecDeque::new();
+            for f in 0..block {
+                in_flight.push_back(frame(&gpu, &mut looks[v..v + 1], 4.0 + (b * block + f) as f32 / 60.0, false));
+                if in_flight.len() > 2 {
+                    let index = in_flight.pop_front().unwrap();
+                    let _ = gpu.device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None });
+                }
+            }
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            ms[v].push(start.elapsed().as_secs_f64() * 1000.0 / block as f64);
+        }
+        let (a, b) = (stats(&mut ms[0]), stats(&mut ms[1]));
+        // The same run of frames through fresh A and B layers: how far the pictures differ.
+        let mut fresh: Vec<Look> = (0..2).map(|_| Look { desc: ForgeSceneDesc::from_params(&params), layer: layer(&gpu), out: output(&gpu) }).collect();
+        for (v, look) in fresh.iter_mut().enumerate() {
+            super::goo::SOURCE_OVERRIDE.with(|o| *o.borrow_mut() = (v == 0).then_some(a_src));
+            for k in 0..40 {
+                frame(&gpu, std::slice::from_mut(look), 3.0 + k as f32 / 60.0, false);
+                let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            }
+        }
+        super::goo::SOURCE_OVERRIDE.with(|o| *o.borrow_mut() = None);
+        let (pa, pb) = (read_texture(&gpu, &fresh[0].out.0, 4), read_texture(&gpu, &fresh[1].out.0, 4));
+        let diff = pa.iter().zip(&pb).enumerate().filter(|(i, _)| i % 4 != 3).map(|(_, (x, y))| (*x as i32 - *y as i32).unsigned_abs() as f64).sum::<f64>() / (pa.len() as f64 * 0.75);
+        let worst = pa.iter().zip(&pb).map(|(x, y)| (*x as i32 - *y as i32).unsigned_abs()).max().unwrap_or(0);
+        if let Ok(dir) = std::env::var("GA_SPEED_STILLS") {
+            let _ = std::fs::create_dir_all(&dir);
+            image::save_buffer(format!("{dir}/{name}-A.png"), &pa, W, H, image::ColorType::Rgba8).unwrap();
+            image::save_buffer(format!("{dir}/{name}-B.png"), &pb, W, H, image::ColorType::Rgba8).unwrap();
+        }
+        eprintln!("[goo-ab] {name:24} A min={:.2} med={:.2} | B min={:.2} med={:.2} | B/A med={:.3} | stills mean|d|={diff:.3} max={worst}", a.0, a.1, b.0, b.1, b.1 / a.1);
+    }
+}
+
+/// `GA_SPEED_AB`: which change to turn back (`old`: as before it).
+fn set_old(ab: Option<&str>, old: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    match ab {
+        Some("prepass") => super::gbuffer::PREPASS_OFF.store(old, Relaxed),
+        _ => {}
     }
 }
