@@ -531,13 +531,15 @@ fn tile_of(pixel: vec2f) -> u32 {
 // The trace over 8x8 half-resolution pixels (16x16 on the full frame, so
 // always inside one 32-pixel tile): the tile's segments read once into the
 // group's cache, then each pixel traced from it.
-@compute @workgroup_size(8, 8, 1)
+const GROUP_W: u32 = 8u;
+const GROUP_H: u32 = 8u;
+@compute @workgroup_size(GROUP_W, GROUP_H, 1)
 fn cs_goo(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wg: vec3u) {
-    let tile = tile_of(vec2f(wg.xy * 8u) + 0.5);
+    let tile = tile_of(vec2f(wg.xy * vec2u(GROUP_W, GROUP_H)) + 0.5);
     let listed = min(tiles[tile], tile_slots() - 1u);
     let fits = listed <= SEG_CACHE;
     if (fits) {
-        for (var k = li; k < listed; k += 64u) {
+        for (var k = li; k < listed; k += GROUP_W * GROUP_H) {
             seg_cache[k] = seg_load(tiles[tile + 1u + k]);
         }
     }
