@@ -103,6 +103,16 @@ export const PAINT_BRUSHES_3D: readonly { id: string; label: string; base: strin
   { id: 'bubbles', label: 'Glass bubbles', base: 'bubbles' },
 ];
 
+/**
+ * The lit brush entry a stroke's 3D look selects, or null. An old project's
+ * "Apparition 3D" layer gave every stroke the 3D treatment of its own brush,
+ * some of which (calligraphy, spray, watercolour…) have no lit entry: those
+ * keep drawing as they did and show on their 2D brush's button.
+ */
+export function litBrushEntry(look3d: string | null | undefined): string | null {
+  return typeof look3d === 'string' && PAINT_BRUSHES_3D.some((b) => b.id === look3d) ? look3d : null;
+}
+
 /** The lit SVG looks: entries in the SVG Render mode picker. Each sets the
  *  front face; bevel and sides are the look's own options. */
 export const SVG_LOOKS_3D: readonly { id: string; label: string }[] = [
