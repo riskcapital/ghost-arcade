@@ -563,6 +563,7 @@ impl Producer {
 /// Everything a Forge frame needs, owned, so a show driver can animate it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ForgeSceneDesc {
+    ink: Option<super::ink_art::Spec>,
     pub(crate) camera: Camera,
     pub(crate) lights: Vec<SpotLight>,
     pub(crate) fog: FogSettings,
@@ -848,7 +849,7 @@ impl ForgeSceneDesc {
         let rig = super::stage::CameraRig::parse(cam);
         let loop_period = f(p, "loopPeriod", 0.0, 600.0, 0.0);
         let loop_camera = LoopCamera::parse(p.get("loopCamera").and_then(Value::as_str));
-        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, places, rig, loop_period, loop_camera }
+        Self { ink: p.get("inkPlate").filter(|v| v.is_object()).map(super::ink_art::Spec::read), camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, places, rig, loop_period, loop_camera }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -961,6 +962,7 @@ pub(crate) fn sphere(rings: u32, segments: u32) -> (Vec<Vertex>, Vec<u32>) {
 /// A Forge renderer bound to one layer: its targets, history and the
 /// geometry its producers registered.
 pub(crate) struct ForgeLayer {
+    ink: Option<super::ink::Press>,
     forge: GhostForge,
     /// The base colour map of the model a `model` producer draws in its
     /// own look (the app's `<source>:model3d-texture` frame), when set.
@@ -1096,6 +1098,7 @@ impl ForgeLayer {
         let forge = GhostForge::with_output(device, queue, width.max(1), height.max(1), format);
         Self {
             forge,
+            ink: None,
             width,
             height,
             format,
@@ -1330,6 +1333,13 @@ impl ForgeLayer {
         backdrop: Option<(&wgpu::TextureView, [f32; 4])>,
         collider: Option<(&wgpu::Buffer, &wgpu::Buffer, u32)>,
     ) {
+        if let Some(spec) = &desc.ink {
+            let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+            let press = self.ink.get_or_insert_with(|| super::ink::Press::new(device, self.width, self.height, self.format));
+            press.render(device, queue, encoder, spec, time, aspect, output);
+            return;
+        }
+        if self.ink.take().is_some() { self.reset_history(); }
         self.forge.set_render_scale(device, desc.optics.render_scale);
         if desc.ambient != self.ambient || desc.environment != self.environment {
             self.ambient = desc.ambient;
@@ -2121,7 +2131,7 @@ impl ForgeLayer {
     }
 
     pub(crate) fn memory_bytes(&self) -> u64 {
-        let mut total = self.forge.memory_bytes();
+        let mut total = self.forge.memory_bytes() + self.ink.as_ref().map_or(0, |p| p.bytes());
         if let Some(m) = &self.matter { total += m.memory_bytes(); }
         if let Some(r) = &self.runoff { total += r.memory_bytes(); }
         for mesh in self.meshes.values() { total += mesh.memory_bytes(); }

@@ -1,3 +1,4 @@
+import { INK_IDS } from './inkIds';
 import { REEL_IDS } from './particleForms';
 
 /**
@@ -24,6 +25,7 @@ export const APPARITION_SHADER_IDS = [
   'forge-orrery',
   'forge-mercurial',
   ...REEL_IDS,
+  ...INK_IDS,
   'forge-matter',
   'forge-sculpture',
   'forge-room',

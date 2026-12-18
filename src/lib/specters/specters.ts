@@ -2,6 +2,7 @@
 // as Media Tray content. Ordering, grouping, pictures, and the payload a
 // Specter card or one of its Looks carries when it is dragged onto a VJ
 // cell or the Mapping canvas. Pure, so it is tested without the tray.
+import { INK_IDS } from '../forge/inkIds';
 import { REEL_IDS } from '../forge/particleForms';
 import {
   NATIVE_READY_GPU_SHADER_CATALOG,
@@ -24,7 +25,7 @@ export const SPECTER_GROUPS: readonly { id: SpecterGroup; label: string }[] = [
 /** Showcase order: the signature Apparition scenes first. Ids not listed
  *  follow in catalog order. */
 const FEATURED_ORDER = [
-  'forge-mill', 'forge-loom', 'forge-tectonic', 'forge-bloom', 'forge-orrery', 'forge-mercurial', ...REEL_IDS, 'forge-matter',
+  'forge-mill', 'forge-loom', 'forge-tectonic', 'forge-bloom', 'forge-orrery', 'forge-mercurial', ...REEL_IDS, ...INK_IDS, 'forge-matter',
   'fluid-riders', 'smoke-riders', 'ink-cloud', 'smoke-3d', 'particle-field', 'gravity-wells',
   'planet', 'flythrough', 'volumetric-balls', 'pixel-particles',
   'forge-sculpture', 'forge-room', 'depth-fx',

@@ -40,6 +40,8 @@ pub(crate) mod swarm;
 pub(crate) mod particle_field;
 pub(crate) mod particle_field_scene;
 mod particle_forms;
+mod ink;
+mod ink_art;
 pub(crate) mod data_sculpture;
 pub(crate) mod data_room;
 mod kinetic;

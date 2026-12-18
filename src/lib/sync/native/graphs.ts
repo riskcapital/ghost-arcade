@@ -1,3 +1,5 @@
+import { inkParams } from '$lib/forge/ink';
+import { isInk } from '$lib/forge/inkIds';
 import { hasShaderContent } from '$lib/types';
 import { reelParams } from '$lib/forge/particleReel';
 import { isReel } from '$lib/forge/particleForms';
@@ -876,6 +878,7 @@ export function nativeGraphParamsForLayer(
     const forgeShader = String(layer.gpuLayerContent?.shaderId || '').toLowerCase();
     // Music motion / an Audio Lab voice: the smooth-music payload on the Specter's producers.
     const motion = specterAudioMotion(layer.gpuLayerContent);
+    if (isInk(forgeShader)) return withQualityTier(inkParams(forgeShader, layer.gpuLayerContent?.params, motion), quality);
     if (isReel(forgeShader)) {
       const scene = reelParams(forgeShader, layer.gpuLayerContent?.params, motion, quality.tier);
       return withQualityTier(scene, quality);
