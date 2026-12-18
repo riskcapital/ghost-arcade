@@ -24,6 +24,7 @@ vi.mock('../../renderer/js-animation', async (original) => ({
 
 import { project } from '../../stores/layers';
 import { mediaLibrary } from '../../stores/media';
+import { shaderLibrary } from '../../stores/shaderLibrary';
 import { executeMcpTool } from '../mcpTools';
 import { mcpPolicy, setLiveOutputOverrideForTest } from '../mcpPolicy';
 import { jsAnimationWalled } from '../../renderer/js-animation';
@@ -104,5 +105,18 @@ describe('a fresh mesh from an agent', () => {
     expect(grid.points[0][0]).toEqual({ x: 0, y: 1 });
     expect(grid.points[2][1]).toEqual({ x: 1, y: 0 });
     expect(grid.bezier).toBe(true);
+  });
+});
+
+describe('installing an agent’s code', () => {
+  it('never overwrites the person’s own code', async () => {
+    const code = 'function setup(){ createCanvas(100, 100); }';
+    shaderLibrary.addShader({ name: 'Mine', description: '', type: 'p5js', code: '<!-- mine -->', tags: ['user-added'], source: 'user' } as never);
+    const r = await call('install_custom_code', { kind: 'p5', name: 'Mine', code, overwrite: true });
+    expect(r.isError).toBe(true);
+    expect(get(shaderLibrary).shaders.find((x) => x.name === 'Mine')!.code).toBe('<!-- mine -->');
+    // One an agent installed can be replaced.
+    expect((await call('install_custom_code', { kind: 'p5', name: 'Agent one', code })).isError).toBeFalsy();
+    expect((await call('install_custom_code', { kind: 'p5', name: 'Agent one', code: code + ' // v2', overwrite: true })).isError).toBeFalsy();
   });
 });
