@@ -837,6 +837,12 @@ export function setForgeLoopPeriod(seconds: number): void {
 export function forgeLoopPeriod(): number {
   return forgeLoopPeriodSeconds;
 }
+/** An offline render (any export) in progress: every Apparition scene renders
+ *  at native scale with the Offline cinema lighting (ghost_forge cinema.rs). */
+let forgeOfflineRender = false;
+export function setForgeOfflineRender(on: boolean): void {
+  forgeOfflineRender = on;
+}
 /** The export's loop camera (`ForgeSceneDesc.loopCamera`); `scene` leaves the
  *  scene's own motion. Only read while a loop period is set. */
 let forgeLoopCameraMode = 'scene';
@@ -852,6 +858,8 @@ function withLoopPeriod<T>(params: T): T {
     else delete forge.loopPeriod;
     if (forgeLoopPeriodSeconds > 0 && forgeLoopCameraMode !== 'scene') forge.loopCamera = forgeLoopCameraMode;
     else delete forge.loopCamera;
+    if (forgeOfflineRender) forge.offlineRender = true;
+    else delete forge.offlineRender;
   }
   return params;
 }

@@ -2,7 +2,7 @@
 //!
 //! A 160x90x64 frustum-aligned grid (slices spaced exponentially in view
 //! depth) is filled with in-scattered light per froxel: fog density (height
-//! falloff and gentle noise) times each spot light through its shadow map
+//! falloff and gentle noise, and an optional low floor mist) times each spot light through its shadow map
 //! and gobo, with Henyey-Greenstein phase, plus a little ambient. Samples
 //! are jittered inside the froxel every frame (one shadow tap each) and
 //! blended into the previous frame's volume, reprojected (about 90%
@@ -105,7 +105,14 @@ fn density_at(p: vec3f) -> f32 {
         drift = vec3f(cos(ang) * r, sin(ang) * r * 0.5, sin(ang) * r);
     }
     let n = fbm(p * 0.35 + drift);
-    return max(base * mix(1.0, 0.55 + n * 0.9, frame.fog.w), 0.0);
+    var mist = 0.0;
+    if (frame.cinema2.z > 0.0) {
+        // A low mist on the floor (`fog.mist`): wisps that lie flat and
+        // thin out within a metre, drifting with the haze (loops with it).
+        let wisp = fbm(p * vec3f(0.16, 0.45, 0.16) + drift * 1.6);
+        mist = frame.cinema2.z * exp(-height / 0.8) * smoothstep(0.3, 0.75, wisp);
+    }
+    return max(base * mix(1.0, 0.55 + n * 0.9, frame.fog.w) + mist, 0.0);
 }
 
 // The R2 sequence: well-spread jitter per frame.
@@ -386,18 +393,14 @@ impl FroxelFog {
         depth: &wgpu::TextureView,
     ) {
         let group = |input: &wgpu::TextureView, output: &wgpu::TextureView, field: &wgpu::TextureView| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: None,
-                layout: &self.volume_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(input) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(output) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(field) },
-                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(depth) },
-                    wgpu::BindGroupEntry { binding: 5, resource: self.impulses.as_entire_binding() },
-                ],
-            })
+            crate::gpu_object_cache::bind_group(device, None, &self.volume_layout, &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(input) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(output) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(field) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(depth) },
+                wgpu::BindGroupEntry { binding: 5, resource: self.impulses.as_entire_binding() },
+            ])
         };
         let current = (frame_index % 2) as usize;
         let history = &self.injected[1-current].1;

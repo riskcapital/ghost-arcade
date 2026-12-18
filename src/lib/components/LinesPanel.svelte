@@ -385,10 +385,14 @@
     if (!selectedEl || !lc) return;
     const strokeSettings = structuredClone(selectedEl.stroke);
     const look = selectedEl.look ? structuredClone(selectedEl.look) : undefined;
+    // The lit look is part of the stroke too: resolve it (an old layer-wide
+    // 3D setting included) so every line ends up with the same picture.
+    const look3d = lineLook3d(selectedEl, lc);
     const updated = elements.map((e) => ({
       ...e,
       stroke: { ...strokeSettings },
       look: look ? { ...look } : e.look,
+      look3d,
     }));
     updateElements(updated);
   }
