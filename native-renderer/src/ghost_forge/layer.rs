@@ -1113,6 +1113,9 @@ pub(crate) fn sphere(rings: u32, segments: u32) -> (Vec<Vertex>, Vec<u32>) {
 /// A Forge renderer bound to one layer: its targets, history and the
 /// geometry its producers registered.
 pub(crate) struct ForgeLayer {
+    /// Frames this layer has drawn into its slot. The app's start-up
+    /// loader waits for the first (status `forge_layer_frames`).
+    pub(crate) frames_drawn: u64,
     ink: Option<super::ink::Press>,
     forge: GhostForge,
     /// The base colour map of the model a `model` producer draws in its
@@ -1266,6 +1269,7 @@ impl ForgeLayer {
         let (sv, si) = sphere(48, 96);
         let forge = GhostForge::with_output(device, queue, width.max(1), height.max(1), format);
         Self {
+            frames_drawn: 0,
             forge,
             ink: None,
             width,
@@ -2537,6 +2541,12 @@ impl crate::App {
         }
     }
 
+    /// Frames each Forge layer has drawn, for the status: the app shows its
+    /// start-up loader until a layer's first frame (`apparitionWarmup.ts`).
+    pub(crate) fn forge_layer_frames(&self) -> std::collections::BTreeMap<String, u64> {
+        self.forge_layers.iter().map(|(id, layer)| (id.clone(), layer.frames_drawn)).collect()
+    }
+
     /// Each Splat layer's Apparition read, for the status: its Forge layer's
     /// once it has one, else the preload.
     pub(crate) fn forge_splat_loads(&self) -> std::collections::BTreeMap<String, Value> {
@@ -2752,6 +2762,9 @@ impl crate::App {
         renderer.generate_source_frame_mips(&mut encoder, slot);
         renderer.queue.submit([encoder.finish()]);
         renderer.mark_source_frame_slots_submitted([slot]);
+        if let Some(layer) = self.forge_layers.get_mut(&graph_layer.layer_id) {
+            layer.frames_drawn = layer.frames_drawn.saturating_add(1);
+        }
         self.source_frames.insert(source_id.clone(), crate::SourceFrame::full(seq));
         for scene_layer in self.scene_layers.values_mut() {
             if scene_layer.source_id.as_deref() == Some(source_id.as_str()) {

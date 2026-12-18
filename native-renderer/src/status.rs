@@ -129,6 +129,8 @@ pub(crate) struct CoreStatus {
     /// Apparition's reads of Splat layers' files by layer:
     /// `{ path, state: loading|ready|failed, stage, progress, points, reason }`.
     pub(crate) forge_splat_loads: std::collections::BTreeMap<String, Value>,
+    /// Frames each Apparition (Forge) layer has drawn, by layer.
+    pub(crate) forge_layer_frames: std::collections::BTreeMap<String, u64>,
     pub(crate) isf_audio_fft_bins: u32,
     pub(crate) isf_audio_waveform_samples: u32,
     pub(crate) native_shader_layers: u32,
@@ -1080,6 +1082,7 @@ impl App {
             audio_visual_seq: self.audio_visual.seq,
             audio_visual_cloud_loads: self.audio_visual_cloud_loads(),
             forge_splat_loads: self.forge_splat_loads(),
+            forge_layer_frames: self.forge_layer_frames(),
             isf_audio_fft_bins: self.isf_audio_spectrum.fft.len() as u32,
             isf_audio_waveform_samples: self.isf_audio_spectrum.waveform.len() as u32,
             native_shader_layers: self

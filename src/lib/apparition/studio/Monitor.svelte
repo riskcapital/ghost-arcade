@@ -8,6 +8,8 @@
   import { onMount } from 'svelte';
   import { invoke } from '$lib/bridge';
   import { previewBusy } from './judgeRender';
+  import ApparitionLoader from '$lib/components/ApparitionLoader.svelte';
+  import { SHOW_AFTER_MS } from '$lib/forge/apparitionWarmup';
 
   interface Props {
     /** The scene JSON to render, or '' when there is nothing to show. */
@@ -41,6 +43,11 @@
   let sent = -1;
   let closed = false;
   let frames: number[] = [];
+  // The APPARITION loader while the engine starts for the first frame
+  // (only when that takes longer than a blink).
+  const openedAt = performance.now();
+  let pastBlink = $state(false);
+  const starting = $derived(pastBlink && !!scene && !image && !still && (message === 'Starting preview' || message === 'Waiting for the native renderer'));
 
   $effect(() => {
     void scene;
@@ -58,6 +65,7 @@
     invoke<Frame | null>('native_renderer_apparition_validate', { studioPreview: { session, ...data } });
 
   onMount(() => {
+    const blink = setTimeout(() => { pastBlink = true; }, SHOW_AFTER_MS);
     let timer: ReturnType<typeof setTimeout>;
     let idle = 0;
     async function poll() {
@@ -106,6 +114,7 @@
     return () => {
       closed = true;
       clearTimeout(timer);
+      clearTimeout(blink);
       void request({ close: true }).catch(() => {});
     };
   });
@@ -121,7 +130,8 @@
 <div class="monitor" class:full>
   <div class="frame" class:native>
     {#if still}<img src={'data:image/jpeg;base64,' + still} alt="Random candidate" />
-    {:else if image}<img src={image} alt="Draft preview" />{:else}<span class="empty">{message}</span>{/if}
+    {:else if image}<img src={image} alt="Draft preview" />{:else if !starting}<span class="empty">{message}</span>{/if}
+    <ApparitionLoader active={starting} since={openedAt} />
     <span class="badge">{label}{paused ? ' · paused' : ''}</span>
     {#if warning}<button class="amber" onclick={() => onwarning?.()}>{warning}</button>{/if}
     <span class="meta">640×360 · {fps} fps preview{message && image ? ' · ' + message : ''}</span>

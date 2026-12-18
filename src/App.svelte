@@ -65,6 +65,7 @@
   };
   import PerformWorkspace from './lib/workspaces/PerformWorkspace.svelte';
   import MapWorkspace from './lib/workspaces/MapWorkspace.svelte';
+  import ApparitionLoaderOverlay from './lib/components/ApparitionLoaderOverlay.svelte';
   import StudioWorkspace from './lib/workspaces/StudioWorkspace.svelte';
   import TimelineWorkspace from './lib/workspaces/TimelineWorkspace.svelte';
   import WorkspaceSwitch from './lib/components/WorkspaceSwitch.svelte';
@@ -8734,6 +8735,8 @@
         <!-- Map workspace: mapping overlays over the canvas (Screens warp,
              dome, live edit, loupe, outlines, Where pickers). -->
         <MapWorkspace {canvasOffsetX} {canvasOffsetY} {canvasWidth} {canvasHeight} {viewportZoom} />
+        <!-- APPARITION start-up loader over layers whose engine is still starting. -->
+        <ApparitionLoaderOverlay canvasX={canvasOffsetX} canvasY={canvasOffsetY} {canvasWidth} {canvasHeight} />
         {#if $selectedLayer && $selectedLayer.type !== 'mask' && $leftSidebarTab !== 'screens' && !isPlacedOnDome($selectedLayer, $settings.output) && !($settings.output.domeEnabled && $domeView.inside)}
           <!-- Warp handles positioned to match the aspect-ratio-constrained canvas -->
           <div class="warp-handles-offset" style="left: {canvasOffsetX}px; top: {canvasOffsetY}px;">
