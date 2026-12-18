@@ -83,6 +83,7 @@ function register(ctx) {
   ipcMain.on('ghost-js:stepped', (event, n) => jsSourceHost.noteStepped(event.sender, n));
   ipcMain.on('ghost-js:report', (event, report) => jsSourceHost.noteReport(event.sender, report));
   ipcMain.handle('js_source_midi', (_event, args = {}) => jsSourceHost.setMidi(args?.events));
+  ipcMain.handle('js_source_keys', (_event, args = {}) => jsSourceHost.sendKeys(args?.id, args?.events));
   ipcMain.handle('js_source_resume', (_event, args = {}) => jsSourceHost.resume(args?.id));
   ipcMain.on('ghost-js:drew', (event, tick) => jsSourceHost.noteDrew(event.sender, tick));
   ipcMain.handle('js_source_message', (_event, args = {}) => jsSourceHost.message(args));

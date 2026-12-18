@@ -18,6 +18,18 @@ export const HOST_BRIDGE_SCRIPT = `(function () {
   host.onAudio(function (values) {
     if (values && typeof values === 'object') Object.assign(audio, values);
   });
+  // Drive switch: the app's keys arrive as ordinary keydown / keyup events on
+  // the focused element (bubbling to document and window).
+  if (host.onKeys) host.onKeys(function (events) {
+    if (!Array.isArray(events)) return;
+    for (var i = 0; i < events.length; i++) {
+      var e = events[i];
+      var target = document.activeElement || document.body || document;
+      try {
+        target.dispatchEvent(new KeyboardEvent(e.type, { key: e.key, code: e.code, shiftKey: !!e.shiftKey, repeat: !!e.repeat, bubbles: true, cancelable: true }));
+      } catch (err) { /* a page's own handler threw */ }
+    }
+  });
 })();`;
 
 /**

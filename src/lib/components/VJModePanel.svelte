@@ -74,6 +74,8 @@
   import { liveParamsTick, liveDeckValue } from '../audio/liveParams';
   import { modulationStore, modulationEngine, setParamModSource, hasModRange, rangeWithRestAt, setCrossfaderModSource, updateParamMod, registerParamRanges, getModulatedValue, setBaseValue, clearBaseValues, clearModulatedValues, modKeyShader, MOD_KEY_XFADE_VALUE, type ModSource, type ParamModulation } from '../audio/modulation';
   import ModTray, { modSourceLabel } from './ModTray.svelte';
+  import JsDriveButton from './JsDriveButton.svelte';
+  import { pageWantsKeyboard } from '../renderer/jsKeyboardDrive';
   import { defaultAutoFor } from '../audio/autoEngine';
   import { CrossfaderAutoPlayer } from '../audio/crossfaderAuto';
   import type { AutoConfig } from '../types';
@@ -5560,6 +5562,9 @@
                   </span>
                   <span class="shader-params-layer-badge">L{selectedLayerIndex + 1}</span>
                 </span>
+                {#if jsClip.id && pageWantsKeyboard(jsAnimation?.htmlCode)}
+                  <JsDriveButton sourceId={jsClip.id} />
+                {/if}
               </div>
               <div class="shader-params-panel-list">
                 {#if jsParams.length > 0}
