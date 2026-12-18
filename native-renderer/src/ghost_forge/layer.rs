@@ -1541,7 +1541,22 @@ impl ForgeLayer {
         if let Some(spec) = &desc.ink {
             let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
             let press = self.ink.get_or_insert_with(|| super::ink::Press::new(device, self.width, self.height, self.format));
-            press.render(device, queue, encoder, spec, time, aspect, output);
+            match desc.post.as_ref() {
+                // Picture effects over the illustration.
+                Some(post) => {
+                    let (w, h, format) = (self.width, self.height, self.format);
+                    if self.post.as_ref().is_none_or(|c| !c.matches(w, h, format)) {
+                        self.post = Some(super::apparition::post::PostChain::new(device, w, h, format));
+                    }
+                    let chain = self.post.as_mut().unwrap();
+                    press.render(device, queue, encoder, spec, time, aspect, chain.scene_view());
+                    if let Some(shape) = desc.audio_shape.as_deref() {
+                        chain.upload_audio(queue, shape);
+                    }
+                    chain.encode(device, queue, encoder, post, time, 0., self.post_picture.as_ref(), output);
+                }
+                None => press.render(device, queue, encoder, spec, time, aspect, output),
+            }
             return;
         }
         if self.ink.take().is_some() { self.reset_history(); }

@@ -209,6 +209,8 @@ fn studio_graphs_compile_to_valid_kernels() {
         fixture!("kitchen-sink-1"), fixture!("kitchen-sink-2"), fixture!("kitchen-sink-3"), fixture!("kitchen-sink-4"), fixture!("kitchen-sink-5"),
         fixture!("specter-kit-1"), fixture!("specter-kit-2"), fixture!("specter-kit-3"), fixture!("specter-kit-4"), fixture!("specter-kit-5"),
         fixture!("sound-kit-1"), fixture!("picture-kit-1"),
+        fixture!("wild-mix-0"), fixture!("wild-mix-1"), fixture!("wild-mix-2"), fixture!("wild-mix-3"),
+        fixture!("wild-mix-4"), fixture!("wild-mix-5"), fixture!("wild-mix-6"), fixture!("wild-mix-7"),
     ];
     for (id, manifest, mesh, field) in fixtures {
         let manifest: Value = serde_json::from_str(manifest).unwrap();

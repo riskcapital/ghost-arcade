@@ -10,7 +10,26 @@ import type { ApparitionGraph, GraphWire } from './graph';
 
 export const REROUTE = 'reroute';
 
-export function flattenGraph(graph: ApparitionGraph): ApparitionGraph {
+/** Landmark kinds the Alien Shrines node used to hold as one number (0 off, 1–4). */
+const SHRINE_KEYS = ['shrineAbbey', 'shrineSpires', 'shrineEye', 'shrineRings'];
+
+/** Graphs saved before a setting changed shape, brought up to date. */
+export function migrateGraph(graph: ApparitionGraph): ApparitionGraph {
+  const old = graph.nodes.filter((n) => n.type === 'inkArchitecture' && n.values.shrine !== undefined && !SHRINE_KEYS.some((k) => typeof n.values[k] === 'boolean'));
+  if (!old.length) return graph;
+  return {
+    ...graph,
+    nodes: graph.nodes.map((n) => {
+      if (!old.includes(n)) return n;
+      const kind = Math.round(Number(n.values.shrine));
+      const { shrine: _, ...values } = n.values;
+      return { ...n, values: { ...values, ...Object.fromEntries(SHRINE_KEYS.map((k, i) => [k, kind === i + 1])) } };
+    }),
+  };
+}
+
+export function flattenGraph(input: ApparitionGraph): ApparitionGraph {
+  const graph = migrateGraph(input);
   const skip = new Set(graph.nodes.filter((n) => n.type === REROUTE || n.bypass).map((n) => n.id));
   if (!skip.size) return graph;
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
