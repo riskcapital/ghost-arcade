@@ -100,7 +100,7 @@
   import DataHubPanel from './lib/components/datahub/DataHubPanel.svelte'; // W5 DataHub: opens from Settings → Data Feeds
   import InteractiveStudio from './lib/components/studio/InteractiveStudio.svelte';
   import {readMobileCalibration} from './lib/output/mobileCalibrationImport';
-  import { openScreenOutputList, setScreenPatternFrames } from './lib/stores/screenOutputStatus';
+  import { openScreenOutputList, releaseScreenPattern, screenPatternIsCurrent, showScreenPattern } from './lib/stores/screenOutputStatus';
   import { fluxRegionsFor, receivePhoneFlux, setFluxRegionsSource } from './lib/output/phoneFlux';
   import { STRIPE_BLACK, STRIPE_CELLS, STRIPE_FRAME_LIMIT } from './lib/mobile/studio/structuredLightCodes';
   import { calibrationAssembler, offeredCalibration } from './lib/mobile/studio/calibrationTransfer';
@@ -4921,8 +4921,8 @@
         const remote = ((window as any).__gaAutoMap ??= {
           camera: null, pending: new Map<number, (frame: any) => void>(), seq: 0, showing: null as unknown,
           screens: () => get(openScreenOutputList),
-          show: (screenId: string, frame: number) => setScreenPatternFrames(Object.fromEntries(get(openScreenOutputList).map(s => [s.id, s.id === screenId ? frame : STRIPE_BLACK]))),
-          clear: () => setScreenPatternFrames(null),
+          show: (screenId: string, frame: number) => showScreenPattern('desktop', Object.fromEntries(get(openScreenOutputList).map(s => [s.id, s.id === screenId ? frame : STRIPE_BLACK]))),
+          clear: () => releaseScreenPattern('desktop'),
           grab() {
             if (!this.camera) return Promise.reject(new Error('No phone camera is waiting.'));
             const seq = ++this.seq;
@@ -4942,22 +4942,28 @@
             remote.pending.clear();
           }
           // The pairing server says so when the phone of a running scan disconnects: stop the stripes now.
-          if (remote.showing === requestId) { remote.showing = null; setScreenPatternFrames(null); }
+          if (remote.showing === requestId) remote.showing = null;
+          releaseScreenPattern(requestId);
           break;
         }
         if (msg.op === 'frame') { const done = remote.pending.get(seq as number); remote.pending.delete(seq as number); done?.(msg); break; }
         if (msg.op === 'screens') {
           sendPhoneVisionSignal({ type: 'studio_automap_reply', requestId, seq, screens: open, cells: STRIPE_CELLS });
         } else if (msg.op === 'show' && open.some(s => s.id === msg.screenId) && Number.isInteger(msg.frame) && (msg.frame as number) >= 0 && (msg.frame as number) < STRIPE_FRAME_LIMIT) {
-          setScreenPatternFrames(Object.fromEntries(open.map(s => [s.id, s.id === msg.screenId ? (msg.frame as number) : STRIPE_BLACK])));
+          // The projectors are this request's until it ends or another scan takes them over.
+          const shownSeq = showScreenPattern(requestId, Object.fromEntries(open.map(s => [s.id, s.id === msg.screenId ? (msg.frame as number) : STRIPE_BLACK])));
           remote.showing = requestId;
           // Answer once the projector has had time to show it, with the raster it is drawn at now, so the
           // phone can tell if the Screen changed size after it planned the stripes (their bit counts would differ).
+          // A show replaced in the meantime is not acknowledged as shown.
           const target = open.find(s => s.id === msg.screenId)!;
-          setTimeout(() => sendPhoneVisionSignal({ type: 'studio_automap_reply', requestId, seq, shown: true, width: target.width, height: target.height }), 120);
+          setTimeout(() => sendPhoneVisionSignal(screenPatternIsCurrent(requestId, shownSeq)
+            ? { type: 'studio_automap_reply', requestId, seq, shown: true, width: target.width, height: target.height }
+            : { type: 'studio_automap_reply', requestId, seq, error: 'Another scan took over the projector.' }), 120);
         } else if (msg.op === 'end') {
           if (remote.showing === requestId) remote.showing = null;
-          setScreenPatternFrames(null);
+          // Only the scan that owns the stripes clears them.
+          releaseScreenPattern(requestId);
           sendPhoneVisionSignal({ type: 'studio_automap_reply', requestId, seq, done: true });
         } else {
           sendPhoneVisionSignal({ type: 'studio_automap_reply', requestId, seq, error: open.length ? 'That Screen is not open on a display.' : 'Nothing is on a projector. Open the output (or a Screen, for several projectors) first.' });
