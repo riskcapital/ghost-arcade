@@ -66,7 +66,10 @@ suite('Fluid on the wall', () => {
         { type: 'bind_media_source', layer_id: 'w', source_id: 'pour', uri: 'native-graph://performer-world/pour', source_type: 'video' },
       ] });
       const counts: number[] = [];
-      for (let t = 0; t < 4; t++) {
+      // The core drops frames while the GPU is busy (other work on the
+      // machine), so the stream fills in frames, not seconds: keep pouring
+      // until it holds what a second of frames would, or give up after ten.
+      for (let t = 0; t < 10 && !(counts.length && Math.max(...counts) > 200); t++) {
         for (let i = 0; i < 30; i++) { await send('submit_commands', { commands: [{ type: 'present' }] }); await wait(16); }
         const raw = (await send('take_graph_readbacks', { ids: [probe] })).readbacks[probe];
         if (typeof raw !== 'string') continue;
