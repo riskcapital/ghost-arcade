@@ -359,7 +359,7 @@ fn encode_sim_frame(job: SimJob) -> SimEncoded {
         bytes_per_row: width * 4,
         padded_bytes_per_row: align_u32(width * 4, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT),
         pixels,
-        metrics,
+        metrics: Some(metrics),
     };
     let mut meta = frame.to_json(false);
     if let Some(err) = jpeg_error {

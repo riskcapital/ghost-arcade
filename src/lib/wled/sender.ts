@@ -67,7 +67,7 @@ import { currentLedTimeline } from '../timeline/leds/ledRuntime';
 import { readLedMediaFrames } from '../timeline/leds/ledMedia';
 import { invoke as bridgeInvoke } from '../bridge';
 import { controllerNeedsPicture, renderTimelineLeds } from '../timeline/leds/ledRender';
-import { acquireNativeCompositeMirror, compositeMirrorCanvas, compositeMirrorPixels, type CompositeMirrorHandle } from '../sync/nativeCompositeMirror';
+import { acquireNativeCompositeMirror, compositeMirrorPixelsFor, type CompositeMirrorHandle } from '../sync/nativeCompositeMirror';
 import { onLedTimelineChange } from '../timeline/leds/ledRuntime';
 import { busLedDrive, controlLineFrame } from '../timeline/lines/lineRuntime';
 import { buildCoreWLEDPlan, coreWLEDBlocker, CORE_WLED_MAX_DIM, CORE_WLED_FPS } from './corePlan';
@@ -428,8 +428,8 @@ function needsPicture(controller: WLEDController): boolean {
  * last frame came as JPEG, the canvas is tapped.
  */
 function framePixels(canvas: HTMLCanvasElement): ImageData | { data: Uint8ClampedArray; width: number; height: number } | null {
-  if (activeSource()?.role === 'native' && canvas === compositeMirrorCanvas()) {
-    const pixels = compositeMirrorPixels();
+  if (activeSource()?.role === 'native') {
+    const pixels = compositeMirrorPixelsFor(canvas);
     if (pixels && pixels.width === canvas.width && pixels.height === canvas.height) return pixels;
   }
   return captureComposite(canvas, activeSource()?.role !== 'native');
@@ -646,6 +646,8 @@ function ensureNativeMirror() {
   nativeMirror = acquireNativeCompositeMirror({
     maxDim: CORE_WLED_MAX_DIM,
     fps: CORE_WLED_FPS,
+    // Exact colours on their own small raw tap (see nativeCompositeMirror).
+    exact: true,
     onFrame: () => { if (nativeMirror) tickWLEDSenders(nativeMirror.canvas); },
   });
   if (nativeCanvas !== nativeMirror.canvas) {

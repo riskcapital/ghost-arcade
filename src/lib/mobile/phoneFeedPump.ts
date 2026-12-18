@@ -314,32 +314,52 @@ export function trackFrameSource(track: MediaStreamTrack): PumpFrameSource {
   return videoElementFrameSource(track);
 }
 
-function videoElementFrameSource(track: MediaStreamTrack): PumpFrameSource {
+/** How long the element fallback waits for a frame before the feed ends. */
+export const ELEMENT_FRAME_TIMEOUT_MS = 4000;
+
+export function videoElementFrameSource(track: MediaStreamTrack, timeoutMs = ELEMENT_FRAME_TIMEOUT_MS): PumpFrameSource {
   const video = document.createElement('video');
   video.muted = true;
   video.playsInline = true;
   video.srcObject = new MediaStream([track]);
-  void video.play().catch(() => {});
   let cancelled = false;
   let wake: ((frame: PumpFrame | null) => void) | null = null;
-  const ended = () => wake?.(null);
+  const teardown = () => {
+    cancelled = true;
+    track.removeEventListener('ended', ended);
+    wake?.(null);
+    wake = null;
+    try { video.pause(); video.srcObject = null; } catch { /* gone */ }
+  };
+  const ended = () => teardown();
   track.addEventListener('ended', ended);
+  // A video that will not play never delivers a frame: end the feed now
+  // instead of leaving the read pending until someone cancels it.
+  void video.play().catch(() => teardown());
   return {
     read() {
       if (cancelled) return Promise.resolve(null);
       return new Promise((resolve) => {
-        wake = resolve;
-        (video as any).requestVideoFrameCallback?.(() => {
-          if (cancelled) { resolve(null); return; }
-          try { resolve(new (globalThis as any).VideoFrame(video, { timestamp: Math.round(performance.now() * 1000) })); } catch { resolve(null); }
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const settle = (frame: PumpFrame | null) => {
+          if (timer !== null) clearTimeout(timer);
+          timer = null;
+          if (wake === settle) wake = null;
+          resolve(frame);
+        };
+        wake = settle;
+        const frames = (video as any).requestVideoFrameCallback;
+        if (typeof frames !== 'function') { teardown(); return; }
+        // Frames that stop coming (a stalled track) end the feed too.
+        timer = setTimeout(() => { if (wake === settle) teardown(); }, timeoutMs);
+        frames.call(video, () => {
+          if (cancelled || wake !== settle) return;
+          try { settle(new (globalThis as any).VideoFrame(video, { timestamp: Math.round(performance.now() * 1000) })); } catch { settle(null); }
         });
       });
     },
     cancel() {
-      cancelled = true;
-      track.removeEventListener('ended', ended);
-      wake?.(null);
-      try { video.pause(); video.srcObject = null; } catch { /* gone */ }
+      teardown();
     },
   };
 }

@@ -45,10 +45,11 @@ export function deckPolls(deck: PresentationDeck): { slide: number; element: Dec
   return out;
 }
 
-async function openPoll(el: DeckPollElement, fetcher: typeof fetch): Promise<OpenPoll> {
+async function openPoll(el: DeckPollElement, fetcher: typeof fetch, key: string): Promise<OpenPoll> {
   const r = await fetcher(`${POLL_SERVICE_URL}/api/polls`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    // One key per show and poll: a retried open is the same poll to the site.
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
     body: JSON.stringify({ question: el.question, options: el.options }),
   });
   const body = await r.json().catch(() => ({}));
@@ -71,35 +72,64 @@ export interface PollRun {
 export function runDeckPolls(deck: PresentationDeck, step: () => { slide: number }, send: (message: unknown) => void, fetcher: typeof fetch = fetch): PollRun {
   const polls = deckPolls(deck);
   const opened = new Map<string, OpenPoll>();
+  /** Opens under way, by element: a poll is never created twice. */
+  const opening = new Map<string, Promise<void>>();
+  const session = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  /** Count reads in flight, aborted on stop. */
+  const reads = new AbortController();
   let stopped = false;
+  let busy = false;
   let error = '';
   let timer: ReturnType<typeof setInterval> | null = null;
 
-  async function tick() {
-    if (stopped) return;
-    // Opened as needed (a poll that failed is tried again).
-    for (const { element } of polls) {
-      if (opened.has(element.id) || stopped) continue;
-      try {
-        const p = await openPoll(element, fetcher);
+  const close = (p: OpenPoll) => {
+    void fetcher(`${POLL_SERVICE_URL}/api/polls/${p.code}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hostKey: p.hostKey, status: 'closed' }),
+    }).catch(() => {});
+  };
+
+  function open(element: DeckPollElement): Promise<void> {
+    const running = opening.get(element.id);
+    if (running) return running;
+    const attempt = openPoll(element, fetcher, `${session}:${element.id}`)
+      .then((p) => {
+        // Created after the show stopped: close it, say nothing.
+        if (stopped) { close(p); return; }
         opened.set(element.id, p);
         send({ ghostDeckPoll: { id: element.id, url: p.url, label: p.label, qr: p.qr } });
         error = '';
-      } catch (err) {
-        error = err instanceof Error ? err.message : String(err);
+      }, (err) => {
+        if (!stopped) error = err instanceof Error ? err.message : String(err);
+      })
+      .finally(() => { opening.delete(element.id); });
+    opening.set(element.id, attempt);
+    return attempt;
+  }
+
+  async function tick() {
+    // One tick at a time: a slow site never stacks reads or opens.
+    if (stopped || busy) return;
+    busy = true;
+    try {
+      // Opened as needed (a poll that failed is tried again).
+      await Promise.all(polls.filter(({ element }) => !opened.has(element.id)).map(({ element }) => open(element)));
+      const now = step().slide;
+      for (const { slide, element } of polls) {
+        const p = opened.get(element.id);
+        if (!p || slide !== now || stopped) continue;
+        try {
+          const r = await fetcher(`${POLL_SERVICE_URL}/api/polls/${p.code}`, { cache: 'no-store', signal: reads.signal });
+          if (!r.ok || stopped) continue;
+          const body = await r.json();
+          if (stopped) return;
+          // The QR comes along each time: a page that reloaded gets it back.
+          send({ ghostDeckPoll: { id: element.id, url: p.url, label: p.label, qr: p.qr, counts: body.counts, status: body.status } });
+        } catch { /* the next tick tries again */ }
       }
-    }
-    const now = step().slide;
-    for (const { slide, element } of polls) {
-      const p = opened.get(element.id);
-      if (!p || slide !== now || stopped) continue;
-      try {
-        const r = await fetcher(`${POLL_SERVICE_URL}/api/polls/${p.code}`, { cache: 'no-store' });
-        if (!r.ok) continue;
-        const body = await r.json();
-        // The QR comes along each time: a page that reloaded gets it back.
-        send({ ghostDeckPoll: { id: element.id, url: p.url, label: p.label, qr: p.qr, counts: body.counts, status: body.status } });
-      } catch { /* the next tick tries again */ }
+    } finally {
+      busy = false;
     }
   }
 
@@ -112,15 +142,13 @@ export function runDeckPolls(deck: PresentationDeck, step: () => { slide: number
     opened,
     error: () => error,
     stop() {
+      if (stopped) return;
       stopped = true;
       if (timer) clearInterval(timer);
-      for (const p of opened.values()) {
-        void fetcher(`${POLL_SERVICE_URL}/api/polls/${p.code}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ hostKey: p.hostKey, status: 'closed' }),
-        }).catch(() => {});
-      }
+      reads.abort();
+      // Count reads stop now. An open still in flight is left to finish so
+      // a poll the site did create is closed (above), not left open.
+      for (const p of opened.values()) close(p);
     },
   };
 }

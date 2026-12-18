@@ -66,3 +66,30 @@ describe('LED media blocks', () => {
     expect(px.every((v) => v === 0)).toBe(true);
   });
 });
+
+describe('LED media reads', () => {
+  it('a late read never brings back a removed or replaced block, and nothing is kept for it', async () => {
+    const { readLedMediaFrames, ledMediaFrame, ledMediaReaderSizes } = await import('./ledMedia');
+    const replies: Array<(v: unknown) => void> = [];
+    const invoke = (_c: string, _a: Record<string, unknown>) => new Promise<unknown>((r) => replies.push(r));
+    const pic = { width: 1, height: 1, rgba_b64: btoa('\xff\x00\x00\xff') };
+    const a = mediaClip({ id: 'late-a' });
+    updateLedMediaLayers([a], 3);
+    readLedMediaFrames(invoke, 1000);
+    // The block is removed while its read is out; the reply lands after.
+    updateLedMediaLayers([], 3);
+    replies.shift()!(pic);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ledMediaFrame('late-a')).toBe(null);
+    expect(ledMediaReaderSizes()).toEqual({ frames: 0, lastRead: 0, revisions: 0 });
+    // Same id, new media: the read asked for the old media does not land.
+    updateLedMediaLayers([a], 3);
+    readLedMediaFrames(invoke, 2000);
+    const replaced = mediaClip({ id: 'late-a', media: { kind: 'shader', name: 'Other', src: 'ISF/other.fs', shaderCode: 'void main(){}' } });
+    updateLedMediaLayers([replaced], 3);
+    replies.shift()!(pic);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ledMediaFrame('late-a')).toBe(null);
+    updateLedMediaLayers([], 3);
+  });
+});

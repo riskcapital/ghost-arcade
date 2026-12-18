@@ -62,3 +62,29 @@ describe('audience polls', () => {
     expect(page).toContain('ghostDeckPoll');
   });
 });
+
+describe('poll ownership with a slow site', () => {
+  it('a 4 s create with a stop at 2 s: one create, no messages after stop, the late poll closed', async () => {
+    vi.useFakeTimers();
+    const { runDeckPolls } = await import('./deckPolls');
+    const calls: Array<{ url: string; method: string }> = [];
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method ?? 'GET' });
+      if (init?.method === 'POST') {
+        await new Promise((r) => setTimeout(r, 4000));
+        return { ok: true, status: 200, json: async () => ({ code: 'ABC', hostKey: 'k', url: 'https://x/p/ABC' }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ counts: [1, 2], status: 'open' }) };
+    }) as unknown as typeof fetch;
+    const deck = { slides: [{ elements: [{ kind: 'poll', id: 'p1', question: 'Q?', options: ['a', 'b'] }] }] } as never;
+    const sent: unknown[] = [];
+    const run = runDeckPolls(deck, () => ({ slide: 0 }), (m) => sent.push(m), fetcher);
+    await vi.advanceTimersByTimeAsync(2000);
+    run.stop();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+    expect(sent).toHaveLength(0);
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
+    vi.useRealTimers();
+  });
+});
