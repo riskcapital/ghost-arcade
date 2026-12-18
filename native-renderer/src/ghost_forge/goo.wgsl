@@ -358,8 +358,13 @@ fn smin(a: f32, b: f32, k: f32) -> vec2f {
 }
 
 fn cap_distance(b: Blob, c: Cap, p: vec3f) -> f32 {
+    return cap_distance_at(b.pos, b.home.w, c, p);
+}
+
+/// `cap_distance` from the blob's position (xyz, radius) and seed (`home.w`).
+fn cap_distance_at(pos: vec4f, seed: f32, c: Cap, p: vec3f) -> f32 {
     // Slow, broad undulation: the skin breathes rather than bristles.
-    let wob = 1.0 + G.size.w * 0.07 * sin(dot(p - b.pos.xyz, vec3f(3.4, 2.7, 3.1)) / max(b.pos.w * 4.0, 0.3) + G.motion.y * 1.6 + b.home.w * 6.0);
+    let wob = 1.0 + G.size.w * 0.07 * sin(dot(p - pos.xyz, vec3f(3.4, 2.7, 3.1)) / max(pos.w * 4.0, 0.3) + G.motion.y * 1.6 + seed * 6.0);
     let sheet = G.extra.y;
     let ba = c.b.xyz - c.a.xyz;
     let l2 = dot(ba, ba);
@@ -404,17 +409,21 @@ fn goo(p: vec3f) -> vec2f {
             if (db < bead) { bead = db; bead_id = i; }
             continue;
         }
-        let b = blobs[i];
-        let c = capsule(b, j);
+        // Only the fields this needs, read in place: a copy of the whole
+        // blob, indexed by segment, would spill to memory every evaluation.
+        let bp = blobs[i].pos;
+        let start = select(blobs[i].trail[max(j, 1u) - 1u].xyz, bp.xyz, j == 0u);
+        let c = Cap(vec4f(start, bp.w * mix(1.0, G.strand.x, pow(f32(j) / f32(CAPS), 1.25))),
+            vec4f(blobs[i].trail[j].xyz, bp.w * mix(1.0, G.strand.x, pow(f32(j + 1u) / f32(CAPS), 1.25))));
         // The blend scales with the segment: big bodies fuse softly, fine tips stay crisp.
         let kk = max(min(k, max(c.a.w, c.b.w) * 1.6), 1e-4);
         // A segment whose whole reach is beyond the blend cannot change the result.
         let cb = seg_bounds[e];
         if (length(p - cb.xyz) - cb.w > d + kk) { continue; }
-        let di = cap_distance(b, c, p);
+        let di = cap_distance_at(bp, blobs[i].home.w, c, p);
         let s = smin(d, di, kk);
         // Blend the phases on the circle so 0.99 and 0.01 meet, not cross.
-        let a = b.vel.w;
+        let a = blobs[i].vel.w;
         var delta = a - phase;
         delta -= round(delta);
         phase = select(phase + delta * s.y, a, first);
