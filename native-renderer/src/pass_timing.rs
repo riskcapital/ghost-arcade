@@ -37,6 +37,10 @@ struct Timer {
     radiance_ms: Option<f64>,
     /// Frames since a `radiance-*` pass last asked for a slot.
     radiance_idle: u32,
+    /// The last timed frame's passes in order: label, begin and end ms
+    /// from the frame's first stamp (benches attribute by end stamps; on a
+    /// tiled GPU a begin stamp can include waits for earlier passes).
+    last: Vec<(String, f64, f64)>,
 }
 
 /// Passes timed even with timing off: Light Bounce's readout.
@@ -88,6 +92,7 @@ pub fn init(device: &wgpu::Device, queue: &wgpu::Queue) {
         total_ms: 0.0,
         radiance_ms: None,
         radiance_idle: 0,
+        last: Vec::new(),
     };
     TIMER.with(|cell| *cell.borrow_mut() = Some(timer));
 }
@@ -108,6 +113,9 @@ pub fn begin_frame(gpu_idle: bool) {
                             .take(labels.len() * 2)
                             .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
                             .collect();
+                        let origin = stamps.iter().copied().filter(|s| *s > 0).min().unwrap_or(0);
+                        let at = |s: u64| s.saturating_sub(origin) as f64 * timer.period_ns / 1.0e6;
+                        timer.last = labels.iter().enumerate().map(|(i, l)| (l.clone(), at(stamps[i * 2]), at(stamps[i * 2 + 1]))).collect();
                         let mut frame_ms = 0.0;
                         let mut forge_ms = 0.0;
                         let mut radiance = 0.0;
@@ -270,6 +278,12 @@ pub fn report() -> Option<PassTimingReport> {
         let timer = guard.as_ref()?;
         Some(PassTimingReport { frames: timer.frames, total_ms: timer.total_ms, passes: timer.stats.clone() })
     })
+}
+
+/// The last timed frame's passes in order (label, begin ms, end ms).
+#[cfg(test)]
+pub fn last_frame() -> Vec<(String, f64, f64)> {
+    TIMER.with(|cell| cell.borrow().as_ref().map_or_else(Vec::new, |timer| timer.last.clone()))
 }
 
 /// Smoothed GPU ms of Light Bounce's passes in recent timed frames.

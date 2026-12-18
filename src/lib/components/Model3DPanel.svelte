@@ -863,6 +863,13 @@
                   {@render modelModButton('apparitionHaze')}
                   <span class="value">{Math.round((mc.apparitionHaze ?? 0.3) * 100)}%</span>
                 </div>
+                <div class="property-row">
+                  <label>Floor mist</label>
+                  <input type="range" min="0" max="1" step="0.01" value={mc.apparitionMist ?? 0} disabled={litPaused}
+                    oninput={(e) => updateContent({ apparitionMist: parseFloat((e.target as HTMLInputElement).value) })} />
+                  {@render modelModButton('apparitionMist')}
+                  <span class="value">{Math.round((mc.apparitionMist ?? 0) * 100)}%</span>
+                </div>
               {/if}
             </div>
           {/if}

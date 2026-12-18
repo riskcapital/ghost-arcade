@@ -287,7 +287,8 @@ export interface StageDecl {
   };
   environment?: EnvironmentDecl;
   lights?: LightDecl[];
-  fog?: { density?: number };
+  /** `mist`: a low floor mist in the haze (density per metre, 0 off). */
+  fog?: { density?: number; mist?: number };
   optics?: {
     bloom?: number;
     exposure?: number;
@@ -610,7 +611,10 @@ function normalizeStage(
       }];
     });
   }
-  if (isObject(s.fog) && isNum(s.fog.density)) out.fog = { density: s.fog.density };
+  if (isObject(s.fog) && isNum(s.fog.density)) {
+    out.fog = { density: s.fog.density };
+    if (isNum(s.fog.mist) && s.fog.mist > 0) out.fog.mist = Math.min(1, s.fog.mist);
+  }
   if (isObject(s.optics)) {
     const o = s.optics;
     out.optics = {

@@ -241,6 +241,9 @@ export interface UISettings {
 
 export type FluidQualityMode = 'live' | 'balanced' | 'quality';
 export type GpuInstrumentQualityMode = 'auto' | 'low' | 'balanced' | 'high' | 'ultra';
+/** How large 3D (Apparition) layers render live: `auto` scales by output size under the
+ *  resolution governor; `full` always renders at native size. Exports are always native. */
+export type ForgeRenderResolution = 'auto' | 'full';
 
 export interface RecordingSettings {
   // Video format: 'webm-vp9', 'webm-vp8', 'mp4-h264'
@@ -917,6 +920,8 @@ export interface PerformanceSettings {
    *  the device caps plus the adaptive live governor; fixed tiers keep
    *  counts/grid sizes stable for predictable show operation. */
   gpuInstrumentQuality: GpuInstrumentQualityMode;
+  /** Live render size of 3D (Apparition) layers (unset: auto). */
+  forgeRenderResolution?: ForgeRenderResolution;
   /** Memory the playing videos' decoded frames may use, in MB. 0 = automatic:
    *  a quarter of the GPU's memory (512 MB to 8 GB), chosen by the render core. */
   videoMemoryMb: number;
@@ -1235,6 +1240,7 @@ function createDefaultSettings(): AppSettings {
       previewMaxDim: 0,               // 0 = no cap (match main canvas)
       previewFrameRate: 60,
       gpuInstrumentQuality: 'auto',
+      forgeRenderResolution: 'auto',
       videoMemoryMb: 0,
       outputFrameRate: 60,
       outputMaxBitrate: 80_000_000,   // 80 Mbps
@@ -1827,6 +1833,17 @@ function createSettingsStore() {
         const newSettings = {
           ...s,
           performance: { ...s.performance, videoMemoryMb: Math.max(0, Math.round(Number(mb) || 0)) }
+        };
+        saveSettings(newSettings);
+        return newSettings;
+      });
+    },
+
+    setForgeRenderResolution(mode: ForgeRenderResolution) {
+      update(s => {
+        const newSettings = {
+          ...s,
+          performance: { ...s.performance, forgeRenderResolution: mode }
         };
         saveSettings(newSettings);
         return newSettings;

@@ -789,6 +789,14 @@ pub(crate) struct Optics {
     tile_pre_map: (wgpu::Texture, wgpu::TextureView),
     /// Fogged scene at internal render resolution (may differ from output when upscaling).
     fog_scene: (wgpu::Texture, wgpu::TextureView),
+    /// This frame starts from this picture instead (the G-buffer's, when
+    /// there is no haze to composite); taken by `encode`.
+    pub(crate) direct: Option<(wgpu::Texture, wgpu::TextureView)>,
+    /// Depth of field, bloom and the anamorphic streak run this frame
+    /// (amount above 0); off, their passes are skipped.
+    pub(crate) focus_on: bool,
+    pub(crate) bloom_on: bool,
+    pub(crate) streak_on: bool,
     /// Full-res ping-pong for DoF, motion blur and FXAA.
     scene_a: (wgpu::Texture, wgpu::TextureView),
     scene_b: (wgpu::Texture, wgpu::TextureView),
@@ -870,6 +878,10 @@ impl Optics {
             fxaa: pipeline("fs_fxaa", HDR_FORMAT),
             aa: false,
             fog_scene: hdr("Forge Fog Scene", width, height),
+            direct: None,
+            focus_on: true,
+            bloom_on: true,
+            streak_on: true,
             scene_a: hdr("Forge Scene A", width, height),
             scene_b: hdr("Forge Scene B", width, height),
             dof_source_half: hdr("Forge DoF Source", width.div_ceil(2), height.div_ceil(2)),
@@ -918,7 +930,7 @@ impl Optics {
 
     /// Where the fog pass writes the scene the optics start from.
     pub(crate) fn scene_view(&self) -> &wgpu::TextureView {
-        &self.fog_scene.1
+        self.direct.as_ref().map_or(&self.fog_scene.1, |(_, view)| view)
     }
 
     /// The same texture, for a copy from another producer (the path tracer).
@@ -948,8 +960,14 @@ impl Optics {
             kit.run(device, encoder, pipeline, frame, PostBindings { a, b, c, depth, volume: None, params: [p, [0.0; 4]], timing: Some(timing), d: None, e: None, f: None }, target);
         };
         let velocity = &targets.velocity.1;
+        // The picture the lens starts from: the fogged scene, or the G-buffer's own.
+        let direct = self.direct.take();
+        let (scene_tex, scene_view) = match direct.as_ref() {
+            Some((texture, view)) => (texture, view),
+            None => (&self.fog_scene.0, &self.fog_scene.1),
+        };
         let out_size = self.history[0].0.size();
-        let render_size = self.fog_scene.0.size();
+        let render_size = scene_tex.size();
         let upscaled = self.taa.is_some() && render_size != out_size;
         if upscaled && self.cas_out.as_ref().is_none_or(|t| t.0.size() != out_size) {
             self.cas_out = Some(target_texture(device, "Forge Sharpened", out_size.width, out_size.height, HDR_FORMAT));
@@ -966,7 +984,7 @@ impl Optics {
                 self.history_live = true;
                 let next = &self.history[self.history_index].1;
                 kit.run(device, encoder, &self.taa_resolve, frame, PostBindings {
-                    a: Some(&self.fog_scene.1), b: Some(velocity), c: Some(&self.history[history].1), depth, volume: None,
+                    a: Some(scene_view), b: Some(velocity), c: Some(&self.history[history].1), depth, volume: None,
                     params: [[if reset { 1.0 } else { 0.0 }, if taa.reactive { 1.0 } else { 0.0 }, 0.0, 0.0], [0.0; 4]], timing: Some("forge-taa"),
                     d: Some(&targets.norm_rough.1), e: None, f: None,
                 }, next);
@@ -974,13 +992,13 @@ impl Optics {
             }
             None => {
                 self.history_live = false;
-                if self.keep_scene && self.fog_scene.0.size() == self.history[0].0.size() {
+                if self.keep_scene && scene_tex.size() == self.history[0].0.size() {
                     // Reflections read last frame's picture: keep a copy
                     // before focus and blur reuse the scene texture.
                     self.history_index = 1 - self.history_index;
-                    encoder.copy_texture_to_texture(self.fog_scene.0.as_image_copy(), self.history[self.history_index].0.as_image_copy(), self.fog_scene.0.size());
+                    encoder.copy_texture_to_texture(scene_tex.as_image_copy(), self.history[self.history_index].0.as_image_copy(), scene_tex.size());
                 }
-                &self.fog_scene.1
+                scene_view
             }
         };
         // Upscaled: sharpen what the history settled (the history itself
@@ -998,10 +1016,22 @@ impl Optics {
         if self.finish.is_none() {
             self.settled_live = false;
         }
-        run(encoder, "forge-tiles-pre", &self.tiles_pre, Some(resolved), Some(velocity), None, [0.0; 4], &self.tile_pre_map.1);
-        run(encoder, "forge-tiles", &self.tiles, Some(&self.tile_pre_map.1), None, None, [0.0; 4], &self.tile_map.1);
-        run(encoder, "forge-dof-source", &self.dof_source, Some(resolved), None, None, [0.0; 4], &self.dof_source_half.1);
-        run(encoder, "forge-dof", &self.dof, Some(&self.dof_source_half.1), None, Some(&self.tile_map.1), [0.0; 4], &self.dof_half.1);
+        // The classic chain skips what has nothing to do: focus with no
+        // circle of confusion, tiles with no focus and nothing moving, bloom
+        // and streak at zero (the composite weighs them by their amounts).
+        let classic = self.finish.is_none();
+        let focus = !classic || self.focus_on;
+        let glow = !classic || self.bloom_on || self.streak_on;
+        if focus || moving {
+            run(encoder, "forge-tiles-pre", &self.tiles_pre, Some(resolved), Some(velocity), None, [0.0; 4], &self.tile_pre_map.1);
+            run(encoder, "forge-tiles", &self.tiles, Some(&self.tile_pre_map.1), None, None, [0.0; 4], &self.tile_map.1);
+        }
+        if focus || glow {
+            run(encoder, "forge-dof-source", &self.dof_source, Some(resolved), None, None, [0.0; 4], &self.dof_source_half.1);
+        }
+        if focus {
+            run(encoder, "forge-dof", &self.dof, Some(&self.dof_source_half.1), None, Some(&self.tile_map.1), [0.0; 4], &self.dof_half.1);
+        }
         if let (Some(finish), Some((_, _, lut))) = (self.finish, self.lut.as_ref()) {
             // Edge antialiasing, when asked, before the fused pass (it keeps alpha).
             let scene = if self.aa {
@@ -1044,13 +1074,18 @@ impl Optics {
             }, output);
             return;
         }
-        run(encoder, "forge-dof-combine", &self.dof_combine, Some(resolved), Some(&self.dof_half.1), Some(&self.tile_map.1), [0.0; 4], &self.scene_b.1);
+        let focused = if focus {
+            run(encoder, "forge-dof-combine", &self.dof_combine, Some(resolved), Some(&self.dof_half.1), Some(&self.tile_map.1), [0.0; 4], &self.scene_b.1);
+            &self.scene_b.1
+        } else {
+            resolved
+        };
         // Motion blur only when something moved (camera or a mesh).
         let blurred = if moving {
-            run(encoder, "forge-motion", &self.motion, Some(&self.scene_b.1), Some(velocity), Some(&self.tile_map.1), [0.0; 4], &self.scene_a.1);
+            run(encoder, "forge-motion", &self.motion, Some(focused), Some(velocity), Some(&self.tile_map.1), [0.0; 4], &self.scene_a.1);
             &self.scene_a.1
         } else {
-            &self.scene_b.1
+            focused
         };
         // Edge antialiasing into whichever scene texture is free.
         let blurred = if self.aa {
@@ -1063,21 +1098,27 @@ impl Optics {
         // Bloom starts from the half-resolution DoF source (each 2x2's mean):
         // the same footprint as the full frame at half the spacing, without
         // a full-resolution pass. Bloom is too soft to tell the focus apart.
-        let mut source = &self.dof_source_half.1;
-        for (level, target) in self.bloom_down.iter().enumerate() {
-            let params = if level == 0 { [1.0, 0.5, 0.0, 0.0] } else { [0.0; 4] };
-            run(encoder, "forge-down", &self.down, Some(source), None, None, params, &target.1);
-            source = &target.1;
+        if glow {
+            let mut source = &self.dof_source_half.1;
+            for (level, target) in self.bloom_down.iter().enumerate() {
+                let params = if level == 0 { [1.0, 0.5, 0.0, 0.0] } else { [0.0; 4] };
+                run(encoder, "forge-down", &self.down, Some(source), None, None, params, &target.1);
+                source = &target.1;
+            }
         }
-        let last = BLOOM_LEVELS - 1;
-        let mut coarser = &self.bloom_down[last].1;
-        for level in (0..last).rev() {
-            run(encoder, "forge-up", &self.up, Some(coarser), Some(&self.bloom_down[level].1), None, [1.0, 0.0, 0.0, 0.0], &self.bloom_up[level].1);
-            coarser = &self.bloom_up[level].1;
+        if self.bloom_on {
+            let last = BLOOM_LEVELS - 1;
+            let mut coarser = &self.bloom_down[last].1;
+            for level in (0..last).rev() {
+                run(encoder, "forge-up", &self.up, Some(coarser), Some(&self.bloom_down[level].1), None, [1.0, 0.0, 0.0, 0.0], &self.bloom_up[level].1);
+                coarser = &self.bloom_up[level].1;
+            }
         }
-        run(encoder, "forge-streak", &self.streak, Some(&self.bloom_down[1].1), None, None, [1.0, 1.0, 0.0, 0.0], &self.streak_a.1);
-        run(encoder, "forge-streak", &self.streak, Some(&self.streak_a.1), None, None, [4.0, 0.0, 0.0, 0.0], &self.streak_b.1);
-        run(encoder, "forge-streak", &self.streak, Some(&self.streak_b.1), None, None, [14.0, 0.0, 0.0, 0.0], &self.streak_a.1);
+        if self.streak_on {
+            run(encoder, "forge-streak", &self.streak, Some(&self.bloom_down[1].1), None, None, [1.0, 1.0, 0.0, 0.0], &self.streak_a.1);
+            run(encoder, "forge-streak", &self.streak, Some(&self.streak_a.1), None, None, [4.0, 0.0, 0.0, 0.0], &self.streak_b.1);
+            run(encoder, "forge-streak", &self.streak, Some(&self.streak_b.1), None, None, [14.0, 0.0, 0.0, 0.0], &self.streak_a.1);
+        }
         run(encoder, "forge-composite", &self.composite, Some(blurred), Some(&self.bloom_up[0].1), Some(&self.streak_a.1), [0.0; 4], output);
     }
 }
