@@ -36,7 +36,7 @@ function silhouette(c: EmitContext, count: number): Array<[number, number]> {
   return Array.from({ length: count }, (_, i) => [((i % side) / (side - 1 || 1)) * 2 - 1, (Math.floor(i / side) / (side - 1 || 1)) * 0.6 - 0.3] as [number, number]);
 }
 
-const SHAPE_POINTS = 1024;
+const SHAPE_POINTS = 1536;
 
 export const MEDIA_NODES: NodeDef[] = [
   {
@@ -68,7 +68,7 @@ export const MEDIA_NODES: NodeDef[] = [
     },
     block: (c) => `let mp = media_pts_${c.id}[index % ${SHAPE_POINTS}u];
     b.center = vec3f(${c.n('x')}, ${c.n('y')}, ${c.n('z')}) + rotY(vec3f(mp.x, mp.y, 0.0) * ${c.n('scale')}, ${c.n('turn')} + u.time * ${c.n('spin')});
-    b.size = vec3f(0.035, 0.035, ${c.n('depth')}) * ${c.n('scale')};
+    b.size = vec3f(0.026, 0.026, ${c.n('depth')}) * ${c.n('scale')};
     b.rotation = vec3f(0.0, ${c.n('turn')} + u.time * ${c.n('spin')}, 0.0);`,
     fieldPart: (c) => ({ start: { shape: String(c.v('kind')) === 'text' ? 'text' : 'ball', size: Number(c.v('scale')), center: [Number(c.v('x')), Number(c.v('y')), Number(c.v('z'))], jitter: 0.02, text: String(c.v('kind')) === 'text' ? String(c.v('text')).slice(0, 40) : String(c.v('source')).slice(0, 40) } }),
   },
