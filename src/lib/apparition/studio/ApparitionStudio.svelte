@@ -51,7 +51,10 @@
   import { autoControlPicks, autoControls } from './autoControls';
   import { PARAM_SLOTS, issueText } from '../schema';
   import {
-    PORT_COLORS,
+    portColor,
+    familyCategory,
+    CATEGORY_COLORS,
+    type Family,
     compatible,
     emptyGraph,
     newNodeId,
@@ -306,6 +309,7 @@
 
   // ── Graph view ───────────────────────────────────────────────────────
 
+  const famColor = (f: Family) => { const c = familyCategory(f); return c ? CATEGORY_COLORS[c] : 'var(--ga-ink-0)'; };
   const NODE_W = 196;
   const HEAD = 30;
   const ROW = 20;
@@ -1161,7 +1165,7 @@
             {#each families as family}
               {@const list = shownDefs.filter((d) => d.family === family)}
               {#if list.length}
-                <div class="fam"><span class="sw {family}"></span>{FAMILY_LABELS[family]}</div>
+                <div class="fam"><span class="sw" style:background={famColor(family)}></span>{FAMILY_LABELS[family]}</div>
                 {#each list as def (def.type)}
                   <button class="item" onclick={() => addFromLibrary(def)} title={def.description}>{def.label}</button>
                 {/each}
@@ -1218,7 +1222,8 @@
                   />
                   <path
                     d={c.d}
-                    class="wire t-{c.type}"
+                    class="wire"
+                    style:stroke={portColor(c.type)}
                     class:sel={selectedWire === c.id}
                     class:faded
                     class:moving={wireDrag?.moving === c.id}
@@ -1231,7 +1236,8 @@
                     {@const fixed = wireDrag.fixed === 'from' ? outPoint(anchor, wireDrag.end.port) : inPoint(anchor, wireDrag.end.port)}
                     <path
                       d={wireDrag.fixed === 'from' ? curve(fixed, wireDrag) : curve(wireDrag, fixed)}
-                      class="wire dragging t-{wireDrag.type}"
+                      class="wire dragging"
+                      style:stroke={portColor(wireDrag.type)}
                       class:bad={wireDrag.hover && !wireDrag.hover.ok}
                     />
                   {/if}
@@ -1260,14 +1266,15 @@
                   style="left: {n.x}px; top: {n.y}px; width: {NODE_W}px;"
                   onpointerdown={(e) => nodeDown(e, n)}
                 >
-                  <div class="nhead"><span class="sw {def?.family ?? 'output'}"></span>{def?.label ?? n.type}</div>
+                  <div class="nhead"><span class="sw" style:background={famColor(def?.family ?? 'output')}></span>{def?.label ?? n.type}</div>
                   <div class="rows">
                     {#each def?.outputs ?? [] as p}
                       {@const h = wireDrag?.hover}
                       <div class="row out">
                         <span>{p.label}</span><span class="glyph">{GLYPH[p.type] ?? ''}</span>
                         <span
-                          class="port t-{p.type}"
+                          class="port"
+                          style:--pin={portColor(p.type)}
                           class:match={wireDrag?.fixed === 'to' && compatible(p.type, wireDrag.type)}
                           class:hot={h?.node === n.id && h.port === p.key}
                           data-port-node={n.id}
@@ -1284,7 +1291,8 @@
                       {@const h = wireDrag?.hover}
                       <div class="row in">
                         <span
-                          class="port t-{p.type}"
+                          class="port"
+                          style:--pin={portColor(p.type)}
                           class:empty={!wired}
                           class:match={wireDrag?.fixed === 'from' && compatible(wireDrag.type, p.type) &&
                             acceptsControl(def!, p.type, nodeById.get(wireDrag.end.node)?.type)}
@@ -1912,25 +1920,6 @@
     border-radius: 2px;
     flex: none;
   }
-  .sw.ink { background: #f58166; }
-  .sw.particle {
-    background: #fde047;
-  }
-  .sw.form {
-    background: #d99a5b;
-  }
-  .sw.deform {
-    background: #b07ee8;
-  }
-  .sw.look {
-    background: #5fb6d9;
-  }
-  .sw.signal {
-    background: var(--ga-green);
-  }
-  .sw.output {
-    background: var(--ga-ink-0);
-  }
   .center {
     position: relative;
     min-width: 0;
@@ -1947,7 +1936,7 @@
     touch-action: none;
     cursor: default;
   }
-  .graph-space {
+  .world {
     position: absolute;
     left: 0;
     top: 0;
@@ -1994,53 +1983,6 @@
   }
   .wire.bad {
     stroke: #ffb4a8 !important;
-  }
-  .t-strands,
-  .t-blocks,
-  .t-geo {
-    stroke: #d99a5b;
-    --pin: #d99a5b;
-  }
-  .t-scalar {
-    stroke: var(--ga-green);
-    --pin: var(--ga-green);
-  }
-  .t-color {
-    stroke: var(--ga-amber, #e0a63a);
-    --pin: var(--ga-amber, #e0a63a);
-  }
-  .t-material,
-  .t-glass {
-    stroke: #5fb6d9;
-    --pin: #5fb6d9;
-  }
-  .t-field {
-    stroke: #b07ee8;
-    --pin: #b07ee8;
-  }
-  .t-light {
-    stroke: var(--ga-ink-0);
-    --pin: var(--ga-ink-0);
-  }
-  .t-camera,
-  .t-smoke,
-  .t-fluid {
-    stroke: var(--ga-ink-1);
-    --pin: var(--ga-ink-1);
-  }
-  .t-matter,
-  .t-cloth,
-  .t-surface,
-  .t-particles,
-  .t-environment {
-    stroke: #5fb6d9;
-    --pin: #5fb6d9;
-  }
-  /* Mercurial World parts */
-  .t-pelagic, .t-school, .t-plankton, .t-thermocline, .t-mercury, .t-creatures, .t-tendrils,
-  .t-relics, .t-garden, .t-palette, .t-response, .t-flight, .t-coating {
-    stroke: #d98ab8;
-    --pin: #d98ab8;
   }
   .inline-x {
     position: absolute;
