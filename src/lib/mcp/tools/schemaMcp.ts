@@ -17,6 +17,12 @@ import type { McpToolResult } from '../mcpTools';
 import { CREATABLE_LAYER_TYPES } from './layersMcp';
 import { audioLabSchema } from './audioLabMcp';
 import { abletonSchema } from './abletonMcp';
+import { vjSchema } from './vjMcp';
+import { timelineSchema } from './timelineMcp';
+import { interactiveSchema } from './interactiveMcp';
+import { creativeSchema } from './creativeMcp';
+import { hardwareSchema } from './hardwareMcp';
+import { showPadSchema } from './productionMcp';
 import { UNKNOWN_LAYER, fail, layerById, ok } from './common';
 
 /**
@@ -25,7 +31,7 @@ import { UNKNOWN_LAYER, fail, layerById, ok } from './common';
  * so it cannot drift from what the app accepts.
  */
 
-const DOMAINS = ['layers', 'effects', 'signals', 'apparition', 'shaders', 'map-blocks', 'media', 'groups', 'audio-lab', 'ableton'] as const;
+const DOMAINS = ['layers', 'effects', 'signals', 'apparition', 'shaders', 'map-blocks', 'media', 'groups', 'audio-lab', 'ableton', 'vj', 'timeline', 'interactive', 'creative', 'hardware', 'show-pad'] as const;
 
 function layersSchema() {
   return {
@@ -202,6 +208,12 @@ export async function getSchema(input: Record<string, unknown>): Promise<McpTool
     case 'groups': return ok(groupsSchema());
     case 'audio-lab': return audioLabSchema(typeof input.section === 'string' ? input.section : 'all');
     case 'ableton': return ok(abletonSchema());
+    case 'vj': return ok(vjSchema());
+    case 'timeline': return ok(timelineSchema());
+    case 'interactive': return ok(interactiveSchema());
+    case 'creative': return ok(creativeSchema());
+    case 'hardware': return ok(hardwareSchema());
+    case 'show-pad': return ok(showPadSchema());
     default: return fail(`domain must be one of ${DOMAINS.join(', ')}.`);
   }
 }

@@ -7,7 +7,7 @@
  */
 
 const LAYER_TYPES = [
-  'media', 'gpu', 'apparition', 'map-blocks', 'text', 'lines', 'svg', 'lightpainting',
+  'interactive', 'media', 'gpu', 'apparition', 'map-blocks', 'text', 'lines', 'svg', 'lightpainting',
   'model3d', 'splat', 'color', 'screen', 'group',
 ];
 
@@ -21,13 +21,13 @@ const AUTHORING_TOOLS = [
       + 'modes), effects (every effect and its params), signals (sources and target keys), apparition (node '
       + 'catalog, wiring rules, templates; family= filters), shaders (ISF, Three.js and p5.js rules), '
       + 'map-blocks (content params), media (library kinds), groups (permission groups and the live lock), '
-      + 'audio-lab (tones, kits, song and clip contract, visual voices, cables; section= filters), ableton (actions and link shapes).',
+      + 'audio-lab (tones, kits, song and clip contract, visual voices, cables; section= filters), ableton (actions and link shapes), vj, timeline, interactive, creative, hardware and show-pad.',
     inputSchema: {
       type: 'object',
       properties: {
         domain: {
           type: 'string',
-          enum: ['layers', 'effects', 'signals', 'apparition', 'shaders', 'map-blocks', 'media', 'groups', 'audio-lab', 'ableton'],
+          enum: ['layers', 'effects', 'signals', 'apparition', 'shaders', 'map-blocks', 'media', 'groups', 'audio-lab', 'ableton', 'vj', 'timeline', 'interactive', 'creative', 'hardware', 'show-pad'],
         },
         section: { type: 'string', description: 'audio-lab only: tones, kits, songs, visual-voices, cables or all.' },
         family: { type: 'string', description: 'apparition only: world, particle, form, deform, look, signal or output.' },
@@ -62,7 +62,7 @@ const AUTHORING_TOOLS = [
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['undo', 'redo', 'status', 'undo_agent_batch'] },
-        scope: { type: 'string', enum: ['project', 'audio-lab'], description: 'audio-lab: the Audio Lab\'s own history (clips, patterns, cables). Default project.' },
+        scope: { type: 'string', enum: ['project', 'audio-lab', 'journal'], description: 'audio-lab: the Audio Lab\'s own history (clips, patterns, cables). journal: agent edits to VJ decks, cues and Sims, which the project history does not hold. Default project.' },
       },
       required: ['action'],
     },

@@ -18,6 +18,12 @@ import { executeInspectTool, isInspectTool } from './tools/inspectMcp';
 import { getSchema } from './tools/schemaMcp';
 import { executeAudioLabTool, isAudioLabTool } from './tools/audioLabMcp';
 import { executeAbletonTool, isAbletonTool } from './tools/abletonMcp';
+import { executeVjTool, isVjTool } from './tools/vjMcp';
+import { executeTimelineTool, isTimelineTool } from './tools/timelineMcp';
+import { executeInteractiveTool, isInteractiveTool } from './tools/interactiveMcp';
+import { executeCreativeTool, isCreativeTool } from './tools/creativeMcp';
+import { executeHardwareTool, isHardwareTool } from './tools/hardwareMcp';
+import { executeProductionTool, isProductionTool } from './tools/productionMcp';
 
 /**
  * The tool surface an external AI client drives Ghost Arcade through.
@@ -279,6 +285,12 @@ async function runTool(name: string, input: Record<string, unknown>): Promise<Mc
       if (isInspectTool(name)) return executeInspectTool(name, input);
       if (isAudioLabTool(name)) return executeAudioLabTool(name, input);
       if (isAbletonTool(name)) return executeAbletonTool(name, input);
+      if (isVjTool(name)) return executeVjTool(name, input);
+      if (isTimelineTool(name)) return executeTimelineTool(name, input);
+      if (isInteractiveTool(name)) return executeInteractiveTool(name, input);
+      if (isCreativeTool(name)) return executeCreativeTool(name, input);
+      if (isHardwareTool(name)) return executeHardwareTool(name, input);
+      if (isProductionTool(name)) return executeProductionTool(name, input);
       if (isDeckMcpTool(name)) {
         return presenterFeatureEnabled()
           ? executeDeckMcpTool(name, input)

@@ -27,8 +27,8 @@ describe('MCP permission groups', () => {
 
   it('keeps the tool list disciplined', () => {
     // Detail lives behind get_schema; a client without Stage Presenter sees at most 40.
-    expect(server.toolsFor({ presenter: false }).length).toBeLessThanOrEqual(40);
-    expect(server.TOOLS.length).toBeLessThanOrEqual(52);
+    expect(server.toolsFor({ presenter: false }).length).toBeLessThanOrEqual(48);
+    expect(server.TOOLS.length).toBeLessThanOrEqual(61);
     for (const tool of server.TOOLS) {
       expect(tool.description.length).toBeGreaterThan(20);
       expect(tool.inputSchema.type).toBe('object');
@@ -56,11 +56,22 @@ describe('MCP permission groups', () => {
       ['manage_link_audio', { action: 'enable' }], ['manage_link_audio', { action: 'disable' }], ['manage_link_audio', { action: 'route_input' }],
       ['ensure_feed', { id: 'agents' }],
       ['write_apparition_graph', { target: 'studio', openInStudio: true }],
+      ['edit_vj_deck', { action: 'set_clip' }], ['edit_vj_deck', { action: 'remove_column' }],
+      ['edit_timeline', { action: 'add_clip' }], ['edit_timeline', { action: 'add_lyrics' }], ['edit_timeline', { action: 'add_cue' }],
+      ['edit_interactive_scene', { action: 'add_effect' }], ['edit_interactive_scene', { action: 'apply_preset' }],
+      ['edit_creative_layer', { action: 'add_line' }],
+      ['manage_hardware', { area: 'outputs', action: 'close_all' }], ['manage_hardware', { area: 'pixel_map', action: 'add_fixture' }],
+      ['export_video', { action: 'start' }],
     ];
     for (const [name, input] of locked) expect(isStructuralCall(name, input), `${name} ${JSON.stringify(input)}`).toBe(true);
     const free: Array<[string, Record<string, unknown>]> = [
       ['bind_signal', { action: 'list' }], ['edit_audio_lab_track', { mixer: { channel: 'beats', level: 0.5 } }],
       ['manage_link_audio', { action: 'list_channels' }], ['write_apparition_graph', { target: 'studio' }],
+      ['edit_vj_deck', { action: 'trigger_column' }], ['edit_vj_deck', { action: 'set_crossfader' }],
+      ['edit_timeline', { action: 'transport', op: 'play' }], ['edit_timeline', { action: 'fire_cue' }],
+      ['edit_interactive_scene', { action: 'touch' }], ['edit_creative_layer', { action: 'list' }],
+      ['manage_hardware', { area: 'outputs', action: 'set_blackout' }], ['manage_hardware', { area: 'stage_sim', action: 'camera' }],
+      ['export_video', { action: 'status' }], ['manage_project', { action: 'save' }], ['write_show_pad', { action: 'write' }],
     ];
     for (const [name, input] of free) expect(isStructuralCall(name, input), `${name} ${JSON.stringify(input)}`).toBe(false);
   });
