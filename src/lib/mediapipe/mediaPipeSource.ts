@@ -27,6 +27,12 @@ import type { WorkerHandResult } from './mediaPipeWorker';
 import { invoke, isElectron } from '$lib/bridge';
 
 const CAMERA_FIRST_FRAME_TIMEOUT_MS = 8000;
+/** Models can come from the CDN on a first run; past this the worker is
+ *  treated as lost and the camera is closed. */
+export const MEDIAPIPE_WORKER_INIT_TIMEOUT_MS = 45000;
+/** A frame the worker has not answered within this is treated as lost, so
+ *  one dropped reply cannot stop the pipeline. */
+export const MEDIAPIPE_FRAME_REPLY_TIMEOUT_MS = 2000;
 /** How long the camera stays on after the last consumer lets go. */
 export const MEDIAPIPE_STOP_GRACE_MS = 2500;
 /** How long automatic starts wait after a failed start with the same options. */
@@ -147,6 +153,9 @@ export class MediaPipeSource {
   private pendingStart: Promise<void> | null = null;
   private frameCounter = 0;
   private startToken = 0;
+  /** Cancels the start under way: rejects whatever it is waiting on, so its
+   *  camera, video and worker are closed even if that wait never settles. */
+  private abortStart: (() => void) | null = null;
   // Consumer id -> time its hold lapses (Infinity until release()).
   private holders = new Map<string, number>();
   private stopTimer: ReturnType<typeof setTimeout> | null = null;
@@ -185,6 +194,8 @@ export class MediaPipeSource {
   async stop(): Promise<void> {
     this.startToken++;
     this.pendingStart = null;
+    this.abortStart?.();
+    this.abortStart = null;
     if (this.stopTimer !== null) { clearTimeout(this.stopTimer); this.stopTimer = null; }
     this.running = false;
     if (this.rafId !== null) { cancelAnimationFrame(this.rafId); this.rafId = null; }
@@ -341,6 +352,14 @@ export class MediaPipeSource {
     let adopted = false;
 
     const isStale = () => token !== this.startToken;
+    // Every wait of this start races the stop/replacement signal, so a wait
+    // that never settles (a silent worker, a stuck camera) cannot keep its
+    // resources alive after Stop.
+    let cancel!: () => void;
+    const cancelled = new Promise<never>((_, reject) => { cancel = () => reject(new Error('MediaPipe start cancelled')); });
+    cancelled.catch(() => {});
+    this.abortStart = cancel;
+    const owned = <T>(wait: Promise<T>): Promise<T> => Promise.race([wait, cancelled]);
     const disposeLocals = () => {
       if (adopted) return;
       if (localWorker) {
@@ -368,10 +387,13 @@ export class MediaPipeSource {
       // macOS gives the page a camera that never sends a frame unless the app has
       // asked the system for access first, so ask before opening it.
       if (isElectron) {
-        const access = await invoke<{ ok?: boolean }>('camera_access_ensure').catch(() => null);
+        const access = await owned(invoke<{ ok?: boolean }>('camera_access_ensure').catch(() => null));
         if (access && access.ok === false) throw new Error('Camera access is off for Ghost Arcade. Turn it on in System Settings, Privacy & Security, Camera, then start again.');
       }
-      localStream = await navigator.mediaDevices.getUserMedia(constraints);
+      const streamRequest = navigator.mediaDevices.getUserMedia(constraints);
+      // A camera that opens after Stop is closed the moment it arrives.
+      streamRequest.then((late) => { if (isStale() && late !== localStream) late.getTracks().forEach(t => t.stop()); }, () => {});
+      localStream = await owned(streamRequest);
       if (isStale()) { disposeLocals(); return; }
 
       localVideo = document.createElement('video');
@@ -381,7 +403,7 @@ export class MediaPipeSource {
       localVideo.srcObject = localStream;
       localVideo.style.cssText = 'position:absolute;top:-99999px;left:-99999px;pointer-events:none;';
       document.body.appendChild(localVideo);
-      await new Promise<void>((resolve, reject) => {
+      await owned(new Promise<void>((resolve, reject) => {
         // A camera that opens but never sends a picture must not leave the tracker waiting for ever.
         const giveUp = setTimeout(() => reject(new Error('The camera opened but sent no picture. Check that Ghost Arcade has camera access in your system settings and that no other app is holding the camera, then start again.')), CAMERA_FIRST_FRAME_TIMEOUT_MS);
         const onReady = () => { clearTimeout(giveUp); localVideo!.removeEventListener('loadedmetadata', onReady); resolve(); };
@@ -389,9 +411,9 @@ export class MediaPipeSource {
         localVideo!.addEventListener('loadedmetadata', onReady);
         localVideo!.addEventListener('error', onErr);
         if (localVideo!.readyState >= 1) onReady();
-      });
+      }));
       if (isStale()) { disposeLocals(); return; }
-      await localVideo.play();
+      await owned(localVideo.play());
       if (isStale()) { disposeLocals(); return; }
 
       // 2. Offscreen canvas for grabbing ImageBitmaps to send to worker
@@ -425,23 +447,39 @@ export class MediaPipeSource {
       const wasmUrl = new URL('./mediapipe/wasm/', document.baseURI).toString();
 
       const initDone = new Promise<void>((resolve, reject) => {
+        const worker = localWorker!;
+        const done = () => {
+          clearTimeout(giveUp);
+          worker.removeEventListener('message', onMsg);
+          worker.removeEventListener('error', onCrash);
+          worker.removeEventListener('messageerror', onCrash);
+        };
         const onMsg = (e: MessageEvent) => {
           if (e.data?.type === 'ready') {
-            localWorker!.removeEventListener('message', onMsg);
+            done();
             resolve();
           } else if (e.data?.type === 'error') {
-            localWorker!.removeEventListener('message', onMsg);
+            done();
             reject(new Error(e.data.message));
           }
         };
-        localWorker!.addEventListener('message', onMsg);
+        // A worker that fails to load or crashes during init answers nothing.
+        const onCrash = (e: Event) => {
+          done();
+          reject(new Error(`The hand tracker could not start${(e as ErrorEvent).message ? `: ${(e as ErrorEvent).message}` : '.'}`));
+        };
+        const giveUp = setTimeout(() => { done(); reject(new Error('The hand tracker did not start in time.')); }, MEDIAPIPE_WORKER_INIT_TIMEOUT_MS);
+        worker.addEventListener('message', onMsg);
+        worker.addEventListener('error', onCrash);
+        worker.addEventListener('messageerror', onCrash);
       });
-      const [handModelUrl, gestureModelUrl, poseModelUrl, faceModelUrl] = await Promise.all([
+      initDone.catch(() => {});
+      const [handModelUrl, gestureModelUrl, poseModelUrl, faceModelUrl] = await owned(Promise.all([
         resolveModelUrl('hand_landmarker.task', HAND_MODEL_CDN_URL),
         resolveModelUrl('gesture_recognizer.task', GESTURE_MODEL_CDN_URL),
         opts.trackBody ? resolveModelUrl('pose_landmarker_lite.task', POSE_MODEL_CDN_URL) : Promise.resolve(''),
         opts.trackFace ? resolveModelUrl('face_landmarker.task', FACE_MODEL_CDN_URL) : Promise.resolve(''),
-      ]);
+      ]));
       localWorker.postMessage({
         type: 'init',
         wasmUrl,
@@ -454,8 +492,9 @@ export class MediaPipeSource {
         poseModelUrl,
         faceModelUrl,
       });
-      await initDone;
+      await owned(initDone);
       if (isStale()) { disposeLocals(); return; }
+      if (this.abortStart === cancel) this.abortStart = null;
 
       this.stream = localStream;
       this.video = localVideo;
@@ -465,6 +504,17 @@ export class MediaPipeSource {
       adopted = true;
       this.workerReady = true;
       this.running = true;
+      // A worker that dies while running frees its frame slot and ends the
+      // session (camera closed), rather than leaving the pump waiting.
+      const onWorkerLost = (e: Event) => {
+        if (this.worker !== localWorker) return;
+        this.error = `The hand tracker stopped${(e as ErrorEvent).message ? `: ${(e as ErrorEvent).message}` : '.'}`;
+        this.framesInFlight = 0;
+        console.warn('[MediaPipe]', this.error);
+        void this.stop();
+      };
+      localWorker.addEventListener('error', onWorkerLost);
+      localWorker.addEventListener('messageerror', onWorkerLost);
 
       // 4. Start frame loop
       this.lastFrameSentAt = 0;
@@ -479,6 +529,7 @@ export class MediaPipeSource {
       this.emitState();
     } catch (err: any) {
       disposeLocals();
+      if (this.abortStart === cancel) this.abortStart = null;
       // A start that was cancelled meanwhile must not stop the newer one.
       if (isStale()) return;
       this.error = String(err?.message || err);
@@ -519,8 +570,11 @@ export class MediaPipeSource {
     // Strict request-response pacing: don't send a new frame until the
     // worker has acknowledged the previous one. This is the real rate
     // limiter — targetFps is just an upper bound.
-    if (this.framesInFlight >= 1) return;
     const now = performance.now();
+    // A reply that never came (the worker dropped it) must not hold the
+    // single slot for ever.
+    if (this.framesInFlight >= 1 && now - this.lastSentAt > MEDIAPIPE_FRAME_REPLY_TIMEOUT_MS) this.framesInFlight = 0;
+    if (this.framesInFlight >= 1) return;
     const interval = 1000 / this.opts.targetFps;
     if (now - this.lastFrameSentAt < interval) return;
     // Same camera frame as the last inference: replay its result once the
