@@ -1090,6 +1090,29 @@ pub(crate) fn lean_look(look: Option<&ModelLook>) -> bool {
     look.is_none_or(|l| l.mode == super::blocks::LOOK_MODE)
 }
 
+/// A draw without the layered finishes (sheen, anisotropy, thin film,
+/// subsurface): the bare mesh pipeline, which compiles them out.
+pub(crate) fn bare_finish(material: &Material) -> bool {
+    let f = &material.finish;
+    f.sheen <= 0.0 && f.anisotropy == 0.0 && f.iridescence <= 0.0 && f.sss <= 0.0
+}
+
+/// The lean body without the layered finishes (`bare_finish` draws).
+fn bare_mesh_body(lean: &str) -> String {
+    let swaps = [
+        ("let sheen = draw.params.z * (1.0 - metal);", "let sheen = 0.0;"),
+        ("let aniso = clamp(draw.finish0.w, -0.95, 0.95);", "let aniso = 0.0;"),
+        ("let irid = clamp(draw.finish0.x, 0.0, 1.0);", "let irid = 0.0;"),
+        ("let sss = clamp(draw.finish1.y, 0.0, 1.0);", "let sss = 0.0;"),
+    ];
+    let mut out = lean.to_string();
+    for (from, to) in swaps {
+        assert!(out.contains(from), "mesh shader changed: {from}");
+        out = out.replace(from, to);
+    }
+    out
+}
+
 /// The mesh pass for plain materials and Map Blocks only: every other
 /// model look's branch is compiled out (`mode == N` reads `false`), so the
 /// shader the GPU runs for the common surfaces needs far fewer registers
@@ -1143,6 +1166,11 @@ pub(crate) fn mesh_shader_source() -> String {
 #[cfg(test)]
 pub(crate) fn lean_mesh_shader_source() -> String {
     format!("{FRAME_PRELUDE}{LIGHT_FNS}{DRAW_STRUCT}{}", lean_mesh_body(&mesh_shader_body()))
+}
+
+#[cfg(test)]
+pub(crate) fn bare_mesh_shader_source() -> String {
+    format!("{FRAME_PRELUDE}{LIGHT_FNS}{DRAW_STRUCT}{}", bare_mesh_body(&lean_mesh_body(&mesh_shader_body())))
 }
 
 const SHADOW_SHADER: &str = r#"
@@ -1507,6 +1535,8 @@ pub(crate) struct GeometryPasses {
     mesh: wgpu::RenderPipeline,
     /// Plain materials and Map Blocks (`lean_mesh_body`).
     mesh_lean: wgpu::RenderPipeline,
+    /// The lean pass without the layered finishes (`bare_mesh_body`).
+    mesh_bare: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     particles: wgpu::RenderPipeline,
     sculpt_marks: wgpu::RenderPipeline,
@@ -1683,8 +1713,11 @@ impl GeometryPasses {
             cache: None,
         });
         let mesh = mesh_pipeline("Forge Mesh", &mesh_module);
-        let lean_module = module("Forge Mesh Lean", &lean_mesh_body(&mesh_shader_body()));
+        let lean_body = lean_mesh_body(&mesh_shader_body());
+        let lean_module = module("Forge Mesh Lean", &lean_body);
         let mesh_lean = mesh_pipeline("Forge Mesh Lean", &lean_module);
+        let bare_module = module("Forge Mesh Bare", &bare_mesh_body(&lean_body));
+        let mesh_bare = mesh_pipeline("Forge Mesh Bare", &bare_module);
 
         let shadow_module = module("Forge Shadow", SHADOW_SHADER);
         let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1789,7 +1822,7 @@ impl GeometryPasses {
         let dry = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Dry surface"), size: 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false,
         });
-        Self { film: None, dry, facade: None, poses: Vec::new(), mesh, mesh_lean, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None, draw_uniforms: Default::default() }
+        Self { film: None, dry, facade: None, poses: Vec::new(), mesh, mesh_lean, mesh_bare, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None, draw_uniforms: Default::default() }
     }
 
     /// What this frame's reflections read: last frame's picture and depth
@@ -1940,12 +1973,16 @@ impl GeometryPasses {
     /// The opaque meshes into an open G-buffer pass.
     pub(crate) fn draw_meshes(&self, pass: &mut wgpu::RenderPass, frame_group: &wgpu::BindGroup, draws: &[(&MeshDraw, wgpu::BindGroup)], copies: u32) {
         pass.set_bind_group(0, frame_group, &[]);
-        let mut lean = None;
+        let mut bound = None;
         for (draw, group) in draws {
-            let want = lean_look(draw.look.as_ref());
-            if lean != Some(want) {
-                pass.set_pipeline(if want { &self.mesh_lean } else { &self.mesh });
-                lean = Some(want);
+            let want = match (lean_look(draw.look.as_ref()), bare_finish(&draw.material)) {
+                (false, _) => 0,
+                (true, false) => 1,
+                (true, true) => 2,
+            };
+            if bound != Some(want) {
+                pass.set_pipeline([&self.mesh, &self.mesh_lean, &self.mesh_bare][want]);
+                bound = Some(want);
             }
             pass.set_bind_group(1, group, &[]);
             let previous = self.poses.iter().find(|p| p.matches(draw)).map_or(&draw.mesh.vertices, |p| &p.previous);

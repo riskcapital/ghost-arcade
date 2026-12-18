@@ -1955,7 +1955,7 @@ mod tests {
 
     #[test]
     fn blocks_surface_validates_inside_the_mesh_pass() {
-        for source in [super::super::gbuffer::mesh_shader_source(), super::super::gbuffer::lean_mesh_shader_source()] {
+        for source in [super::super::gbuffer::mesh_shader_source(), super::super::gbuffer::lean_mesh_shader_source(), super::super::gbuffer::bare_mesh_shader_source()] {
             let module = naga::front::wgsl::parse_str(&source).expect("mesh pass parses");
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
                 .validate(&module)
