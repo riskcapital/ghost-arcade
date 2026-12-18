@@ -36,6 +36,9 @@ impl Default for CinemaLighting {
     }
 }
 
+/// How much of the bounce a scene asking for it (or High) gets.
+const BOUNCE: f32 = 0.6;
+
 fn amount(o: &Value, key: &str, on: bool) -> f32 {
     match o.get(key) {
         Some(Value::Bool(yes)) => if *yes { 1.0 } else { 0.0 },
@@ -58,7 +61,9 @@ impl CinemaLighting {
             ao_quality: if high { GtaoQuality::High } else { GtaoQuality::Balanced },
             contact_shadows: o.get("contactShadows").and_then(Value::as_bool).unwrap_or(on),
             soft_shadows: o.get("softShadows").and_then(Value::as_bool).unwrap_or(high),
-            bounce: if ambient_occlusion > 0.0 { amount(o, "bounceLight", high) } else { 0.0 },
+            // 1 is all the light the screen bounces; 0.6 by default keeps the
+            // recesses of a white wall (Map Blocks grout) from washing out.
+            bounce: if ambient_occlusion > 0.0 { amount(o, "bounceLight", high) * BOUNCE } else { 0.0 },
             mist: 0.0,
         }
     }

@@ -72,6 +72,23 @@ fn oct_decode(e: vec2f) -> vec3f {
 const HORIZON: &str = r#"
 @group(0) @binding(1) var depth_tex: texture_depth_2d;
 @group(0) @binding(2) var out_tex: texture_storage_2d<rgba16float, write>;
+// The frame just drawn (its lit HDR picture) and the bounce light it gives.
+@group(0) @binding(5) var scene_tex: texture_2d<f32>;
+@group(0) @binding(6) var gi_out: texture_storage_2d<rgba16float, write>;
+
+// The visible part of a slice side, from the normal to a horizon at angle
+// `a` (cosine weighted, projected).
+fn arc(a: f32, ang_n: f32, cos_n: f32, sin_n: f32) -> f32 {
+    return (cos_n + 2.0 * a * sin_n - cos(2.0 * a - ang_n)) * 0.25;
+}
+
+// What a sample at screen `uv` sends back: its light last frame, a very
+// hot speck capped so one glint does not light a wall.
+fn radiance_at(uv: vec2f, full: vec2f) -> vec3f {
+    let c = max(textureLoad(scene_tex, vec2i(floor(uv * full)), 0).rgb, vec3f(0.0));
+    let peak = max(c.r, max(c.g, c.b));
+    return c * min(1.0, 16.0 / max(peak, 1e-4));
+}
 
 fn load_depth(p: vec2i) -> f32 {
     let size = vec2i(textureDimensions(depth_tex));
@@ -98,6 +115,7 @@ fn horizon(@builtin(global_invocation_id) id: vec3u) {
     let full = vec2f(full_i);
     let fp = min(vec2i(id.xy) * 2, full_i - 1);
     let z = load_depth(fp);
+    textureStore(gi_out, id.xy, vec4f(0.0));
     if (z >= 1.0) {
         textureStore(out_tex, id.xy, vec4f(0.0, 0.0, 1.0, NOTHING));
         return;
@@ -142,6 +160,10 @@ fn horizon(@builtin(global_invocation_id) id: vec3u) {
     let falloff_add = (radius - falloff_range) / falloff_range + 1.0;
     var visibility = 0.0;
     var bent = vec3f(0.0);
+    // Bounce: each sample that raises a horizon hides part of the sky arc;
+    // that part is lit by the sample instead (`frame.cinema2.x` on).
+    let bounce_on = frame.cinema2.x > 0.0;
+    var gi = vec3f(0.0);
     for (var s = 0u; s < slices; s++) {
         let phi = (f32(s) + angle_noise) * PI / f32(slices);
         let omega = vec2f(cos(phi), -sin(phi));
@@ -156,6 +178,7 @@ fn horizon(@builtin(global_invocation_id) id: vec3u) {
         let low1 = cos(ang_n - 0.5 * PI);
         var h0 = low0;
         var h1 = low1;
+        let sin_n = sin(ang_n);
         for (var j = 0u; j < steps; j++) {
             let t = (f32(j) + step_noise) / f32(steps);
             let len_px = max(t * t * reach_px, 1.5 + f32(j));
@@ -166,19 +189,28 @@ fn horizon(@builtin(global_invocation_id) id: vec3u) {
                 let d = view_at(uv0, full) - p;
                 let l = length(d);
                 let c = mix(low0, dot(d, v) / max(l, 1e-5), clamp(l * falloff_mul + falloff_add, 0.0, 1.0));
+                if (bounce_on && c > h0) {
+                    let before = arc(ang_n + min(acos(clamp(h0, -1.0, 1.0)) - ang_n, 0.5 * PI), ang_n, cos_n, sin_n);
+                    let after = arc(ang_n + min(acos(clamp(c, -1.0, 1.0)) - ang_n, 0.5 * PI), ang_n, cos_n, sin_n);
+                    gi += radiance_at(uv0, full) * max(before - after, 0.0) * proj_len;
+                }
                 h0 = max(h0, c);
             }
             if (all(uv1 > vec2f(0.0)) && all(uv1 < vec2f(1.0))) {
                 let d = view_at(uv1, full) - p;
                 let l = length(d);
                 let c = mix(low1, dot(d, v) / max(l, 1e-5), clamp(l * falloff_mul + falloff_add, 0.0, 1.0));
+                if (bounce_on && c > h1) {
+                    let before = arc(ang_n + max(-acos(clamp(h1, -1.0, 1.0)) - ang_n, -0.5 * PI), ang_n, cos_n, sin_n);
+                    let after = arc(ang_n + max(-acos(clamp(c, -1.0, 1.0)) - ang_n, -0.5 * PI), ang_n, cos_n, sin_n);
+                    gi += radiance_at(uv1, full) * max(before - after, 0.0) * proj_len;
+                }
                 h1 = max(h1, c);
             }
         }
         // The visible arc between the two horizons, about the normal's angle.
         let a0 = ang_n + max(-acos(clamp(h1, -1.0, 1.0)) - ang_n, -0.5 * PI);
         let a1 = ang_n + min(acos(clamp(h0, -1.0, 1.0)) - ang_n, 0.5 * PI);
-        let sin_n = sin(ang_n);
         let arc0 = (cos_n + 2.0 * a0 * sin_n - cos(2.0 * a0 - ang_n)) * 0.25;
         let arc1 = (cos_n + 2.0 * a1 * sin_n - cos(2.0 * a1 - ang_n)) * 0.25;
         visibility += proj_len * (arc0 + arc1);
@@ -191,6 +223,10 @@ fn horizon(@builtin(global_invocation_id) id: vec3u) {
     let b = select(n, normalize(bent), dot(bent, bent) > 1e-8 && all(bent == bent));
     let ao_safe = select(1.0, ao, ao == ao);
     textureStore(out_tex, id.xy, vec4f(oct_encode(normalize(rot * b)), ao_safe, depth));
+    if (bounce_on) {
+        let g = gi / f32(slices);
+        textureStore(gi_out, id.xy, vec4f(select(vec3f(0.0), g, all(g == g)), 1.0));
+    }
 }
 
 "#;
@@ -198,6 +234,8 @@ fn horizon(@builtin(global_invocation_id) id: vec3u) {
 const DENOISE: &str = r#"
 @group(0) @binding(2) var out_tex: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(4) var src_tex: texture_2d<f32>;
+@group(0) @binding(7) var gi_src: texture_2d<f32>;
+@group(0) @binding(8) var gi_out: texture_storage_2d<rgba16float, write>;
 
 // The 4x4 noise tile averaged away, across depth edges never.
 @compute @workgroup_size(8, 8)
@@ -205,14 +243,17 @@ fn denoise(@builtin(global_invocation_id) id: vec3u) {
     let size = vec2i(textureDimensions(out_tex));
     if (any(vec2i(id.xy) >= size)) { return; }
     let c = textureLoad(src_tex, vec2i(id.xy), 0);
+    let bounce_on = frame.cinema2.x > 0.0;
     if (c.w >= NOTHING) {
         textureStore(out_tex, id.xy, c);
+        textureStore(gi_out, id.xy, vec4f(0.0));
         return;
     }
     let tolerance = 0.035 * c.w + 0.01;
     var ao = 0.0;
     var bent = vec3f(0.0);
     var weight = 0.0;
+    var gi = vec3f(0.0);
     for (var y = -2; y < 2; y++) {
         for (var x = -2; x < 2; x++) {
             let s = textureLoad(src_tex, clamp(vec2i(id.xy) + vec2i(x, y), vec2i(0), size - 1), 0);
@@ -221,17 +262,60 @@ fn denoise(@builtin(global_invocation_id) id: vec3u) {
             ao += s.z * w;
             bent += oct_decode(s.xy) * w;
             weight += w;
+            if (bounce_on) {
+                gi += textureLoad(gi_src, clamp(vec2i(id.xy) + vec2i(x, y), vec2i(0), size - 1), 0).rgb * w;
+            }
         }
     }
     let b = select(oct_decode(c.xy), normalize(bent), dot(bent, bent) > 1e-8);
     textureStore(out_tex, id.xy, vec4f(oct_encode(b), ao / max(weight, 1e-4), c.w));
+    textureStore(gi_out, id.xy, vec4f(gi / max(weight, 1e-4), 1.0));
 }
+"#;
+
+/// The bounce light is noisier than the occlusion (it carries colour from
+/// a few samples): two more wide, depth-aware blurs (a-trous, every 3rd
+/// then every 6th texel) after the 4x4 one.
+const SPREAD: &str = r#"
+@group(0) @binding(4) var src_tex: texture_2d<f32>;
+@group(0) @binding(7) var gi_src: texture_2d<f32>;
+@group(0) @binding(8) var gi_out: texture_storage_2d<rgba16float, write>;
+
+fn spread(id: vec2i, stride: i32) {
+    let size = vec2i(textureDimensions(gi_out));
+    if (any(id >= size)) { return; }
+    let c = textureLoad(src_tex, id, 0);
+    if (c.w >= NOTHING) { textureStore(gi_out, id, vec4f(0.0)); return; }
+    let tolerance = 0.035 * c.w + 0.01;
+    var gi = vec3f(0.0);
+    var weight = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let q = clamp(id + vec2i(x, y) * stride, vec2i(0), size - 1);
+            let d = textureLoad(src_tex, q, 0).w;
+            let w = max(0.0, 1.0 - abs(d - c.w) / tolerance) * select(0.5, 1.0, x == 0 && y == 0);
+            gi += textureLoad(gi_src, q, 0).rgb * w;
+            weight += w;
+        }
+    }
+    textureStore(gi_out, id, vec4f(gi / max(weight, 1e-4), 1.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn spread_near(@builtin(global_invocation_id) id: vec3u) { spread(vec2i(id.xy), 3); }
+
+@compute @workgroup_size(8, 8)
+fn spread_far(@builtin(global_invocation_id) id: vec3u) { spread(vec2i(id.xy), 6); }
 "#;
 
 /// The lookup for the lit passes (group 0, binding 10). `frame.cinema.x`:
 /// strength (0: off, or no result yet).
 pub(crate) const GTAO_WGSL: &str = r#"
 @group(0) @binding(10) var gtao_tex: texture_2d<f32>;
+@group(0) @binding(11) var gtao_gi_tex: texture_2d<f32>;
+
+/// The bounce light `gtao_at` found at the same texels (when on).
+var<private> gtao_gi: vec3f;
 
 fn gtao_decode(e: vec2f) -> vec3f {
     var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y));
@@ -259,15 +343,20 @@ fn gtao_at(prev: vec4f) -> vec4f {
     let tolerance = 0.05 * depth + 0.01;
     var acc = vec4f(0.0);
     var weight = 0.0;
+    var gi = vec3f(0.0);
+    gtao_gi = vec3f(0.0);
     for (var k = 0; k < 4; k++) {
         let o = vec2i(k & 1, k >> 1);
-        let s = textureLoad(gtao_tex, clamp(base + o, vec2i(0), size - 1), 0);
+        let q = clamp(base + o, vec2i(0), size - 1);
+        let s = textureLoad(gtao_tex, q, 0);
         let bilinear = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
         let w = bilinear * max(0.0, 1.0 - abs(s.w - depth) / tolerance);
         acc += vec4f(gtao_decode(s.xy), s.z) * w;
         weight += w;
+        if (frame.cinema2.x > 0.0) { gi += textureLoad(gtao_gi_tex, q, 0).rgb * w; }
     }
     if (weight < 0.02) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+    gtao_gi = gi / weight;
     let bent = select(vec3f(0.0, 1.0, 0.0), normalize(acc.xyz), dot(acc.xyz, acc.xyz) > 1e-8);
     return vec4f(bent, clamp(acc.w / weight, 0.0, 1.0));
 }
@@ -292,6 +381,9 @@ fn gtao_specular(n_v: f32, ao: f32, rough: f32) -> f32 {
 pub(crate) struct Gtao {
     horizon: wgpu::ComputePipeline,
     filter: wgpu::ComputePipeline,
+    spread_near: wgpu::ComputePipeline,
+    spread_far: wgpu::ComputePipeline,
+    spread_layout: wgpu::BindGroupLayout,
     horizon_layout: wgpu::BindGroupLayout,
     filter_layout: wgpu::BindGroupLayout,
     _raw: wgpu::Texture,
@@ -299,6 +391,11 @@ pub(crate) struct Gtao {
     _out: wgpu::Texture,
     /// What the lit passes read (binding 10).
     pub(crate) view: wgpu::TextureView,
+    _gi_raw: wgpu::Texture,
+    gi_raw: wgpu::TextureView,
+    _gi: wgpu::Texture,
+    /// The bounce light (binding 11).
+    pub(crate) gi: wgpu::TextureView,
     width: u32,
     height: u32,
     /// Holds the last frame drawn (not the first frame's nothing).
@@ -318,6 +415,8 @@ impl Gtao {
                 super::uniform_layout_entry(0, compute),
                 entry(1, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
                 store,
+                entry(5, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                entry(6, wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: FORMAT, view_dimension: wgpu::TextureViewDimension::D2 }),
             ],
         });
         let filter_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -326,6 +425,8 @@ impl Gtao {
                 super::uniform_layout_entry(0, compute),
                 store,
                 entry(4, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                entry(7, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                entry(8, wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: FORMAT, view_dimension: wgpu::TextureViewDimension::D2 }),
             ],
         });
         let horizon_src = format!("{}{COMMON}{HORIZON}", super::FRAME_PRELUDE);
@@ -341,6 +442,17 @@ impl Gtao {
                 cache: None,
             })
         };
+        let spread_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Forge Bounce Spread"),
+            entries: &[
+                entry(4, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                entry(7, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                entry(8, wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: FORMAT, view_dimension: wgpu::TextureViewDimension::D2 }),
+            ],
+        });
+        let spread_src = format!("{}{COMMON}{SPREAD}", super::FRAME_PRELUDE);
+        let spread_near = pipeline("Forge Bounce Spread", spread_src.clone(), &spread_layout, "spread_near");
+        let spread_far = pipeline("Forge Bounce Spread", spread_src, &spread_layout, "spread_far");
         let horizon = pipeline("Forge GTAO Horizon", horizon_src, &horizon_layout, "horizon");
         let filter = pipeline("Forge GTAO Filter", filter_src, &filter_layout, "denoise");
         let make = |label| {
@@ -359,26 +471,32 @@ impl Gtao {
         };
         let (raw_t, raw) = make("Forge GTAO Raw");
         let (out_t, view) = make("Forge GTAO");
-        Self { horizon, filter, horizon_layout, filter_layout, _raw: raw_t, raw, _out: out_t, view, width: hw, height: hh, valid: false }
+        let (gi_raw_t, gi_raw) = make("Forge Bounce Raw");
+        let (gi_t, gi) = make("Forge Bounce");
+        Self { horizon, filter, spread_near, spread_far, spread_layout, horizon_layout, filter_layout, _raw: raw_t, raw, _out: out_t, view, _gi_raw: gi_raw_t, gi_raw, _gi: gi_t, gi, width: hw, height: hh, valid: false }
     }
 
     /// Bytes this holds (two half-resolution Rgba16Float targets).
     pub(crate) fn memory_bytes(&self) -> u64 {
-        u64::from(self.width) * u64::from(self.height) * 8 * 2
+        u64::from(self.width) * u64::from(self.height) * 8 * 4
     }
 
     /// Measure the frame just drawn (`depth`, with `frame` still holding its
     /// uniforms, `cinema.zw` its slices and steps), for the next one.
-    pub(crate) fn encode(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, frame: &wgpu::Buffer, depth: &wgpu::TextureView) {
+    pub(crate) fn encode(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, frame: &wgpu::Buffer, depth: &wgpu::TextureView, scene: &wgpu::TextureView, bounce: bool) {
         let horizon = crate::gpu_object_cache::bind_group(device, Some("Forge GTAO Horizon"), &self.horizon_layout, &[
             wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(depth) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.raw) },
+            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(scene) },
+            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&self.gi_raw) },
         ]);
         let filter = crate::gpu_object_cache::bind_group(device, Some("Forge GTAO Filter"), &self.filter_layout, &[
             wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.view) },
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.raw) },
+            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.gi_raw) },
+            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&self.gi) },
         ]);
         let groups = (self.width.div_ceil(8), self.height.div_ceil(8));
         {
@@ -393,6 +511,23 @@ impl Gtao {
         pass.set_pipeline(&self.filter);
         pass.set_bind_group(0, &filter, &[]);
         pass.dispatch_workgroups(groups.0, groups.1, 1);
+        drop(pass);
+        if bounce {
+            let group = |src: &wgpu::TextureView, dst: &wgpu::TextureView| crate::gpu_object_cache::bind_group(device, Some("Forge Bounce Spread"), &self.spread_layout, &[
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.view) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(src) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(dst) },
+            ]);
+            let (near, far) = (group(&self.gi, &self.gi_raw), group(&self.gi_raw, &self.gi));
+            let slot = crate::pass_timing::slot("forge-bounce-spread");
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Forge Bounce Spread"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
+            pass.set_pipeline(&self.spread_near);
+            pass.set_bind_group(0, &near, &[]);
+            pass.dispatch_workgroups(groups.0, groups.1, 1);
+            pass.set_pipeline(&self.spread_far);
+            pass.set_bind_group(0, &far, &[]);
+            pass.dispatch_workgroups(groups.0, groups.1, 1);
+        }
         self.valid = true;
     }
 }
