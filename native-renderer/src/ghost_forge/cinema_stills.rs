@@ -157,7 +157,7 @@ fn cinema_stills() {
         return;
     };
     crate::pass_timing::init(&gpu.device, &gpu.queue);
-    let (width, height) = (1920u32, 1080u32);
+    let (width, height) = review_size();
     let out = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Cinema Stills"),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
@@ -328,6 +328,11 @@ fn cinema_stills() {
     assert!(gpu.errors.lock().unwrap().is_empty(), "uncaptured errors: {:?}", gpu.errors.lock().unwrap());
 }
 
+/// The output size (`GA_CINEMA_SIZE=2560x1440`; 1080p by default).
+fn review_size() -> (u32, u32) {
+    std::env::var("GA_CINEMA_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))).unwrap_or((1920, 1080))
+}
+
 /// The scenes the harness draws: `GA_CINEMA_SCENES`' files, then the
 /// built-in Lines and text looks (filtered by `GA_CINEMA_ONLY`).
 fn review_scenes() -> Vec<(String, Value)> {
@@ -424,7 +429,7 @@ fn cinema_ab() {
         return;
     };
     crate::pass_timing::init(&gpu.device, &gpu.queue);
-    let (width, height) = (1920u32, 1080u32);
+    let (width, height) = review_size();
     let (_out, view) = output(&gpu, width, height);
     let tier = std::env::var("GA_CINEMA_TIER").unwrap_or_else(|_| "high".into());
     let blocks: usize = std::env::var("GA_CINEMA_BLOCKS").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
@@ -490,7 +495,7 @@ fn cinema_presets() {
         eprintln!("no GPU adapter: skipped");
         return;
     };
-    let (width, height) = (1920u32, 1080u32);
+    let (width, height) = review_size();
     let (out, view) = output(&gpu, width, height);
     let dir = std::path::PathBuf::from(std::env::var("GA_CINEMA_OUT").unwrap_or_else(|_| format!("{}/target/cinema-stills", env!("CARGO_MANIFEST_DIR"))));
     std::fs::create_dir_all(&dir).unwrap();

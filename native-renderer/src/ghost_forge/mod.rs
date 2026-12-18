@@ -62,6 +62,7 @@ pub(crate) mod model_deform;
 pub(crate) mod ssr;
 pub(crate) mod gtao;
 pub(crate) mod cinema;
+pub(crate) mod resolution;
 pub(crate) mod taa;
 pub(crate) mod finish;
 pub(crate) mod gobo;
@@ -1068,6 +1069,8 @@ pub(crate) struct GhostForge {
     /// frame's pass also traces bounce light.
     gtao: Option<gtao::Gtao>,
     bounce_on: bool,
+    /// Targets of the last render scales (`set_render_scale`).
+    scale_cache: Vec<gbuffer::FrameTargets>,
     /// The display aspect when it differs from the targets' (a Forge layer
     /// in a square shared source frame, stretched back to the output).
     pub(crate) display_aspect: Option<f32>,
@@ -1138,6 +1141,7 @@ impl GhostForge {
             hiz: None,
             gtao: None,
             bounce_on: false,
+            scale_cache: Vec::new(),
             display_aspect: None,
             loop_period: 0.0,
         }
@@ -1230,7 +1234,20 @@ impl GhostForge {
         if self.targets.width == rw && self.targets.height == rh {
             return;
         }
-        self.targets = gbuffer::FrameTargets::new(device, rw, rh);
+        // The targets of the last scales stay (the governor steps back and
+        // forth between neighbours): swapped in, not made again.
+        let cached = self.scale_cache.iter().position(|t| t.width == rw && t.height == rh);
+        let next = match cached {
+            Some(at) => self.scale_cache.remove(at),
+            None => gbuffer::FrameTargets::new(device, rw, rh),
+        };
+        let clear = self.targets.clear;
+        let old = std::mem::replace(&mut self.targets, next);
+        self.targets.clear = clear;
+        self.scale_cache.push(old);
+        if self.scale_cache.len() > 2 {
+            self.scale_cache.remove(0);
+        }
         self.optics.set_render_size(device, rw, rh);
         self.hiz = None;
         self.gtao = None;

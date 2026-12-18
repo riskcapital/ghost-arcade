@@ -27,12 +27,16 @@ pub(crate) struct CinemaLighting {
     /// A low floor mist in the haze, density per metre (`fog.mist`; any
     /// tier: 0, the default, costs nothing).
     pub(crate) mist: f32,
+    /// The scene left `renderScale` to the output size (resolution.rs).
+    pub(crate) auto_scale: bool,
+    /// An offline render (export): native scale, the Ultra lighting.
+    pub(crate) offline: bool,
 }
 
 impl Default for CinemaLighting {
     /// Off: what a scene got before (and what Low gets).
     fn default() -> Self {
-        Self { ambient_occlusion: 0.0, ao_quality: GtaoQuality::Balanced, contact_shadows: false, soft_shadows: false, bounce: 0.0, mist: 0.0 }
+        Self { ambient_occlusion: 0.0, ao_quality: GtaoQuality::Balanced, contact_shadows: false, soft_shadows: false, bounce: 0.0, mist: 0.0, auto_scale: false, offline: false }
     }
 }
 
@@ -50,21 +54,31 @@ fn amount(o: &Value, key: &str, on: bool) -> f32 {
 impl CinemaLighting {
     /// By `tier` (no tier: Balanced), then the scene's own `optics` keys.
     pub(crate) fn parse(tier: Option<&str>, o: &Value) -> Self {
-        let (on, high) = match tier.map(str::trim) {
-            Some("low" | "performance") => (false, false),
-            Some("high" | "ultra" | "insane") => (true, true),
-            _ => (true, false),
+        Self::parse_render(tier, o, false)
+    }
+
+    /// `offline`: an export renders with the Offline cinema settings
+    /// (`ultra` lighting, native scale) whatever the live tier.
+    pub(crate) fn parse_render(tier: Option<&str>, o: &Value, offline: bool) -> Self {
+        let tier = if offline { Some("ultra") } else { tier.map(str::trim) };
+        let (on, high, ultra) = match tier {
+            Some("low" | "performance") => (false, false, false),
+            Some("high") => (true, true, false),
+            Some("ultra" | "insane") => (true, true, true),
+            _ => (true, false, false),
         };
         let ambient_occlusion = amount(o, "ambientOcclusion", on);
         Self {
             ambient_occlusion,
-            ao_quality: if high { GtaoQuality::High } else { GtaoQuality::Balanced },
+            ao_quality: if ultra { GtaoQuality::Ultra } else if high { GtaoQuality::High } else { GtaoQuality::Balanced },
             contact_shadows: o.get("contactShadows").and_then(Value::as_bool).unwrap_or(on),
             soft_shadows: o.get("softShadows").and_then(Value::as_bool).unwrap_or(high),
             // 1 is all the light the screen bounces; 0.6 by default keeps the
             // recesses of a white wall (Map Blocks grout) from washing out.
             bounce: if ambient_occlusion > 0.0 { amount(o, "bounceLight", high) * BOUNCE } else { 0.0 },
             mist: 0.0,
+            auto_scale: o.get("renderScale").is_none(),
+            offline,
         }
     }
 }
@@ -77,13 +91,19 @@ mod tests {
     #[test]
     fn tiers_turn_on_more_and_low_turns_on_nothing() {
         let none = json!({});
-        assert_eq!(CinemaLighting::parse(Some("low"), &none), CinemaLighting::default());
-        assert_eq!(CinemaLighting::parse(Some("performance"), &none), CinemaLighting::default());
+        // Nothing on (a scene that names no render scale leaves it to the output).
+        let off = CinemaLighting { auto_scale: true, ..CinemaLighting::default() };
+        assert_eq!(CinemaLighting::parse(Some("low"), &none), off);
+        assert_eq!(CinemaLighting::parse(Some("performance"), &none), off);
         let balanced = CinemaLighting::parse(Some("balanced"), &none);
         assert!(balanced.ambient_occlusion > 0.0 && balanced.contact_shadows && !balanced.soft_shadows && balanced.bounce == 0.0);
         assert_eq!(CinemaLighting::parse(None, &none), balanced);
-        let high = CinemaLighting::parse(Some("ultra"), &none);
+        let high = CinemaLighting::parse(Some("high"), &none);
         assert!(high.soft_shadows && high.bounce > 0.0 && high.ao_quality == GtaoQuality::High);
+        assert_eq!(CinemaLighting::parse(Some("ultra"), &none).ao_quality, GtaoQuality::Ultra);
+        // An export renders Ultra, whatever the live tier, at native scale.
+        let export = CinemaLighting::parse_render(Some("low"), &none, true);
+        assert!(export.offline && export.ao_quality == GtaoQuality::Ultra && export.bounce > 0.0);
         // Bounce rides on the occlusion pass: off with it.
         let no_ao = CinemaLighting::parse(Some("high"), &json!({ "ambientOcclusion": false }));
         assert_eq!(no_ao.bounce, 0.0);
