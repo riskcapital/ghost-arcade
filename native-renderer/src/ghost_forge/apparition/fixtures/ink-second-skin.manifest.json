@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "id": "ink-second-skin",
+  "label": "Second Skin Remix",
+  "author": "",
+  "description": "A constellation learns to walk. Folded ivory planes approach, unfold into a suspended mask and dissolve into threads.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "inkPlate": {
+      "shadows": 0.9,
+      "echo": 0.64,
+      "skin": 0.95,
+      "reach": 0.48,
+      "stride": 0.68,
+      "turn": 0.45,
+      "fracture": 0.26,
+      "mask": 0.5,
+      "cars": 0,
+      "robots": 0,
+      "shrine": 0,
+      "flight": 0,
+      "warp": 0,
+      "quake": 0,
+      "horizon": 0,
+      "weather": 0.18,
+      "beams": 0,
+      "disc": 0,
+      "fog": 0,
+      "wind": 0.2,
+      "grain": 0.19,
+      "screen": 0.05,
+      "bleed": 0.09,
+      "swell": 0.9,
+      "storm": 0.35,
+      "pace": 0.42,
+      "hitForce": 0.84,
+      "palette": 0.9,
+      "windows": 0,
+      "sceneId": "forge-second-skin",
+      "seed": 37,
+      "relief": 1,
+      "detail": 0.78,
+      "cut": 0.62,
+      "build": 0.48,
+      "keyLight": 0.25,
+      "speed": 1,
+      "travel": 1,
+      "zoom": 1,
+      "cameraX": 0,
+      "cameraY": 0,
+      "cameraRoll": 0,
+      "depth": 0.96,
+      "ink": [
+        0.00026154375454849144,
+        0.0004925037871914326,
+        0.0019634162133964697
+      ],
+      "paper": [
+        1,
+        0.9489649381781952,
+        0.7667436168621613
+      ],
+      "accent": [
+        1,
+        0.04943345755590796,
+        0.010397802292555288
+      ],
+      "second": [
+        0.10871114997903854,
+        0.5924380303208466,
+        0.8671355375209047
+      ],
+      "line": 1.12,
+      "contrast": 1.02,
+      "music": 0.85
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}

@@ -2,6 +2,8 @@
  * Starting graphs for Apparition Studio, and the auto-layout used for
  * graphs that arrive without positions (from the copilot).
  */
+import { inkDefs } from '../../forge/ink';
+import { INK_BRANCHES } from './inkNodes';
 import { PARTICLE_LOOKS } from './particleTemplates';
 import { type ApparitionGraph, type GraphNode, type GraphWire, type ParamValue } from './graph';
 import { mercurialDef, mercurialLooks, SPECIES_OPTIONS } from '../../forge/mercurial';
@@ -273,6 +275,28 @@ export const PARTICLE_LABELS: Array<[string, string, string]> = [
   ['born', 'Born from a Layer', "Another layer's picture as a lit relief of grains, sweeping into a globe. Pick the layer on the layer."],
 ];
 
+export function inkGraph(id: string, values: Record<string, unknown> = {}): ApparitionGraph {
+  const def = inkDefs.find(d => d.id === id);
+  if (!def) throw new Error('Unknown Ink world ' + id);
+  const settings = { ...def.defaultParams, ...values };
+  const specs: Spec[] = [];
+  const links: Link[] = [];
+  for (const type of ['inkPlate', ...INK_BRANCHES.map(b => b.type)]) {
+    const fields = NODE_BY_TYPE.get(type)!.params.filter(p => def.paramSchema.some(c => c.key === p.key));
+    if (!fields.length) continue;
+    const props = Object.fromEntries(fields.map(p => [p.key, settings[p.key] as ParamValue]));
+    if (type === 'inkPlate') {
+      specs.push(['plate', type, { ...props, sceneId: id }]);
+      links.push(['plate', 'out.ink']);
+    } else {
+      specs.push([type, type, props]);
+      links.push([type, 'plate.' + type]);
+    }
+  }
+  specs.push(['out', 'output']);
+  return buildGraph('ink-' + id.slice(6), def.label + ' Remix', specs, links, def.description);
+}
+
 export const GRAPH_TEMPLATES: GraphTemplate[] = [
   {
     id: 'halo', label: 'Anchored Halo', description: 'Ribbons rooted on the glass core, curling outward with the bass.',
@@ -435,6 +459,8 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
   ...PARTICLE_LABELS.map(([key, label, description]) => ({
     id: `particles-${key}`, label: `Particles · ${label}`, description, make: () => PARTICLE_LOOKS[key](),
   })),
+  ...inkDefs.map(d => ({ id: 'ink-' + d.id.slice(6), label: 'Ink · ' + d.label,
+    description: d.description ?? '', make: () => inkGraph(d.id) })),
 ];
 
 /** The featured Specters (featured.ts): template ids, in the order they install into the library. */

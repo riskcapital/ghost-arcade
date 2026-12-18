@@ -1,3 +1,4 @@
+import { isInk } from '../forge/inkIds';
 /**
  * The `.apparition` bundle contract (schema version 1).
  *
@@ -325,6 +326,7 @@ export interface StageDecl {
   particles?: ParticlesDecl;
   goo?: GooDecl;
   /** A particle field: `FieldSpec` key for key, plus its start, morph, dye and modes (the render core's `particleField`). */
+  inkPlate?: Record<string, unknown>;
   field?: Record<string, unknown>;
 }
 
@@ -535,7 +537,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
 
   const stage: StageDecl = isObject(raw.stage) ? normalizeStage(raw.stage, bad, refOk) : {};
   const hasWorld = !!(stage.pelagic && ['mirrors', 'medusae', 'crystals', 'plants'].some(k => stage.pelagic?.[k] !== undefined));
-  const hasSubsystem = !!(stage.matter || stage.cloth?.length || stage.surfaces?.length || stage.particles || stage.goo || stage.field);
+  const hasSubsystem = !!(stage.matter || stage.cloth?.length || stage.surfaces?.length || stage.particles || stage.goo || stage.field || stage.inkPlate);
   if (!rawMeshes.length && !hasWorld && !hasSubsystem)
     bad('declares no meshes or Mercurial world');
   const capabilities: ApparitionCapability[] = (Array.isArray(raw.capabilities) ? raw.capabilities : []).flatMap((c: unknown) => {
@@ -763,7 +765,7 @@ function normalizeStage(
       }];
     });
   }
-  if (isObject(s.field)) {
+  if (isObject(s.field) || isObject(s.inkPlate)) {
     // Numbers, control refs ($key), short strings, and nests of them.
     const clean = (v: unknown, depth: number): unknown => {
       if (depth > 4) return undefined;
@@ -774,7 +776,9 @@ function normalizeStage(
       if (isObject(v)) return Object.fromEntries(Object.entries(v).slice(0, 80).map(([k, x]) => [k, clean(x, depth + 1)]).filter(([, x]) => x !== undefined));
       return undefined;
     };
-    out.field = clean(s.field, 0) as Record<string, unknown>;
+    if (isObject(s.field)) out.field = clean(s.field, 0) as Record<string, unknown>;
+    if (isObject(s.inkPlate) && typeof s.inkPlate.sceneId === 'string' && isInk(s.inkPlate.sceneId))
+      out.inkPlate = clean(s.inkPlate, 0) as Record<string, unknown>;
   }
   if (isObject(s.particles)) {
     const pt = s.particles;

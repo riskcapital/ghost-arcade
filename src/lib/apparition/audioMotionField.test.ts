@@ -1,9 +1,10 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { compileGraph } from './compiler';
 import { PARTICLE_LOOKS } from './studio/particleTemplates';
-import { GRAPH_TEMPLATES } from './studio/templates';
+import { GRAPH_TEMPLATES, inkGraph } from './studio/templates';
 
-// Two installed systems: a particle field and one with no producer that reads music.
+// Registered systems with a range of motion support.
+const ink = compileGraph(inkGraph('forge-second-skin', { mask: 0.71 }));
 const field = compileGraph(PARTICLE_LOOKS.glass());
 // 'wall' draws only an apparition producer, which reads the raw bands.
 const plainTemplate = GRAPH_TEMPLATES.find((t) => t.id === 'wall')!;
@@ -13,6 +14,7 @@ vi.mock('./api', () => ({
   listBundles: async () => ({
     root: '/systems',
     bundles: [
+      { id: ink.bundle!.manifest.id, files: ink.files },
       { id: field.bundle!.manifest.id, files: field.files },
       { id: plain.bundle!.manifest.id, files: plain.files },
     ],
@@ -85,6 +87,24 @@ describe('Music motion on an Apparition particle field', () => {
         expect(plate().hit).toBeGreaterThan(0);
       }
     }
+  });
+
+  it('routes a saved Ink remix through the registry and native layer', async () => {
+    const { refreshApparitionSystems, apparitionShaderId } = await import('./registry');
+    const { isAudioMotionSpecter, layerMusicMotion, audioMotionFromDriven } = await import('$lib/audio/audioMotion');
+    const { nativeGraphParamsForLayer } = await import('$lib/sync/native/graphs');
+    const { createLayer, createDefaultGPULayerContent } = await import('../types');
+    await refreshApparitionSystems();
+    const shaderId = apparitionShaderId(ink.bundle!.manifest.id);
+    expect(isAudioMotionSpecter(shaderId)).toBe(true);
+    expect(layerMusicMotion({ shaderId })).toEqual({ on: true, amount: 0.85 });
+    const layer = createLayer('skin', 'Remix', 'apparition');
+    layer.gpuLayerContent = { ...createDefaultGPULayerContent(), shaderId, params: {},
+      audioMotion: audioMotionFromDriven({ vxSwell: 0.9, vxPulse: 1 }) };
+    const { inkPlate } = nativeGraphParamsForLayer(layer, 'forge').forge;
+    expect(inkPlate.mask).toBe(0.71);
+    expect(inkPlate.hit).toBeGreaterThan(0);
+    expect(inkPlate.energy).toBeGreaterThan(0);
   });
 
   it('reaches the particle field producer end to end', async () => {

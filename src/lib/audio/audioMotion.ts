@@ -59,7 +59,9 @@ export const SPECTER_MOTION_INPUTS: ReadonlyArray<{ NAME: string; TYPE: string }
 let apparitionReadsMotion: (shaderId: string) => boolean = () => false;
 
 /** Set by the Apparition registry, which knows each installed system's producers. */
-export function setApparitionMotionCheck(check: (shaderId: string) => boolean): void {
+let isInkRemix: (shaderId: string) => boolean = () => false;
+export function setApparitionMotionCheck(check: (shaderId: string) => boolean, inkCheck = isInkRemix): void {
+  isInkRemix = inkCheck;
   apparitionReadsMotion = check;
 }
 
@@ -213,6 +215,6 @@ export function specterAudioMotion(content: SpecterMotionSource | null | undefin
   const mm = layerMusicMotion(content);
   if (!mm?.on) return null;
   const motion = showAudioMotion(getVisualAudioSnapshot(), mm.amount);
-  if (typeof content.shaderId === 'string' && (isReel(content.shaderId.toLowerCase()) || isInk(content.shaderId.toLowerCase()))) motion.glide *= unit(mm.amount);
+  if (typeof content.shaderId === 'string' && (isReel(content.shaderId.toLowerCase()) || isInk(content.shaderId.toLowerCase()) || (content.shaderId.startsWith('apparition:') && isInkRemix(content.shaderId)))) motion.glide *= unit(mm.amount);
   return motion;
 }
