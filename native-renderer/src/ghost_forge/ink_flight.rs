@@ -320,43 +320,28 @@ impl Plate<'_> {
     }
 }
 impl Plate<'_> {
-    /// A battered masonry plinth sunk into the terrace: its courses run on
-    /// below the rock line, scree spills off both ends and a contact wash
-    /// darkens the ground at the wall's foot.
+    /// A masonry plinth sunk into the terrace. It never reaches past the
+    /// levelled ground, so nothing overhangs the falling slope; its courses
+    /// run on below the rock line and a contact wash darkens its foot.
     pub(super) fn footing(&mut self, x: f32, y: f32, r: f32, half: f32, key: i32, rock: C, edge: C) {
         let line = (1.6 * r).clamp(0.55, 4.);
-        let top = half.min(178. * r);
+        let top = half.min(178. * r) * 0.96;
         let deep = 140. * r;
-        self.quad(
-            [x - top, y - 2.],
-            [x + top, y - 2.],
-            [x + top * 1.22, y + deep],
-            [x - top * 1.22, y + deep],
-            rock,
-        );
+        self.rect(x - top, y - 2., top * 2., deep, rock);
         for n in 1..6 {
             let v = y + deep * n as f32 / 6.;
-            let a = top * (1. + 0.22 * n as f32 / 6.);
-            self.line([x - a, v], [x + a, v], line * 0.7, alpha(edge, 0.32));
+            self.line([x - top, v], [x + top, v], line * 0.7, alpha(edge, 0.32));
             for m in 0..7 {
-                let u = x - a + 2. * a * (m as f32 + 0.5 * (n % 2) as f32 + h(key + m, n) * 0.2) / 7.;
-                self.line([u, v - deep / 6.], [u, v], line * 0.5, alpha(edge, 0.18));
+                let u = x - top + 2. * top * (m as f32 + 0.5 * (n % 2) as f32 + h(key + m, n) * 0.2) / 7.;
+                if (u - x).abs() < top {
+                    self.line([u, v - deep / 6.], [u, v], line * 0.5, alpha(edge, 0.18));
+                }
             }
         }
         for sign in [-1., 1.] {
-            self.line([x + sign * top, y - 2.], [x + sign * top * 1.22, y + deep], line, alpha(edge, 0.55));
-            for m in 0..5 {
-                let a = x + sign * (top + (m as f32 * 0.21 + h(key, m + 40) * 0.2) * top * 0.5);
-                let b = 4. + 12. * h(key, m + 41);
-                self.tri(
-                    [a - sign * b * r * 1.5, y + b * r * 0.6],
-                    [a, y - b * r * 0.15],
-                    [a + sign * b * r * 2., y + b * r * 0.9],
-                    mix(rock, edge, 0.06 * h(key, m)),
-                );
-            }
+            self.line([x + sign * top, y - 2.], [x + sign * top, y + deep], line, alpha(edge, 0.55));
         }
-        self.fade(x - top * 1.1, y - 1., top * 2.2, 26. * r, alpha(self.black, 0.45), alpha(self.black, 0.));
+        self.fade(x - top, y - 1., top * 2., 26. * r, alpha(self.black, 0.45), alpha(self.black, 0.));
         self.line([x - top, y - 1.5], [x + top, y - 1.5], line * 1.3, alpha(edge, 0.7));
     }
     fn orbit(&mut self, x: f32, y: f32, r: f32, flatten: f32, angle: f32, c: C, width: f32) {
@@ -381,7 +366,13 @@ impl Plate<'_> {
         if r < 0.03 {
             return;
         }
-        let style = s.shrine.round() as i32;
+        // Mix the selected landmark kinds, one per site.
+        let style = if s.shrines == 0 {
+            s.shrine.round() as i32
+        } else {
+            let kinds: Vec<i32> = (0..4).filter(|b| s.shrines & (1 << b) != 0).map(|b| b + 1).collect();
+            kinds[((h(key, 77) * kinds.len() as f32) as usize).min(kinds.len() - 1)]
+        };
         let trim = mix(rock, self.white, 0.6);
         let lamp = mix(self.red, self.white, 0.15 + s.hit * 0.76);
         let fill = mix(rock, self.white, 0.17);

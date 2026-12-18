@@ -117,6 +117,8 @@ pub(super) struct Model {
     pub edges: Vec<(usize, usize, usize, usize, bool)>,
     /// Where the head vertices start (figures only: the last block).
     pub head: usize,
+    /// Per facet, for lamps: 0 front, 1 rear, 2 underneath, 3 running strip.
+    pub lamp: Vec<u8>,
 }
 impl Model {
     pub fn skin(&self, bones: &[Aff], out: &mut Vec<V>) {
@@ -209,7 +211,23 @@ fn parse(data: &[u8]) -> Vec<Model> {
             .iter()
             .rposition(|w| !(w.0 == 3 && w.2 > 0.5))
             .map_or(0, |i| i + 1);
+        let lamp = faces
+            .iter()
+            .map(|f| {
+                let n = normal(f);
+                if n[2] > 0.6 {
+                    0
+                } else if n[2] < -0.6 {
+                    1
+                } else if n[1] < -0.6 {
+                    2
+                } else {
+                    3
+                }
+            })
+            .collect();
         models.push(Model {
+            lamp,
             name,
             points,
             weights,
@@ -395,7 +413,10 @@ pub(super) struct Inks {
     pub all_edges: bool,
     /// Camera-space direction towards the light.
     pub light: V,
-    pub glow: Option<C>,
+    /// Lamp inks (front, rear, underneath, strip) with their halo strength.
+    pub lamps: Option<([C; 4], f32)>,
+    /// Camera-space travel over one shutter: lamps leave a streak.
+    pub trail: V,
 }
 
 /// Scratch buffers kept between props so a crowd doesn't allocate.
@@ -428,7 +449,8 @@ impl Plate<'_> {
         for (n, f) in m.faces.iter().enumerate() {
             let [a, b, c] = f.map(|i| cam[i]);
             let normal = cross(sub(b, a), sub(c, a));
-            let front = dot(normal, a) < 0.;
+            // Facets crossing the eye plane are dropped, not projected.
+            let front = dot(normal, a) < 0. && a[2].min(b[2]).min(c[2]) > 0.06;
             sc.facing.push(front);
             if front {
                 sc.order.push((-(a[2] + b[2] + c[2]), n));
@@ -462,7 +484,10 @@ impl Plate<'_> {
                 let normal = unit(cross(sub(b, a), sub(c, a)));
                 let light = dot(normal, ink.light).max(0.);
                 let (dark, lit) = ink.shade[m.materials[n].min(4) as usize];
-                let color = mix(dark, lit, light);
+                let color = match ink.lamps {
+                    Some((lamps, _)) if m.materials[n] == 3 => mix(lamps[m.lamp[n] as usize], self.white, 0.35),
+                    _ => mix(dark, lit, light),
+                };
                 let [p, q, s] = f.map(|i| sc.screen[i]);
                 self.tri(p, q, s, alpha(color, ink.fill * color[3] as f32 / 255.));
             }
@@ -480,33 +505,46 @@ impl Plate<'_> {
                 next += 1;
             }
         }
-        if let Some(c) = ink.glow {
-            // One halo per lamp cluster, sized by its printed area.
-            let mut lamps: Vec<(f32, f32, f32)> = vec![];
+        if let Some((colors, power)) = ink.lamps {
+            // One halo per lamp cluster, sized by its printed area, with a
+            // streak back along its travel and a thin horizontal flare.
+            let mut lamps: Vec<(V, f32, u8)> = vec![];
             for (n, f) in m.faces.iter().enumerate() {
                 if m.materials[n] != 3 || !sc.facing[n] {
                     continue;
                 }
                 let [p, q, s] = f.map(|i| sc.screen[i]);
                 let area = ((q[0] - p[0]) * (s[1] - p[1]) - (q[1] - p[1]) * (s[0] - p[0])).abs() * 0.5;
-                let x = (p[0] + q[0] + s[0]) / 3.;
-                let y = (p[1] + q[1] + s[1]) / 3.;
-                let near = lamps.iter().position(|l| (l.0 - x).abs() + (l.1 - y).abs() < 6. + l.2.sqrt() * 2.);
+                let c = mul(add(add(cam[f[0]], cam[f[1]]), cam[f[2]]), 1. / 3.);
+                let kind = m.lamp[n];
+                let near = lamps.iter().position(|l| {
+                    l.2 == kind && dot(sub(l.0, c), sub(l.0, c)).sqrt() < 0.06 + l.1.sqrt() * 0.002
+                });
                 match near {
                     Some(i) => {
                         let l = &mut lamps[i];
-                        let w = area / (l.2 + area).max(1e-6);
-                        l.0 += (x - l.0) * w;
-                        l.1 += (y - l.1) * w;
-                        l.2 += area;
+                        let w = area / (l.1 + area).max(1e-6);
+                        l.0 = blend(l.0, c, w);
+                        l.1 += area;
                     }
-                    None if lamps.len() < 8 => lamps.push((x, y, area)),
+                    None if lamps.len() < 10 => lamps.push((c, area, kind)),
                     None => {}
                 }
             }
-            for (x, y, area) in lamps {
-                let r = (area.sqrt() * 2.4).clamp(2., 70.);
-                self.glow(x, y, r, c, 0.55);
+            for (c, area, kind) in lamps {
+                let color = colors[kind as usize];
+                let [x, y] = project(c);
+                let r = (area.sqrt() * 3.6).clamp(4., 150.);
+                self.glow(x, y, r, color, power);
+                if kind < 2 {
+                    self.line([x - r * 1.6, y], [x + r * 1.6, y], (r * 0.05).max(0.6), alpha(color, 0.22 * power));
+                }
+                if dot(ink.trail, ink.trail) > 0. && c[2] - ink.trail[2] > 0.08 {
+                    let tail = project(sub(c, ink.trail));
+                    for (w, a) in [(r * 0.45, 0.18), (r * 0.15, 0.55)] {
+                        self.line([x, y], tail, w.max(0.8), alpha(color, a * power.min(1.5)));
+                    }
+                }
             }
         }
     }
