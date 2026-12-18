@@ -14,6 +14,7 @@
 //! reports the error once (`Runtime::error`), so a bad save never blanks
 //! the stage or reaches the GPU.
 
+pub(crate) mod post;
 pub(crate) mod rpc;
 mod preview;
 pub(crate) mod validate;
@@ -30,6 +31,8 @@ pub(crate) const MAX_MESHES: usize = 2;
 pub(crate) const MAX_VERTICES: u64 = 400_000;
 pub(crate) const MAX_STEPS: u32 = 192;
 pub(crate) const MAX_LANES: u32 = 33;
+/// The finest SDF surface grid (64³ cells: 262,144 vertices).
+pub(crate) const SDF_MAX_RES: u32 = 64;
 pub(crate) const PARAM_SLOTS: usize = 16;
 /// The signal bus's live values (`u.signals`, read with `sig(i)`).
 pub(crate) const SIGNAL_SLOTS: usize = 256;
@@ -53,6 +56,8 @@ impl MeshSpec {
         match kind {
             MeshKind::Strip => u64::from(capacity) * u64::from(steps + 1) * u64::from(lanes),
             MeshKind::Blocks => u64::from(capacity) * 24,
+            // One vertex per grid cell (`capacity` is the grid's resolution).
+            MeshKind::Sdf => u64::from(capacity).pow(3),
         }
     }
 
@@ -66,11 +71,38 @@ impl MeshSpec {
         let (steps, lanes) = match kind {
             MeshKind::Strip => (int("steps", 2, MAX_STEPS, 64), int("lanes", 3, MAX_LANES, 9)),
             MeshKind::Blocks => (1, 1),
+            // Resolution in the low byte, the half extent in cm above it.
+            MeshKind::Sdf => {
+                let res = int("strips", 8, SDF_MAX_RES, 48);
+                let extent = v.get("extent").and_then(Value::as_f64).filter(|n| n.is_finite()).map_or(125, |n| (n * 100.0).round().clamp(20.0, 600.0) as u32);
+                (res | (extent << 8), 1)
+            }
         };
+        if kind == MeshKind::Sdf {
+            let res = steps & 0xff;
+            let m = v.get("material").unwrap_or(&Value::Null);
+            let mut spec = Self::parse_material(m, v);
+            spec.kind = kind;
+            spec.capacity = res;
+            spec.count = res;
+            spec.steps = steps;
+            spec.lanes = lanes;
+            return spec;
+        }
         let per = Self::vertices(kind, 1, steps, lanes);
         let capacity = int("strips", 1, 16_384, 64).min((MAX_VERTICES / per) as u32).max(1);
         let count = int("count", 0, capacity, capacity);
         let m = v.get("material").unwrap_or(&Value::Null);
+        let mut spec = Self::parse_material(m, v);
+        spec.kind = kind;
+        spec.capacity = capacity;
+        spec.count = count;
+        spec.steps = steps;
+        spec.lanes = lanes;
+        spec
+    }
+
+    fn parse_material(m: &Value, v: &Value) -> Self {
         let num = |key: &str, lo: f32, hi: f32, d: f32| {
             m.get(key).and_then(Value::as_f64).map(|n| n as f32).filter(|n| n.is_finite()).map_or(d, |n| n.clamp(lo, hi))
         };
@@ -90,7 +122,7 @@ impl MeshSpec {
             finish: super::layer::finish(m, super::gbuffer::Finish::NONE),
         };
         let shadow = v.get("shadow").and_then(Value::as_bool).unwrap_or(true);
-        Self { kind, capacity, count, steps, lanes, material, shadow }
+        Self { kind: MeshKind::Strip, capacity: 1, count: 1, steps: 1, lanes: 1, material, shadow }
     }
 
     fn shape(&self) -> (MeshKind, u32, u32, u32) {
@@ -252,19 +284,25 @@ impl Kernel {
         let indices = match spec.kind {
             MeshKind::Strip => strip_indices(spec.capacity, spec.steps, spec.lanes),
             MeshKind::Blocks => block_indices(spec.capacity),
+            // The kernel writes the surface's quads every frame.
+            MeshKind::Sdf => vec![0u32; (u64::from(spec.capacity).pow(3) * 18) as usize],
         };
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Apparition topology"),
             contents: bytemuck::cast_slice(&indices),
             usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
         });
+        let mut entries = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: vertices.as_entire_binding() },
+        ];
+        if spec.kind == MeshKind::Sdf {
+            entries.push(wgpu::BindGroupEntry { binding: 2, resource: indices.as_entire_binding() });
+        }
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Apparition"),
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: vertices.as_entire_binding() },
-            ],
+            entries: &entries,
         });
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(error.to_string());
@@ -277,6 +315,7 @@ impl Kernel {
         let next_count = match self.spec.kind {
             MeshKind::Strip => count * self.spec.steps * (self.spec.lanes - 1) * 6,
             MeshKind::Blocks => count * 36,
+            MeshKind::Sdf => self.spec.capacity.pow(3) * 18,
         };
         if self.mesh.index_count != next_count {
             self.mesh.bump_topology();
@@ -292,6 +331,7 @@ impl Kernel {
         match self.spec.kind {
             MeshKind::Strip => pass.dispatch_workgroups(count, 1, 1),
             MeshKind::Blocks => pass.dispatch_workgroups(count.div_ceil(64), 1, 1),
+            MeshKind::Sdf => pass.dispatch_workgroups(self.spec.capacity.pow(3).div_ceil(64), 1, 1),
         }
     }
 }
