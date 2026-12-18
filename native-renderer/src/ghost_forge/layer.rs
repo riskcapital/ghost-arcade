@@ -845,6 +845,7 @@ impl ForgeSceneDesc {
         let offline = params.get("offlineRender").or_else(|| p.get("offlineRender")).and_then(Value::as_bool).unwrap_or(false);
         let mut cinema = super::cinema::CinemaLighting::parse_render(tier, o, offline);
         cinema.mist = f(fog_v, "mist", 0.0, 1.0, 0.0);
+        cinema.full_resolution = params.get("fullResolution").or_else(|| p.get("fullResolution")).and_then(Value::as_bool).unwrap_or(false);
         let optics = OpticsSettings {
             bloom: f(o, "bloom", 0.0, 1.0, d.bloom),
             streak: f(o, "streak", 0.0, 1.0, d.streak),
@@ -1561,7 +1562,7 @@ impl ForgeLayer {
         }
         if self.ink.take().is_some() { self.reset_history(); }
         let o = &desc.optics;
-        self.forge.set_render_scale(device, super::resolution::render_scale(o.render_scale, o.cinema.auto_scale, o.cinema.offline, self.height, &self.resolution));
+        self.forge.set_render_scale(device, super::resolution::render_scale(o.render_scale, o.cinema.auto_scale, o.cinema.offline || o.cinema.full_resolution, self.height, &self.resolution));
         if desc.ambient != self.ambient || desc.environment != self.environment || desc.room != self.env_room {
             self.ambient = desc.ambient;
             self.environment = desc.environment;
@@ -2775,7 +2776,8 @@ mod tests {
         let Producer::Mercurial(world) = &live.producers[0] else { panic!() };
         assert_eq!(world.bands, [0.6, 0.8, 0.3, 0.4]);
         let Producer::Apparition(mesh) = &live.producers[1] else { panic!() };
-        assert_eq!(mesh.audio, [bands[0], [0.8, 0.4, 0.25, 120.]]);
+        // level, bass, mid, high (audio1.x, the high band, not treble) / kick, snare, beat phase, bpm.
+        assert_eq!(mesh.audio, [[0.9, 0.6, 0.3, bands[1][0]], [0.8, 0.4, 0.25, 120.]]);
         let quiet = draft.with_master_audio([[0.; 4]; 3]);
         let Producer::Mercurial(world) = &quiet.producers[0] else { panic!() };
         assert_eq!(world.bands, [0.; 4]);
@@ -2958,6 +2960,17 @@ mod tests {
         assert_eq!(desc.lights.len(), 4);
         assert_eq!(desc.producers.len(), 5);
         assert_eq!(desc.pending().count(), 0);
+    }
+
+    #[test]
+    fn full_resolution_reads_beside_any_scene_and_keeps_the_lighting() {
+        let auto = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "qualityTier": "balanced" } }));
+        assert!(!auto.optics.cinema.full_resolution);
+        let full = ForgeSceneDesc::from_params(&serde_json::json!({ "forge": { "qualityTier": "balanced" }, "fullResolution": true }));
+        assert!(full.optics.cinema.full_resolution && !full.optics.cinema.offline);
+        assert_eq!(full.optics.cinema.ao_quality, auto.optics.cinema.ao_quality, "native size only, not the export lighting");
+        let stage = ForgeSceneDesc::from_params(&serde_json::json!({ "apparition": { "interactiveStage": {} }, "fullResolution": true }));
+        assert!(stage.optics.cinema.full_resolution);
     }
 
     #[test]

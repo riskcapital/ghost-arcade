@@ -322,9 +322,10 @@ const MAX_NEAR: u32 = 64u;
 // How far shading looks from a hit: the segments kept for it, and so the
 // self-shadow march's length (past this it would find nothing kept).
 const SHADE_REACH: f32 = 0.28;
-var<private> near: array<u32, 64>;
-var<private> near_t: array<f32, 64>;
-var<private> near_x: array<f32, 64>;
+// Each entry: the segment, and the ray's entry and exit of its bound (f32 bits),
+// one record so a lookup is one load of the spilled list, not three.
+var<private> near: array<vec3u, 64>;
+fn near_t(n: u32) -> f32 { return bitcast<f32>(near[n].y); }
 // While marching: the ray parameter, so segments whose bounds the ray is not
 // inside right now are skipped (< 0: shading, every kept segment counts).
 var<private> march_t: f32 = -1.0;
@@ -385,13 +386,15 @@ fn goo(p: vec3f) -> vec2f {
     var first = true;
     for (var n = 0u; n < near_count; n++) {
         // Marching: only segments whose bounds this point of the ray is inside.
-        if (march_t >= 0.0 && (march_t < near_t[n] || march_t > near_x[n])) {
+        let entry = near[n];
+        let enter_n = bitcast<f32>(entry.y);
+        if (march_t >= 0.0 && (march_t < enter_n || march_t > bitcast<f32>(entry.z))) {
             // The list runs nearest entry first: this and every one after
             // begin past here, and this one first.
-            if (near_t[n] > march_t) { next_enter = min(next_enter, near_t[n]); break; }
+            if (enter_n > march_t) { next_enter = min(next_enter, enter_n); break; }
             continue;
         }
-        let e = near[n];
+        let e = entry.x;
         let i = e / 8u;
         let j = e % 8u;
         if (j == 7u) {
@@ -506,7 +509,7 @@ fn fs_goo(in: FullOut) -> GooOut {
         // bound no nearer than the bound's nearest view depth: once this
         // pixel's list is full and the band starts past its farthest
         // entry, nothing after can get in.
-        if (near_count == MAX_NEAR && band_floor(depth_band((G.view_proj * vec4f(c, 1.0)).w - rad)) > near_t[MAX_NEAR - 1u]) { break; }
+        if (near_count == MAX_NEAR && band_floor(depth_band((G.view_proj * vec4f(c, 1.0)).w - rad)) > near_t(MAX_NEAR - 1u)) { break; }
         let oc = ro - c;
         let bb = dot(oc, rd);
         let cc = dot(oc, oc) - rad * rad;
@@ -517,17 +520,13 @@ fn fs_goo(in: FullOut) -> GooOut {
         let exit = -bb + q;
         if (exit <= 0.0 || enter > t_scene) { continue; }
         // Nearest first: when a crowded pixel overflows, the far segments go, not random ones.
-        if (near_count < MAX_NEAR || enter < near_t[MAX_NEAR - 1u]) {
+        if (near_count < MAX_NEAR || enter < near_t(MAX_NEAR - 1u)) {
             var at = min(near_count, MAX_NEAR - 1u);
-            while (at > 0u && near_t[at - 1u] > enter) {
+            while (at > 0u && near_t(at - 1u) > enter) {
                 near[at] = near[at - 1u];
-                near_t[at] = near_t[at - 1u];
-                near_x[at] = near_x[at - 1u];
                 at -= 1u;
             }
-            near[at] = e;
-            near_t[at] = enter;
-            near_x[at] = exit;
+            near[at] = vec3u(e, bitcast<u32>(enter), bitcast<u32>(exit));
             near_count = min(near_count + 1u, MAX_NEAR);
         }
         t0 = min(t0, enter);
@@ -554,10 +553,10 @@ fn fs_goo(in: FullOut) -> GooOut {
     // it, so the normal, occlusion, shadow and thickness samples stay cheap.
     var kept = 0u;
     for (var j = 0u; j < near_count; j++) {
-        let e = near[j];
+        let e = near[j].x;
         let bb = seg_bounds[e];
         if (length(p - bb.xyz) - bb.w < SHADE_REACH) {
-            near[kept] = e;
+            near[kept] = near[j];
             kept += 1u;
         }
     }
