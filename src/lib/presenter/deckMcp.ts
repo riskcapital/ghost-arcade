@@ -165,7 +165,7 @@ ${DECK_SHADERS[1].code}` };
       const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 120) : '';
       // The deck is read first, so the layer and its deck are one undo step.
       const given = input.deck === undefined ? null : normalizeDeck(await fillIconDrawings(input.deck, null));
-      let layerId: string | null = null;
+      let layerId: string | null | undefined = null;
       oneStep(() => {
         layerId = template && !given
           ? addDeckLayer(name || template.name, { ...deckFromTemplate(template, projectAspect()), ...(name ? { name } : {}) })
