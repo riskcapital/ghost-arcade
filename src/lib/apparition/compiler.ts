@@ -13,7 +13,7 @@
 import { inkDefs } from '../forge/ink';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { BundleFiles } from './api';
-import { STAGE_CONTROL_KEYS, PARAM_SLOTS, MAX_VERTICES, meshVertices, parseBundle, type ApparitionBundle, type ApparitionCapability, type MeshMaterial } from './schema';
+import { STAGE_CONTROL_KEYS, PARAM_SLOTS, MAX_MESHES, MAX_MESH_VERTICES, MAX_VERTICES, meshVertices, parseBundle, type ApparitionBundle, type ApparitionCapability, type MeshMaterial } from './schema';
 import { PARTICLE_BUDGET, mergeField } from './studio/particleNodes';
 import { flattenGraph } from './studio/graphPasses';
 import { compatible, type ApparitionGraph, type GraphNode, type ParamValue, type PortType } from './studio/graph';
@@ -188,6 +188,7 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     return hostSlots.length - 1;
   };
   const hostVisiting = new Set<string>();
+  const slotBlocks = new Map<string, number>();
   function hostSignal(nodeId: string, port: string): number | null {
     const memo = `${nodeId}:${port}`;
     if (hostMemo.has(memo)) return hostMemo.get(memo)!;
@@ -339,6 +340,14 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
         return setting ? '$' + setting.control.key : linear(valueOf(node, def, key) as number[]);
       },
       slot: () => slots.get(node.id) ?? 0,
+      slots: (list) => {
+        const hit = slotBlocks.get(node.id);
+        if (hit !== undefined) return hit;
+        const base = hostSlots.length;
+        for (const sl of list) pushSlot(sl);
+        slotBlocks.set(node.id, base);
+        return base;
+      },
       field: (key): FieldAccess => {
         const from = source(node.id, key);
         if (!from) return { eval: () => '1e3', normal: () => 'vec3f(0.0, 1.0, 0.0)', anchor: (p) => p };
@@ -412,14 +421,43 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
   };
 
   // Meshes: walk each output mesh back to its emitter.
-  type Mesh = { shape: MeshShape; chain: GraphNode[]; material: MeshMaterial; name: string; surfaceCode?: string };
+  type Mesh = { shape: MeshShape; chain: GraphNode[]; material: MeshMaterial; name: string; surfaceCode?: string; sim?: { spawn: string; step: string } };
   const meshes: Mesh[] = [];
+  // Each mesh: from an Output input back to its form. Combine forms splits a
+  // chain into one mesh per form it takes (the blocks after it apply to each);
+  // Dress gives a chain its own material.
+  type Start = { from: { node: string; port: string }; matPort?: string };
+  const starts: Start[] = [];
   for (const [port, matPort] of [['meshA', 'materialA'], ['meshB', 'materialB']] as const) {
-    let from = source(out.id, port);
-    if (!from) continue;
-    const chain: GraphNode[] = [];
+    const from = source(out.id, port);
+    if (from) starts.push({ from, matPort });
+  }
+  for (const from of into.get(`${out.id}:forms`) ?? []) starts.push({ from });
+  const materialOf = (node: string | undefined, fallbackPort?: string) => {
+    const matFrom = node ? source(node, 'material') : fallbackPort ? source(out.id, fallbackPort) : undefined;
+    if (!matFrom) return { material: {} as MeshMaterial, surfaceCode: undefined };
+    const n = nodes.get(matFrom.node)!;
+    const d = defs.get(matFrom.node);
+    return { material: d?.material?.(ctx(n)) ?? {}, surfaceCode: d?.surfaceCode?.(ctx(n)) };
+  };
+  const walk = (start: { node: string; port: string } | undefined, suffix: GraphNode[], dress: string | undefined, fallbackPort: string | undefined, depth: number) => {
+    let from = start;
+    const chain: GraphNode[] = [...suffix];
+    let dressNode = dress;
     while (from) {
       const node = nodes.get(from.node)!;
+      if (node.type === 'combineForms') {
+        const forms = into.get(`${node.id}:forms`) ?? [];
+        if (!forms.length) issues.push({ node: node.id, message: 'Combine forms has no forms coming in' });
+        if (depth < 8) for (const f of forms) walk(f, chain, dressNode, fallbackPort, depth + 1);
+        return;
+      }
+      if (node.type === 'dressForm') {
+        dressNode ??= node.id;
+        from = source(node.id, 'in');
+        if (!from) issues.push({ node: node.id, message: 'Dress has no mesh coming in' });
+        continue;
+      }
       chain.unshift(node);
       const def = defs.get(node.id)!;
       if (def.shape) break;
@@ -428,20 +466,24 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     }
     const head = chain[0];
     const headDef = head && defs.get(head.id);
-    if (!head || !headDef?.shape) continue;
+    if (!head || !headDef?.shape) return;
     const shape = headDef.shape(ctx(head));
     const kind = shape.kind;
     for (const node of chain) {
       const def = defs.get(node.id)!;
-      if (kind === 'sdf') {
-        if (node !== head) issues.push({ node: node.id, message: `${def.label} cannot reshape an SDF surface: change its field instead` });
+      if (kind === 'sdf' || kind === 'sim') {
+        if (node !== head) issues.push({ node: node.id, message: kind === 'sdf' ? `${def.label} cannot reshape an SDF surface: change its field instead` : `${def.label} cannot reshape a simulation: change its step code instead` });
       } else if (!(kind === 'strip' ? def.strand : def.block)) issues.push({ node: node.id, message: `${def.label} does not work on ${kind === 'strip' ? 'strands' : 'blocks'}` });
       collectSignalFields(node.id);
     }
-    const matFrom = source(out.id, matPort);
-    const material: MeshMaterial = matFrom ? (defs.get(matFrom.node)?.material?.(ctx(nodes.get(matFrom.node)!)) ?? {}) : {};
-    const surfaceCode = matFrom ? defs.get(matFrom.node)?.surfaceCode?.(ctx(nodes.get(matFrom.node)!)) : undefined;
-    meshes.push({ shape, chain, material, name: headDef.label, surfaceCode });
+    const { material, surfaceCode } = materialOf(dressNode, dressNode ? undefined : fallbackPort);
+    meshes.push({ shape, chain, material, name: headDef.label, surfaceCode, ...(kind === 'sim' && headDef.sim ? { sim: headDef.sim(ctx(head)) } : {}) });
+  };
+  for (const st of starts) walk(st.from, [], undefined, st.matPort ?? 'materialA', 0);
+  if (meshes.length > MAX_MESHES) issues.push({ node: out.id, message: `${meshes.length} meshes; a system can draw ${MAX_MESHES}` });
+  for (const m of meshes) {
+    const v = meshVertices(m.shape.kind, m.shape.maxStrips, m.shape.steps, m.shape.lanes);
+    if (v > MAX_MESH_VERTICES) issues.push({ node: m.chain[0].id, message: `${m.name} needs ${v.toLocaleString('en-US')} vertices; one mesh can hold ${MAX_MESH_VERTICES.toLocaleString('en-US')}` });
   }
   const hasSubsystem = !!(source(out.id, 'pelagic') || source(out.id, 'matter') || source(out.id, 'glass') ||
     (into.get(`${out.id}:cloth`)?.length) || (into.get(`${out.id}:surfaces`)?.length) || source(out.id, 'particles') || source(out.id, 'goo') || source(out.id, 'field') || source(out.id, 'ink'));
@@ -460,7 +502,11 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     const code = (kind === 'strip' ? def.strand : def.block)?.(ctx(node, geoPos)) ?? '';
     return `    // ${def.label} (${node.id})\n    {\n    ${code}\n    }\n`;
   };
-  const chainFns = meshes.map((m, i) => m.shape.kind === 'sdf' ? '' : m.shape.kind === 'strip'
+  const sims = meshes.filter((m) => m.sim);
+  if (sims.length > 1) issues.push({ message: 'a system can run one simulation; put the other on its own layer' });
+  const simFns = sims.length ? `fn spawn(i: u32) -> Particle {\n    ${sims[0].sim!.spawn}\n}\nfn step(i: u32, p_in: Particle) -> Particle {\n    var p = p_in;\n    ${sims[0].sim!.step}\n    return p;\n}\n` : '';
+  const helperCode = [...new Set(meshes.flatMap((m) => m.chain))].map((n) => defs.get(n.id)?.helpers?.(ctx(n)) ?? '').filter(Boolean).join('');
+  const chainFns = meshes.map((m, i) => m.shape.kind === 'sdf' || m.shape.kind === 'sim' ? '' : m.shape.kind === 'strip'
     ? `fn mesh${i}(strip: u32, t: f32) -> StrandState {\n    var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(0.0), 0.0);\n${m.chain.map((n) => step(n, 'strip')).join('')}    return s;\n}\n`
     : `fn mesh${i}(index: u32) -> BlockState {\n    let strip = index;\n    let t = 0.0;\n    var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));\n${m.chain.map((n) => step(n, 'blocks')).join('')}    return b;\n}\n`);
   const strips = meshes.map((m, i) => ({ m, i })).filter((x) => x.m.shape.kind === 'strip');
@@ -469,12 +515,12 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
   if (strips.length) {
     entries += strips.length === 1
       ? `fn weave(strip: u32, t: f32) -> Strand {\n    let s = mesh${strips[0].i}(strip, t);\n    return Strand(s.p, s.radius, s.glow, s.flat);\n}\n`
-      : `fn weave(strip: u32, t: f32) -> Strand {\n    var s = mesh${strips[0].i}(strip, t);\n    if (u.meshIndex == ${strips[1].i}u) { s = mesh${strips[1].i}(strip, t); }\n    return Strand(s.p, s.radius, s.glow, s.flat);\n}\n`;
+      : `fn weave(strip: u32, t: f32) -> Strand {\n    var s = mesh${strips[0].i}(strip, t);\n${strips.slice(1).map((x) => `    if (u.meshIndex == ${x.i}u) { s = mesh${x.i}(strip, t); }\n`).join('')}    return Strand(s.p, s.radius, s.glow, s.flat);\n}\n`;
   }
   if (blocks.length) {
     entries += blocks.length === 1
       ? `fn block(index: u32) -> Block {\n    let b = mesh${blocks[0].i}(index);\n    return Block(b.center, b.size, b.rotation, b.glow);\n}\n`
-      : `fn block(index: u32) -> Block {\n    var b = mesh${blocks[0].i}(index);\n    if (u.meshIndex == ${blocks[1].i}u) { b = mesh${blocks[1].i}(index); }\n    return Block(b.center, b.size, b.rotation, b.glow);\n}\n`;
+      : `fn block(index: u32) -> Block {\n    var b = mesh${blocks[0].i}(index);\n${blocks.slice(1).map((x) => `    if (u.meshIndex == ${x.i}u) { b = mesh${x.i}(index); }\n`).join('')}    return Block(b.center, b.size, b.rotation, b.glow);\n}\n`;
   }
   const header = `// Generated by Apparition Studio from "${graph.label.replace(/[\r\n]/g, ' ')}". Edit the graph, not this file.\n`;
   const builtIn = source(out.id, 'ink')
@@ -490,8 +536,8 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
 struct StrandState { p: vec3f, root: vec3f, dir: vec3f, radius: f32, glow: vec3f, flat: f32 };
 struct BlockState { center: vec3f, size: vec3f, rotation: vec3f, glow: vec3f, root: vec3f };
 
-${chainFns.join('\n')}
-${entries}${surfaceFn}`;
+${helperCode}${chainFns.join('\n')}
+${entries}${surfaceFn}${simFns}`;
 
   // field.wgsl: one or more SDF fields. Single glassCore keeps default empty field.wgsl.
   let field = '';

@@ -14,7 +14,7 @@ import { DEFAULT_DANCER } from '../../dancer/catalog';
 import { SIGNAL_DEFS } from '../../mediapipe/signals';
 import { KINECT_SIGNALS } from '../../kinect/kinectSignals';
 import { IPAD_SENSORS } from '../../control/ipadSensors';
-import { setDancerSignalReader, type SignalFeel } from '../signals';
+import { setDancerJointReader, setDancerSignalReader, type SignalFeel } from '../signals';
 import type { NodeDef, ParamDef, PortDef, HostContext } from './nodes';
 
 const num = (key: string, label: string, min: number, max: number, def: number, step = 0.01): ParamDef => ({ key, label, kind: 'number', min, max, step, default: def });
@@ -167,3 +167,17 @@ export function dancerSignal(dancer: string, signal: string, time: number): numb
   }
 }
 setDancerSignalReader(dancerSignal);
+
+const jointCache = new Map<string, { t: number; joints: number[][] }>();
+/** One coordinate of a dancer's 18 joints (index = joint * 3 + axis), standing at the origin, 1.75 m tall. */
+export function dancerJoint(dancer: string, index: number, time: number): number {
+  let hit = jointCache.get(dancer);
+  if (!hit || hit.t !== time) {
+    const body = dancerBody(dancerSpec({ dancer, tempo: 'beat' }, 'world'), time, 16 / 9);
+    if (!body) return NaN;
+    hit = { t: time, joints: body.joints.map((p) => [p[0], p[1], p[2]]) };
+    jointCache.set(dancer, hit);
+  }
+  return hit.joints[Math.floor(index / 3)]?.[index % 3] ?? NaN;
+}
+setDancerJointReader(dancerJoint);

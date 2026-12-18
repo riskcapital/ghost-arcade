@@ -54,7 +54,9 @@ export type SignalSlot =
   /** Counts hits of a trigger slot and steps through `steps` values (0..1) every `every` hits. */
   | { kind: 'step'; trigger: number; every: number; steps: number; range?: [number, number] }
   /** Seconds since start. */
-  | { kind: 'time' };
+  | { kind: 'time' }
+  /** One coordinate of a dancer loop's joint (index = joint * 3 + axis), metres, in time with the song. */
+  | { kind: 'joint'; dancer: string; index: number };
 
 /** A binding in a manifest: this setting follows that slot. */
 export interface SigRef {
@@ -101,6 +103,12 @@ export function motionValue(m: AudioMotion | null | undefined, key: string): num
 
 type DancerReader = (spec: string, signal: string, time: number) => number;
 let dancerReader: DancerReader | null = null;
+type JointReader = (dancer: string, index: number, time: number) => number;
+let jointReader: JointReader | null = null;
+/** The Dancer joints' reader (soundNodes.ts installs it). */
+export function setDancerJointReader(r: JointReader | null) {
+  jointReader = r;
+}
 /** The Dancer signals' reader (soundNodes.ts installs it, so this module stays free of the dancer library). */
 export function setDancerSignalReader(r: DancerReader | null) {
   dancerReader = r;
@@ -305,6 +313,11 @@ export class SignalRuntime {
         case 'time':
           v[i] = t;
           break;
+        case 'joint': {
+          const x = jointReader ? jointReader(s.dancer, s.index, inputs.time()) : NaN;
+          if (Number.isFinite(x)) v[i] = x;
+          break;
+        }
       }
     }
     return v;
@@ -416,6 +429,8 @@ export function normalizeSlots(raw: unknown): SignalSlot[] {
           : { kind: 'math', op: 'add', args: [0, 0] };
       case 'time':
         return { kind: 'time' };
+      case 'joint':
+        return typeof s.dancer === 'string' && Number.isInteger(s.index) && s.index >= 0 && s.index < 54 ? { kind: 'joint', dancer: s.dancer.slice(0, 64), index: s.index } : { kind: 'math', op: 'add', args: [0, 0] };
       default:
         return { kind: 'math', op: 'add', args: [0, 0] };
     }

@@ -57,6 +57,40 @@ export const DEFAULT_SURFACE = `// Bands of light flowing along the surface.
 let flow = fract(uv.y * (2.0 + a * 8.0) - u.time * 0.4);
 return glow + vec3f(0.2, 0.6, 1.0) * smoothstep(0.92, 1.0, flow) * (0.5 + b);`;
 
+export const DEFAULT_SPAWN = `// Born in a loose shell around the centre.
+let r = 0.4 + 0.5 * hashU(i * 3u);
+let a0 = hashU(i * 7u + 1u) * TAU;
+let z0 = hashU(i * 11u + 2u) * 2.0 - 1.0;
+let dir = vec3f(sqrt(1.0 - z0 * z0) * cos(a0), z0, sqrt(1.0 - z0 * z0) * sin(a0));
+return Particle(vec3f(0.0, 1.0, 0.0) + dir * r, 1.0, cross(dir, vec3f(0.0, 1.0, 0.0)) * 0.4, 0.02 + 0.03 * hashU(i * 5u), vec3f(0.3, 0.6, 1.0), hashU(i), vec4f(0.0));`;
+export const DEFAULT_STEP = `// Boids: keep apart, align, gather, stay near home; the kick scatters them.
+var sep = vec3f(0.0);
+var ali = vec3f(0.0);
+var coh = vec3f(0.0);
+var n = 0.0;
+for (var k = 0u; k < 48u; k++) {
+    let q = peer((i + k * 997u + u.frame * 31u) % max(u.stripCount, 1u));
+    let d0 = q.pos - p.pos;
+    let r = length(d0);
+    if (r > 0.0001 && r < 0.3) {
+        sep -= d0 / (r * r) * 0.0015;
+        ali += q.vel;
+        coh += q.pos;
+        n += 1.0;
+    }
+}
+if (n > 0.0) {
+    ali = ali / n - p.vel;
+    coh = coh / n - p.pos;
+}
+let home = vec3f(0.0, 1.0, 0.0) - p.pos;
+p.vel += (sep * (1.0 + a * 2.0) + ali * 0.06 * (0.5 + b) + coh * 0.03 * (0.5 + c) + home * 0.02) * 60.0 * u.dt;
+p.vel += curl3(p.pos * 1.5 + u.time * 0.1) * u.dt * (0.6 + kick() * 6.0 * d);
+let sp = length(p.vel);
+p.vel = p.vel / max(sp, 1e-4) * clamp(sp, 0.25, 1.4);
+p.pos += p.vel * u.dt;
+p.color = mix(vec3f(0.15, 0.5, 1.0), vec3f(1.0, 0.45, 0.2), clamp(sp - 0.4, 0.0, 1.0)) * (0.4 + e * 2.0);`;
+
 export const FX_NODES: NodeDef[] = [
   {
     type: 'feedback', label: 'Feedback & trails', family: 'fx',
@@ -102,20 +136,25 @@ export const FX_NODES: NodeDef[] = [
   },
   {
     type: 'customMagic', label: 'Custom Magic', family: 'custom',
-    description: 'Your own WGSL. 2D effect: fn fx(uv) over src, prev, pic, fft, wave and sig. 3D shape: a distance over p for the SDF surface. Surface: a glow over p, n, uv. Sliders a to f can follow any signal.',
+    description: 'Your own WGSL. 2D effect: fn fx(uv) over src, prev, pic, fft, wave and sig. 3D shape: a distance over p for the SDF surface. Surface: a glow over p, n, uv. Simulation: spawn and step bodies over a particle that lives on the GPU, read others with peer(j). Sliders a to f can follow any signal.',
     inputs: [TEX_IN, PIC_IN],
-    outputs: [{ key: 'out', label: '2D effect', type: 'texture' }, { key: 'field', label: '3D shape', type: 'field' }, { key: 'material', label: 'Surface', type: 'material' }],
+    outputs: [{ key: 'out', label: '2D effect', type: 'texture' }, { key: 'field', label: '3D shape', type: 'field' }, { key: 'material', label: 'Surface', type: 'material' }, { key: 'swarm', label: 'Simulation', type: 'blocks' }],
     params: [
-      select('mode', 'Mode', [['fx', '2D effect'], ['sdf', '3D shape'], ['surface', 'Surface']], 'fx'),
+      select('mode', 'Mode', [['fx', '2D effect'], ['sdf', '3D shape'], ['surface', 'Surface'], ['sim', 'Simulation']], 'fx'),
+      { ...num('count', 'Particles', 100, 100_000, 6000, 100), pin: false },
       ...SLIDERS.map((k, i) => num(k, k.toUpperCase(), 0, 1, [0.5, 0.3, 0.5, 0.5, 0.5, 0.5][i])),
       { key: 'code', label: 'Code', kind: 'code', default: DEFAULT_FX },
       { key: 'sdfCode', label: 'Shape code', kind: 'code', default: DEFAULT_SDF },
       { key: 'surfaceCode', label: 'Surface code', kind: 'code', default: DEFAULT_SURFACE },
+      { key: 'spawnCode', label: 'Spawn code', kind: 'code', default: DEFAULT_SPAWN },
+      { key: 'stepCode', label: 'Step code', kind: 'code', default: DEFAULT_STEP },
       MIX,
     ],
     fx: (c) => ({ kind: 'custom', params: sliderParams(c), mix: c.s('mix'), code: String(c.v('code')) }),
     field: (c) => `let p = v;\n    ${preamble(c)}\n    ${String(c.v('sdfCode'))}`,
     material: () => ({ albedo: [0.62, 0.64, 0.7], metallic: 0.6, roughness: 0.22, clearcoat: 0.5, glow: 1 }),
     surfaceCode: (c) => `${preamble(c)}\n    ${String(c.v('surfaceCode'))}`,
+    shape: (c) => ({ kind: 'sim', maxStrips: Math.round(Math.min(100_000, Math.max(100, Number(c.v('count'))))), steps: 1, lanes: 1 }),
+    sim: (c) => ({ spawn: `${preamble(c)}\n    ${String(c.v('spawnCode'))}`, step: `${preamble(c)}\n    ${String(c.v('stepCode'))}` }),
   },
 ];

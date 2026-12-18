@@ -23,6 +23,7 @@ import type { Family, ParamValue, PortType } from './graph';
 import type { SigArg, SignalSlot } from '../signals';
 import { SOUND_NODES } from './soundNodes';
 import { FX_NODES } from './fxNodes';
+import { FORM_NODES } from './formNodes';
 
 export interface ParamDef {
   key: string;
@@ -75,10 +76,12 @@ export interface EmitContext {
   slot(): number;
   /** Accessor for a wired `field` input pin on this node. */
   field(key: string): FieldAccess;
+  /** Reserve signal-bus slots evaluated on the host (a dancer's joint positions); returns the first slot. */
+  slots(list: SignalSlot[]): number;
 }
 
 export interface MeshShape {
-  kind: 'strip' | 'blocks' | 'sdf';
+  kind: 'strip' | 'blocks' | 'sdf' | 'sim';
   /** SDF surfaces: the grid's half extent, metres. */
   extent?: number;
   maxStrips: number;
@@ -131,6 +134,10 @@ export interface NodeDef {
   fx?(c: EmitContext): { kind: 'feedback' | 'warp' | 'custom'; params: number[]; mix: number; code?: string };
   /** A 2D picture source: 'fft' or 'layer:<name or id>'. */
   picture?(c: EmitContext): string;
+  /** Module-level WGSL a node's step needs (declared once, before the mesh functions). */
+  helpers?(c: EmitContext): string;
+  /** A simulation's code (Custom Magic in Physics mode): spawn and step function bodies. */
+  sim?(c: EmitContext): { spawn: string; step: string };
   /** A material's own per-vertex shading: a WGSL body using p, n, uv and glow, returning vec3f. */
   surfaceCode?(c: EmitContext): string;
   /** Particle field nodes: their part of the field's description (particleNodes.ts). */
@@ -1307,6 +1314,14 @@ const signals: NodeDef[] = [
   },
 ];
 
+// ── Sub-block (its pins come from the blocks folded inside: subBlocks.ts) ──
+const subBlock: NodeDef = {
+  type: 'subBlock', label: 'Sub-block', family: 'custom',
+  description: 'Blocks folded into one (⌘G). Save it to My blocks to use it in any graph; Ungroup unfolds it.',
+  inputs: [], outputs: [],
+  params: [{ key: 'title', label: 'Name', kind: 'text', default: 'Sub-block' }, { key: 'inner', label: 'Blocks', kind: 'text', default: '' }],
+};
+
 // ── Reroute ────────────────────────────────────────────────────────────
 const reroute: NodeDef = {
   type: 'reroute', label: 'Reroute', family: 'output',
@@ -1334,6 +1349,7 @@ const output: NodeDef = {
     { key: 'plankton', label: 'Particles', type: 'plankton' }, { key: 'thermocline', label: 'Splats', type: 'thermocline' },
     { key: 'camera', label: 'Camera', type: 'camera' }, { key: 'smoke', label: 'Haze', type: 'smoke' }, { key:'fluid',label:'Fluid',type:'fluid' },
     { key: 'picture', label: 'Picture effects', type: 'texture' },
+    { key: 'forms', label: 'More forms', type: 'geo', multi: true },
   ],
   outputs: [], params: [],
 };
@@ -1607,7 +1623,7 @@ const worlds: NodeDef[] = [
     worldSettings('audioDrive', 'impact', 'bassForce', 'spark', 'release')),
 ];
 
-export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, output, reroute];
+export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, ...FORM_NODES, output, reroute, subBlock];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 /** Nodes that become a parameter slot (an inspector control). */
 export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc']);

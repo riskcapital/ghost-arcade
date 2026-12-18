@@ -94,6 +94,17 @@ const pictureKit = buildGraph('picture-kit-1', 'Picture Kit 1', [
   ['bs.kick', 'rd.d'], ['bs.bass', 'fb.zoom'], ['bs.vocal', 'shape.b'],
 ]);
 
+/** Many forms: a dancer-scattered crystal swarm and helix combined, a custom boids simulation dressed in its own material, and feedback trails. */
+const swarmKit = buildGraph('swarm-kit-1', 'Swarm Kit 1', [
+  ['ring', 'blockRing', { count: 4000 }], ['sc', 'scatter', { layout: 'dancer' }], ['coil', 'helix'], ['both', 'combineForms'], ['tw', 'twist'],
+  ['boids', 'customMagic', { mode: 'sim', count: 8000 }], ['glass', 'pbrMetal', { metallic: 0.1 }], ['dress', 'dressForm'],
+  ['metal', 'pbrMetal'], ['fb', 'feedback'], ['bs', 'beatStems'], ['key', 'spotlight'], ['out', 'output'],
+], [
+  ['ring', 'sc.in'], ['sc', 'both.forms'], ['coil', 'both.forms'], ['both', 'tw.in'], ['tw', 'out.meshA'], ['metal', 'out.materialA'],
+  ['boids.swarm', 'dress.in'], ['glass', 'dress.material'], ['dress', 'out.forms'], ['key', 'out.lights'],
+  ['fb', 'out.picture'], ['bs.kick', 'boids.d'], ['bs.bass', 'sc.spread'],
+]);
+
 /** Wild mix draws: cross-family graphs, so their kernels and effect code are checked by the core's tests too. */
 const wildMixFixtures = [3, 11, 19, 27, 35, 43, 51, 59].map((seed, i) => ({ ...randomize(null, { mode: 'surprise', set: 'mix', seed, intensity: 'wild' }).graph!, id: `wild-mix-${i}` }));
 
@@ -109,9 +120,10 @@ describe('the Apparition Studio compiler', () => {
   });
 
   it('compiles every template and graphs that use every node, fast', () => {
-    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, ...wildMixFixtures];
+    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, swarmKit, ...wildMixFixtures];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
-    expect(NODE_DEFS.filter((d) => !used.has(d.type)).map((d) => d.type)).toEqual([]);
+    // A sub-block is a fold of other blocks (subBlocks.ts has its own tests).
+    expect(NODE_DEFS.filter((d) => !used.has(d.type) && d.type !== 'subBlock').map((d) => d.type)).toEqual([]);
     mkdirSync(FIXTURES, { recursive: true });
     const update = !!process.env.UPDATE_APPARITION_FIXTURES;
     for (const graph of graphs) {
@@ -160,7 +172,7 @@ describe('the Apparition Studio compiler', () => {
     const lfo = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['m', 'pbrMetal'], ['l', 'lfo']], [['a', 'out.meshA'], ['m', 'out.materialA'], ['l', 'm.roughness']]);
     expect(msgs(lfo)).toBe('');
     const huge = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray', { count: 2000, detail: '144', lanes: '12' }]], [['a', 'out.meshA']]);
-    expect(msgs(huge)).toContain('the limit is 400,000');
+    expect(msgs(huge)).toContain('one mesh can hold 2,400,000');
     const blocksOnly = buildGraph('x', 'X', [['out', 'output'], ['a', 'blockGrid'], ['d', 'anchor'], ['s', 'sdfShape']], [['a', 'd.in'], ['s', 'd.field'], ['d', 'out.meshA']]);
     expect(compileGraph(blocksOnly).issues).toEqual([]);
     const twoFields = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['d', 'anchor'], ['r', 'fieldRepel'], ['s', 'sdfShape'], ['g', 'glassCore']],

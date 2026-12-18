@@ -69,7 +69,9 @@ fn the_producer_holds_its_size_inside_the_caps() {
         { "kind": "blocks", "strips": 99999 },
         { "kind": "strip" }
     ]));
-    assert_eq!(spec.meshes.len(), MAX_MESHES);
+    assert_eq!(spec.meshes.len(), 3);
+    let many = producer(TINY, "", json!((0..12).map(|_| json!({ "kind": "blocks", "strips": 10 })).collect::<Vec<_>>()));
+    assert_eq!(many.meshes.len(), MAX_MESHES);
     for m in &spec.meshes {
         assert!(MeshSpec::vertices(m.kind, m.capacity, m.steps, m.lanes) <= MAX_VERTICES);
         assert!(m.count <= m.capacity);
@@ -208,7 +210,7 @@ fn studio_graphs_compile_to_valid_kernels() {
         fixture!("wild-archetype-4"), fixture!("wild-archetype-5"), fixture!("wild-archetype-6"),
         fixture!("kitchen-sink-1"), fixture!("kitchen-sink-2"), fixture!("kitchen-sink-3"), fixture!("kitchen-sink-4"), fixture!("kitchen-sink-5"),
         fixture!("specter-kit-1"), fixture!("specter-kit-2"), fixture!("specter-kit-3"), fixture!("specter-kit-4"), fixture!("specter-kit-5"),
-        fixture!("sound-kit-1"), fixture!("picture-kit-1"),
+        fixture!("sound-kit-1"), fixture!("picture-kit-1"), fixture!("swarm-kit-1"),
         fixture!("wild-mix-0"), fixture!("wild-mix-1"), fixture!("wild-mix-2"), fixture!("wild-mix-3"),
         fixture!("wild-mix-4"), fixture!("wild-mix-5"), fixture!("wild-mix-6"), fixture!("wild-mix-7"),
     ];

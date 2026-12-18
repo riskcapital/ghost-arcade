@@ -6,6 +6,7 @@
  *   bypassed block is left out, with its wires.
  */
 import { NODE_BY_TYPE } from './nodes';
+import { expandSubBlocks } from './subBlocks';
 import type { ApparitionGraph, GraphWire } from './graph';
 
 export const REROUTE = 'reroute';
@@ -29,7 +30,7 @@ export function migrateGraph(graph: ApparitionGraph): ApparitionGraph {
 }
 
 export function flattenGraph(input: ApparitionGraph): ApparitionGraph {
-  const graph = migrateGraph(input);
+  const graph = expandSubBlocks(migrateGraph(input));
   const skip = new Set(graph.nodes.filter((n) => n.type === REROUTE || n.bypass).map((n) => n.id));
   if (!skip.size) return graph;
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
