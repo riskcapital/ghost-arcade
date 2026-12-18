@@ -951,25 +951,28 @@ fn hero_shape(p: vec3f, which: u32) -> f32 {
 
 // The object in its own frame: (distance, material: 0 its finish, 1..3 atom parts).
 fn hero_map(p: vec3f) -> vec2f {
+    // One return at the end: D3D12's FXC rejects a function whose only returns sit inside a switch.
     let kind = u32(G.hero.x);
+    var r = vec2f(0.0);
     switch kind {
-        case 1u: { return vec2f(length(p) - 1.0, 0.0); }
-        case 2u: { return vec2f(hero_blob(p), 0.0); }
-        case 3u: { return vec2f(hero_crystal(p), 0.0); }
-        case 4u: { return vec2f(hero_knot(p, 3.0, 5.0) , 0.0); }
-        case 5u: { return vec2f(hero_gyroid(p), 0.0); }
-        case 6u: { return hero_atom(p); }
-        case 8u: { return vec2f(hero_star(p), 0.0); }
-        case 9u: { return vec2f(length(p) - 1.0, 0.0); }
+        case 1u: { r = vec2f(length(p) - 1.0, 0.0); }
+        case 2u: { r = vec2f(hero_blob(p), 0.0); }
+        case 3u: { r = vec2f(hero_crystal(p), 0.0); }
+        case 4u: { r = vec2f(hero_knot(p, 3.0, 5.0) , 0.0); }
+        case 5u: { r = vec2f(hero_gyroid(p), 0.0); }
+        case 6u: { r = hero_atom(p); }
+        case 8u: { r = vec2f(hero_star(p), 0.0); }
+        case 9u: { r = vec2f(length(p) - 1.0, 0.0); }
         default: {
             let span = G.hero_more.x / 7.0;
             let at = u32(floor(span));
             let blend = smoothstep(0.72, 1.0, fract(span));
             let a = hero_shape(p, at % 4u);
-            if (blend <= 0.0) { return vec2f(a, 0.0); }
-            return vec2f(mix(a, hero_shape(p, (at + 1u) % 4u), blend), 0.0);
+            r = vec2f(a, 0.0);
+            if (blend > 0.0) { r = vec2f(mix(a, hero_shape(p, (at + 1u) % 4u), blend), 0.0); }
         }
     }
+    return r;
 }
 
 // How far the object reaches (unit radius = G.hero.y), the beat included.
