@@ -155,6 +155,17 @@ export const REAL_OBJECT_PRESETS: RealObjectPreset[] = [
 
 REAL_OBJECT_PRESETS.push(
   {
+    id: 'honey-pour', name: 'Honey pouring down the boxes', description: 'A glossy stream pours onto the top box, spreads over the lids and runs down the stack.', starter: 'boxes', thumb: 'honey-pour',
+    effects: (s) => {
+      const top = pick(s, ['ledge', 'solid'], 'highest', 1)[0];
+      const xs = top?.points.map((p) => p.x) ?? [0.5];
+      const e = makeEffect('fluid', 'point', true);
+      e.name = 'Honey';
+      e.params = { ...e.params, x: (Math.min(...xs) + Math.max(...xs)) / 2, y: Math.max(0.02, Math.min(...(top?.points.map((p) => p.y) ?? [0.2])) - 0.1), radius: 0.02, depth: 0.5, hue: 32, variety: 0, size: 0.55, gloss: 1, clear: 0.55, flow: 0.85, amount: 12000, viscosity: 0.35, swirl: 0.1, cling: 0.3, lifetime: 40 };
+      return [e];
+    },
+  },
+  {
     id: 'mist-shelf', name: 'Mist rolling off the shelf', description: 'Soft cold fog gathers on the shelves and sills, then spills over the edges.', starter: 'wall', thumb: 'mist-shelf',
     effects: (s) => pick(s, ['ledge'], 'highest', 2).map((o) => aimed('flames', [o], { size: 0.35, heat: 0.1, smoke: 0, embers: 0, glow: 0, flow: 1, amount: 3000, hue: 215, turbulence: 1.4, lifetime: 6, mist: 1 }, 'Mist')),
   },
