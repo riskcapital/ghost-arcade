@@ -161,6 +161,11 @@ fn irradiance(@builtin(global_invocation_id) id: vec3u) {
 "#;
 
 /// The prefiltered environment the lit passes sample.
+thread_local! {
+    /// Compute pipelines the last bake on this thread made (tests).
+    static PIPELINES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) struct Environment {
     pub(crate) radiance: wgpu::TextureView,
     pub(crate) irradiance: wgpu::TextureView,
@@ -231,6 +236,7 @@ impl Environment {
     }
 
     fn bake(device: &wgpu::Device, queue: &wgpu::Queue, source: Source) -> Self {
+        PIPELINES_MADE.with(|n| n.set(0));
         use wgpu::util::DeviceExt;
         let compute = wgpu::ShaderStages::COMPUTE;
         let float = |filterable| wgpu::BindingType::Texture {
@@ -265,15 +271,21 @@ impl Environment {
             label: Some("Forge IBL"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
-        let pipeline = |entry: &str| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout: Some(&pipeline_layout),
-                module: &module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
+        // One pipeline an entry point, made on first use: the mip passes
+        // reuse it (one a mip level compiled ~17 per bake).
+        let mut pipelines: std::collections::HashMap<String, wgpu::ComputePipeline> = std::collections::HashMap::new();
+        let mut pipeline = |entry: &str| {
+            pipelines.entry(entry.to_string()).or_insert_with(|| {
+                PIPELINES_MADE.with(|n| n.set(n.get() + 1));
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(entry),
+                    layout: Some(&pipeline_layout),
+                    module: &module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
+            }).clone()
         };
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Forge Environment"),
@@ -361,5 +373,18 @@ impl Environment {
             irradiance: irradiance.create_view(&Default::default()),
             sampler,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_bake_compiles_each_pass_once() {
+        let Some(gpu) = super::super::test_gpu() else { return };
+        let ambient = super::super::Ambient { sky: [0.2; 3], ground: [0.05; 3], strips: 0.3 };
+        let _env = super::Environment::studio(&gpu.device, &gpu.queue, &ambient);
+        // studio, downsample, prefilter, irradiance: four, not one a mip level.
+        assert_eq!(super::PIPELINES_MADE.with(|n| n.get()), 4);
+        assert!(gpu.errors.lock().unwrap().is_empty());
     }
 }

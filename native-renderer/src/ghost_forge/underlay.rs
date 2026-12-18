@@ -145,17 +145,14 @@ impl Underlay {
     }
 
     /// Put `picture` under what `target` holds.
-    pub(crate) fn draw(&self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, picture: &wgpu::TextureView, settings: UnderlaySettings) {
+    pub(crate) fn draw(&self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, picture: &wgpu::TextureView, settings: UnderlaySettings) -> wgpu::BindGroup {
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&Params { p: [settings.opacity, if settings.mirror { 1.0 } else { 0.0 }, 0.0, 0.0] }));
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Forge Underlay"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(picture) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-            ],
-        });
+        // The same picture frame after frame: the bind group is reused.
+        let group = crate::gpu_object_cache::bind_group(device, Some("Forge Underlay"), &self.layout, &[
+            wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(picture) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+        ]);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Forge Underlay"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -172,6 +169,8 @@ impl Underlay {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);
+        drop(pass);
+        group
     }
 }
 
@@ -217,8 +216,14 @@ mod tests {
             multiview_mask: None,
         });
         let underlay = Underlay::new(device, format);
-        underlay.draw(device, queue, &mut encoder, &view, &picture.create_view(&Default::default()), UnderlaySettings { opacity: 0.5, mirror: false });
+        let picture_view = picture.create_view(&Default::default());
+        let first = underlay.draw(device, queue, &mut encoder, &view, &picture_view, UnderlaySettings { opacity: 0.5, mirror: false });
         queue.submit([encoder.finish()]);
+        // The next frame with the same picture reuses its bind group.
+        let mut again = device.create_command_encoder(&Default::default());
+        let second = underlay.draw(device, queue, &mut again, &view, &picture_view, UnderlaySettings { opacity: 0.5, mirror: false });
+        assert!(first == second, "a new bind group every frame");
+        drop(again);
         let px = super::super::read_texture(&gpu, &target, 4);
         let (r, g, b, a) = (px[0] as i32, px[1] as i32, px[2] as i32, px[3] as i32);
         assert!((r - 200).abs() <= 2 && (g - 100).abs() <= 2 && (b - 50).abs() <= 2, "colour {r},{g},{b} (straight, not darkened by opacity)");
