@@ -2,6 +2,8 @@ import { inkDefs } from '../forge/ink';
 import { INK_IDS } from '../forge/inkIds';
 import { reelDefs } from '../forge/particleReel';
 import { REEL_IDS } from '../forge/particleForms';
+import { choreographDefs } from '../forge/choreograph';
+import { CHOREO_IDS } from '../forge/choreographIds';
 import { orreryDef } from '$lib/forge/chronoOrrery';
 import { floraDef } from '$lib/forge/obsidianFlora';
 import { tectonicDef } from '$lib/forge/fractureEngine';
@@ -867,6 +869,7 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   millDef,
   mercurialDef,
   ...reelDefs,
+  ...choreographDefs,
   ...inkDefs,
   stageDef,
   FORGE_MATTER_DEF,
@@ -886,6 +889,7 @@ export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'forge-mill',
   'forge-mercurial',
   ...REEL_IDS,
+  ...CHOREO_IDS,
   ...INK_IDS,
   'forge-sculpture',
   'forge-room',

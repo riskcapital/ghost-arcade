@@ -1,5 +1,6 @@
 import { INK_IDS } from './inkIds';
 import { REEL_IDS } from './particleForms';
+import { CHOREO_IDS } from './choreographIds';
 
 /**
  * Apparition: the name people see for the core's real-time 3D engine
@@ -25,6 +26,7 @@ export const APPARITION_SHADER_IDS = [
   'forge-orrery',
   'forge-mercurial',
   ...REEL_IDS,
+  ...CHOREO_IDS,
   ...INK_IDS,
   'forge-matter',
   'forge-sculpture',

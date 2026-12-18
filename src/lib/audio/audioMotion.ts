@@ -13,6 +13,7 @@
  */
 import { isInk, INK_IDS } from '../forge/inkIds';
 import { isReel, REEL_IDS } from '../forge/particleForms';
+import { CHOREO_IDS, isChoreo } from '../forge/choreographIds';
 import { flowRate, type MusicMotionSettings } from './musicMotion';
 import { getVisualAudioSnapshot, type VisualAudioState } from './visualAudio';
 
@@ -44,7 +45,7 @@ export const AUDIO_MOTION_PRODUCERS: ReadonlySet<string> = new Set(['mill', 'loo
  * Specter GPU shader ids that read audio motion: the Forge scenes (on their
  * producers) and the Riders instruments (`audioMotion` on their own params).
  */
-export const AUDIO_MOTION_SPECTERS: ReadonlySet<string> = new Set([...REEL_IDS, ...INK_IDS, 'forge-mill', 'forge-loom', 'forge-bloom', 'forge-tectonic', 'forge-orrery', 'forge-mercurial', 'forge-matter', 'smoke-riders', 'fluid-riders']);
+export const AUDIO_MOTION_SPECTERS: ReadonlySet<string> = new Set([...REEL_IDS, ...CHOREO_IDS, ...INK_IDS, 'forge-mill', 'forge-loom', 'forge-bloom', 'forge-tectonic', 'forge-orrery', 'forge-mercurial', 'forge-matter', 'smoke-riders', 'fluid-riders']);
 
 /** Instruments that take `audioMotion` at the top of their params, not on a Forge producer. */
 export const AUDIO_MOTION_INSTRUMENTS: ReadonlySet<string> = new Set(['smoke-riders', 'fluid-riders']);
@@ -77,7 +78,7 @@ export function layerMusicMotion(content: { shaderId?: unknown; musicMotion?: Mu
   if (!content) return undefined;
   if (content.musicMotion) return content.musicMotion;
   const id = typeof content.shaderId === 'string' ? content.shaderId.toLowerCase() : '';
-  if (isReel(id) || isInk(id)) return { on: true, amount: 0.85 };
+  if (isReel(id) || isChoreo(id) || isInk(id)) return { on: true, amount: 0.85 };
   const amount = id.startsWith('apparition:') ? apparitionMusicAmount(id) : null;
   return amount && amount > 0 ? { on: true, amount } : undefined;
 }
@@ -215,6 +216,6 @@ export function specterAudioMotion(content: SpecterMotionSource | null | undefin
   const mm = layerMusicMotion(content);
   if (!mm?.on) return null;
   const motion = showAudioMotion(getVisualAudioSnapshot(), mm.amount);
-  if (typeof content.shaderId === 'string' && (isReel(content.shaderId.toLowerCase()) || isInk(content.shaderId.toLowerCase()) || (content.shaderId.startsWith('apparition:') && isInkRemix(content.shaderId)))) motion.glide *= unit(mm.amount);
+  if (typeof content.shaderId === 'string' && (isReel(content.shaderId.toLowerCase()) || isChoreo(content.shaderId.toLowerCase()) || isInk(content.shaderId.toLowerCase()) || (content.shaderId.startsWith('apparition:') && isInkRemix(content.shaderId)))) motion.glide *= unit(mm.amount);
   return motion;
 }
