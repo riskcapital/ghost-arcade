@@ -520,6 +520,9 @@ fn form_distance(f: Form, p: vec3f, time: f32) -> f32 {
             return (length(max(d, vec3f(0.0))) + min(max(d.x, max(d.y, d.z)), 0.0) - a.w) * lip;
         }
     }
+    // Unreachable (the switch returns on every path), for D3D12's FXC,
+    // which wants a return after it (X3507).
+    return 1e5;
 }
 
 fn mesh_at(p: vec3f) -> f32 {

@@ -96,6 +96,7 @@ mod source_previews;
 mod audio_host;
 mod util;
 mod fxc_lint;
+mod hlsl_dump;
 
 use ipc::*;
 use status::*;

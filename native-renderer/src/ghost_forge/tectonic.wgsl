@@ -49,6 +49,9 @@ fn profile(y:f32)->f32{
         case 4u:{return 0.41+0.96*abs(u);}
         default:{return 1.;}
     }
+    // Unreachable (the switch returns on every path), for D3D12's FXC,
+    // which wants a return after it (X3507).
+    return 1.0;
 }
 // Right handed frames. Both shapes use the same cube-face coordinates.
 fn orient(v:vec3f,side:u32)->vec3f{
@@ -60,6 +63,9 @@ fn orient(v:vec3f,side:u32)->vec3f{
         case 4u:{return vec3f(v.x,v.z,-v.y);}
         default:{return vec3f(v.x,-v.z,v.y);}
     }
+    // Unreachable (the switch returns on every path), for D3D12's FXC,
+    // which wants a return after it (X3507).
+    return v;
 }
 fn shellPoint(q:vec3f,sphere:bool)->vec3f{
     return select(q,normalize(q),sphere);

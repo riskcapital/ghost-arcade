@@ -947,6 +947,9 @@ fn hero_shape(p: vec3f, which: u32) -> f32 {
         case 2u: { return hero_gyroid(p); }
         default: { return hero_star(p); }
     }
+    // Unreachable (the switch returns on every path), for D3D12's FXC,
+    // which wants a return after it (X3507).
+    return 1e5;
 }
 
 // The object in its own frame: (distance, material: 0 its finish, 1..3 atom parts).

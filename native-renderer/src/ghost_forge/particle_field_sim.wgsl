@@ -42,6 +42,9 @@ fn lobe(kind: u32, d: vec3f) -> f32 {
         case 2u: { let s = 4.0 * d.x * d.z; return s * s; }             // a cloverleaf
         default: { return 1.0; }
     }
+    // Unreachable (the switch returns on every path), for D3D12's FXC,
+    // which wants a return after it (X3507).
+    return 1.0;
 }
 
 // Skeletons (target mode 4): the nuclei are tracked joints (xyz, radius; a
