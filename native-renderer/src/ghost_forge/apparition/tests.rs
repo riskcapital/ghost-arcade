@@ -208,7 +208,7 @@ fn studio_graphs_compile_to_valid_kernels() {
         fixture!("wild-archetype-4"), fixture!("wild-archetype-5"), fixture!("wild-archetype-6"),
         fixture!("kitchen-sink-1"), fixture!("kitchen-sink-2"), fixture!("kitchen-sink-3"), fixture!("kitchen-sink-4"), fixture!("kitchen-sink-5"),
         fixture!("specter-kit-1"), fixture!("specter-kit-2"), fixture!("specter-kit-3"), fixture!("specter-kit-4"), fixture!("specter-kit-5"),
-        fixture!("sound-kit-1"),
+        fixture!("sound-kit-1"), fixture!("picture-kit-1"),
     ];
     for (id, manifest, mesh, field) in fixtures {
         let manifest: Value = serde_json::from_str(manifest).unwrap();
@@ -216,6 +216,11 @@ fn studio_graphs_compile_to_valid_kernels() {
             let kind = MeshKind::parse(m["kind"].as_str().unwrap());
             let steps = m["steps"].as_u64().unwrap_or(1) as u32;
             check(mesh, field, kind, steps).unwrap_or_else(|d| panic!("{id}: {d:?}"));
+        }
+        for pass in manifest["stage"]["post"]["passes"].as_array().into_iter().flatten() {
+            if let Some(code) = pass["code"].as_str() {
+                assert!(super::post::check_custom(code).is_empty(), "{id}: {:?}", super::post::check_custom(code));
+            }
         }
     }
 }

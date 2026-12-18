@@ -71,6 +71,8 @@
   import { FAMILY_LABELS, NODE_BY_TYPE, NODE_DEFS, defaultValues, inputPins, type NodeDef, type ParamDef } from './nodes';
   import { GRAPH_TEMPLATES } from './templates';
   import AuditionBar from './AuditionBar.svelte';
+  import WgslEditor from './WgslEditor.svelte';
+  import { checkFxInCore } from '../api';
   import BlockPicker from './BlockPicker.svelte';
   import Minimap from './Minimap.svelte';
   import { AuditionEngine } from './auditionAudio';
@@ -82,6 +84,7 @@
     SPARK_H,
     autoTidy,
     cardHeight,
+    thumbed,
     clipText,
     copySelection,
     frameAround,
@@ -95,6 +98,8 @@
     type Clip,
   } from './canvasOps';
   import { soloBranch } from './audition';
+  import { blockCosts } from './blockCosts';
+  import { nativeRendererRuntime } from '../../stores/nativeRenderer';
 
   interface Props {
     graph?: ApparitionGraph;
@@ -208,9 +213,9 @@
 
   // ── Compile, core check, diagnostics ─────────────────────────────────
   const result = $derived(compileGraph(graph));
-  let coreDiag = $state<{ token: DocToken; issues: string[] } | null>(null);
+  let coreDiag = $state<{ token: DocToken; issues: string[]; raw?: Array<{ file: string; line: number; column: number; message: string }> } | null>(null);
   const coreWork = new LatestWork<CoreValidation | null>(current, (r, t) => {
-    coreDiag = { token: t, issues: r && !r.ok ? r.diagnostics.map(issueText) : [] };
+    coreDiag = { token: t, issues: r && !r.ok ? r.diagnostics.map(issueText) : [], raw: r && !r.ok ? r.diagnostics : [] };
   });
   $effect(() => {
     const bundle = result.bundle;
@@ -441,6 +446,96 @@
     });
   }
 
+  // ── GPU cost: each block's measured milliseconds, while it plays on a layer ──
+  let showCost = $state(false);
+  let costs = $state<Map<string, number>>(new Map());
+  let costBase: { frames: number; passes: Record<string, [number, number]> } | undefined;
+  $effect(() => {
+    if (!showCost) return;
+    const unsub = nativeRendererRuntime.subscribe((s) => {
+      const report = s.passTiming;
+      if (!report) return;
+      if (costBase && report.frames - costBase.frames >= 30) {
+        costs = blockCosts(graph, costBase, report);
+        costBase = report;
+      } else if (!costBase) costBase = report;
+    });
+    return () => {
+      unsub();
+      costBase = undefined;
+      costs = new Map();
+    };
+  });
+  const costLevel = (ms: number) => (ms >= 2 ? 'hot' : ms >= 0.5 ? 'warm' : 'cool');
+
+  // ── Live thumbnails: each picture-making block solo, rendered while the Studio is idle ──
+  let thumbs = $state<Record<string, string>>({});
+  const thumbKeys = new Map<string, string>();
+  let thumbBusy = false;
+  // Off by default: the thumbnails share the core's one private preview, which pauses while they render.
+  let showThumbs = $state(false);
+  let thumbing = $state(false);
+  const THUMB_TYPES = new Set(['goo', 'particleField', 'matterSystem', 'clothSheet', 'sdfSurface', 'feedback', 'warp', 'customMagic', 'pbrMetal', 'surface']);
+  async function refreshThumbs() {
+    if (thumbBusy || closed || judging || !showThumbs) return;
+    thumbBusy = true;
+    thumbing = true;
+    try {
+      for (const n of graph.nodes) {
+        if (closed || judging) break;
+        const isForm = !!defOf(n)?.shape;
+        if (!isForm && !THUMB_TYPES.has(n.type)) continue;
+        const solo = soloBranch(graph, n.id);
+        if (!solo) continue;
+        const key = JSON.stringify(solo);
+        if (thumbKeys.get(n.id) === key) continue;
+        const r = compileGraph(solo);
+        if (!r.bundle) continue;
+        const v = await renderAndJudge(apparitionParams(r.bundle), () => closed || !!judging, { settle: 500, gap: 120, limit: 5000 }).catch(() => null);
+        thumbKeys.set(n.id, key);
+        if (v) thumbs = { ...thumbs, [n.id]: 'data:image/jpeg;base64,' + v.jpeg };
+      }
+    } finally {
+      thumbBusy = false;
+      thumbing = false;
+    }
+  }
+  let thumbTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    void revision;
+    clearTimeout(thumbTimer);
+    if (showThumbs) thumbTimer = setTimeout(() => void refreshThumbs(), 2500);
+  });
+
+  // ── Custom Magic code: the core's errors on the block's own lines ──────
+  let fxProblems = $state<Record<string, Array<{ line: number; column: number; message: string }>>>({});
+  let fxTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const blocks = graph.nodes.filter((n) => n.type === 'customMagic' && String(n.values.mode ?? 'fx') === 'fx').map((n) => [n.id, String(n.values.code ?? '')] as const);
+    clearTimeout(fxTimer);
+    fxTimer = setTimeout(async () => {
+      const next: typeof fxProblems = {};
+      for (const [id, code] of blocks) {
+        const r = await checkFxInCore(code);
+        next[id] = r && !r.ok ? r.diagnostics : [];
+      }
+      fxProblems = next;
+    }, 250);
+  });
+  /** Problems in a Custom Magic code setting, numbered as the block shows its code. */
+  function codeProblems(n: GraphNode, key: string) {
+    if (key === 'code') return fxProblems[n.id] ?? [];
+    const raw = coreDiag?.raw ?? [];
+    const file = key === 'sdfCode' ? result.files?.field : result.files?.mesh;
+    const fname = key === 'sdfCode' ? 'field.wgsl' : 'mesh.wgsl';
+    const marker = key === 'sdfCode' ? `fn sdf_${n.id.replace(/[^A-Za-z0-9]/g, '_')}(` : 'fn surface0(';
+    const at = file ? file.split('\n').findIndex((l) => l.startsWith(marker)) : -1;
+    if (at < 0) return raw.filter((d) => d.file === fname && !d.line).map((d) => ({ line: 0, column: 0, message: d.message }));
+    // The block's code starts after the slider lines it is given.
+    const start = at + 1 + (key === 'sdfCode' ? 2 : 1);
+    return raw.filter((d) => d.file === fname).map((d) => ({ line: d.line ? Math.max(1, d.line - start) : 0, column: d.column, message: d.message }));
+  }
+
   // ── Graph view ───────────────────────────────────────────────────────
 
   const famColor = (f: Family) => { const c = familyCategory(f); return c ? CATEGORY_COLORS[c] : 'var(--ga-ink-0)'; };
@@ -475,7 +570,7 @@
   function inPoint(n: GraphNode, port: string) {
     return pinPoint(defOf(n), n, graph.wires, 'in', port, dragFits);
   }
-  const heightOf = (n: GraphNode) => cardHeight(defOf(n), n, graph.wires, dragFits);
+  const heightOf = (n: GraphNode) => (syncThumbed(), cardHeight(defOf(n), n, graph.wires, dragFits));
   /** A point along a wire (t from its output end): the cable's × sits near its input, clear of a second click. */
   const bezierAt = (a: { x: number; y: number }, b: { x: number; y: number }, t: number) => {
     const dx = Math.max(40, Math.abs(b.x - a.x) * 0.5);
@@ -500,8 +595,13 @@
     if (!up || !from || depth > 32) return 'any';
     return from.type === 'reroute' ? rerouteType(from, depth + 1) : (defOf(from)?.outputs.find((p) => p.key === up.from.port)?.type ?? 'any');
   }
+  /** Cards grow by a thumbnail once one exists: the pin positions follow. */
+  function syncThumbed() {
+    thumbed.clear();
+    if (showThumbs) for (const id of Object.keys(thumbs)) thumbed.add(id);
+  }
   const wires = $derived(
-    graph.wires.flatMap((w) => {
+    (syncThumbed(), graph.wires).flatMap((w) => {
       const a = nodeById.get(w.from.node);
       const b = nodeById.get(w.to.node);
       if (!a || !b || !w.id) return [];
@@ -1698,6 +1798,8 @@
                     class:faded={traced && !traced.has(n.id)}
                     class:issue={result.issues.some((i) => i.node === n.id)}
                     class:bypass={n.bypass}
+                    class:hot={showCost && (costs.get(n.id) ?? 0) >= 2}
+                    class:warm={showCost && (costs.get(n.id) ?? 0) >= 0.5 && (costs.get(n.id) ?? 0) < 2}
                     data-node={n.id}
                     style="left: {n.x}px; top: {n.y}px; width: {NODE_W}px; --cat: {color}"
                     onpointerdown={(e) => nodeDown(e, n)}
@@ -1714,6 +1816,12 @@
                         </span>
                       {/if}
                     </div>
+                    {#if showCost && costs.has(n.id)}
+                      <span class="cost {costLevel(costs.get(n.id)!)}" title="Measured on the GPU while this system plays on a layer">{costs.get(n.id)!.toFixed(2)} ms</span>
+                    {/if}
+                    {#if showThumbs && thumbs[n.id]}
+                      <img class="thumb" src={thumbs[n.id]} alt="" draggable="false" />
+                    {/if}
                     {#if hasSpark(def)}
                       <canvas class="spark" data-spark={n.id} width={(NODE_W - 20) * 2} height={SPARK_H * 2} aria-hidden="true"></canvas>
                     {/if}
@@ -1776,6 +1884,8 @@
               <button onclick={tidy} title="Lay the graph out left to right">Tidy</button>
               <button onclick={frameSelection} disabled={!picked.length && !selected} title="A labelled frame around the selected blocks">Frame</button>
               <button onclick={duplicate} disabled={!picked.length && !selected} title="Duplicate (⌘D)">Duplicate</button>
+              <button class:on={showThumbs} onclick={() => (showThumbs = !showThumbs)} title="Small live pictures on the blocks that make one">Thumbnails</button>
+              <button class:on={showCost} onclick={() => (showCost = !showCost)} title="Each block's GPU time, measured while the system plays on a layer">GPU cost</button>
             </div>
             {#if canvas && graph.nodes.length > 1}
               <Minimap
@@ -1880,7 +1990,7 @@
             scene={monitorScene}
             liveScene={liveInkScene}
             liveAudio={() => engine.coreAudio()}
-            hold={!!judging}
+            hold={!!judging || thumbing}
             still={judging ? judgeStill : ''}
             label={judging ? `Random · ${judging}` : monitorLabel}
             warning={monitorWarning}
@@ -1972,6 +2082,15 @@
                     oninput={(e) => setValue(selectedNode!, p, rgb(e.currentTarget.value), true)}
                     onchange={end}
                   />
+                {:else if p.kind === 'code' && selectedNode.type === 'customMagic'}
+                  {@const mode = String(selectedNode.values.mode ?? 'fx')}
+                  {#if (mode === 'fx' && p.key === 'code') || (mode === 'sdf' && p.key === 'sdfCode') || (mode === 'surface' && p.key === 'surfaceCode')}
+                    <div class="span2">
+                      <WgslEditor value={String(selectedNode.values[p.key] ?? p.default)} problems={codeProblems(selectedNode, p.key)} label={p.label} onchange={(code) => setValue(selectedNode!, p, code)} />
+                    </div>
+                  {:else}
+                    <span class="d span2">Used in {p.key === 'code' ? '2D effect' : p.key === 'sdfCode' ? '3D shape' : 'Surface'} mode</span>
+                  {/if}
                 {:else if p.kind === 'code'}
                   <textarea class="span2" rows="8" spellcheck="false" value={String(selectedNode.values[p.key] ?? p.default)} onchange={(e) => setValue(selectedNode!, p, e.currentTarget.value)}></textarea>
                 {:else}
@@ -2580,6 +2699,42 @@
   }
   .qi.on {
     color: var(--cat);
+  }
+  .thumb {
+    display: block;
+    width: calc(100% - 20px);
+    aspect-ratio: 16 / 9;
+    margin: 6px 10px 2px;
+    object-fit: cover;
+    border-radius: 3px;
+    border: 1px solid var(--ga-line-1);
+    background: #000;
+  }
+  .cost {
+    position: absolute;
+    right: 6px;
+    top: -9px;
+    padding: 0 5px;
+    border-radius: 8px;
+    font-size: var(--ga-text-micro, 10px);
+    font-variant-numeric: tabular-nums;
+    background: var(--ga-panel);
+    border: 1px solid var(--ga-line-2);
+    color: var(--ga-ink-1);
+  }
+  .cost.warm {
+    color: #efb35e;
+    border-color: #efb35e88;
+  }
+  .cost.hot {
+    color: #ff7a6b;
+    border-color: #ff7a6b88;
+  }
+  .node.warm {
+    box-shadow: 0 0 0 1px #efb35e66, 0 0 18px #efb35e33, 0 6px 18px #0008;
+  }
+  .node.hot {
+    box-shadow: 0 0 0 1px #ff7a6b88, 0 0 22px #ff7a6b44, 0 6px 18px #0008;
   }
   .spark {
     display: block;

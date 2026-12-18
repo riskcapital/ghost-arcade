@@ -30,9 +30,13 @@ export function shownInputs(def: NodeDef, node: GraphNode, wires: GraphWire[], d
   return inputPins(def).filter((p) => own.has(p.key) || wired.has(p.key) || (hub.has(p.key) && !!dragging?.(p)));
 }
 
+/** Blocks that show a live thumbnail when one has been rendered (set by the Studio). */
+export const thumbed = new Set<string>();
+export const THUMB_H = Math.round((CARD_W - 20) * 9 / 16) + 8;
+
 export function bodyHeight(def: NodeDef | undefined, node: GraphNode): number {
   if (node.type === 'reroute') return 0;
-  return hasSpark(def) ? SPARK_H + 8 : 0;
+  return (hasSpark(def) ? SPARK_H + 8 : 0) + (thumbed.has(node.id) ? THUMB_H : 0);
 }
 
 export function cardHeight(def: NodeDef | undefined, node: GraphNode, wires: GraphWire[], dragging?: (p: PortDef) => boolean): number {

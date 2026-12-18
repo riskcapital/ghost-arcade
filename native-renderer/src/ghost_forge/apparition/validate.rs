@@ -280,7 +280,9 @@ fn assemble(mesh: &str, field: &str, kind: MeshKind, steps: u32) -> (String, Reg
     // A mesh may shade itself: `fn surface(p, n, uv, glow) -> vec3f` sets each
     // vertex's glow and turns on its uvs. Without it, uvs stay 0 (as before).
     if has_function(mesh, "surface") {
-        source.push_str("fn apparition_uv(uv: vec2f) -> u32 { return pack2x16float(clamp(uv, vec2f(-60000.0), vec2f(60000.0))); }\n");
+        // Half floats by hand (pack2x16float needs a capability not every device has).
+        source.push_str("fn apparition_half(x: f32) -> u32 { let b = bitcast<u32>(clamp(x, -60000.0, 60000.0)); let s = (b >> 16u) & 0x8000u; let e = i32((b >> 23u) & 0xffu) - 112; if (e <= 0) { return s; } return s | (u32(min(e, 30)) << 10u) | ((b >> 13u) & 0x3ffu); }\n");
+        source.push_str("fn apparition_uv(uv: vec2f) -> u32 { return apparition_half(uv.x) | (apparition_half(uv.y) << 16u); }\n");
         source.push_str("fn apparition_shade(p: vec3f, n: vec3f, uv: vec2f, glow: vec3f) -> u32 { let c = surface(p, n, uv, glow); return packColor(select(glow, c, all(abs(c) < vec3f(1e4)))); }\n");
     } else {
         source.push_str("fn apparition_uv(uv: vec2f) -> u32 { return 0u; }\n");

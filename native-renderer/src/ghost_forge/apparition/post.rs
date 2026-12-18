@@ -18,6 +18,8 @@ pub(crate) const MAX_PASSES: usize = 6;
 pub(crate) const FX_PARAMS: usize = 16;
 const AUDIO_W: u32 = 256;
 const UNIFORM_FLOATS: usize = 8 + FX_PARAMS + super::SIGNAL_SLOTS;
+/// Each pass is timed on its own (`apparition-fx-<n>`), for the Studio's GPU cost view.
+const FX_TIMING: [&str; MAX_PASSES] = ["apparition-fx-1", "apparition-fx-2", "apparition-fx-3", "apparition-fx-4", "apparition-fx-5", "apparition-fx-6"];
 const HISTORY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -481,9 +483,11 @@ impl PostChain {
                 ],
             });
             {
+                let slot = crate::pass_timing::slot(FX_TIMING[i.min(MAX_PASSES - 1)]);
                 let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("Apparition fx"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &self.ping[out].view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store }, depth_slice: None })],
+                    timestamp_writes: crate::pass_timing::render_writes(&slot),
                     ..Default::default()
                 });
                 rp.set_pipeline(&self.cache[&key]);
@@ -497,7 +501,7 @@ impl PostChain {
         // The result onto the layer's output.
         let format = self.format;
         if self.blit.is_none() {
-            let source = format!("{FX_PRELUDE}\nfn fx(uv: vec2f) -> vec4f {{ return src(uv); }}\n{FX_ENTRY}");
+            let source = format!("{FX_PRELUDE}\nfn fx(uv: vec2f) -> vec4f {{ return vec4f(src(uv).rgb, pic(uv).a); }}\n{FX_ENTRY}");
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("Apparition post blit"), source: wgpu::ShaderSource::Wgsl(source.into()) });
             self.blit = Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Apparition post blit"),
@@ -523,7 +527,8 @@ impl PostChain {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(last) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.black.view) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.black.view) },
+                // The scene's own alpha: passes may keep state in theirs.
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.scene.view) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.audio.view) },
             ],
         });

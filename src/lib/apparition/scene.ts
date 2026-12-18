@@ -641,7 +641,17 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
   // the particles are the only bright thing in frame.
   const darkStage = !!manifest.stage.field && !env;
   const hasAmbient = darkStage || !!(env?.ambientSky || env?.ambientGround || env?.ambientStrips !== undefined);
+  // Picture effects, with this frame's signals for custom fx code.
+  const postDecl = manifest.stage.post;
+  const post = postDecl ? {
+    passes: postDecl.passes.map((pass) => ({
+      kind: pass.kind, params: pass.params.map((v) => num(v as Ref<number>, 0)), mix: num(pass.mix as Ref<number> | undefined, 1), ...(pass.code ? { code: pass.code } : {}),
+    })),
+    ...(postDecl.picture ? { picture: postDecl.picture } : {}),
+    ...(sigValues ? { signals: Array.from({ length: Math.min(SIGNAL_SLOTS, slots!.length) }, (_, i) => Math.round(Number(sigValues[i]) * 1e5) / 1e5) } : {}),
+  } : undefined;
   return { forge: {
+    ...(post ? { post } : {}),
     camera,
     environment: env
       ? { kind: env.kind ?? 'studio', sun: [env.azimuth ?? 1.12, env.elevation ?? 0.35, env.sunIntensity ?? 40, env.strips ?? 6] }
