@@ -691,7 +691,8 @@
   /** A wire dropped on a block's body: which of its settings to drive. */
   let targetMenu = $state<{ x: number; y: number; node: string; from: WireEnd; query: string } | null>(null);
   let splitWire = $state<string | null>(null);
-  let panDrag: { sx: number; sy: number; ox: number; oy: number } | null = null;
+  // `deselect`: a plain left press on empty canvas; it clears the selection if it ends without moving.
+  let panDrag: { sx: number; sy: number; ox: number; oy: number; deselect?: boolean } | null = null;
   let tray = $state<{ x: number; y: number; drag: WireDrag | null; query: string; at: { x: number; y: number } } | null>(null);
   let pinMenu = $state<{ x: number; y: number; node: string; port: string } | null>(null);
   let nudging = false;
@@ -734,14 +735,16 @@
     // Panels over the canvas keep their own clicks: capturing here would swallow them.
     if (hit.closest('.chooser, .pop, .picker, .minimap, .ctools')) return;
     if (hit.closest('.node, .hit, .handle, .inline-x, .fhead')) return;
-    // Middle or right drag, Space or Alt: move the view. A plain drag selects a box.
-    if (e.button === 1 || e.button === 2 || spaceHeld || e.altKey) {
+    // A plain drag on empty canvas moves the view (as do middle/right drag, Space and Alt).
+    // Shift-drag or ⌘/Ctrl-drag selects with a box; Shift adds to the selection.
+    const boxSelect = e.button === 0 && (e.shiftKey || e.metaKey || e.ctrlKey) && !spaceHeld && !e.altKey;
+    if (!boxSelect) {
+      if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
       e.preventDefault();
-      panDrag = { sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
+      panDrag = { sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y, deselect: e.button === 0 && !spaceHeld && !e.altKey };
       capture(e);
       return;
     }
-    if (e.button !== 0) return;
     if (!e.shiftKey) {
       selected = null;
       picked = [];
@@ -946,6 +949,12 @@
       nodeDrag = null;
       splitWire = null;
       end();
+    }
+    // A plain click on empty canvas (no drag) still clears the selection.
+    if (panDrag?.deselect && Math.hypot(e.clientX - panDrag.sx, e.clientY - panDrag.sy) < 4) {
+      selected = null;
+      picked = [];
+      selectedWire = null;
     }
     panDrag = null;
     if (history.gesture?.startsWith('scrub:')) end();
