@@ -345,12 +345,26 @@ impl App {
         let max_dim = number_at(params, &["max_dim"])
             .map(|value| value.round().clamp(0.0, 4096.0) as u32)
             .unwrap_or(0);
+        // `encoding: "jpeg"` with a `max_dim`: the frame is scaled on the GPU
+        // and leaves the core as a small JPEG (a preset thumbnail), not as
+        // the whole output in base64 for the page to convert pixel by pixel.
+        let jpeg_quality = string_at(params, &["encoding"])
+            .is_some_and(|value| value.eq_ignore_ascii_case("jpeg"))
+            .then(|| number_at(params, &["quality"]).unwrap_or(85.0).clamp(30.0, 95.0) as u8)
+            .filter(|_| include_pixels);
         self.render_frame_snapshot_texture(params)?;
         let snapshot = {
             let Some(renderer) = self.renderer.as_mut() else {
                 return Err("native renderer has not created a wgpu device".to_string());
             };
-            let snapshot = renderer.frame_snapshot_scaled(include_pixels, max_dim)?;
+            let snapshot = match jpeg_quality {
+                Some(quality) => {
+                    let frame = renderer.read_frame_snapshot_scaled(max_dim)?;
+                    SourcePreviewRequest { width: None, height: None, max_dim, jpeg_quality: Some(quality), include_pixels: true }
+                        .encode(&frame)?
+                }
+                None => renderer.frame_snapshot_scaled(include_pixels, max_dim)?,
+            };
             renderer.poll_gpu_timing();
             snapshot
         };
