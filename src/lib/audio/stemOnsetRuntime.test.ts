@@ -73,6 +73,23 @@ describe('stem onset sources and signals', () => {
     setOnsetSource({ kind: 'link', id: 'fedcba9876543210' });
     await tick();
     expect(fake.taps).toHaveLength(2);
+    fake.taps[1].resolve(linkTap());
+    await tick();
+    done();
+  });
+
+  it('does not open a tapped Link Audio channel again while it watches', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setOnsetSource({ kind: 'link', id: '0123456789abcdef' });
+    const done = retainStemOnsets();
+    await tick();
+    fake.taps[0].resolve(linkTap());
+    await tick();
+    // What the once-a-second watch does: follow the source again.
+    setOnsetSource({ kind: 'link', id: '0123456789abcdef' });
+    setOnsetSource({ kind: 'link', id: '0123456789abcdef' });
+    await tick();
+    expect(fake.taps).toHaveLength(1);
     done();
   });
 });
