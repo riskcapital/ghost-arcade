@@ -536,7 +536,8 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       pfield.target = [3, t[1] ?? 6, t[2] ?? 0.45, t[3] ?? 8];
       delete pfield.picture;
     }
-    if (!emitter) issues.push({ node: hub.id, message: 'Particle Field has no emitter: wire a Point Set, Ball or Ring Emitter into it' });
+    // A Dancer brings its own start: particles gather on the body.
+    if (!emitter && !wired('forces').some((n) => n.type === 'pDancer')) issues.push({ node: hub.id, message: 'Particle Field has no emitter: wire a Point Set, Ball or Ring Emitter into it' });
     // The count sizes the field's buffers and every mode's budget below, so
     // it is fixed when the system compiles: a count that follows a control
     // takes the control's value here (never `Number('$key')`, which is NaN).

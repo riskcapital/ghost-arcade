@@ -7,6 +7,8 @@
  * node or the default set.
  */
 import { PARTICLE_FORMS, PARTICLE_WAVES } from '../../forge/particleForms';
+import { DANCER_BARS_OPTIONS, DANCER_OPTIONS, DANCER_TEMPO_OPTIONS } from '../../dancer/dancerField';
+import { DEFAULT_DANCER } from '../../dancer/catalog';
 import type { EmitContext, NodeDef, ParamDef, PortDef } from './nodes';
 
 type Part = Record<string, unknown>;
@@ -17,6 +19,7 @@ const int = (key: string, label: string, min: number, max: number, def: number):
 const color = (key: string, label: string, def: [number, number, number]): ParamDef => ({ key, label, kind: 'color', default: def });
 const select = (key: string, label: string, options: Array<[string, string]>, def?: string): ParamDef => ({ key, label, kind: 'select', default: def ?? options[0][0], options: options.map(([value, l]) => ({ value, label: l })) });
 const text = (key: string, label: string, def: string): ParamDef => ({ key, label, kind: 'text', default: def });
+const toggle = (key: string, label: string, def: boolean): ParamDef => ({ key, label, kind: 'toggle', default: def });
 
 export const POINT_SETS: Array<[string, string]> = [
   ['ball', 'Ball'], ['shell', 'Sphere shell'], ['ring', 'Ring'], ['knot', 'Knot'], ['knotSkin', 'Knot lattice'],
@@ -194,6 +197,29 @@ export const PARTICLE_NODES: NodeDef[] = [
       return {
         ...(shape !== 'none' ? { morph: { shape, size: V(c, 'size'), center: [V(c, 'offsetX'), V(c, 'centerY'), 0] } } : {}),
         target: [1, N(c, 'seek'), N(c, 'morph'), N(c, 'spread')], target2: [N(c, 'damping'), N(c, 'turn'), N(c, 'breath'), null],
+      };
+    },
+  },
+  {
+    type: 'pDancer', label: 'Dancer', family: fam,
+    description: 'A recorded dancer loop the particles live on: each particle keeps to one limb of the moving body. The layer picks the dancer, its tempo and where it stands. Flow, swirl, palette and Music motion still apply.',
+    inputs: [], outputs: forceOut,
+    params: [
+      select('dancer', 'Dancer', DANCER_OPTIONS.filter(([id]) => id !== 'imported'), DEFAULT_DANCER),
+      select('tempo', 'Tempo', DANCER_TEMPO_OPTIONS, 'beat'), select('bars', 'Loop length', DANCER_BARS_OPTIONS, '0'),
+      num('speed', 'Speed', 0.1, 3, 1), num('height', 'Height (m)', 0.3, 8, 1.75), num('offsetX', 'Offset X (m)', -4, 4, 0),
+      num('floor', 'Floor (m)', -2, 4, 0), num('facing', 'Facing (°)', -180, 180, 0, 1), toggle('mirror', 'Mirror', false),
+      num('thickness', 'Thickness', 0.2, 3, 1), num('hold', 'Hold', 0, 20, 10), num('lifeMin', 'Life min (s)', 0.2, 30, 1.6), num('lifeMax', 'Life max (s)', 0.2, 60, 3.4),
+    ],
+    fieldPart: (c) => {
+      const hold = V(c, 'hold'), height = V(c, 'height'), floor = V(c, 'floor'), x = V(c, 'offsetX');
+      return {
+        dancer: { dancer: String(c.v('dancer')), tempo: String(c.v('tempo')), bars: Number(c.v('bars')), speed: V(c, 'speed'), place: 'world',
+          x, y: floor, size: height, facing: V(c, 'facing'), mirror: c.v('mirror') === true, thickness: V(c, 'thickness') },
+        start: { shape: 'ball', size: Math.round(height * 20) / 100, center: [x, floor + height * 0.55, 0] },
+        // Particles live a while, then are born again on their limb: what a fast move tears off drifts away.
+        target: [4, hold, 1, 0], target2: [Math.round(2 * Math.sqrt(hold) * 0.8 * 100) / 100, 1, null, 0],
+        emit: [1, V(c, 'lifeMin'), V(c, 'lifeMax'), 0.015], emitCenter: [0, 0, 0, 0.04],
       };
     },
   },

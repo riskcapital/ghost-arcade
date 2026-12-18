@@ -63,6 +63,7 @@
     type WireEnd,
   } from './graph';
   import { specterAudioMotion } from '../../audio/audioMotion';
+  import { applyDancerFields } from '../../dancer/dancerField';
   import { inkDefs } from '../../forge/ink';
   import { FAMILY_LABELS, NODE_BY_TYPE, NODE_DEFS, defaultValues, inputPins, type NodeDef, type ParamDef } from './nodes';
   import { GRAPH_TEMPLATES, nodeHeight } from './templates';
@@ -270,6 +271,10 @@
   );
   function liveInkScene() {
     const bundle = previewResult.bundle;
+    // A Dancer's field moves every frame: this frame's skeleton.
+    if (bundle && (bundle.manifest.stage.field as { dancer?: unknown } | undefined)?.dancer) {
+      return applyDancerFields(apparitionParams(bundle), { time: performance.now() / 1000, aspect: 16 / 9, key: '_studioDraft' });
+    }
     const ink = bundle?.manifest.stage.inkPlate;
     if (!bundle || !ink?.music || typeof ink.sceneId !== 'string') return;
     return apparitionParams(bundle, null, null, specterAudioMotion({ shaderId: ink.sceneId }));

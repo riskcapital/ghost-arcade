@@ -273,6 +273,7 @@ export const PARTICLE_LABELS: Array<[string, string, string]> = [
   ['constellation', 'Constellation', 'A slowly turning knot-shaped lattice: nodes, nearest-neighbour lines and small solids in shallow focus.'],
   ['innerLight', 'Inner Light', 'A dense cloud lit only from inside by glowing cores: their light scatters out between the grains.'],
   ['born', 'Born from a Layer', "Another layer's picture as a lit relief of grains, sweeping into a globe. Pick the layer on the layer."],
+  ['dancer', 'Dancer', 'A recorded dancer made of particles, locked to the beat. Pick the dancer and where it stands on the layer.'],
 ];
 
 export function inkGraph(id: string, values: Record<string, unknown> = {}): ApparitionGraph {

@@ -18,7 +18,7 @@ const hub = (values: Record<string, unknown>): Spec => ['field', 'particleField'
 function wire(specs: Spec[]): Link[] {
   const into: Record<string, string> = {
     pointSet: 'emitter', ballEmitter: 'emitter', ringEmitter: 'emitter',
-    pLife: 'forces', pFlow: 'forces', pSwirl: 'forces', pNuclei: 'forces', pAtoms: 'forces', pMorph: 'forces', pFlock: 'forces', pFluid: 'forces', pGravity: 'forces', pShock: 'forces', pWave: 'forces',
+    pLife: 'forces', pDancer: 'forces', pFlow: 'forces', pSwirl: 'forces', pNuclei: 'forces', pAtoms: 'forces', pMorph: 'forces', pFlock: 'forces', pFluid: 'forces', pGravity: 'forces', pShock: 'forces', pWave: 'forces',
     pGrains: 'render', pSpheres: 'render', pMeshes: 'render', pWires: 'render', pConnectors: 'render', pPuffs: 'render', pCores: 'render', pShadows: 'render',
     pMirror: 'finish', pGlass: 'finish', pCoat: 'finish', pMatter: 'finish', pEmissive: 'finish', pPalette: 'finish', pQuality: 'quality',
   };
@@ -131,6 +131,21 @@ export const PARTICLE_LOOKS: Record<string, () => ApparitionGraph> = {
     spot('rim', 1.5, 3.5, -5, [160, 189, 255], 50, 0.45),
     cam(4.64, 0.13, -0.2, 1.9, 40, 5.6, 4.64, 0.1),
   ], 'A dense cloud lit only from inside by glowing cores: their light scatters out between the grains.'),
+
+  dancer: () => look('particle-dancer', 'Dancer', [
+    hub({ count: 600_000, centerY: 1.0, volume: 1.6, music: 0.85 }),
+    ['body', 'pDancer', { dancer: 'aist-house', height: 1.8, thickness: 1, hold: 12 }],
+    ['flow', 'pFlow', { amount: 0.16, scale: 2.4, evolve: 0.3, detail: 0.5, follow: 0.9 }],
+    ['grains', 'pGrains', { size: 0.0014, opacity: 0.55, depth: 0.03, surface: 0.55, phase: 0.3 }],
+    ['sparks', 'pEmissive', { share: 0.04, gain: 6, glow: 1 }],
+    ['cores', 'pCores', { count: 2, intensity: 5, color: [255, 196, 150], size: 0.1, layout: 'cluster', spread: 0.3, centerY: 1.3 }],
+    ['matter', 'pMatter', { albedo: 1, sky: 0.05, rim: 0.6, grain: 0.3 }],
+    ['hue', 'pPalette', { mode: 'gradient', a: [40, 90, 255], b: [255, 70, 150], c: [255, 236, 214], driver: '1', scale: 1.2 }],
+    ['shadows', 'pShadows', { density: 0.01, extinction: 12, occlusion: 0.8 }],
+    ['q', 'pQuality', { volume: 64 }],
+    spot('rim', 1.8, 3.6, -4, [170, 196, 255], 900, 0.45), spot('key', -2.5, 4.5, 3, [255, 236, 214], 500, 0.5),
+    cam(4.6, 0, 0.1, 0.95, 40, 2.8, 4.6, 0.1),
+  ], 'A recorded dancer made of particles, locked to the beat. Pick the dancer and where it stands on the layer.'),
 
   born: () => look('particle-born', 'Born from a Layer', [
     hub({ count: 1_600_000, centerY: 1.6, volume: 2.7 }),

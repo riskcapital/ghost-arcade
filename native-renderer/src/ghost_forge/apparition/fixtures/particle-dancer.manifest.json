@@ -1,0 +1,241 @@
+{
+  "schemaVersion": 1,
+  "id": "particle-dancer",
+  "label": "Dancer",
+  "author": "",
+  "description": "A recorded dancer made of particles, locked to the beat. Pick the dancer and where it stands on the layer.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 4.6,
+      "height": 0.1,
+      "target": [
+        0,
+        0.95,
+        0
+      ],
+      "lens": 40,
+      "focus": 4.6,
+      "fStop": 2.8
+    },
+    "lights": [
+      {
+        "position": [
+          1.8,
+          3.6,
+          -4
+        ],
+        "color": [
+          0.40982573843632336,
+          0.5604991522043282,
+          1
+        ],
+        "intensity": 900,
+        "angle": 0.45,
+        "softness": 1.6
+      },
+      {
+        "position": [
+          -2.5,
+          4.5,
+          3
+        ],
+        "color": [
+          1,
+          0.8433697303921693,
+          0.6800203421720954
+        ],
+        "intensity": 500,
+        "angle": 0.5,
+        "softness": 1.6
+      }
+    ],
+    "field": {
+      "count": 600000,
+      "seed": 1,
+      "speed": 1,
+      "volumeCenter": [
+        0,
+        1,
+        0
+      ],
+      "volumeHalf": 1.6,
+      "background": {
+        "color": [
+          4,
+          4,
+          6
+        ],
+        "fill": 1
+      },
+      "music": 0.85,
+      "modes": {
+        "grains": true,
+        "grainSize": 0.0014
+      },
+      "look2": [
+        0.55,
+        0.03,
+        1,
+        0.55
+      ],
+      "look3": [
+        0.3,
+        0.6,
+        1,
+        0.3
+      ],
+      "cores": 2,
+      "coreIntensity": 5,
+      "coreColor": [
+        1,
+        0.5605,
+        0.3112
+      ],
+      "coreSize": 0.1,
+      "nuclei": [
+        [
+          0.135,
+          1.3,
+          0,
+          1
+        ],
+        [
+          0.07935100905948383,
+          1.3849467844093695,
+          1.469576158976824e-17,
+          0.875
+        ]
+      ],
+      "density": 0.01,
+      "extinction": 12,
+      "occlusion": 0.8,
+      "glassShadow": 0.6,
+      "look": [
+        0.04,
+        6,
+        1,
+        0.05
+      ],
+      "sphere2": [
+        null,
+        null,
+        0,
+        null
+      ],
+      "mesh2": [
+        null,
+        null,
+        0,
+        null
+      ],
+      "palette": {
+        "a": [
+          0.508494026044625,
+          0.4738610517424792,
+          0.8414823989050775,
+          1
+        ],
+        "b": [
+          -0.6950944143550885,
+          -0.5584254120637674,
+          0.5552950763278729,
+          1.2
+        ],
+        "c": [
+          0.5,
+          0.5,
+          0.5,
+          0
+        ],
+        "d": [
+          0.125,
+          0.865,
+          0.205,
+          0
+        ]
+      },
+      "volumeRes": 64,
+      "loopBlend": 0.25,
+      "dancer": {
+        "dancer": "aist-house",
+        "tempo": "beat",
+        "bars": 0,
+        "speed": 1,
+        "place": "world",
+        "x": 0,
+        "y": 0,
+        "size": 1.8,
+        "facing": 0,
+        "mirror": false,
+        "thickness": 1
+      },
+      "start": {
+        "shape": "ball",
+        "size": 0.36,
+        "center": [
+          0,
+          0.9900000000000001,
+          0
+        ]
+      },
+      "target": [
+        4,
+        12,
+        1,
+        0
+      ],
+      "target2": [
+        5.54,
+        1,
+        null,
+        0
+      ],
+      "emit": [
+        1,
+        1.6,
+        3.4,
+        0.015
+      ],
+      "emitCenter": [
+        0,
+        0,
+        0,
+        0.04
+      ],
+      "curl": [
+        0.16,
+        2.4,
+        0.3,
+        0.5
+      ],
+      "drift": [
+        null,
+        null,
+        null,
+        0.9
+      ]
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.1,
+      "exposure": 1
+    }
+  }
+}
