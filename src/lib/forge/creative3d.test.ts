@@ -209,4 +209,13 @@ describe('text mask cache', () => {
     textCreative3dMask({ ...(content as object), text: 'NEW' } as never);
     expect(reads).toBe(2);
   });
+
+  it('an old stroke with a lit treatment of a brush that has no lit entry shows on its 2D button', async () => {
+    const { litBrushEntry } = await import('./creative3d');
+    expect(litBrushEntry('neon')).toBe('neon');
+    expect(litBrushEntry('calligraphy')).toBeNull();
+    expect(litBrushEntry(null)).toBeNull();
+    const { readFileSync } = await import('node:fs');
+    expect(readFileSync('src/lib/components/LightPaintingPanel.svelte', 'utf8')).toContain('currentBrush.type === bt.type && !litBrushEntry(currentBrush.look3d)');
+  });
 });

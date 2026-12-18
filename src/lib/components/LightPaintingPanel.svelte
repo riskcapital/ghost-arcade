@@ -1,5 +1,5 @@
 <script context="module" lang="ts">
-  import { PAINT_BRUSHES_3D, creative3dLooksInUse, penTilt, strokeLook3d } from '$lib/forge/creative3d';
+  import { PAINT_BRUSHES_3D, creative3dLooksInUse, litBrushEntry, penTilt, strokeLook3d } from '$lib/forge/creative3d';
   import { apparitionAvailable } from '$lib/features';
   import Creative3dControls from './Creative3dControls.svelte';
   import { writable } from 'svelte/store';
@@ -1300,7 +1300,7 @@
             {#each brushTypes as bt}
               <button
                 class="brush-btn"
-                class:active={currentBrush.type === bt.type && !currentBrush.look3d}
+                class:active={currentBrush.type === bt.type && !litBrushEntry(currentBrush.look3d)}
                 class:unavailable={nativeBrushUnavailable(bt.type)}
                 disabled={nativeBrushUnavailable(bt.type)}
                 title={nativeBrushUnavailable(bt.type) ? 'Native renderer support pending' : bt.label}
