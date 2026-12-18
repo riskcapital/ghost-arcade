@@ -310,7 +310,7 @@ export function trackBody(state: ApparitionFxState, input: ApparitionFxInput, pa
 }
 
 /** Thickness of each body joint, in shoulder widths. */
-const BODY_RADII = [0.42, 0.09, 0.09, 0.36, 0.18, 0.34, 0.2, 0.2, 0.13, 0.13, 0.26, 0.26, 0.16, 0.16, 0.1, 0.1, 0.07, 0.07];
+export const BODY_RADII = [0.42, 0.09, 0.09, 0.36, 0.18, 0.34, 0.2, 0.2, 0.13, 0.13, 0.26, 0.26, 0.16, 0.16, 0.1, 0.1, 0.07, 0.07];
 
 // ----------------------------------------------------------- HandFX looks
 

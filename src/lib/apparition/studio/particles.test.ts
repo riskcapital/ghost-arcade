@@ -21,7 +21,7 @@ describe('particle field nodes', () => {
   });
 
   it('compile every template into a valid particle field', () => {
-    expect(PARTICLE_TEMPLATES.length).toBe(7);
+    expect(PARTICLE_TEMPLATES.length).toBe(8);
     const dir = process.env.GA_PARTICLE_SCENES;
     if (dir) mkdirSync(dir, { recursive: true });
     for (const t of PARTICLE_TEMPLATES) {

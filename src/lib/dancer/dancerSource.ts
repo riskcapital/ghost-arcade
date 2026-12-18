@@ -16,6 +16,10 @@ let beatClock: (() => { beat: number; bpm: number } | null) = () => null;
 export function setDancerBeatClock(clock: typeof beatClock): void {
   beatClock = clock;
 }
+/** The song clock now (null when none runs). */
+export function dancerBeatClock(): { beat: number; bpm: number } | null {
+  return beatClock();
+}
 
 export function usesDancer(params: Record<string, unknown> | null | undefined): boolean {
   return params?.handfxInput === 'dancer';

@@ -14,6 +14,7 @@ import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { liveMatterFields } from '../forge/forgeMatter';
 import { GOO_GROUP_ORDER, gooSettings, gooStageControls } from './gooControls';
+import { DANCER_BARS_OPTIONS, DANCER_OPTIONS, DANCER_TEMPO_OPTIONS } from '../dancer/dancerField';
 import { GOO_NUMBERS, PARAM_SLOTS, POUR_SETTINGS, pourGroup, type PourKey, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
 /** The mirror room's Reflections controls, defaulting to what the system authored. */
@@ -103,6 +104,8 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
   if (start?.shape === 'picture') {
     controls.push({ kind: 'layer', group: 'Particles', key: 'fieldPicture', label: 'Picture layer', layerTypes: PICTURE_LAYER_TYPES, none: 'None', default: '' } as ParamControl);
   }
+  // A particle field a dancer drives: which loop, its tempo and where it stands.
+  controls.push(...dancerControls(manifest));
   const m = manifest.stage.matter;
   if (m?.flow) {
     // These are scene uniforms, so they cost no kernel slots. Respect pinned controls.
@@ -141,6 +144,46 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
     }
   }
   return flight ? controls.filter(c => c.key !== 'orbit') : controls;
+}
+
+/** The Dancer node's settings on the layer (world placement, metres), defaulting to the node's. */
+function dancerControls(manifest: ApparitionManifest): ParamControl[] {
+  const d = (manifest.stage.field as { dancer?: Record<string, unknown> } | undefined)?.dancer;
+  if (!d) return [];
+  const group = 'Dancer';
+  const opts = (pairs: Array<[string, string]>) => pairs.map(([value, label]) => ({ value, label }));
+  const n = (v: unknown, fb: number) => (Number.isFinite(Number(v)) ? Number(v) : fb);
+  return [
+    { kind: 'select', group, key: 'dancer', label: 'Dancer', default: String(d.dancer ?? DANCER_OPTIONS[0][0]), options: opts(DANCER_OPTIONS) },
+    { kind: 'select', group, key: 'dancerTempo', label: 'Tempo', default: d.tempo === 'free' ? 'free' : 'beat', options: opts(DANCER_TEMPO_OPTIONS) },
+    { kind: 'select', group, key: 'dancerBars', label: 'Loop length', default: String(n(d.bars, 0)), options: opts(DANCER_BARS_OPTIONS), showWhen: { dancerTempo: 'beat' } },
+    { kind: 'slider', group, key: 'dancerSpeed', label: 'Speed', min: 0.1, max: 3, step: 0.01, default: n(d.speed, 1), showWhen: { dancerTempo: 'free' } },
+    { kind: 'slider', group, key: 'dancerSize', label: 'Height (m)', min: 0.3, max: 8, step: 0.01, default: n(d.size, 1.75) },
+    { kind: 'slider', group, key: 'dancerX', label: 'Position X (m)', min: -4, max: 4, step: 0.01, default: n(d.x, 0) },
+    { kind: 'slider', group, key: 'dancerY', label: 'Floor (m)', min: -2, max: 4, step: 0.01, default: n(d.y, 0) },
+    { kind: 'slider', group, key: 'dancerFacing', label: 'Facing (°)', min: -180, max: 180, step: 1, default: n(d.facing, 0) },
+    { kind: 'toggle', group, key: 'dancerMirror', label: 'Mirror', default: d.mirror === true },
+  ];
+}
+
+/** The field's dancer as the layer set it (dancer/dancerField.ts reads it each frame). */
+function layerDancer(d: Record<string, unknown>, value: (key: string) => unknown, values: Record<string, unknown>): Record<string, unknown> {
+  const pick = (key: string, fb: unknown) => value(key) ?? fb;
+  const dancer = pick('dancer', d.dancer);
+  return {
+    ...d,
+    dancer,
+    ...(dancer === 'imported' && values.dancerMotion ? { motion: values.dancerMotion } : {}),
+    tempo: pick('dancerTempo', d.tempo),
+    bars: Number(pick('dancerBars', d.bars)),
+    speed: pick('dancerSpeed', d.speed),
+    size: pick('dancerSize', d.size),
+    x: pick('dancerX', d.x),
+    y: pick('dancerY', d.y),
+    facing: pick('dancerFacing', d.facing),
+    mirror: pick('dancerMirror', d.mirror),
+    place: 'world',
+  };
 }
 
 /** A particle field's background, as its hub set it (sRGB colour, fill 0..1). */
@@ -426,7 +469,9 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       return v;
     };
     const picture = typeof values?.fieldPicture === 'string' && values.fieldPicture ? `layer-frame:${values.fieldPicture}` : undefined;
-    producers.push({ ...(deep(manifest.stage.field) as Record<string, unknown>), kind: 'particleField', ...(picture ? { pictureSource: picture } : {}) });
+    const field = deep(manifest.stage.field) as Record<string, unknown>;
+    if (field.dancer && typeof field.dancer === 'object') field.dancer = layerDancer(field.dancer as Record<string, unknown>, value, p);
+    producers.push({ ...field, kind: 'particleField', ...(picture ? { pictureSource: picture } : {}) });
   }
   if (manifest.stage.particles) {
     const pt = manifest.stage.particles;

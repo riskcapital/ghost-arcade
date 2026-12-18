@@ -15,7 +15,8 @@ import { getVisualAudioSnapshot } from '$lib/audio/visualAudio';
 import { apparitionLayerParams } from '$lib/apparition/registry';
 import { creative3dLayerParams } from '$lib/forge/creative3dLive';
 import { creative3dOn } from '$lib/forge/creative3d';
-import { apparitionFxKind, apparitionFxLayerParams, liveApparitionFxHands } from '$lib/forge/apparitionFxLayer';
+import { apparitionFxKind, apparitionFxLayerParams, apparitionOutputAspect, liveApparitionFxHands } from '$lib/forge/apparitionFxLayer';
+import { applyDancerFields } from '$lib/dancer/dancerField';
 // Native compute graphs: route requirements, buffers, plugin graphs and graph params.
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
 
@@ -899,7 +900,11 @@ function forgeShaderLayerParams(
   if (forgeShader === 'apparition-stage') return withQualityTier(withAudioMotion(stageParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
   if (forgeShader.startsWith('apparition:')) {
     const params = specterParamsAtBackgroundOpacity(layer.gpuLayerContent?.params, layerBackgroundOpacity(layer));
-    return withQualityTier(withAudioMotion(apparitionLayerParams(forgeShader, params, liveEmittersFor(layer.id), motion), motion), quality);
+    // A Dancer node's field: this frame's skeleton (dancer/dancerField.ts).
+    const scene = applyDancerFields(apparitionLayerParams(forgeShader, params, liveEmittersFor(layer.id), motion), {
+      time: engineNowMs() / 1000, aspect: apparitionOutputAspect(), key: layer.id, pulse: motion?.pulse ?? 0,
+    });
+    return withQualityTier(withAudioMotion(scene, motion), quality);
   }
   if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {
     const signals = get(dataHubLayout).signals;

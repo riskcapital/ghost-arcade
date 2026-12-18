@@ -22,6 +22,10 @@ let outputSize: [number, number] = [1920, 1080];
 export function setApparitionFxOutputSize(width: number, height: number): void {
   if (width > 0 && height > 0) outputSize = [width, height];
 }
+/** The output's aspect (width / height), as the render sync last reported it. */
+export function apparitionOutputAspect(): number {
+  return Math.max(0.2, outputSize[0] / Math.max(1, outputSize[1]));
+}
 
 /** 'ghostfx' or 'handfx' when this effect's chosen look is drawn by Apparition, else null. */
 export function apparitionFxKind(source: object | null | undefined): 'ghostfx' | 'handfx' | null {
