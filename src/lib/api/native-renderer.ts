@@ -1912,6 +1912,8 @@ export async function getNativeRendererFrameSnapshot(
   options: { time?: number; frame_index?: number; source_id?: string; layer_id?: string; max_dim?: number;
     /** Read the frame already drawn for the output (async, no extra render). */
     live_output?: boolean;
+    /** With live_output: which in-flight slot in the core ('display', 'exact', 'scan'). */
+    tap?: string;
     /** With live_output: answer `unchanged` when the core has drawn nothing since this frame. */
     since_frame?: number } = {},
 ) {

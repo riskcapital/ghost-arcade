@@ -61,7 +61,7 @@ export interface AudioLoopTracks {
 
 /** A decoded loop waiting for its track: stereo samples and its length. */
 export interface DecodedLoop {
-  left: Float32Array;
-  right: Float32Array;
+  left: Float32Array<ArrayBuffer>;
+  right: Float32Array<ArrayBuffer>;
   durationSeconds: number;
 }
