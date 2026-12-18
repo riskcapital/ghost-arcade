@@ -284,7 +284,7 @@ const forms: NodeDef[] = [
     type: 'blockRing', label: 'Shard Ring', family: 'form',
     description: 'Thin tiles drifting on a ring around the center.',
     inputs: [], outputs: [{ key: 'out', label: 'Shards', type: 'blocks' }],
-    params: [int('count', 'Shards', 1, 4000, 200), num('radiusM', 'Radius (m)', 0.1, 4, 1.1), num('spreadY', 'Height spread (m)', 0, 3, 1), num('size', 'Size (m)', 0.005, 0.6, 0.07, 0.005), num('speed', 'Speed', -3, 3, 0.2)],
+    params: [int('count', 'Shards', 1, 100_000, 200), num('radiusM', 'Radius (m)', 0.1, 4, 1.1), num('spreadY', 'Height spread (m)', 0, 3, 1), num('size', 'Size (m)', 0.005, 0.6, 0.07, 0.005), num('speed', 'Speed', -3, 3, 0.2)],
     shape: (c) => ({ kind: 'blocks', maxStrips: Number(c.v('count')), steps: 1, lanes: 1 }),
     block: (c) => `let k = f32(index);
     let a = k * 2.39996323 + u.phase * ${c.n('speed')} * (0.6 + hashU(index));

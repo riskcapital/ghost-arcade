@@ -228,3 +228,33 @@ fn studio_graphs_compile_to_valid_kernels() {
         }
     }
 }
+
+/// The new mesh kinds (SDF surfaces, simulations, a dancer scatter) run frame after frame on a real GPU.
+#[test]
+fn sdf_surfaces_simulations_and_scatters_run_on_the_gpu() {
+    let Some(gpu) = gpu() else { return };
+    let (device, queue) = (&gpu.device, &gpu.queue);
+    for id in ["picture-kit-1", "swarm-kit-1"] {
+        let manifest: Value = serde_json::from_str(&std::fs::read_to_string(format!("src/ghost_forge/apparition/fixtures/{id}.manifest.json")).unwrap()).unwrap();
+        let mesh = std::fs::read_to_string(format!("src/ghost_forge/apparition/fixtures/{id}.mesh.wgsl")).unwrap();
+        let field = std::fs::read_to_string(format!("src/ghost_forge/apparition/fixtures/{id}.field.wgsl")).unwrap();
+        let meshes: Vec<Value> = manifest["meshes"].as_array().unwrap().iter().map(|m| {
+            let mut v = m.clone();
+            v["strips"] = m["maxStrips"].clone();
+            v
+        }).collect();
+        let spec = producer(&mesh, &field, json!(meshes));
+        assert!(check_spec(&spec).is_ok(), "{id}: {:?}", check_spec(&spec).err());
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut runtime = Runtime::default();
+        for f in 0..6 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            runtime.update(device, queue, &mut encoder, &spec, f as f32 / 60.0, [0.; 4]);
+            queue.submit([encoder.finish()]);
+        }
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        assert!(runtime.error.is_none(), "{id}: {:?}", runtime.error);
+        assert!(runtime.live(), "{id}");
+        assert!(pollster::block_on(scope.pop()).is_none(), "{id}: validation errors");
+    }
+}
