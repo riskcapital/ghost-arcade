@@ -2776,7 +2776,8 @@ mod tests {
         let Producer::Mercurial(world) = &live.producers[0] else { panic!() };
         assert_eq!(world.bands, [0.6, 0.8, 0.3, 0.4]);
         let Producer::Apparition(mesh) = &live.producers[1] else { panic!() };
-        assert_eq!(mesh.audio, [bands[0], [0.8, 0.4, 0.25, 120.]]);
+        // level, bass, mid, high (audio1.x, the high band, not treble) / kick, snare, beat phase, bpm.
+        assert_eq!(mesh.audio, [[0.9, 0.6, 0.3, bands[1][0]], [0.8, 0.4, 0.25, 120.]]);
         let quiet = draft.with_master_audio([[0.; 4]; 3]);
         let Producer::Mercurial(world) = &quiet.producers[0] else { panic!() };
         assert_eq!(world.bands, [0.; 4]);
