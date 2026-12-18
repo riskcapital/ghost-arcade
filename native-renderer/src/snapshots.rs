@@ -263,12 +263,19 @@ impl App {
             self.send_ok(req.id, json!({ "unchanged": true, "frame_seq": frame_seq, "render_source": "core-output-mirror" }));
             return Ok(());
         }
+        if !preview_workers::has_room() {
+            return Err("preview readback queue is full; drop this preview frame".to_string());
+        }
+        let measure = bool_at(&req.params, &["metrics"]).unwrap_or(false);
         let renderer = self.renderer.as_mut().ok_or("native renderer unavailable")?;
         let frame_index = renderer.creative_frame_index as u64;
-        let pending = renderer.prepare_frame_snapshot_scaled(max_dim, true)?;
+        let mut pending = renderer.prepare_frame_snapshot_scaled(max_dim, true)?;
+        if !measure {
+            pending = pending.without_metrics();
+        }
         let response_tx = self.response_tx.clone();
         let id = req.id;
-        thread::spawn(move || {
+        preview_workers::spawn(move || {
             let _permit = permit;
             let (result, blobs) = ipc_frames::capture_outbound(|| pending.finish().and_then(|frame| {
                 let mut value = match jpeg_quality.filter(|_| include_pixels) {
@@ -308,6 +315,9 @@ impl App {
         }
         let permit = LiveCapturePermit(busy);
         let include_pixels = bool_at(&req.params, &["include_pixels"]).unwrap_or(false);
+        if !preview_workers::has_room() {
+            return Err("preview readback queue is full; drop this preview frame".to_string());
+        }
         let renderer = self.renderer.as_ref().ok_or("native renderer unavailable")?;
         // No deck has drawn since the core started: answer with no pixels
         // rather than an error, so a panel polling an empty deck stays quiet.
@@ -318,9 +328,10 @@ impl App {
             }));
             return Ok(());
         };
+        let pending = pending.without_metrics();
         let response_tx = self.response_tx.clone();
         let id = req.id;
-        thread::spawn(move || {
+        preview_workers::spawn(move || {
             let _permit = permit;
             let (result, blobs) = ipc_frames::capture_outbound(|| pending.finish().map(|frame| {
                 let mut value = frame.to_json(include_pixels);
@@ -735,7 +746,9 @@ impl RenderState {
             self.config.height.max(1),
             "Ghost Render Core Snapshot",
         )?;
-        self.last_frame_metrics = Some(readback.metrics.clone());
+        if let Some(metrics) = readback.metrics.clone() {
+            self.last_frame_metrics = Some(metrics);
+        }
         Ok(readback)
     }
 

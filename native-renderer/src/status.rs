@@ -1448,6 +1448,7 @@ impl App {
         counts.insert("pending_composite_graph_jobs".into(), json!(self.pending_composite_graph_jobs.len()));
         counts.insert("ready_composite_graph_jobs".into(), json!(self.ready_composite_graph_jobs.len()));
         counts.insert("source_previews".into(), json!(self.source_previews.len()));
+        counts.insert("preview_readback_workers".into(), preview_workers::stats());
         counts.insert("source_preview_slots".into(), json!(self.source_preview_slots.len()));
         counts.insert("source_frames".into(), json!(self.source_frames.len()));
         counts.insert("source_frame_slots".into(), json!(self.source_frame_slots.len()));
