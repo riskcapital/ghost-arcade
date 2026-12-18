@@ -125,6 +125,8 @@
   import {createNativeSourcePreview} from './lib/sync/nativeSourcePreview';
   import {beginGesture,endGesture,recordDiscreteAction,runAsOneStep,scheduleHistorySnapshot} from './lib/stores/historyHooks';
   import { RemoteGestures } from './lib/sync/remoteGestures';
+  import { layerInstrument } from './lib/sync/layerInstrument';
+  import { getShaderDef } from './lib/renderer/gpuShaderCatalog';
 
   // ── Interactive Studio (desktop editor) ───────────────────────────────
   let pendingPhoneCalibration='';
@@ -5862,12 +5864,22 @@
     return { desktopId: desktopLinkId, name: 'Ghost Arcade', projectId: String(p.id ?? 'project'), revision: linkRevision, outputs, permissions: { geometry: true, performance: true, patterns: open.length > 0 } };
   }
 
+  /** The project with each layer's Touch Stage instrument; the same object for the same project, so re-sends stay identical. */
+  let instrumentsFor: unknown = null, instrumented: typeof $project | null = null;
+  function withInstruments(p: typeof $project): typeof $project {
+    if (p === instrumentsFor && instrumented) return instrumented;
+    instrumentsFor = p;
+    instrumented = { ...p, layers: p.layers.map((l) => ({ ...l, instrument: layerInstrument(l, (id) => getShaderDef(id)?.paramSchema) })) } as typeof $project;
+    return instrumented;
+  }
+
   function syncState() {
     if (ws && ws.readyState === WebSocket.OPEN) {
       try {
         sendToPhone({
           type: 'sync',
-          project: $project,
+          // Each layer says what a linked iPad's Touch Stage can play on it (layerInstrument.ts).
+          project: withInstruments($project),
           // What this desktop understands, so a linked iPad only sends what arrives (released desktops drop unknown types).
           capabilities: DESKTOP_LINK_CAPABILITIES,
           link: linkInfo($project),
