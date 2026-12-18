@@ -1136,6 +1136,26 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     return { ok: true };
   }
 
+  /**
+   * Keys for a page the user is driving (the layer's Drive switch). Only pages
+   * that ask for the keyboard get them, never plugins, and only plain key
+   * names: the page sees keydown / keyup events, nothing from the app.
+   */
+  function sendKeys(id, events) {
+    const entry = hosts.get(String(id ?? ''));
+    if (!entry || entry.plugin || !Array.isArray(events) || events.length === 0) return { ok: false };
+    const clean = [];
+    for (const e of events.slice(0, 64)) {
+      const type = e?.type === 'keyup' ? 'keyup' : e?.type === 'keydown' ? 'keydown' : null;
+      const key = typeof e?.key === 'string' ? e.key.slice(0, 24) : '';
+      const code = typeof e?.code === 'string' ? e.code.slice(0, 24) : '';
+      if (!type || (!key && !code)) continue;
+      clean.push({ type, key, code, shiftKey: e.shiftKey === true, repeat: e.repeat === true });
+    }
+    if (clean.length && entry.loaded && !entry.window.isDestroyed()) entry.window.webContents.send('ghost-js:keys', clean);
+    return { ok: true };
+  }
+
   function close(id) {
     const entry = hosts.get(String(id ?? ''));
     if (!entry) return { ok: false };
@@ -1346,5 +1366,5 @@ export function createJsSourceHost({ broker, libDir, threeDir, preloadPath, isPa
     return failed.length ? { ok: false, failed } : { ok: true };
   }
 
-  return { open, close, setPainting, setParams, setAudio, setMidi, status, closeAll, thumbnail, trial, setRenderClock, step, noteStepped, noteReport, resume, message, noteDrew };
+  return { open, close, setPainting, setParams, setAudio, setMidi, sendKeys, status, closeAll, thumbnail, trial, setRenderClock, step, noteStepped, noteReport, resume, message, noteDrew };
 }
