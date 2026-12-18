@@ -5,19 +5,25 @@
 //! either a procedural studio (a dark room with rectangular softboxes, so
 //! metal shows proper highlights instead of a hard band) or an HDRI the
 //! caller hands in as linear RGBA floats. From it:
-//! - `radiance` 256x128, `RADIANCE_MIPS` levels: level m is the source
+//! - `radiance` 512x256, `RADIANCE_MIPS` levels: level m is the source
 //!   convolved with GGX at roughness m / (levels - 1), importance sampled
 //!   with filtered lookups (the sample's solid angle picks the source mip);
 //! - `irradiance` 64x32: the cosine-weighted (diffuse) convolution.
 //!   Shaders sample both with `env_specular` / `env_diffuse` and the
 //!   split-sum `env_brdf` (see `LIGHT_FNS`).
+//!
+//! Besides the ambient-driven studio and an HDRI, six rooms drawn here
+//! (`IblPreset`): a studio of softboxes, a clerestory, a neon corridor, a
+//! concrete hall under a skylight, a concert rig and a black void. Each is
+//! a box room around the camera with its lights on its walls, so what a
+//! mirror shows moves like a room rather than a painted sky.
 
 use super::Ambient;
 
 pub(crate) const RADIANCE_MIPS: u32 = 6;
 const SOURCE: (u32, u32) = (1024, 512);
 const SOURCE_MIPS: u32 = 10;
-const RADIANCE: (u32, u32) = (256, 128);
+const RADIANCE: (u32, u32) = (512, 256);
 const IRRADIANCE: (u32, u32) = (64, 32);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -72,6 +78,165 @@ fn studio(@builtin(global_invocation_id) id: vec3u) {
     c += vec3f(0.84, 0.92, 1.0) * 18.0 * s * softbox(d, normalize(vec3f(0.9, 0.2, -0.9)), vec2f(0.06, 0.5));
     c += vec3f(1.0, 0.96, 0.9) * 4.0 * s * softbox(d, normalize(vec3f(0.25, 0.18, 1.0)), vec2f(0.8, 0.3));
     textureStore(dst, id.xy, vec4f(c, 1.0));
+}
+
+// ── Rooms (IblPreset) ──
+// The camera stands 1.5 m over the floor of a box room `half` wide/deep,
+// `up` metres to the ceiling. Where `d` meets it: the point and the face
+// (0 floor, 1 ceiling, 2 -x, 3 +x, 4 -z, 5 +z).
+struct Hit { p: vec3f, face: u32 };
+fn room(d: vec3f, half: vec2f, up: f32) -> Hit {
+    let lo = vec3f(-half.x, -1.5, -half.y);
+    let hi = vec3f(half.x, up, half.y);
+    let safe = select(d, vec3f(1e-6), abs(d) < vec3f(1e-6));
+    let t1 = hi / safe;
+    let t0 = lo / safe;
+    let tx = max(t0.x, t1.x);
+    let ty = max(t0.y, t1.y);
+    let tz = max(t0.z, t1.z);
+    var t = tx;
+    var face = select(2u, 3u, d.x > 0.0);
+    if (ty < t) { t = ty; face = select(0u, 1u, d.y > 0.0); }
+    if (tz < t) { t = tz; face = select(4u, 5u, d.z > 0.0); }
+    return Hit(d * t, face);
+}
+// A lit rectangle on a face: `q` the point in the face's two axes, centre
+// `c`, half size `e`, edges `soft` metres wide.
+fn panel(q: vec2f, c: vec2f, e: vec2f, soft: f32) -> f32 {
+    let a = abs(q - c) - e;
+    return 1.0 - smoothstep(-soft, soft * 0.25, max(a.x, a.y));
+}
+// A thin tube: distance `dist` from its axis, radius `r`, with a little
+// glow around it.
+fn tube(dist: f32, r: f32) -> f32 {
+    return (1.0 - smoothstep(r * 0.7, r, dist)) + 0.04 * exp(-dist / (r * 6.0));
+}
+
+fn neon_lights(d: vec3f) -> vec3f {
+    let h = room(d, vec2f(2.4, 40.0), 3.0);
+    let p = h.p;
+    var c = vec3f(0.0025, 0.0022, 0.003);
+    let magenta = vec3f(1.0, 0.08, 0.55);
+    let cyan = vec3f(0.05, 0.75, 1.0);
+    if (h.face == 2u) {
+        c += magenta * 7.0 * tube(abs(p.y - 1.25), 0.035);
+        c += magenta * 2.5 * tube(abs(p.y + 0.55), 0.02);
+    } else if (h.face == 3u) {
+        c += cyan * 7.0 * tube(abs(p.y - 0.35), 0.035);
+        // Uprights every four metres.
+        c += cyan * 4.0 * tube(abs(fract(p.z / 4.0 + 0.5) - 0.5) * 4.0, 0.03) * step(-1.2, p.y) * step(p.y, 2.6);
+    } else if (h.face == 1u) {
+        // Cross bars down the ceiling, alternating colour.
+        let k = floor(p.z / 3.0 + 0.5);
+        let bar = tube(abs(p.z - k * 3.0), 0.03) * step(abs(p.x), 1.9);
+        c += mix(cyan, magenta, step(0.5, fract(k * 0.5))) * 5.0 * bar;
+    } else if (h.face >= 4u) {
+        // Far down the corridor: a soft haze of the colours.
+        c += (magenta * 0.06 + cyan * 0.05) * exp(-abs(p.y - 0.6) * 0.8);
+    }
+    return c;
+}
+
+// params[0]: preset (0..5), intensity, rotation (turns); params[1]: tint rgb.
+@compute @workgroup_size(8, 8)
+fn preset(@builtin(global_invocation_id) id: vec3u) {
+    if (any(id.xy >= textureDimensions(dst))) { return; }
+    let raw = dir_of(texel_uv(id.xy));
+    let turn = params[0].z * 2.0 * PI;
+    let d = vec3f(raw.x * cos(turn) - raw.z * sin(turn), raw.y, raw.x * sin(turn) + raw.z * cos(turn));
+    let kind = u32(params[0].x + 0.5);
+    var c = vec3f(0.0);
+    if (kind == 0u) {
+        // Studio softbox: an overhead scrim, two tall strips, a dark floor.
+        let h = room(d, vec2f(6.0, 6.0), 4.5);
+        let p = h.p;
+        c = vec3f(0.006, 0.0058, 0.0055);
+        if (h.face == 1u) {
+            c += vec3f(1.0, 0.97, 0.93) * 4.2 * panel(p.xz, vec2f(0.0, -0.6), vec2f(1.6, 1.1), 0.25);
+            c += vec3f(1.0, 0.97, 0.93) * 0.05 * exp(-length(p.xz - vec2f(0.0, -0.6)) * 0.4);
+        } else if (h.face == 2u) {
+            c += vec3f(1.0, 0.9, 0.78) * 6.0 * panel(p.zy, vec2f(-1.8, 1.2), vec2f(0.28, 1.9), 0.05);
+        } else if (h.face == 3u) {
+            c += vec3f(0.84, 0.92, 1.0) * 5.0 * panel(p.zy, vec2f(-2.6, 1.0), vec2f(0.2, 1.7), 0.05);
+        } else if (h.face == 5u) {
+            c += vec3f(1.0, 0.96, 0.9) * 0.9 * panel(p.xy, vec2f(0.8, 0.6), vec2f(2.4, 0.9), 0.4);
+        } else if (h.face == 0u) {
+            c += vec3f(0.02, 0.019, 0.018) * exp(-length(p.xz - vec2f(0.0, -0.6)) * 0.35);
+        }
+    } else if (kind == 1u) {
+        // Cathedral clerestory: tall arched windows high on both sides, a
+        // rose at the end, deep stone below.
+        let h = room(d, vec2f(8.0, 18.0), 14.0);
+        let p = h.p;
+        c = vec3f(0.009, 0.0085, 0.008) * (0.4 + 0.6 * smoothstep(-1.5, 12.0, p.y));
+        let day = vec3f(0.82, 0.9, 1.0);
+        if (h.face == 2u || h.face == 3u) {
+            let z = p.z - floor(p.z / 4.0 + 0.5) * 4.0;
+            let shaft = panel(vec2f(z, p.y), vec2f(0.0, 8.0), vec2f(0.7, 2.2), 0.06);
+            let arch = 1.0 - smoothstep(0.62, 0.7, length(vec2f(z, max(p.y - 10.2, 0.0))));
+            let lit = max(shaft, arch * step(10.2, p.y)) * step(abs(p.z), 16.0);
+            c += day * 5.0 * lit;
+        } else if (h.face == 4u) {
+            let r = length(p.xy - vec2f(0.0, 9.5));
+            let rose = (1.0 - smoothstep(2.0, 2.1, r)) * (0.6 + 0.4 * cos(atan2(p.y - 9.5, p.x) * 12.0));
+            c += mix(vec3f(1.0, 0.55, 0.25), vec3f(0.35, 0.45, 1.0), smoothstep(0.4, 1.8, r)) * 2.2 * rose;
+        } else if (h.face == 0u) {
+            c += day * 0.012;
+        }
+    } else if (kind == 2u) {
+        // Neon corridor: magenta and cyan tubes and a wet floor that
+        // mirrors them.
+        let h = room(d, vec2f(2.4, 40.0), 3.0);
+        if (h.face == 0u) {
+            let mirrored = neon_lights(vec3f(d.x, -d.y, d.z));
+            c = vec3f(0.0015) + mirrored * 0.32;
+        } else {
+            c = neon_lights(d);
+        }
+    } else if (kind == 3u) {
+        // Brutalist hall: a broad overcast skylight, board-formed concrete,
+        // one warm tungsten strip.
+        let h = room(d, vec2f(10.0, 10.0), 8.0);
+        let p = h.p;
+        let concrete = vec3f(0.032, 0.033, 0.036);
+        let seams = 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.03, abs(fract(p.y / 1.2) - 0.5) * 1.2));
+        c = concrete * seams * (0.55 + 0.45 * smoothstep(-1.5, 8.0, p.y));
+        if (h.face == 1u) {
+            let sky = panel(p.xz, vec2f(0.0), vec2f(4.5, 4.5), 1.2);
+            c = mix(c, vec3f(0.75, 0.82, 0.95) * 2.4, sky);
+        } else if (h.face == 2u) {
+            c += vec3f(1.0, 0.68, 0.38) * 6.0 * panel(p.zy, vec2f(0.0, 0.4), vec2f(3.0, 0.05), 0.02);
+            c += vec3f(1.0, 0.68, 0.38) * 0.15 * exp(-abs(p.y - 0.4) * 1.5) * step(abs(p.z), 4.0);
+        } else if (h.face == 0u) {
+            c = concrete * 0.6;
+        }
+    } else if (kind == 4u) {
+        // Concert rig: rows of lamps on overhead truss, a warm backlight
+        // wash, cool side washes, haze.
+        let h = room(d, vec2f(14.0, 14.0), 9.0);
+        let p = h.p;
+        c = vec3f(0.0016, 0.0016, 0.002);
+        if (h.face == 1u) {
+            for (var row = 0; row < 4; row++) {
+                let z = -6.0 + f32(row) * 4.0;
+                let bar = (1.0 - smoothstep(0.06, 0.1, abs(p.z - z))) * step(abs(p.x), 9.0);
+                c += vec3f(0.05, 0.05, 0.055) * bar;
+                let lamp = length(vec2f(p.x - floor(p.x / 1.2 + 0.5) * 1.2, p.z - z));
+                c += vec3f(1.0, 0.88, 0.7) * 9.0 * (1.0 - smoothstep(0.1, 0.14, lamp)) * step(abs(p.x), 8.5);
+                c += vec3f(1.0, 0.8, 0.6) * 0.05 * exp(-lamp * 2.5) * step(abs(p.x), 9.0);
+            }
+        } else if (h.face == 4u) {
+            c += vec3f(1.0, 0.42, 0.12) * 0.15 * exp(-pow(length((p.xy - vec2f(0.0, 2.0)) / vec2f(9.0, 4.0)), 2.0));
+        } else if (h.face == 2u || h.face == 3u) {
+            c += vec3f(0.15, 0.32, 1.0) * 0.45 * exp(-pow(length((p.zy - vec2f(-2.0, 3.0)) / vec2f(6.0, 3.5)), 2.0));
+        }
+        // Haze: the room's light scattered toward the camera near the lamps.
+        c += vec3f(0.012, 0.01, 0.009) * smoothstep(0.0, 0.8, d.y);
+    } else {
+        // Void: near black, a faint horizon so a mirror still has an edge.
+        c = vec3f(0.0008, 0.0008, 0.001) + vec3f(0.003, 0.0034, 0.004) * exp(-abs(d.y) * 18.0);
+    }
+    textureStore(dst, id.xy, vec4f(c * params[0].y * params[1].rgb, 1.0));
 }
 
 // An HDRI resampled into the source: a box average of the texels each
@@ -160,21 +325,71 @@ fn irradiance(@builtin(global_invocation_id) id: vec3u) {
 }
 "#;
 
-/// The prefiltered environment the lit passes sample.
 thread_local! {
     /// Compute pipelines the last bake on this thread made (tests).
     static PIPELINES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The prefiltered environment the lit passes sample.
 pub(crate) struct Environment {
     pub(crate) radiance: wgpu::TextureView,
     pub(crate) irradiance: wgpu::TextureView,
     pub(crate) sampler: wgpu::Sampler,
 }
 
+/// The rooms drawn here, by name (`environment.preset`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IblPreset {
+    StudioSoftbox,
+    Cathedral,
+    NeonCorridor,
+    Brutalist,
+    StageRig,
+    Void,
+}
+
+impl IblPreset {
+    pub(crate) const ALL: [Self; 6] = [Self::StudioSoftbox, Self::Cathedral, Self::NeonCorridor, Self::Brutalist, Self::StageRig, Self::Void];
+
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        Some(match name.trim() {
+            // Only these names: `studio` and `dusk` stay the generated skies.
+            "studio-softbox" => Self::StudioSoftbox,
+            "cathedral" => Self::Cathedral,
+            "neon-corridor" => Self::NeonCorridor,
+            "brutalist" => Self::Brutalist,
+            "stage-rig" => Self::StageRig,
+            "void" => Self::Void,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::StudioSoftbox => "studio-softbox",
+            Self::Cathedral => "cathedral",
+            Self::NeonCorridor => "neon-corridor",
+            Self::Brutalist => "brutalist",
+            Self::StageRig => "stage-rig",
+            Self::Void => "void",
+        }
+    }
+}
+
+/// A preset room as a scene asks for it: which, how bright, turned how far
+/// (turns about +y), tinted (linear rgb).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PresetRoom {
+    pub(crate) preset: IblPreset,
+    pub(crate) intensity: f32,
+    pub(crate) rotation: f32,
+    pub(crate) tint: [f32; 3],
+}
+
 /// How the source is filled.
 enum Source<'a> {
     Studio(&'a Ambient),
+    Preset(PresetRoom),
     Hdri { texture: &'a wgpu::TextureView, intensity: f32, rotation: f32 },
 }
 
@@ -200,6 +415,11 @@ impl Environment {
     /// strength).
     pub(crate) fn studio(device: &wgpu::Device, queue: &wgpu::Queue, ambient: &Ambient) -> Self {
         Self::bake(device, queue, Source::Studio(ambient))
+    }
+
+    /// One of the preset rooms.
+    pub(crate) fn preset(device: &wgpu::Device, queue: &wgpu::Queue, room: PresetRoom) -> Self {
+        Self::bake(device, queue, Source::Preset(room))
     }
 
     /// An equirectangular HDRI: `rgba` is linear radiance, row-major from
@@ -271,21 +491,17 @@ impl Environment {
             label: Some("Forge IBL"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
-        // One pipeline an entry point, made on first use: the mip passes
-        // reuse it (one a mip level compiled ~17 per bake).
-        let mut pipelines: std::collections::HashMap<String, wgpu::ComputePipeline> = std::collections::HashMap::new();
-        let mut pipeline = |entry: &str| {
-            pipelines.entry(entry.to_string()).or_insert_with(|| {
-                PIPELINES_MADE.with(|n| n.set(n.get() + 1));
-                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                    label: Some(entry),
-                    layout: Some(&pipeline_layout),
-                    module: &module,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    cache: None,
-                })
-            }).clone()
+        // Called once per entry point below (not once per mip it runs).
+        let pipeline = |entry: &str| {
+            PIPELINES_MADE.with(|n| n.set(n.get() + 1));
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
         };
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Forge Environment"),
@@ -316,6 +532,14 @@ impl Environment {
         };
         let dummy_src = dummy(FORMAT);
         let dummy_hdri = dummy(wgpu::TextureFormat::Rgba32Float);
+        // Each entry point compiled once per bake (not once per mip it runs).
+        let source_entry = match source {
+            Source::Studio(_) => "studio",
+            Source::Preset(_) => "preset",
+            Source::Hdri { .. } => "resample",
+        };
+        let pipelines: std::collections::HashMap<&str, wgpu::ComputePipeline> =
+            [source_entry, "downsample", "prefilter", "irradiance"].into_iter().map(|entry| (entry, pipeline(entry))).collect();
         let mut encoder = device.create_command_encoder(&Default::default());
         let mut run = |entry: &str, params: [f32; 16], src: &wgpu::TextureView, hdri: &wgpu::TextureView, dst: &wgpu::TextureView, size: (u32, u32)| {
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -334,9 +558,8 @@ impl Environment {
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(hdri) },
                 ],
             });
-            let pipeline = pipeline(entry);
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some(entry), timestamp_writes: None });
-            pass.set_pipeline(&pipeline);
+            pass.set_pipeline(&pipelines[entry]);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(size.0.div_ceil(8), size.1.div_ceil(8), 1);
         };
@@ -347,6 +570,13 @@ impl Environment {
                 p[..4].copy_from_slice(&[ambient.sky[0], ambient.sky[1], ambient.sky[2], ambient.strips]);
                 p[4..7].copy_from_slice(&ambient.ground);
                 run("studio", p, &dummy_src, &dummy_hdri, &top, SOURCE);
+            }
+            Source::Preset(room) => {
+                let mut p = [0.0f32; 16];
+                let index = IblPreset::ALL.iter().position(|x| *x == room.preset).unwrap_or(0);
+                p[..3].copy_from_slice(&[index as f32, room.intensity, room.rotation]);
+                p[4..7].copy_from_slice(&room.tint);
+                run("preset", p, &dummy_src, &dummy_hdri, &top, SOURCE);
             }
             Source::Hdri { texture, intensity, rotation } => {
                 let mut p = [0.0f32; 16];

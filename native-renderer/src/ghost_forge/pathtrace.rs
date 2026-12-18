@@ -2158,6 +2158,7 @@ impl FerroLake {
         if let (Some((set, _, _)), true) = (&self.profiler, optics_timed) {
             encoder.write_timestamp(set, 22);
         }
+        self.kit.begin_frame();
         self.optics.encode(device, encoder, &self.kit, &self.optics_frame, &self.targets, output, true);
         if let Some((set, resolve, readback)) = &self.profiler {
             if optics_timed {

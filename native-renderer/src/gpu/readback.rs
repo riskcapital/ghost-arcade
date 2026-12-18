@@ -79,13 +79,14 @@ pub(crate) fn prepare_texture_readback(
         align_u32(unpadded_bytes_per_row, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let padded_size = padded_bytes_per_row as u64 * height as u64;
     if padded_size > 128 * 1024 * 1024 { return Err("capture exceeds 128 MiB readback budget".to_string()); }
-    let buffer_label = format!("{label} Readback");
     let encoder_label = format!("{label} Readback Encoder");
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(&buffer_label),
-        size: padded_size,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
+    let buffer = take_staging(device, padded_size).unwrap_or_else(|| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(&format!("{label} Readback")),
+            size: padded_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        })
     });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some(&encoder_label),
@@ -154,6 +155,7 @@ impl PendingFrameReadback {
     }
     drop(mapped);
     buffer.unmap();
+    give_back_staging(&device, buffer);
 
     let metrics = snapshot_metrics(&compact, format);
     Ok(FrameSnapshotReadback {
@@ -167,6 +169,30 @@ impl PendingFrameReadback {
         metrics,
     })
 }
+}
+
+/// Staging buffers of finished readbacks, kept for the next one of the same
+/// size (a live preview or a Map / Stage Sim reads back every frame, and
+/// a new 8 MB buffer each time is pure churn). At most two per size and
+/// `STAGING_KEEP` in all; the oldest goes first.
+static STAGING: std::sync::Mutex<Vec<(wgpu::Device, wgpu::Buffer)>> = std::sync::Mutex::new(Vec::new());
+const STAGING_KEEP: usize = 4;
+
+fn take_staging(device: &wgpu::Device, size: u64) -> Option<wgpu::Buffer> {
+    let mut pool = STAGING.lock().ok()?;
+    let at = pool.iter().position(|(d, b)| d == device && b.size() == size)?;
+    Some(pool.remove(at).1)
+}
+
+fn give_back_staging(device: &wgpu::Device, buffer: wgpu::Buffer) {
+    let Ok(mut pool) = STAGING.lock() else { return };
+    if pool.iter().filter(|(d, b)| d == device && b.size() == buffer.size()).count() >= 2 {
+        return;
+    }
+    if pool.len() >= STAGING_KEEP {
+        pool.remove(0);
+    }
+    pool.push((device.clone(), buffer));
 }
 
 pub(crate) fn align_u32(value: u32, alignment: u32) -> u32 {

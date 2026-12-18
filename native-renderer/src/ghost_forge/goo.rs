@@ -614,15 +614,12 @@ impl Engine {
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.frame));
         let Some((_, _, _, tiles)) = self.tiles.as_ref() else { return };
         {
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Goo Bin"), layout: &self.bin_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: self.blobs[self.current].as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: tiles.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 8, resource: self.bounds.as_entire_binding() },
-                ],
-            });
+            let group = crate::gpu_object_cache::bind_group(device, Some("Goo Bin"), &self.bin_layout, &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: self.blobs[self.current].as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: tiles.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: self.bounds.as_entire_binding() },
+            ]);
             let slot = crate::pass_timing::slot("goo-bin");
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Goo Bin"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
             pass.set_pipeline(&self.bin);
@@ -646,20 +643,16 @@ impl Engine {
             self.copies = Some((w, h, ct, cv, dt, dv));
         }
         let Some((_, _, ct, cv, dt, dv)) = self.copies.as_ref() else { return };
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Goo Draw"),
-            layout: &self.draw_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: self.blobs[self.current].as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(cv) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(dv) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(picture.unwrap_or(&self.blank)) },
-                wgpu::BindGroupEntry { binding: 6, resource: tiles.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 8, resource: self.bounds.as_entire_binding() },
-            ],
-        });
+        let group = crate::gpu_object_cache::bind_group(device, Some("Goo Draw"), &self.draw_layout, &[
+            wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: self.blobs[self.current].as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(cv) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(dv) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(picture.unwrap_or(&self.blank)) },
+            wgpu::BindGroupEntry { binding: 6, resource: tiles.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 8, resource: self.bounds.as_entire_binding() },
+        ]);
         // The sweep where the stage is empty, and the centre object over it,
         // at full resolution; the goo's copies of the frame then include them.
         if backdrop_on || hero_on {
@@ -727,13 +720,10 @@ impl Engine {
             pass.set_bind_group(1, &group, &[]);
             pass.draw(0..3, 0..1);
         }
-        let composite = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Goo Composite"), layout: &self.composite_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(half_color) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(half_depth) },
-            ],
-        });
+        let composite = crate::gpu_object_cache::bind_group(device, Some("Goo Composite"), &self.composite_layout, &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(half_color) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(half_depth) },
+        ]);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Goo Composite"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

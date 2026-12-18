@@ -574,6 +574,8 @@ pub(crate) struct ForgeSceneDesc {
     /// A generated sky (`dusk_hdri`: azimuth, elevation, sun, strips; a
     /// negative sun is a dark studio); `None` is the ambient studio.
     pub(crate) environment: Option<[f32; 4]>,
+    /// A preset room instead (`environment.preset` or `.kind`, ibl.rs), which wins.
+    pub(crate) room: Option<super::ibl::PresetRoom>,
     /// Camera motion: orbit (rad/s about the target), dolly (m, toward and
     /// away from the target), dolly period (s), drift (m of slow wander).
     pub(crate) motion: [f32; 4],
@@ -772,6 +774,10 @@ impl ForgeSceneDesc {
         };
         let o = p.get("optics").unwrap_or(&null);
         let d = OpticsSettings::default();
+        let tier = params.get("qualityTier").or_else(|| p.get("qualityTier")).and_then(Value::as_str);
+        let offline = params.get("offlineRender").or_else(|| p.get("offlineRender")).and_then(Value::as_bool).unwrap_or(false);
+        let mut cinema = super::cinema::CinemaLighting::parse_render(tier, o, offline);
+        cinema.mist = f(fog_v, "mist", 0.0, 1.0, 0.0);
         let optics = OpticsSettings {
             bloom: f(o, "bloom", 0.0, 1.0, d.bloom),
             streak: f(o, "streak", 0.0, 1.0, d.streak),
@@ -815,6 +821,7 @@ impl ForgeSceneDesc {
                 Some(Value::Bool(on)) => if *on { 1.0 } else { 0.0 },
                 _ => f(o, "ssr", 0.0, 1.0, SSR_BY_DEFAULT),
             },
+            cinema,
         };
         let a = p.get("ambient").unwrap_or(&null);
         let ambient = Ambient {
@@ -826,6 +833,16 @@ impl ForgeSceneDesc {
             Some(list) => list.iter().filter_map(Producer::parse).collect(),
             None => default_stage(),
         };
+        let room = p.get("environment").and_then(|e| {
+            // `preset`, or a room named as the environment's `kind`.
+            let preset = super::ibl::IblPreset::parse(e.get("preset").or_else(|| e.get("kind"))?.as_str()?)?;
+            Some(super::ibl::PresetRoom {
+                preset,
+                intensity: f(e, "intensity", 0.0, 16.0, 1.0),
+                rotation: f(e, "rotation", -4.0, 4.0, 0.0),
+                tint: v3(e, "tint", [1.0, 1.0, 1.0]).map(|c| c.clamp(0.0, 4.0)),
+            })
+        });
         let environment = p.get("environment").and_then(|e| {
             let sun = e.get("sun").and_then(Value::as_array)?;
             let at = |i: usize, fallback: f32| sun.get(i).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(fallback);
@@ -865,7 +882,7 @@ impl ForgeSceneDesc {
         let loop_period = f(p, "loopPeriod", 0.0, 600.0, 0.0);
         let loop_camera = LoopCamera::parse(p.get("loopCamera").and_then(Value::as_str));
         let beams = p.get("beams").and_then(Value::as_array).map_or_else(Vec::new, |list| list.iter().take(MAX_BEAMS).filter_map(beam).collect());
-        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, motion, finish, gobos, caustics, impulses, beams, places, rig, loop_period, loop_camera }
+        Self { camera, lights, fog, smoke, optics, ambient, producers, environment, room, motion, finish, gobos, caustics, impulses, beams, places, rig, loop_period, loop_camera }
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -1078,6 +1095,7 @@ pub(crate) struct ForgeLayer {
     pub(crate) splat_error: Option<String>,
     ambient: Ambient,
     environment: Option<[f32; 4]>,
+    env_room: Option<super::ibl::PresetRoom>,
     /// Stages a frame runs: 1 surfaces, 2 + fog, 3 + optics (timing).
     pub(crate) stages: u8,
     /// Cloth sheets (xpbd.rs), one per `cloth` producer in order.
@@ -1092,6 +1110,8 @@ pub(crate) struct ForgeLayer {
     last_angle: Option<f32>,
     stage_owner: Option<String>,
     glass_budget: GlassBudget,
+    /// Live render scale steps under GPU load (resolution.rs).
+    pub(crate) resolution: super::resolution::Governor,
     /// Last frame's camera and model matrices, for velocity.
     prev: Option<(Camera, Vec<Mat4>)>,
     /// A one-thread no-op dispatch that carries the `forge-layer` timestamps
@@ -1186,6 +1206,7 @@ impl ForgeLayer {
             matter: None,
             runoff: None,
             environment: None,
+            env_room: None,
             splat_clouds: HashMap::new(),
             splat_cloud_paths: HashMap::new(),
             splat_loads: HashMap::new(),
@@ -1209,6 +1230,7 @@ impl ForgeLayer {
             last_angle: None,
             stage_owner: None,
             glass_budget: GlassBudget::default(),
+            resolution: Default::default(),
         }
     }
 
@@ -1406,16 +1428,19 @@ impl ForgeLayer {
         backdrop: Option<(&wgpu::TextureView, [f32; 4])>,
         collider: Option<(&wgpu::Buffer, &wgpu::Buffer, u32)>,
     ) {
-        self.forge.set_render_scale(device, desc.optics.render_scale);
-        if desc.ambient != self.ambient || desc.environment != self.environment {
+        let o = &desc.optics;
+        self.forge.set_render_scale(device, super::resolution::render_scale(o.render_scale, o.cinema.auto_scale, o.cinema.offline, self.height, &self.resolution));
+        if desc.ambient != self.ambient || desc.environment != self.environment || desc.room != self.env_room {
             self.ambient = desc.ambient;
             self.environment = desc.environment;
-            self.forge.environment = match desc.environment {
-                Some([azimuth, elevation, sun, strips]) => {
+            self.env_room = desc.room;
+            self.forge.environment = match (desc.room, desc.environment) {
+                (Some(room), _) => Environment::preset(device, queue, room),
+                (None, Some([azimuth, elevation, sun, strips])) => {
                     let (w, h, sky) = dusk_hdri(azimuth, elevation, sun, strips);
                     Environment::from_equirect(device, queue, w, h, &sky, 1.0, 0.0)
                 }
-                None => Environment::studio(device, queue, &desc.ambient),
+                (None, None) => Environment::studio(device, queue, &desc.ambient),
             };
         }
         let primary = desc.producers.iter().find_map(|p| if let Producer::Matter(m) = p { Some(m) } else { None });
@@ -2402,6 +2427,7 @@ impl crate::App {
         let quality = scene_params(&graph_layer.params).get("secondaryGlass").and_then(Value::as_str);
         let (_, last, _, _, sample, _) = renderer.gpu_timing_stats();
         layer.glass_budget.observe(quality, sample, last.max(renderer.frame_gpu_ms()), self.target_fps);
+        layer.resolution.observe(sample, last.max(renderer.frame_gpu_ms()), self.target_fps);
         // The frame is stretched to the output: draw at the output's shape.
         let (out_w, out_h) = (renderer.config.width.max(1), renderer.config.height.max(1));
         layer.set_display_aspect(((target.width, target.height) != (out_w, out_h)).then_some(out_w as f32 / out_h as f32));
