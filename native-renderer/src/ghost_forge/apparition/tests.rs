@@ -127,7 +127,9 @@ fn a_bad_save_keeps_the_last_good_kernels_drawing() {
     frame(&mut runtime, &fixed, 0.4);
     assert!(runtime.error.is_none());
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
-    assert!(pollster::block_on(scope.pop()).is_none(), "validation errors");
+    if let Some(error) = pollster::block_on(scope.pop()) {
+        panic!("validation errors: {error}");
+    }
 }
 
 #[test]
@@ -191,7 +193,9 @@ fn a_forge_layer_draws_an_apparition_producer() {
     }
     assert!(layer.splat_error.is_none(), "{:?}", layer.splat_error);
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
-    assert!(pollster::block_on(scope.pop()).is_none(), "validation errors");
+    if let Some(error) = pollster::block_on(scope.pop()) {
+        panic!("validation errors: {error}");
+    }
 }
 
 /// Graphs compiled by Apparition Studio (src/lib/apparition/compiler.test.ts

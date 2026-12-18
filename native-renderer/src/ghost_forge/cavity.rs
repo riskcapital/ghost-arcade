@@ -372,7 +372,8 @@ mod tests {
                 }
             }
         }
-        let mut volume = [0u8; 320];
+        // The whole `Volume` struct: it has grown since this test was written.
+        let mut volume = vec![0u8; crate::ghost_forge::sdf_volume::VOLUME_UNIFORM_BYTES];
         volume[32..44].copy_from_slice(bytemuck::cast_slice(&dims));
         use wgpu::util::DeviceExt;
         let init = |label, contents: &[u8], usage| gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
