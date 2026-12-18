@@ -1909,9 +1909,15 @@ export async function getNativeRendererSnapshot() {
 
 export async function getNativeRendererFrameSnapshot(
   includePixels = false,
-  options: { time?: number; frame_index?: number; source_id?: string; layer_id?: string; max_dim?: number } = {},
+  options: { time?: number; frame_index?: number; source_id?: string; layer_id?: string; max_dim?: number;
+    /** Read the frame already drawn for the output (async, no extra render). */
+    live_output?: boolean;
+    /** With live_output: which in-flight slot in the core ('display', 'exact', 'scan'). */
+    tap?: string;
+    /** With live_output: answer `unchanged` when the core has drawn nothing since this frame. */
+    since_frame?: number } = {},
 ) {
-  return invoke<RendererFrameSnapshot>('native_renderer_get_frame_snapshot', {
+  return invoke<RendererFrameSnapshot & { unchanged?: boolean; frame_seq?: number }>('native_renderer_get_frame_snapshot', {
     include_pixels: includePixels,
     ...options,
   });

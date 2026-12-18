@@ -294,6 +294,16 @@ pub(crate) struct NativeComputeGraphGpuBuffer {
     pub(crate) byte_length: u64,
     pub(crate) kind: NativeComputeBufferBindingKind,
     pub(crate) indirect: bool,
+    /// Content revision: new on every creation and every upload from the
+    /// app. A consumer that copies a read-only buffer can skip an unchanged one.
+    pub(crate) revision: u64,
+}
+
+static GRAPH_BUFFER_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// A fresh graph-buffer content revision.
+pub(crate) fn next_graph_buffer_revision() -> u64 {
+    GRAPH_BUFFER_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 #[derive(Clone, Debug)]

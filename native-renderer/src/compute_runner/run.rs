@@ -1356,13 +1356,14 @@ impl RenderState {
             return Ok(());
         }
         if !spec.initial_bytes.is_empty() {
-            let Some(existing) = self.native_compute_graph_buffers.get(&spec.id) else {
+            let Some(existing) = self.native_compute_graph_buffers.get_mut(&spec.id) else {
                 return Err(format!(
                     "persistent native compute graph buffer `{}` missing after lookup",
                     spec.id
                 ));
             };
             churn_probe::write_buffer(&self.queue, &existing.buffer, 0, &spec.initial_bytes);
+            existing.revision = crate::compute_graph::next_graph_buffer_revision();
         }
         Ok(())
     }
@@ -1546,5 +1547,6 @@ pub(crate) fn create_graph_buffer(
         byte_length: spec.byte_length,
         kind: spec.kind,
         indirect: spec.indirect,
+        revision: crate::compute_graph::next_graph_buffer_revision(),
     }
 }

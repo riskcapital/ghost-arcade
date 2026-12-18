@@ -49,6 +49,23 @@ pub(crate) static LIVE_DIAGNOSTIC_BUSY: std::sync::atomic::AtomicBool = std::syn
 
 pub(crate) static LIVE_PREVIEW_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// In-flight slots for the composite taps that are not the display mirror:
+/// exact-colour lighting samples and the Audio Lab scan. Each tap owns one,
+/// so a small exact read never makes a preview frame drop and vice versa.
+pub(crate) static LIVE_TAP_BUSY: [std::sync::atomic::AtomicBool; 2] = [
+    std::sync::atomic::AtomicBool::new(false),
+    std::sync::atomic::AtomicBool::new(false),
+];
+
+/// Which in-flight slot a composite preview request takes (`tap` param).
+pub(crate) fn composite_tap_permit(tap: Option<&str>) -> &'static std::sync::atomic::AtomicBool {
+    match tap {
+        Some("exact") => &LIVE_TAP_BUSY[0],
+        Some("scan") => &LIVE_TAP_BUSY[1],
+        _ => &LIVE_PREVIEW_BUSY,
+    }
+}
+
 /// One in-flight readback per deck monitor (bank A, bank B) and for the
 /// dome's Inside view.
 pub(crate) static LIVE_DECK_PREVIEW_BUSY: [std::sync::atomic::AtomicBool; 3] = [
@@ -222,10 +239,11 @@ impl App {
     /// A UI mirror reads the last program frame, without advancing simulations
     /// or blocking the event loop while the GPU maps the readback buffer.
     pub(crate) fn start_composite_preview(&mut self, req: &RpcRequest) -> Result<(), String> {
-        if LIVE_PREVIEW_BUSY.swap(true, Ordering::AcqRel) {
+        let busy = composite_tap_permit(string_at(&req.params, &["tap"]).as_deref());
+        if busy.swap(true, Ordering::AcqRel) {
             return Err("composite preview busy; drop this preview frame".to_string());
         }
-        let permit = LiveCapturePermit(&LIVE_PREVIEW_BUSY);
+        let permit = LiveCapturePermit(busy);
         let max_dim = number_at(&req.params, &["max_dim"]).unwrap_or(512.0).round().clamp(16.0, 2048.0) as u32;
         let include_pixels = bool_at(&req.params, &["include_pixels"]).unwrap_or(false);
         // `encoding: "jpeg"` sends a JPEG about a twentieth of the raw size.
@@ -245,12 +263,19 @@ impl App {
             self.send_ok(req.id, json!({ "unchanged": true, "frame_seq": frame_seq, "render_source": "core-output-mirror" }));
             return Ok(());
         }
+        if !preview_workers::has_room() {
+            return Err("preview readback queue is full; drop this preview frame".to_string());
+        }
+        let measure = bool_at(&req.params, &["metrics"]).unwrap_or(false);
         let renderer = self.renderer.as_mut().ok_or("native renderer unavailable")?;
         let frame_index = renderer.creative_frame_index as u64;
-        let pending = renderer.prepare_frame_snapshot_scaled(max_dim, true)?;
+        let mut pending = renderer.prepare_frame_snapshot_scaled(max_dim, true)?;
+        if !measure {
+            pending = pending.without_metrics();
+        }
         let response_tx = self.response_tx.clone();
         let id = req.id;
-        thread::spawn(move || {
+        preview_workers::spawn(move || {
             let _permit = permit;
             let (result, blobs) = ipc_frames::capture_outbound(|| pending.finish().and_then(|frame| {
                 let mut value = match jpeg_quality.filter(|_| include_pixels) {
@@ -290,6 +315,9 @@ impl App {
         }
         let permit = LiveCapturePermit(busy);
         let include_pixels = bool_at(&req.params, &["include_pixels"]).unwrap_or(false);
+        if !preview_workers::has_room() {
+            return Err("preview readback queue is full; drop this preview frame".to_string());
+        }
         let renderer = self.renderer.as_ref().ok_or("native renderer unavailable")?;
         // No deck has drawn since the core started: answer with no pixels
         // rather than an error, so a panel polling an empty deck stays quiet.
@@ -300,9 +328,10 @@ impl App {
             }));
             return Ok(());
         };
+        let pending = if bool_at(&req.params, &["metrics"]).unwrap_or(false) { pending } else { pending.without_metrics() };
         let response_tx = self.response_tx.clone();
         let id = req.id;
-        thread::spawn(move || {
+        preview_workers::spawn(move || {
             let _permit = permit;
             let (result, blobs) = ipc_frames::capture_outbound(|| pending.finish().map(|frame| {
                 let mut value = frame.to_json(include_pixels);
@@ -327,12 +356,26 @@ impl App {
         let max_dim = number_at(params, &["max_dim"])
             .map(|value| value.round().clamp(0.0, 4096.0) as u32)
             .unwrap_or(0);
+        // `encoding: "jpeg"` with a `max_dim`: the frame is scaled on the GPU
+        // and leaves the core as a small JPEG (a preset thumbnail), not as
+        // the whole output in base64 for the page to convert pixel by pixel.
+        let jpeg_quality = string_at(params, &["encoding"])
+            .is_some_and(|value| value.eq_ignore_ascii_case("jpeg"))
+            .then(|| number_at(params, &["quality"]).unwrap_or(85.0).clamp(30.0, 95.0) as u8)
+            .filter(|_| include_pixels);
         self.render_frame_snapshot_texture(params)?;
         let snapshot = {
             let Some(renderer) = self.renderer.as_mut() else {
                 return Err("native renderer has not created a wgpu device".to_string());
             };
-            let snapshot = renderer.frame_snapshot_scaled(include_pixels, max_dim)?;
+            let snapshot = match jpeg_quality {
+                Some(quality) => {
+                    let frame = renderer.read_frame_snapshot_scaled(max_dim)?;
+                    SourcePreviewRequest { width: None, height: None, max_dim, jpeg_quality: Some(quality), include_pixels: true }
+                        .encode(&frame)?
+                }
+                None => renderer.frame_snapshot_scaled(include_pixels, max_dim)?,
+            };
             renderer.poll_gpu_timing();
             snapshot
         };
@@ -624,7 +667,9 @@ impl RenderState {
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                     view_formats: &[],
                 });
-                if targets.len() >= 3 { targets.remove(0); }
+                // Display, exact, scan and one more size live side by side
+                // without recreating each other's target every frame.
+                if targets.len() >= 4 { targets.remove(0); }
                 targets.push((texture, w, h));
                 targets.len() - 1
             }
@@ -701,7 +746,9 @@ impl RenderState {
             self.config.height.max(1),
             "Ghost Render Core Snapshot",
         )?;
-        self.last_frame_metrics = Some(readback.metrics.clone());
+        if let Some(metrics) = readback.metrics.clone() {
+            self.last_frame_metrics = Some(metrics);
+        }
         Ok(readback)
     }
 

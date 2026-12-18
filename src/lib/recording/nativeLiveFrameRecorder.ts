@@ -477,7 +477,6 @@ export async function startNativeRendererLiveFrameRecording(
   const liveClock = !!options.liveClock;
   const fps = Math.max(1, Math.min(60, Math.round(options.fps ?? 30)));
   const namePrefix = options.namePrefix || 'Recording';
-  let restored = false;
   // Live REC of one layer / Screen, or a transparent composition, reads the
   // core's record target or slice output instead of the program output.
   const request = liveClock && (options.source || options.codec)
@@ -485,89 +484,103 @@ export async function startNativeRendererLiveFrameRecording(
     : null;
   const captureSource = request?.captureSource ?? 'output';
   const recordTarget = request ? recordTargetParams(request.source, request.alpha) : null;
-  let sourceSize: { width: number; height: number } | null = null;
-  if (recordTarget) {
-    // One layer, or a composition with transparency, records from a shared
-    // texture, which the core only has on macOS and Windows. On Linux it
-    // refuses at once; say so instead of waiting for a source that never renders.
-    const linux = /Linux/i.test(globalThis.navigator?.userAgent ?? '');
-    const applied = await invoke<unknown>('native_renderer_set_record_target', recordTarget)
-      .catch((error) => { if (linux) return null; throw error; });
-    if (applied == null && linux) {
-      throw new Error('Recording a single layer or transparency is not available on Linux. Record the composition instead.');
+
+  // Start-up is one transaction. Every change it makes to the core (record
+  // target, offline output size) registers its undo before the next await,
+  // so a failure at any step rolls back exactly what had been done. Once the
+  // encoder runs, the running job owns the same undo list.
+  const undo: Array<{ what: string; run: () => Promise<unknown> }> = [];
+  let restorePromise: Promise<void> | null = null;
+  const restoreOnce = (): Promise<void> => (restorePromise ??= (async () => {
+    for (const step of undo.splice(0).reverse()) {
+      try {
+        await step.run();
+      } catch (error) {
+        console.warn(`[Recorder] could not undo ${step.what}:`, error);
+      }
     }
-  }
-  if (captureSource !== 'output') {
     try {
-      sourceSize = await waitForCaptureSource(captureSource);
-    } catch (err) {
-      if (recordTarget) await invoke('native_renderer_set_record_target', { kind: 'none' }).catch(() => {});
-      throw err;
+      await options.restore?.();
+    } catch (error) {
+      console.warn('[Recorder] restore failed:', error);
     }
-  }
+  })());
 
-  const restoreStatus = await getNativeRendererStatus().catch(() => null);
-  // Live REC records the output exactly as it is being presented —
-  // never resize the projector output mid-show.
-  const width = sourceSize ? sourceSize.width : liveClock && restoreStatus
-    ? Math.max(2, Math.round(restoreStatus.output_width))
-    : Math.max(2, Math.round(options.width));
-  const height = sourceSize ? sourceSize.height : liveClock && restoreStatus
-    ? Math.max(2, Math.round(restoreStatus.output_height))
-    : Math.max(2, Math.round(options.height));
-  const restoreOnce = async () => {
-    if (restored) return;
-    restored = true;
-    if (recordTarget) await invoke('native_renderer_set_record_target', { kind: 'none' }).catch(() => {});
-    if (!liveClock && restoreStatus) {
-      await submitNativeRendererCommands([
-        {
-          type: 'set_output',
-          width: restoreStatus.output_width,
-          height: restoreStatus.output_height,
-          refresh_hz: restoreStatus.output_refresh_hz || restoreStatus.target_fps || 60,
-        },
-      ]).catch(() => {});
-    }
-    await options.restore?.();
-  };
-
-  if (!liveClock) {
-    await submitNativeRendererCommands([
-      { type: 'set_output', width, height, refresh_hz: fps },
-    ]);
-  }
-
+  let width = 0;
+  let height = 0;
+  let startedSession: Awaited<ReturnType<typeof startNativeMp4FrameEncoder>> | null = null;
   try {
-    if (!liveClock) await options.prepareFrame?.(0, 0);
-    const probe = await getNativeRendererFrameSnapshot(false, liveClock ? {} : { time: 0, frame_index: 0 });
-    if (
-      (!sourceSize && (probe.width !== width || probe.height !== height)) ||
-      (!liveClock && (probe.dark_frame || Number(probe.nonzero_pixels ?? 0) <= 0))
-    ) {
-      throw new Error(
-        `Native renderer stage capture probe failed (${probe.width}x${probe.height}, dark=${probe.dark_frame}, nonzero=${probe.nonzero_pixels})`,
-      );
+    let sourceSize: { width: number; height: number } | null = null;
+    if (recordTarget) {
+      // One layer, or a composition with transparency, records from a shared
+      // texture, which the core only has on macOS and Windows. On Linux it
+      // refuses at once; say so instead of waiting for a source that never renders.
+      const linux = /Linux/i.test(globalThis.navigator?.userAgent ?? '');
+      undo.push({ what: 'the record target', run: () => invoke('native_renderer_set_record_target', { kind: 'none' }) });
+      const applied = await invoke<unknown>('native_renderer_set_record_target', recordTarget)
+        .catch((error) => { if (linux) return null; throw error; });
+      if (applied == null && linux) {
+        throw new Error('Recording a single layer or transparency is not available on Linux. Record the composition instead.');
+      }
     }
+    if (captureSource !== 'output') sourceSize = await waitForCaptureSource(captureSource);
+
+    const restoreStatus = await getNativeRendererStatus().catch(() => null);
+    // Live REC records the output exactly as it is being presented —
+    // never resize the projector output mid-show.
+    width = sourceSize ? sourceSize.width : liveClock && restoreStatus
+      ? Math.max(2, Math.round(restoreStatus.output_width))
+      : Math.max(2, Math.round(options.width));
+    height = sourceSize ? sourceSize.height : liveClock && restoreStatus
+      ? Math.max(2, Math.round(restoreStatus.output_height))
+      : Math.max(2, Math.round(options.height));
+
+    if (!liveClock) {
+      if (restoreStatus) {
+        undo.push({
+          what: 'the output size',
+          run: () => submitNativeRendererCommands([{
+            type: 'set_output',
+            width: restoreStatus.output_width,
+            height: restoreStatus.output_height,
+            refresh_hz: restoreStatus.output_refresh_hz || restoreStatus.target_fps || 60,
+          }]),
+        });
+      }
+      await submitNativeRendererCommands([{ type: 'set_output', width, height, refresh_hz: fps }]);
+      await options.prepareFrame?.(0, 0);
+      // Offline renders keep the blank-frame check: a dark first frame
+      // means the scene never reached the core.
+      const probe = await getNativeRendererFrameSnapshot(false, { time: 0, frame_index: 0 });
+      if (probe.width !== width || probe.height !== height || probe.dark_frame || Number(probe.nonzero_pixels ?? 0) <= 0) {
+        throw new Error(
+          `Native renderer stage capture probe failed (${probe.width}x${probe.height}, dark=${probe.dark_frame}, nonzero=${probe.nonzero_pixels})`,
+        );
+      }
+    }
+    // Live capture only needs the source's readiness and size, which the
+    // status and the capture source already gave: no frame read for it.
+
+    const nativeStatus = await getNativeRendererStatus();
+    const pixelFormat = nativePixelFormatForOutput(nativeStatus.output_format);
+    const started = await startNativeMp4FrameEncoder({
+      width,
+      height,
+      fps,
+      quality: options.quality ?? 'high',
+      filename: namePrefix,
+      codec: request?.codec.id,
+    }, 0, pixelFormat, captureSource);
+    startedSession = started;
+    undo.push({ what: 'the encoder', run: () => cancelNativeMp4FrameEncoder(started) });
   } catch (err) {
-    await restoreOnce().catch(() => {});
+    await restoreOnce();
     throw err;
   }
-
-  const nativeStatus = await getNativeRendererStatus();
-  const pixelFormat = nativePixelFormatForOutput(nativeStatus.output_format);
-
-  const session = await startNativeMp4FrameEncoder({
-    width,
-    height,
-    fps,
-    quality: options.quality ?? 'high',
-    filename: namePrefix,
-    codec: request?.codec.id,
-  }, 0, pixelFormat, captureSource).catch(async (err) => {
-    await restoreOnce().catch(() => {});
-    throw err;
-  });
+  const session = startedSession!;
+  // The encoder now outlives start-up: its cancel stays with stop/fail, not
+  // with the start-up undo.
+  undo.pop();
 
   const liveControl = (action: 'start' | 'stop' | 'status') => invoke<{ success: boolean; frames: number; error?: string; nativeAudio?: boolean }>(
     'mp4_frame_encoder_live_control', { jobId: session.jobId, action,
@@ -578,7 +591,11 @@ export async function startNativeRendererLiveFrameRecording(
       const result = await liveControl('start');
       if (!result.success) throw new Error(result.error || 'Could not start live recording');
       if (options.nativeAudio) options.onNativeAudioStart?.(result.nativeAudio === true);
-    } catch (error) { await cancelNativeMp4FrameEncoder(session); await restoreOnce(); throw error; }
+    } catch (error) {
+      await cancelNativeMp4FrameEncoder(session).catch((e) => console.warn('[Recorder] could not cancel the encoder:', e));
+      await restoreOnce();
+      throw error;
+    }
   }
 
   let active = true;

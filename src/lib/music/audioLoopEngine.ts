@@ -22,7 +22,7 @@
 
 import { get } from 'svelte/store';
 import type { MusicAudioEngine } from './audioEngine';
-import type { AudioLoopTracks, AudioTrackInfo, AudioTrackState } from './audioLoopTracks';
+import type { AudioLoopTracks, AudioTrackInfo, AudioTrackState, DecodedLoop } from './audioLoopTracks';
 import { holdAt } from './sounds/kit';
 import { FOLLOW_LIMIT, FOLLOW_START, followStep, loopOffset, loopPosition, phaseError, startRate, type FollowState } from './looperMath';
 import { linkLeadSeconds, loopFollowRange } from './linkSync';
@@ -476,27 +476,35 @@ export class AudioLoopEngine implements AudioLoopTracks {
   }
 
   async load(i: number, wav: Uint8Array, bars: number): Promise<boolean> {
+    const decoded = await this.decode(wav);
+    if (!decoded) return false;
+    this.install(i, decoded, bars);
+    return true;
+  }
+
+  async decode(wav: Uint8Array): Promise<DecodedLoop | null> {
     try {
-      const ctx = this.ctx;
-      const copy = wav.slice().buffer;
-      const decoded = await ctx.decodeAudioData(copy);
+      const decoded = await this.ctx.decodeAudioData(wav.slice().buffer);
       const left = new Float32Array(decoded.getChannelData(0));
       const right = new Float32Array(decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : decoded.getChannelData(0));
-      this.clear(i);
-      const t = this.tracks[i];
-      t.cleared = null;
-      t.layers = [[left, right]];
-      t.bars = Math.max(1, Math.round(bars));
-      t.beatMs = (decoded.duration * 1000) / (t.bars * BEATS_PER_BAR);
-      const c = this.clock();
-      t.originBeat = nextBarAt(c.beat);
-      this.rebuild(i, false);
-      t.state = 'stopped';
-      return true;
+      return { left, right, durationSeconds: decoded.duration };
     } catch (err) {
       console.warn('[LoopTracks] Could not load the audio loop:', err);
-      return false;
+      return null;
     }
+  }
+
+  install(i: number, decoded: DecodedLoop, bars: number): void {
+    this.clear(i);
+    const t = this.tracks[i];
+    t.cleared = null;
+    t.layers = [[decoded.left, decoded.right]];
+    t.bars = Math.max(1, Math.round(bars));
+    t.beatMs = (decoded.durationSeconds * 1000) / (t.bars * BEATS_PER_BAR);
+    const c = this.clock();
+    t.originBeat = nextBarAt(c.beat);
+    this.rebuild(i, false);
+    t.state = 'stopped';
   }
 
   /** A track's layers (each the loop's length, stereo) and its timing, for saving with the project. */

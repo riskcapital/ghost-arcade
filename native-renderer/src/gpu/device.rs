@@ -1453,6 +1453,10 @@ impl RenderState {
             native_recorder: None,
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             native_recorder_error: None,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            native_recording_stop: None,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            native_recording_stop_seq: 0,
             texture_share: Default::default(),
             pixelmap_capture: Default::default(),
             ndi_out: Default::default(),

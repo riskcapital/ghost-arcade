@@ -16,6 +16,7 @@
 
 pub(crate) mod post;
 pub(crate) mod rpc;
+pub(crate) mod test_reduce;
 mod preview;
 pub(crate) mod validate;
 #[cfg(test)]

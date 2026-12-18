@@ -41,7 +41,7 @@ import type {
   WLEDGroup,
   WLEDNormalizedPoint,
 } from '../types';
-import { acquireNativeCompositeMirror, compositeMirrorPixels, type CompositeMirrorHandle } from '../sync/nativeCompositeMirror';
+import { acquireNativeCompositeMirror, type CompositeMirrorHandle } from '../sync/nativeCompositeMirror';
 import { calibrateWLEDPixels, fillWLEDTestPattern, sampleWLEDSourcePixels } from '../wled/mapping';
 import { applyWLEDEffects, fixtureLEDTarget, ledEffectBpm } from '../wled/effects';
 import {
@@ -226,6 +226,9 @@ function reconcile() {
       mirror = acquireNativeCompositeMirror({
         maxDim: MIRROR_MAX_DIM,
         fps,
+        // Exact colours on their own small raw tap: a large preview opened
+        // elsewhere can never turn these samples into decoded JPEG.
+        exact: true,
         onFrame: () => { mirrorFresh = true; },
       });
     }
@@ -242,7 +245,7 @@ function captureMirror(): ImageData | null {
   if (!mirrorFresh) return latestFrame;
   const source = mirror.canvas;
   // The mirror's last frame as pixels, when it came raw: no GPU readback.
-  const pixels = compositeMirrorPixels();
+  const pixels = mirror.pixels();
   if (pixels && pixels.width === source.width && pixels.height === source.height) {
     latestFrame = pixels;
     mirrorFresh = false;

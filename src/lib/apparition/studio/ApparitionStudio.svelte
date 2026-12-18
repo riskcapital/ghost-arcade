@@ -321,7 +321,7 @@
   /** What Random is rendering right now ('' when idle). */
   let judging = $state('');
   /** The monitor's latest frame and the scene it showed: the library thumbnail when it is the draft itself. */
-  let lastFrame: { jpeg: string; scene: string } | null = null;
+  let lastFrame: { jpeg: () => string; scene: string } | null = null;
   /** The candidate Random is judging, shown in the monitor while it holds. */
   let judgeStill = $state('');
   // While Random renders its candidates the monitor holds and shows them (one private preview at a time).
@@ -1463,7 +1463,7 @@
   /** The library card's picture: the monitor's frame of this draft, or one rendered for it now. */
   async function thumbnailFor(bundle: NonNullable<typeof result.bundle>): Promise<string | null> {
     const own = result.bundle ? JSON.stringify(apparitionParams(result.bundle)) : '';
-    if (lastFrame && own && lastFrame.scene === own) return lastFrame.jpeg;
+    if (lastFrame && own && lastFrame.scene === own) return lastFrame.jpeg();
     judging = 'Taking a thumbnail';
     try {
       const v = await renderAndJudge(apparitionParams(bundle), () => closed, { settle: 1400, gap: 300 });

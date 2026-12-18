@@ -141,6 +141,9 @@ impl App {
             self.start_video_probe(&req);
             return;
         }
+        if req.method == "apparition_validate" && self.start_apparition_test(&req) {
+            return;
+        }
         if req.method == "prefetch_media" && string_at(&req.params, &["source_type"]).as_deref() == Some("image") {
             if self.image_prefetch_waiters.values().map(Vec::len).sum::<usize>() >= 256 {
                 if req.id != 0 { self.send_error(req.id, "image prefetch request queue is full".to_string()); }
@@ -529,7 +532,7 @@ impl App {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             "native_recording_state" => Ok(self
                 .renderer
-                .as_ref()
+                .as_mut()
                 .map(RenderState::native_recording_state)
                 .unwrap_or_else(|| json!({ "available": false, "active": false }))),
             "set_output_window" => {

@@ -90,6 +90,7 @@ impl RenderState {
         if self.native_recorder.is_some() {
             return Err("a native recording is already running".into());
         }
+        self.clear_finished_recording_stop()?;
         let export = self
             .output_export
             .as_ref()
@@ -128,23 +129,12 @@ impl RenderState {
         };
         if let Err(err) = recorder.encode_shared_texture(&shared_name) {
             // Keep rendering: a recording that fails must not take the show
-            // down. Stop the session and report it through status.
-            self.native_recorder_error = Some(err);
-            self.native_recorder = None;
+            // down. Finalize what was written (off the render thread's
+            // clock) and report it through status.
+            self.native_recorder_error = Some(err.clone());
+            self.begin_native_recording_stop(Some(err));
         }
-    }
-
-    /// Finalize the MP4 and report how many frames it holds.
-    #[cfg(target_os = "windows")]
-    pub(crate) fn stop_native_recording(&mut self) -> Result<(u64, f64), String> {
-        let mut recorder = self
-            .native_recorder
-            .take()
-            .ok_or_else(|| "no native recording is running".to_string())?;
-        // The encoder thread writes what is still queued before finalizing,
-        // so the count is only final afterwards.
-        recorder.finish()?;
-        Ok((recorder.frames_encoded(), recorder.duration_seconds()))
+        self.step_native_recording_stop();
     }
 
     #[cfg(target_os = "macos")]
@@ -157,6 +147,7 @@ impl RenderState {
         if self.native_recorder.is_some() {
             return Err("a native recording is already running".into());
         }
+        self.clear_finished_recording_stop()?;
         let export = self
             .output_export
             .as_ref()
@@ -211,42 +202,94 @@ impl RenderState {
     /// next render when the scene goes static.
     #[cfg(target_os = "macos")]
     pub(crate) fn drain_native_recording(&mut self) {
+        self.step_native_recording_stop();
         let Some(recorder) = self.native_recorder.as_mut() else {
             return;
         };
         if let Err(err) = recorder.drain_completed() {
             // Keep rendering: a failed recording must not take the show down.
-            self.native_recorder_error = Some(err);
-            self.native_recorder = None;
+            self.native_recorder_error = Some(err.clone());
+            self.begin_native_recording_stop(Some(err));
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    pub(crate) fn drain_native_recording(&mut self) {
+        self.step_native_recording_stop();
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     pub(crate) fn drain_native_recording(&mut self) {}
 
-    #[cfg(target_os = "macos")]
-    pub(crate) fn stop_native_recording(&mut self) -> Result<(u64, f64), String> {
-        if self.native_recorder.as_ref().is_some_and(|r| r.has_pending()) {
-            // The last captures belong in the take: let the GPU finish them.
-            let _ = self.device.poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(Duration::from_secs(2)),
-            });
-            self.drain_native_recording();
+    /// Move the running take into a stop job: no more frames are captured
+    /// from here, and the drain and finalize happen without the render loop
+    /// waiting on them. Returns false when nothing was recording.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub(crate) fn begin_native_recording_stop(&mut self, prior_error: Option<String>) -> bool {
+        let Some(recorder) = self.native_recorder.take() else {
+            return false;
+        };
+        self.native_recording_stop_seq += 1;
+        self.native_recording_stop = Some(RecordingStopJob::new(
+            self.native_recording_stop_seq,
+            recorder,
+            Instant::now(),
+            prior_error,
+        ));
+        true
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub(crate) fn step_native_recording_stop(&mut self) {
+        if let Some(job) = self.native_recording_stop.as_mut() {
+            job.step(Instant::now());
         }
-        let mut recorder = self
-            .native_recorder
-            .take()
-            .ok_or_else(|| "no native recording is running".to_string())?;
-        let frames = recorder.frames_encoded();
-        let duration = recorder.duration_seconds();
-        recorder.finish()?;
-        Ok((frames, duration))
+    }
+
+    /// A new take may start once the previous one has a final result.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn clear_finished_recording_stop(&mut self) -> Result<(), String> {
+        if let Some(job) = self.native_recording_stop.as_mut() {
+            if !job.step(Instant::now()).terminal() {
+                return Err("the previous recording is still finishing".into());
+            }
+        }
+        self.native_recording_stop = None;
+        Ok(())
+    }
+
+    /// Stop the take. Returns at once with the stop job; poll
+    /// `native_recording_state` for its one terminal result. Repeating Stop
+    /// returns the same job.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub(crate) fn stop_native_recording(&mut self) -> Result<Value, String> {
+        if !self.begin_native_recording_stop(None) && self.native_recording_stop.is_none() {
+            return Err("no native recording is running".to_string());
+        }
+        // Let completed GPU work land without waiting for any.
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        self.drain_native_recording();
+        let job = self.native_recording_stop.as_ref().expect("stop job exists");
+        let mut reply = job.json();
+        reply["stopping"] = json!(true);
+        Ok(reply)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn native_recording_stop_json(&mut self) -> Value {
+        if self.native_recording_stop.is_none() {
+            return Value::Null;
+        }
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        self.drain_native_recording();
+        self.native_recording_stop.as_ref().map(RecordingStopJob::json).unwrap_or(Value::Null)
     }
 
     #[cfg(target_os = "macos")]
-    pub(crate) fn native_recording_state(&self) -> Value {
+    pub(crate) fn native_recording_state(&mut self) -> Value {
+        let stop = self.native_recording_stop_json();
         json!({
+            "stop": stop,
             "available": true,
             "active": self.native_recorder.is_some(),
             "frames": self.native_recorder.as_ref().map(|r| r.frames_encoded()).unwrap_or(0),
@@ -257,8 +300,10 @@ impl RenderState {
     }
 
     #[cfg(target_os = "windows")]
-    pub(crate) fn native_recording_state(&self) -> Value {
+    pub(crate) fn native_recording_state(&mut self) -> Value {
+        let stop = self.native_recording_stop_json();
         json!({
+            "stop": stop,
             "available": true,
             "active": self.native_recorder.is_some(),
             "frames": self.native_recorder.as_ref().map(|r| r.frames_encoded()).unwrap_or(0),
@@ -425,8 +470,7 @@ impl App {
             .renderer
             .as_mut()
             .ok_or_else(|| "native renderer has not created a wgpu device".to_string())?;
-        let (frames, duration_seconds) = renderer.stop_native_recording()?;
-        Ok(json!({ "stopped": true, "frames": frames, "duration_seconds": duration_seconds }))
+        renderer.stop_native_recording()
     }
 
     /// Layer list for the recording target. A layer or VJ row renders on its

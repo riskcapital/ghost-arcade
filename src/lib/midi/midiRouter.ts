@@ -88,14 +88,25 @@ function rebuildLookup(mappings: MidiMapping[]) {
     }
   }
   lastMappingsRef = mappings;
+  // Retired paths: drop their throttle state and any trailing value still
+  // waiting to be delivered, so a removed or reassigned binding sends nothing.
+  const live = new Set(mappings.map((m) => m.path));
+  for (const [path, timer] of trailingUpdates) {
+    if (live.has(path)) continue;
+    clearTimeout(timer);
+    trailingUpdates.delete(path);
+  }
+  for (const path of lastUpdateTime.keys()) if (!live.has(path)) lastUpdateTime.delete(path);
+  for (const [path, until] of userInteractingPaths) if (!live.has(path) || until < performance.now()) userInteractingPaths.delete(path);
 }
 
-// Subscribe to store changes to rebuild lookup
-midiStore.subscribe(state => {
-  if (state.mappings !== lastMappingsRef) {
-    rebuildLookup(state.mappings);
-  }
-});
+/** The binding as it is now, if `mapping` still stands unchanged (same id,
+ *  message and target). A trailing value checks this before it lands. */
+function stillBound(mapping: MidiMapping): boolean {
+  return (lookupMap.get(`${mapping.type}:${mapping.number}`) ?? []).some((m) => m.id === mapping.id
+    && m.path === mapping.path && m.channel === mapping.channel && m.device === mapping.device && m.clipId === mapping.clipId);
+}
+
 
 // The controllers in use, by name: a mapping learned on one of them answers only it.
 let controlNames: readonly string[] = [];
@@ -126,6 +137,13 @@ const trailingUpdates = new Map<string, ReturnType<typeof setTimeout>>();
 // User interaction suppression: when user is manually dragging a slider,
 // suppress MIDI updates for that path to prevent fighting/jumping
 const userInteractingPaths = new Map<string, number>(); // path -> suppress-until timestamp
+
+// Subscribe to store changes to rebuild lookup (after the throttle state it sweeps).
+midiStore.subscribe(state => {
+  if (state.mappings !== lastMappingsRef) {
+    rebuildLookup(state.mappings);
+  }
+});
 const USER_INTERACT_SUPPRESS_MS = 250;
 
 /** Call this when user starts interacting with a MIDI-mappable control */
@@ -229,6 +247,8 @@ class MidiRouter {
             const at = performance.now();
             lastUpdateTime.set(mapping.path, at);
             if (at < (userInteractingPaths.get(mapping.path) || 0)) return;
+            // Disabled or reassigned in the meantime: the old binding is gone.
+            if (!stillBound(mapping)) return;
             if (!clipScopeAllows(mapping, get(vjClipLauncher))) return;
             this.dispatch(mapping.path, this.convertValue(value, mapping, type), mapping, inputId);
           }, wait));
