@@ -333,6 +333,48 @@ var<private> march_t: f32 = -1.0;
 var<private> next_enter: f32 = 1e5;
 var<private> near_count: u32;
 
+// One segment of the tile, ready to measure: its capsule (ends, radii), its
+// bound, its blob's position (xyz, radius), and seed, colour phase, bead
+// radius (< 0: not a bead) and blob index.
+struct Seg { a: vec4f, b: vec4f, bound: vec4f, pos: vec4f, misc: vec4f }
+// The trace runs as a compute pass (cs_goo): each 8x8 group of pixels lies
+// in one screen tile and reads that tile's segments once into this cache,
+// so marching and shading measure from it, not from the blob buffers. A
+// tile with more segments than fit reads them in place (`cached` false).
+const SEG_CACHE: u32 = 64u;
+var<workgroup> seg_cache: array<Seg, 64>;
+var<private> cached: bool = false;
+var<private> cache_tile: u32 = 0u;
+
+fn seg_load(e: u32) -> Seg {
+    let i = e / 8u;
+    let j = e % 8u;
+    let bp = blobs[i].pos;
+    var s: Seg;
+    s.pos = bp;
+    s.bound = seg_bounds[e];
+    s.misc = vec4f(blobs[i].home.w, blobs[i].vel.w, -1.0, f32(i));
+    if (j == 7u) {
+        s.misc.z = bead_radius(i, bp.w);
+        return s;
+    }
+    let start = select(blobs[i].trail[max(j, 1u) - 1u].xyz, bp.xyz, j == 0u);
+    s.a = vec4f(start, bp.w * mix(1.0, G.strand.x, pow(f32(j) / f32(CAPS), 1.25)));
+    s.b = vec4f(blobs[i].trail[j].xyz, bp.w * mix(1.0, G.strand.x, pow(f32(j + 1u) / f32(CAPS), 1.25)));
+    return s;
+}
+
+// A pixel's list holds cache slots while the tile is cached, else entries.
+fn seg_of(id: u32) -> Seg {
+    if (cached) { return seg_cache[id]; }
+    return seg_load(id);
+}
+
+fn seg_bound_of(id: u32) -> vec4f {
+    if (cached) { return seg_cache[id].bound; }
+    return seg_bounds[id];
+}
+
 struct FullOut { @builtin(position) pos: vec4f };
 
 @vertex
@@ -399,31 +441,23 @@ fn goo(p: vec3f) -> vec2f {
             if (enter_n > march_t) { next_enter = min(next_enter, enter_n); break; }
             continue;
         }
-        let e = entry.x;
-        let i = e / 8u;
-        let j = e % 8u;
-        if (j == 7u) {
+        let sg = seg_of(entry.x);
+        if (sg.misc.z >= 0.0) {
             // Beads ride the flow as hard spheres; they never melt into it.
-            let bp = blobs[i].pos;
-            let db = length(p - bp.xyz) - bead_radius(i, bp.w);
-            if (db < bead) { bead = db; bead_id = i; }
+            let db = length(p - sg.pos.xyz) - sg.misc.z;
+            if (db < bead) { bead = db; bead_id = u32(sg.misc.w); }
             continue;
         }
-        // Only the fields this needs, read in place: a copy of the whole
-        // blob, indexed by segment, would spill to memory every evaluation.
-        let bp = blobs[i].pos;
-        let start = select(blobs[i].trail[max(j, 1u) - 1u].xyz, bp.xyz, j == 0u);
-        let c = Cap(vec4f(start, bp.w * mix(1.0, G.strand.x, pow(f32(j) / f32(CAPS), 1.25))),
-            vec4f(blobs[i].trail[j].xyz, bp.w * mix(1.0, G.strand.x, pow(f32(j + 1u) / f32(CAPS), 1.25))));
+        let c = Cap(sg.a, sg.b);
         // The blend scales with the segment: big bodies fuse softly, fine tips stay crisp.
         let kk = max(min(k, max(c.a.w, c.b.w) * 1.6), 1e-4);
         // A segment whose whole reach is beyond the blend cannot change the result.
-        let cb = seg_bounds[e];
+        let cb = sg.bound;
         if (length(p - cb.xyz) - cb.w > d + kk) { continue; }
-        let di = cap_distance_at(bp, blobs[i].home.w, c, p);
+        let di = cap_distance_at(sg.pos, sg.misc.x, c, p);
         let s = smin(d, di, kk);
         // Blend the phases on the circle so 0.99 and 0.01 meet, not cross.
-        let a = blobs[i].vel.w;
+        let a = sg.misc.y;
         var delta = a - phase;
         delta -= round(delta);
         phase = select(phase + delta * s.y, a, first);
@@ -485,11 +519,47 @@ fn backdrop_color(rd: vec3f) -> vec3f {
     return mix(G.back_low.rgb, G.back_top.rgb, g) * (1.0 + glow) * G.bead.w;
 }
 
-@fragment
-fn fs_goo(in: FullOut) -> GooOut {
+@group(1) @binding(10) var goo_color_out: texture_storage_2d<rgba16float, write>;
+@group(1) @binding(11) var goo_depth_out: texture_storage_2d<r32float, write>;
+
+// The tile a half-resolution pixel's centre falls in (its list's offset).
+fn tile_of(pixel: vec2f) -> u32 {
+    let pxi = min(vec2i(pixel * HALF), vec2i(textureDimensions(depth_copy)) - 1);
+    return (u32(pxi.y) / u32(TILE) * u32(G.screen.z) + u32(pxi.x) / u32(TILE)) * tile_slots();
+}
+
+// The trace over 8x8 half-resolution pixels (16x16 on the full frame, so
+// always inside one 32-pixel tile): the tile's segments read once into the
+// group's cache, then each pixel traced from it.
+const GROUP_W: u32 = 8u;
+const GROUP_H: u32 = 8u;
+@compute @workgroup_size(GROUP_W, GROUP_H, 1)
+fn cs_goo(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wg: vec3u) {
+    let tile = tile_of(vec2f(wg.xy * vec2u(GROUP_W, GROUP_H)) + 0.5);
+    let listed = min(tiles[tile], tile_slots() - 1u);
+    let fits = listed <= SEG_CACHE;
+    if (fits) {
+        for (var k = li; k < listed; k += GROUP_W * GROUP_H) {
+            seg_cache[k] = seg_load(tiles[tile + 1u + k]);
+        }
+    }
+    workgroupBarrier();
+    cached = fits;
+    cache_tile = tile;
+    let size = textureDimensions(goo_color_out);
+    if (any(gid.xy >= size)) { return; }
+    let o = goo_trace(vec2f(gid.xy) + 0.5);
+    textureStore(goo_color_out, gid.xy, o.color);
+    textureStore(goo_depth_out, gid.xy, vec4f(o.depth, 0.0, 0.0, 0.0));
+}
+
+// Nothing traced at this pixel (what the old pass left cleared).
+fn goo_none() -> GooOut { return GooOut(vec4f(0.0), 0.0); }
+
+fn goo_trace(pixel: vec2f) -> GooOut {
     let dims = vec2f(textureDimensions(depth_copy));
     // This half-resolution pixel's centre on the full frame.
-    let px = in.pos.xy * HALF;
+    let px = pixel * HALF;
     let uv = px / dims;
     let ndc = vec4f((uv - 0.5) * vec2f(2.0, -2.0), 1.0, 1.0);
     let far_h = frame.inv_view_proj * ndc;
@@ -509,9 +579,12 @@ fn fs_goo(in: FullOut) -> GooOut {
     // Only the blobs binned into this pixel's screen tile.
     let tile = (u32(pxi.y) / u32(TILE) * u32(G.screen.z) + u32(pxi.x) / u32(TILE)) * tile_slots();
     let listed = min(tiles[tile], tile_slots() - 1u);
+    // The cache holds the group's tile: a pixel in another reads in place.
+    cached = cached && tile == cache_tile;
     for (var j = 0u; j < listed; j++) {
-        let e = tiles[tile + 1u + j];
-        let bb4 = seg_bounds[e];
+        // A cached tile's list holds cache slots; else entries.
+        let e = select(tiles[tile + 1u + j], j, cached);
+        let bb4 = seg_bound_of(e);
         let c = bb4.xyz;
         let rad = bb4.w;
         // The list runs in depth bands, nearest first, and a ray meets a
@@ -541,7 +614,7 @@ fn fs_goo(in: FullOut) -> GooOut {
         t0 = min(t0, enter);
         t1 = max(t1, exit);
     }
-    if (near_count == 0u) { discard; }
+    if (near_count == 0u) { return goo_none(); }
     t1 = min(t1, t_scene);
 
     var t = t0;
@@ -555,15 +628,14 @@ fn fs_goo(in: FullOut) -> GooOut {
         t += max(min(d * 0.85, next_enter - t + 0.0005), 0.0008);
         if (t > t1) { break; }
     }
-    if (!hit) { discard; }
+    if (!hit) { return goo_none(); }
     march_t = -1.0;
     let p = ro + rd * t;
     // Shading only looks around the hit: keep the segments within reach of
     // it, so the normal, occlusion, shadow and thickness samples stay cheap.
     var kept = 0u;
     for (var j = 0u; j < near_count; j++) {
-        let e = near[j].x;
-        let bb = seg_bounds[e];
+        let bb = seg_bound_of(near[j].x);
         if (length(p - bb.xyz) - bb.w < SHADE_REACH) {
             near[kept] = near[j];
             kept += 1u;

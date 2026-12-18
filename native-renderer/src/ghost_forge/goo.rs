@@ -300,6 +300,8 @@ struct Uniform {
 pub(crate) struct Engine {
     /// Pixels a side of a screen tile (the shader's `TILE`).
     tile: u32,
+    /// The trace's group of pixels (the shader's `GROUP_W` x `GROUP_H`).
+    group: (u32, u32),
     /// Ping-pong: the step reads one and writes the other (`current`
     /// holds this frame's blobs after the step).
     blobs: [wgpu::Buffer; 2],
@@ -310,7 +312,9 @@ pub(crate) struct Engine {
     step: wgpu::ComputePipeline,
     /// `step_groups[k]` reads `blobs[k]` and writes `blobs[1 - k]`.
     step_groups: [wgpu::BindGroup; 2],
-    draw: wgpu::RenderPipeline,
+    /// The trace (cs_goo) and its group's layout.
+    draw: wgpu::ComputePipeline,
+    trace_layout: wgpu::BindGroupLayout,
     draw_layout: wgpu::BindGroupLayout,
     bin: wgpu::ComputePipeline,
     composite: wgpu::RenderPipeline,
@@ -365,6 +369,11 @@ fn sources() -> (String, String, String) {
     (step, draw, bin)
 }
 
+/// A `const NAME: u32 = Nu;` from the shader (8 when absent).
+fn shader_u32(source: &str, name: &str) -> u32 {
+    source.split_once(&format!("const {name}: u32 = ")).and_then(|(_, rest)| rest.split_once("u;")).and_then(|(n, _)| n.trim().parse().ok()).unwrap_or(8)
+}
+
 /// Pixels a side of a screen tile: the shader's `TILE`, read from it.
 fn tile_px(source: &str) -> u32 {
     source.split_once("const TILE: f32 = ").and_then(|(_, rest)| rest.split_once(';')).and_then(|(n, _)| n.trim().parse::<f32>().ok()).map_or(32, |n| n as u32)
@@ -387,6 +396,7 @@ impl Engine {
         let module = |label: &str, src: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
         let (step_src, draw_src, bin_src) = sources();
         let tile = tile_px(&draw_src);
+        let group = (shader_u32(&draw_src, "GROUP_W"), shader_u32(&draw_src, "GROUP_H"));
         let step_module = module("Goo Step", step_src);
         let draw_module = module("Goo Draw", draw_src);
         let bin_module = module("Goo Bin", bin_src);
@@ -463,22 +473,38 @@ impl Engine {
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bin_layout)], immediate_size: 0 })),
             module: &bin_module, entry_point: Some("bin"), compilation_options: Default::default(), cache: None,
         });
-        let draw = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Goo Draw"),
-            layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(lit_layout), Some(&draw_layout)], immediate_size: 0 })),
-            vertex: wgpu::VertexState { module: &draw_module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &draw_module, entry_point: Some("fs_goo"), compilation_options: Default::default(),
-                targets: &[
-                    Some(wgpu::ColorTargetState { format: GOO_COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL }),
-                    Some(wgpu::ColorTargetState { format: GOO_DEPTH, blend: None, write_mask: wgpu::ColorWrites::ALL }),
-                ],
-            }),
-            multiview_mask: None,
-            cache: None,
+        // The trace: a compute pass over the half-resolution frame (cs_goo).
+        let comp = wgpu::ShaderStages::COMPUTE;
+        let trace_texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
+            binding, visibility: comp,
+            ty: wgpu::BindingType::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+            count: None,
+        };
+        let trace_buffer = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: comp, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None };
+        let written = |binding, format| wgpu::BindGroupLayoutEntry {
+            binding, visibility: comp,
+            ty: wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format, view_dimension: wgpu::TextureViewDimension::D2 },
+            count: None,
+        };
+        let trace_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Goo Trace"),
+            entries: &[
+                super::uniform_layout_entry(0, comp),
+                trace_buffer(1),
+                trace_texture(2, wgpu::TextureSampleType::Float { filterable: true }),
+                trace_texture(3, wgpu::TextureSampleType::Depth),
+                wgpu::BindGroupLayoutEntry { binding: 4, visibility: comp, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                trace_texture(5, wgpu::TextureSampleType::Float { filterable: true }),
+                trace_buffer(6),
+                trace_buffer(8),
+                written(10, GOO_COLOR),
+                written(11, GOO_DEPTH),
+            ],
+        });
+        let draw = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("Goo Trace"),
+            layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(lit_layout), Some(&trace_layout)], immediate_size: 0 })),
+            module: &draw_module, entry_point: Some("cs_goo"), compilation_options: Default::default(), cache: None,
         });
         let stage_pipeline = |label: &str, entry: &str, blend: Option<wgpu::BlendState>, write: bool| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
@@ -531,7 +557,8 @@ impl Engine {
         }).create_view(&Default::default());
         Self {
             tile,
-            blobs, current: 0, bounds, uniform, step, step_groups, draw, draw_layout, bin, bin_layout, tiles: None, composite, composite_layout, half: None,
+            group,
+            blobs, current: 0, bounds, uniform, step, step_groups, draw, trace_layout, draw_layout, bin, bin_layout, tiles: None, composite, composite_layout, half: None,
             backdrop, hero, hero_glow, hero_state: [0.0; 3],
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
@@ -713,29 +740,30 @@ impl Engine {
             let make = |label: &str, format| device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label), size: wgpu::Extent3d { width: hw, height: hh, depth_or_array_layers: 1 },
                 mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
+                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
             }).create_view(&Default::default());
             self.half = Some((hw, hh, make("Goo Half Colour", GOO_COLOR), make("Goo Half Depth", GOO_DEPTH)));
         }
         let Some((_, _, half_color, half_depth)) = self.half.as_ref() else { return };
         let slot = crate::pass_timing::slot("goo");
         {
-            let clear = |view| Some(wgpu::RenderPassColorAttachment {
-                view, resolve_target: None, depth_slice: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }), store: wgpu::StoreOp::Store },
-            });
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Goo"),
-                color_attachments: &[clear(half_color), clear(half_depth)],
-                depth_stencil_attachment: None,
-                timestamp_writes: crate::pass_timing::render_writes(&slot),
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            let trace_group = crate::gpu_object_cache::bind_group(device, Some("Goo Trace"), &self.trace_layout, &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: self.blobs[self.current].as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(cv) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(dv) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(picture.unwrap_or(&self.blank)) },
+                wgpu::BindGroupEntry { binding: 6, resource: tiles.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: self.bounds.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(half_color) },
+                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(half_depth) },
+            ]);
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Goo"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
             pass.set_pipeline(&self.draw);
             pass.set_bind_group(0, lit_group, &[]);
-            pass.set_bind_group(1, &group, &[]);
-            pass.draw(0..3, 0..1);
+            pass.set_bind_group(1, &trace_group, &[]);
+            pass.dispatch_workgroups(hw.div_ceil(self.group.0), hh.div_ceil(self.group.1), 1);
         }
         let composite = crate::gpu_object_cache::bind_group(device, Some("Goo Composite"), &self.composite_layout, &[
             wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(half_color) },
@@ -874,6 +902,6 @@ mod tests {
     fn the_shader_splits_into_a_step_and_a_draw() {
         let (head, rest) = SHADER.split_once("@compute").unwrap();
         assert!(head.contains("struct Blob"));
-        assert!(rest.contains("// ── Drawing") && rest.contains("fn fs_goo"));
+        assert!(rest.contains("// ── Drawing") && rest.contains("fn cs_goo"));
     }
 }
