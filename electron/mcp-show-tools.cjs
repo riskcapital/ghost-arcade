@@ -13,7 +13,7 @@ const SHOW_TOOLS = [
     name: 'edit_vj_deck',
     description:
       'VJ decks A and B: list the grid, put a clip in a cell (from a mapping layer you built, an ISF shader, imported '
-      + 'media or a GPU shader / Specter), clear it, add or remove the last column or layer, set autopilot, '
+      + 'media, a GPU shader / Specter or a Map Blocks look or preset), clear it, add or remove the last column or layer, set autopilot, '
       + 'transitions, launch quantization and the crossfader, and fire clips and columns. Edits undo with '
       + 'history_action scope "journal". See get_schema("vj").',
     inputSchema: {
@@ -26,7 +26,7 @@ const SHOW_TOOLS = [
         },
         deck: { type: 'string', enum: ['A', 'B'] },
         layer: { type: 'integer' }, column: { type: 'integer' },
-        source: { type: 'object', description: '{ kind: layer, layerId } | { kind: shader, ref, params? } | { kind: media, ref } | { kind: gpu|specter, ref, params? }' },
+        source: { type: 'object', description: '{ kind: layer, layerId } | { kind: shader, ref, params? } | { kind: media, ref } | { kind: gpu|specter, ref, params? } | { kind: map-blocks, look, params? }' },
         name: { type: 'string' },
         transition: { type: 'object', description: '{ duration s, style }' },
         autopilot: { type: ['object', 'null'] },

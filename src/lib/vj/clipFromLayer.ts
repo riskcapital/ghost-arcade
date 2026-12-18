@@ -3,12 +3,14 @@
  *
  * The clip carries a copy of the layer's content, so it plays the same
  * native graph the layer does (Lines, Light Painting, the Interactive
- * world, a Color fill, and the content kinds VJ clips already had) and
+ * world, a Color fill, a Map Blocks wall, and the content kinds VJ clips
+ * already had) and
  * keeps playing whatever later happens to the layer.
  */
 import type { Layer } from '../types';
 import type { VJClip } from '../stores/vjClipLauncher';
 import { generateUUID } from '../utils/uuid';
+import { mapBlocksClip } from './mapBlocksClip';
 
 /** The drag type a Mapping layer row sets: its layer id. */
 export const MAPPING_LAYER_DRAG_TYPE = 'application/x-ghost-mapping-layer';
@@ -30,6 +32,11 @@ export function clipFromMappingLayer(layer: Layer): VJClip | null {
       return layer.linesContent ? { ...base, type: 'lines', linesContent: copy(layer.linesContent) } : null;
     case 'lightpainting':
       return layer.lightPaintingContent ? { ...base, type: 'lightpainting', lightPaintingContent: copy(layer.lightPaintingContent) } : null;
+    case 'map-blocks':
+      // A snapshot of the wall: its own geometry and look from now on.
+      return layer.mapBlocksContent
+        ? mapBlocksClip({ id: base.id, name: layer.name, content: layer.mapBlocksContent, sourceLayerId: layer.id })
+        : null;
     case 'color':
       return layer.colorContent ? { ...base, type: 'color', colorContent: copy(layer.colorContent) } : null;
     case 'interactive': {

@@ -165,6 +165,7 @@
           <label class="toggle-row">
             <span>{param.label}</span>
             <input type="checkbox" checked={!!paramValue(param)}
+              disabled={!!param.keepOne && !!paramValue(param) && param.keepOne.every((key) => key === param.key || !(content.params[key] ?? shaderDef?.defaultParams[key]))}
               onchange={(event) => setParam(param.key, (event.target as HTMLInputElement).checked)} />
           </label>
         {:else if param.kind === 'select'}

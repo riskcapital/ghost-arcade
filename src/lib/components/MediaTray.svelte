@@ -181,7 +181,16 @@
     videoHeight?: number;
   };
 
-  type VJTrayAddPayload = VJTrayLiveSourcePayload | VJTrayPluginPayload | VJTrayCreatorPayload | VJTrayMediaPayload;
+  type VJTrayMapBlocksPayload = {
+    id: string;
+    type: 'map-blocks';
+    name: string;
+    src?: string;
+    mapBlocksContent: unknown;
+    mapBlocksLookId?: string;
+  };
+
+  type VJTrayAddPayload = VJTrayLiveSourcePayload | VJTrayPluginPayload | VJTrayCreatorPayload | VJTrayMediaPayload | VJTrayMapBlocksPayload;
 
   // Apply an integrated plugin to the selected layer
   async function applyPluginToLayer(plugin: PluginManifest) {
@@ -5049,7 +5058,7 @@
     {:else if activeTab === 'shaders' && !pickTitle && fxMode === 'specters'}
       <MediaTraySpecters {vjMode} onVJAdd={vjMode ? (payload) => onVJAddPayload?.(payload) : null} />
     {:else if activeTab === 'shaders' && !pickTitle && fxMode === 'blocks'}
-      <MediaTrayMapBlocks />
+      <MediaTrayMapBlocks {vjMode} onVJAdd={vjMode ? (payload) => onVJAddPayload?.(payload) : null} />
     {:else if activeTab === 'sources'}
       <!-- Live Sources Panel -->
       <div class="sources-panel">

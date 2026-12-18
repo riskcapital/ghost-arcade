@@ -16,6 +16,7 @@
 
 import type { IntegratedEffectType } from '../types';
 import { DANCER_LIBRARY, DEFAULT_DANCER } from '$lib/dancer/catalog';
+import { BODY_OPTIONS } from '$lib/dancer/bodies';
 import { STUDIO_PLUGIN_ID, defaultStudioSource } from '../music/studioPlugin';
 import type { AddonProductId } from '../addons/addonAccess';
 import { VIDEOSYNTH_DEFAULTS, VIDEOSYNTH_PARAMS } from '../videosynth/patch';
@@ -764,6 +765,9 @@ registerPlugin({
       showWhen: { param: 'handfxInput', values: ['dancer'] } },
     { name: 'Mirror', param: 'handfxDancerMirror', type: 'toggle', default: false,
       showWhen: { param: 'handfxInput', values: ['dancer'] } },
+    { name: 'Body', param: 'handfxBody', type: 'select', default: 'auto',
+      options: BODY_OPTIONS.map(([value, label]) => ({ value, label })),
+      showWhen: { param: 'handfxMode', values: ['phantombody', 'bodywaves', 'bodyribbons', 'bodyecho', 'bodydust'] } },
     { name: 'Palette', param: 'handfxPalette', type: 'select', default: 'ocean', options: [
       { value: 'ocean', label: 'Deep Ocean' }, { value: 'ember', label: 'Ember Gold' },
       { value: 'orchid', label: 'Ultraviolet' }, { value: 'acid', label: 'Acid Green' },
@@ -865,6 +869,7 @@ registerPlugin({
     handfxDancerSize: 0.75,
     handfxDancerFacing: 0,
     handfxDancerMirror: false,
+    handfxBody: 'auto',
     handfxPalette: 'ocean',
     handfxBrightness: 1,
     handfxScale: 1,

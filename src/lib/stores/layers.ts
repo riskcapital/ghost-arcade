@@ -32,6 +32,7 @@ import { normalizeStoredSVGContent } from '../svg/svgContentDefaults';
 import { SVG_AUTOMATABLE_PARAM_MAP, svgParamValue } from '../svg/svgParamSchema';
 import { createLayer, createProject, createDefaultCorners, createLinesLayer, createSVGLayer, createColorLayer, createLightPaintingLayer, createAdvLightPaintingLayer, createTextLayer, createSplatLayer, createDefaultSVGContent, createDefaultCropRegion, createDefaultLayerShape, createDefaultVJModeState, createDefaultMappingCompositionState, createDefaultTimeline, generateUUID, createDefaultModel3DContent, createDefaultEdgeEffect, convertShapeToCustom, createGroupLayer, createDefaultPixelFXContent, createDefaultGPULayerContent, VJ_MIX_SOURCE_INDEX } from '../types';
 import { createDefaultMapBlocksContent, normalizeMapBlocksContent } from '../forge/mapBlocks';
+import { portableMapBlocksContent } from '../vj/mapBlocksClip';
 import type { EdgeLookRef, GroupConfig, LookParams, Surface } from '../types';
 import { instantiateEdgeEffects } from './edgeEffectPresets';
 import { buildLookEffects, lookPalette, normalizeLookParams } from '../looks/edgeLooks';
@@ -6364,6 +6365,9 @@ void main() {
           linesContent: clip.linesContent,
           lightPaintingContent: clip.lightPaintingContent,
           colorContent: clip.colorContent,
+          // Map Blocks clips keep their own wall inline.
+          mapBlocksContent: clip.mapBlocksContent,
+          mapBlocksLookId: clip.mapBlocksLookId,
           forgeWorld: clip.forgeWorld,
           sourceLayerId: clip.sourceLayerId,
           // Preset clips fire a saved composition by id.
@@ -7229,6 +7233,8 @@ void main() {
               linesContent: clipType === 'lines' && clip.linesContent && typeof clip.linesContent === 'object' ? clip.linesContent : undefined,
               lightPaintingContent: clipType === 'lightpainting' && clip.lightPaintingContent && typeof clip.lightPaintingContent === 'object' ? clip.lightPaintingContent : undefined,
               colorContent: clipType === 'color' && clip.colorContent && typeof clip.colorContent === 'object' ? clip.colorContent : undefined,
+              mapBlocksContent: clipType === 'map-blocks' ? portableMapBlocksContent(clip.mapBlocksContent) : undefined,
+              mapBlocksLookId: clipType === 'map-blocks' && typeof clip.mapBlocksLookId === 'string' ? clip.mapBlocksLookId : undefined,
               forgeWorld: clipType === 'ghworld' && clip.forgeWorld && typeof clip.forgeWorld.id === 'string' ? { id: clip.forgeWorld.id, name: typeof clip.forgeWorld.name === 'string' ? clip.forgeWorld.name : undefined } : undefined,
               sourceLayerId: typeof clip.sourceLayerId === 'string' ? clip.sourceLayerId : undefined,
               presetId: clip.presetId,

@@ -264,6 +264,9 @@ pub(crate) struct FieldDesc {
     pub(crate) picture: Option<String>,
     /// Flocking agents: the first this many join the neighbour grid.
     pub(crate) agents: u32,
+    /// A dancer body the particles live on (target mode 4, topology 4;
+    /// particle_field_skin.rs), by id.
+    pub(crate) skin: Option<String>,
 }
 
 impl FieldDesc {
@@ -376,7 +379,8 @@ impl FieldDesc {
             shares: { let s = vec4(d, "shares", [0.06, 0.4, 0.0, 0.0]); [s[0], s[1]] },
         });
         let picture = v.get("pictureSource").and_then(Value::as_str).filter(|s| s.starts_with("layer-frame:")).map(str::to_string);
-        Self { spec, start, morph, dye, modes, seed: num(v, "seed", 0.0, 1e9, 1.0) as u32, picture, agents }
+        let skin = v.get("skin").and_then(Value::as_str).filter(|id| super::particle_field_skin::body(id).is_some()).map(str::to_string);
+        Self { spec, start, morph, dye, modes, seed: num(v, "seed", 0.0, 1e9, 1.0) as u32, picture, agents, skin }
     }
 
     /// What can't change without rebuilding the field.
@@ -399,9 +403,9 @@ impl FieldDesc {
             format!("{:?}", self.start)
         };
         format!(
-            "{}|{:?}|{}|{:?}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}|{}|{}|{}",
+            "{}|{:?}|{}|{:?}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}|{}|{}|{}|{:?}",
             s.count, self.modes, s.neighbours, s.volume_res, s.mesh_shape, s.wire_shape, start, self.morph, self.dye, self.seed,
-            s.target[0], s.conn[1], plane, s.cell,
+            s.target[0], s.conn[1], plane, s.cell, self.skin,
         )
     }
 
@@ -454,6 +458,17 @@ impl FieldDesc {
                 _ => [1.0, 1.0, 1.0],
             };
             init.home_b.push([goal[0], goal[1], goal[2], pack_color(color)]);
+        }
+        // A dancer body: each particle's rest place on the skin and its bones
+        // (home: xyz + packed bones; home_b: the first two weights, colour kept).
+        if let Some(body) = self.skin.as_deref().and_then(super::particle_field_skin::body) {
+            let mut srng = Rng(0x5eed_b0d1_u64 ^ u64::from(self.seed));
+            for k in 0..init.home.len() {
+                let s = body.sample(&mut srng, 0.03);
+                init.home[k] = [s.pos[0], s.pos[1], s.pos[2], s.bones];
+                let colour = init.home_b[k][3];
+                init.home_b[k] = [s.weights[0], s.weights[1], 0.0, colour];
+            }
         }
         init
     }

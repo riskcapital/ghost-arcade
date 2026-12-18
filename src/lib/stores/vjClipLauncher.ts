@@ -22,6 +22,9 @@ import { videoBeatFit } from '../media/videoBeatFit';
 import { writable, derived, get, type Readable } from 'svelte/store';
 import { clipFilePath } from '../vj/clipFiles';
 import { forgeWorldGpuContent } from '../forge/forgeMatter';
+import { normalizeMapBlocksContent, type MapBlocksContent } from '../forge/mapBlocks';
+import { portableMapBlocksContent } from '../vj/mapBlocksClip';
+import { apparitionAvailable } from '../features';
 import { pathToFileUrl } from '../storage/assetRegistry';
 import type { BlendMode, Layer, MediaSource, Effect, JSAnimationSource, IntegratedEffectSource, SplatContent, Model3DContent, GPULayerContent, TextContent, SVGContent, ISFInputDef, LinesContent, LightPaintingContent, ColorContent } from '../types';
 import { createDefaultSplatContent, createDefaultModel3DContent, createDefaultGPULayerContent, createDefaultTextContent, createDefaultSVGContent } from '../types';
@@ -112,7 +115,7 @@ export interface VJClip {
   transitionStyle?: CrossfaderTransition;
   id: string;
   type: 'shader' | 'video' | 'image' | 'threejs' | 'p5js' | 'jsanimation' | 'synthvision' | 'spout' | 'effect' | 'splat' | 'model3d' | 'gpu' | 'text' | 'svg' | 'preset' | 'slide'
-    | 'lines' | 'lightpainting' | 'interactive' | 'color' | 'ghworld';
+    | 'lines' | 'lightpainting' | 'interactive' | 'color' | 'ghworld' | 'map-blocks';
   /** Clips made from a Mapping layer (dragged onto a clip slot): the layer
    *  they copy. Its content travels with the clip (linesContent and the
    *  others below), so the clip plays even if the layer changes or goes. */
@@ -247,6 +250,11 @@ export interface VJClip {
   lightPaintingContent?: LightPaintingContent;
   // For Color clips: the fill
   colorContent?: ColorContent;
+  /** For Map Blocks clips: the clip's own wall (its whole saved Map Blocks
+   *  state). Every clip has its own copy; see vj/mapBlocksClip.ts. */
+  mapBlocksContent?: MapBlocksContent;
+  /** The look (or `user:<preset id>`) the clip was made from, for its picture. */
+  mapBlocksLookId?: string;
   // Interactive clips carry their world in effectSource (performer-world
   // or scene3d), as the Interactive layer does.
   /** For 'ghworld' clips: the Forge world they play. A Glass & Liquid preset
@@ -987,6 +995,8 @@ const forgeWorldClips = new WeakMap<VJClip, VJClip | null>();
  */
 function playableClip(clip: VJClip | null | undefined): VJClip | null {
   if (!clip) return null;
+  // The Apparition engine draws Map Blocks; a build without it plays nothing.
+  if (clip.type === 'map-blocks') return clip.mapBlocksContent && apparitionAvailable() ? clip : null;
   if (clip.type !== 'ghworld') return clip;
   if (!forgeWorldClips.has(clip)) {
     const content = forgeWorldGpuContent(clip.forgeWorld?.id);
@@ -1004,7 +1014,8 @@ function mediaTypeForClip(clip: VJClip): 'shader' | 'video' | 'image' | 'threejs
   if (clip.type === 'spout') return 'spout';
   if (clip.type === 'effect' || clip.type === 'interactive') return 'effect';
   if (clip.type === 'gpu' || clip.type === 'text' || clip.type === 'svg'
-    || clip.type === 'lines' || clip.type === 'lightpainting' || clip.type === 'color' || clip.type === 'ghworld') return 'color';
+    || clip.type === 'lines' || clip.type === 'lightpainting' || clip.type === 'color' || clip.type === 'ghworld'
+    || clip.type === 'map-blocks') return 'color';
   return 'image';
 }
 
@@ -1838,6 +1849,12 @@ function createVJClipLauncherStore() {
             videoElementCache.set(clip.id, videoEl);
           }
           clip.videoElement = videoEl;
+        }
+
+        // Every Map Blocks clip owns its wall: a copy dropped, filled or
+        // pasted from another clip never shares the other's content.
+        if (clip && clip.type === 'map-blocks') {
+          clip = { ...clip, mapBlocksContent: portableMapBlocksContent(clip.mapBlocksContent) };
         }
 
         // If setting a threejs clip (built-in), create/get the iframe context
@@ -3102,6 +3119,24 @@ function createVJClipLauncherStore() {
         };
         newLayerStates[layerIndex] = { ...newLayerStates[layerIndex], activeClip: newClip };
 
+        const placed = placeActiveClipEdit(state, deck, layerIndex, activeClip.id, newClip);
+        const next = withDeck(state, deck, newLayerStates, placed?.grid);
+        return placed ? { ...next, blocks: placed.blocks } : next;
+      });
+    },
+
+    /** Edit the playing Map Blocks clip's own wall (saved with the clip). */
+    updateActiveClipMapBlocksContent(layerIndex: number, updates: Partial<MapBlocksContent>, deck: VJDeck = 'A') {
+      edit(state => {
+        const newLayerStates = [...pickLayerStates(state, deck)];
+        if (layerIndex < 0 || layerIndex >= newLayerStates.length) return state;
+        const activeClip = newLayerStates[layerIndex]?.activeClip;
+        if (!activeClip || activeClip.type !== 'map-blocks') return state;
+        const newClip: VJClip = {
+          ...activeClip,
+          mapBlocksContent: portableMapBlocksContent({ ...normalizeMapBlocksContent(activeClip.mapBlocksContent), ...updates }),
+        };
+        newLayerStates[layerIndex] = { ...newLayerStates[layerIndex], activeClip: newClip };
         const placed = placeActiveClipEdit(state, deck, layerIndex, activeClip.id, newClip);
         const next = withDeck(state, deck, newLayerStates, placed?.grid);
         return placed ? { ...next, blocks: placed.blocks } : next;
@@ -4804,6 +4839,27 @@ export interface ActiveVJLayer {
 }
 
 /** Shared conversion preserves each outgoing clip's exact source and geometry. */
+const launchedMapBlocks = new WeakMap<VJClip, MapBlocksContent>();
+
+/**
+ * The wall a launched Map Blocks clip plays. A Once wall plays from the start
+ * at every launch (its trigger token moves with the launch); the others run
+ * on as they are. One object per launched clip, so its identity holds frame
+ * to frame.
+ */
+function launchedMapBlocksContent(clip: VJClip): MapBlocksContent | null {
+  if (!clip.mapBlocksContent) return null;
+  let content = launchedMapBlocks.get(clip);
+  if (!content) {
+    const c = clip.mapBlocksContent;
+    content = c.playMode === 'once' && c.playing
+      ? { ...c, playOrigin: (Math.round(c.playOrigin) + (clip._launchGeneration ?? 0)) % 1e6 }
+      : c;
+    launchedMapBlocks.set(clip, content);
+  }
+  return content;
+}
+
 export function buildVJClipLayer(activeLayer: ActiveVJLayer, launcherState: VJClipLauncherState, sequencerState: VJLayerSequencerState): Layer {
   const vjLayerIndex = activeLayer.layerIndex;
   const clip = activeLayer.clip;
@@ -4986,6 +5042,8 @@ export function buildVJClipLayer(activeLayer: ActiveVJLayer, launcherState: VJCl
   else if (clip.type === 'lightpainting') layerType = 'lightpainting';
   else if (clip.type === 'interactive') layerType = 'interactive';
   else if (clip.type === 'color') layerType = 'color';
+  // A Map Blocks clip is drawn by the same Forge route as a Map Blocks layer.
+  else if (clip.type === 'map-blocks') layerType = 'map-blocks';
 
   // Create Layer object with all required properties.
   // ID includes the bank suffix when in dual-bank mode so the render
@@ -5068,6 +5126,7 @@ export function buildVJClipLayer(activeLayer: ActiveVJLayer, launcherState: VJCl
     svgContent: clip.type === 'svg' ? (clip.svgContent || createDefaultSVGContent()) : null,
     colorContent: clip.type === 'color' ? (clip.colorContent ?? null) : null,
     lightPaintingContent: clip.type === 'lightpainting' ? (clip.lightPaintingContent ?? null) : null,
+    mapBlocksContent: clip.type === 'map-blocks' ? launchedMapBlocksContent(clip) : null,
     advLightPaintingContent: null,
     textContent: clip.type === 'text' ? (clip.textContent || createDefaultTextContent()) : null,
     splatContent: clip.type === 'splat' ? (clip.splatContent || createDefaultSplatContent()) : null,
