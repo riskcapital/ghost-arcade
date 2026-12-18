@@ -156,14 +156,19 @@ fn sd_block(bi: u32, p: vec3f) -> f32 {
   return min(max(w.x, w.y), 0.0) + length(max(w, vec2f(0.0)));
 }
 
-fn world_sdf(p: vec3f) -> f32 {
+// The surfaces themselves (wall or ground, floor ledge, blocks), without the
+// invisible front pane: what a ray from the projector can land on.
+fn surface_sdf(p: vec3f) -> f32 {
   var d = 1.0e9;
   if (dot(phys.plane.xyz, phys.plane.xyz) > 0.5) { d = dot(p, phys.plane.xyz) - phys.plane.w; }  // the wall or ground
-  if (phys.room.x < 0.5) {
-    if (phys.bounds.x > 0.0) { d = min(d, phys.bounds.x - p.z); }   // the front pane
-    if (p.z < phys.bounds.w) { d = min(d, p.y - phys.bounds.y); }   // the floor ledge
-  }
+  if (phys.room.x < 0.5 && p.z < phys.bounds.w) { d = min(d, p.y - phys.bounds.y); }   // the floor ledge
   for (var i = 0u; i < u32(phys.counts.z); i++) { d = min(d, sd_block(i, p)); }
+  return d;
+}
+
+fn world_sdf(p: vec3f) -> f32 {
+  var d = surface_sdf(p);
+  if (phys.room.x < 0.5 && phys.bounds.x > 0.0) { d = min(d, phys.bounds.x - p.z); }   // the front pane
   return d;
 }
 
@@ -1931,8 +1936,11 @@ fn in_front(p: vec3f, r: f32) -> vec3f {
   let far = length(to);
   let dir = to / max(far, 1e-6);
   var t = 0.0;
+  // The surfaces only: the projector stands beyond the front pane, so with
+  // the pane in the march every ray stopped at the eye and the liquid was
+  // thrown back into the lens (it drew nothing).
   for (var k = 0; k < 24; k++) {
-    let d = world_sdf(eye + dir * t);
+    let d = surface_sdf(eye + dir * t);
     if (d < 1.0e-3 || t > far) { break; }
     t += d;
   }
