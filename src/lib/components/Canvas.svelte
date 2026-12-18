@@ -7,6 +7,8 @@
   import { get } from 'svelte/store';
   import { surfaceTestCards } from '../stores/mappingTools';
   import { withSurfaceTestCards } from '../utils/surfaceTestCard';
+  import { waitForVideoReady } from '../utils/waitForVideoReady';
+  import { createLoopGuard } from '../utils/loopGuard';
   import { engineNowMs } from '../recording/renderClock';
   import { RenderEngine, loadImageTexture, createVideoTexture, getThreeJSIframeContext, createThreeJSIframeContext, disposeThreeJSIframeContext, getJSAnimationContext, createJSAnimationContext, disposeJSAnimationContext } from '../renderer/engine';
   import { project, layers, compositions } from '../stores/layers';
@@ -814,6 +816,9 @@
   let canvas: HTMLCanvasElement;
   let engine: RenderEngine | null = null;
   let animationId: number;
+  /** Teardown flag and the browser loop's error back-off, kept apart from
+   *  the animation frame: nothing schedules a frame or waits on media after it. */
+  const loopGuard = createLoopGuard();
   let containerEl: HTMLDivElement;
   let wrapperEl: HTMLDivElement;
   let outputOverlayCanvas: HTMLCanvasElement;
@@ -4085,11 +4090,13 @@
         // wrong (dead GL context, corrupt state). Slow down to once a second
         // so we don't flood the log and burn CPU re-hitting the same bug.
         if (_consecutiveFrameErrors > 5) {
-          animationId = setTimeout(animate, 1000) as unknown as number;
+          // Its own handle: teardown cancels an animation frame, which does
+          // not stop a timeout, so a stored timeout restarted a disposed loop.
+          loopGuard.retryLater(animate, 1000);
           return;
         }
       }
-      animationId = requestAnimationFrame(animate);
+      if (!loopGuard.disposed) animationId = requestAnimationFrame(animate);
     }
     animate();
 
@@ -4481,6 +4488,7 @@
       delete (window as any).__ghostGpuDebugHud;
     }
 
+    loopGuard.dispose();
     cancelAnimationFrame(animationId);
     // The Stage Sim mirror timer runs from script start, whichever path mounted.
     clearInterval(stage3DMirrorIdle);
@@ -5723,17 +5731,9 @@
         texture = await loadImageTexture(mediaItem.src);
       } else if (mediaItem.type === 'video' && mediaItem.videoElement) {
         const video = mediaItem.videoElement;
-        // Ensure video is ready
-        if (video.readyState < 2) {
-          await new Promise<void>((resolve) => {
-            const checkReady = () => {
-              if (video.readyState >= 2) resolve();
-              else requestAnimationFrame(checkReady);
-            };
-            video.oncanplay = () => resolve();
-            checkReady();
-          });
-        }
+        // Ensure video is ready: a deadline, and a stop once this canvas is
+        // gone, so a broken video never keeps its loading key alive.
+        await waitForVideoReady(video, { timeoutMs: 15000, cancelled: () => loopGuard.disposed });
         // Start playing if not already
         if (video.paused) {
           try {
