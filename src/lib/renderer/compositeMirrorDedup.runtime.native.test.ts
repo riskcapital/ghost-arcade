@@ -27,7 +27,7 @@ suite('Output mirror frame reuse', () => {
         { type: 'present' },
       ] });
       await sleep(500);
-      const ask = (since?: number) => broker.invoke('native_renderer_get_frame_snapshot', { include_pixels: true, max_dim: 256, live_output: true, ...(since !== undefined ? { since_frame: since } : {}) });
+      const ask = (since?: number) => broker.invoke('native_renderer_get_frame_snapshot', { metrics: true, include_pixels: true, max_dim: 256, live_output: true, ...(since !== undefined ? { since_frame: since } : {}) });
       const first = await ask();
       expect(typeof first?.frame_seq).toBe('number');
       expect(first?.unchanged).toBeFalsy();

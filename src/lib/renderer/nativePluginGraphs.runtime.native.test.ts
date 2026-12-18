@@ -502,7 +502,7 @@ describe('native plugin graphs (runtime, real core)', () => {
       kind: 'performer-world', instrument_source_id: sourceId, composite_source_id: sourceId,
       input_source_id: null, effect_graph: frozen.config, params }] });
     await new Promise(resolve => setTimeout(resolve, 100));
-    const shot = await rpc!.send('frame_snapshot', { layer_id: sourceId, max_dim: 960, include_pixels: true });
+    const shot = await rpc!.send('frame_snapshot', { metrics: true, layer_id: sourceId, max_dim: 960, include_pixels: true });
     expect(shot.nonzero_pixels).toBeGreaterThan(1000);
     if (process.env.GA_SHADER_DEBUG) writeFileSync('/tmp/interactive-liquid-stream.json', JSON.stringify(shot));
     await rpc!.send('submit_commands', { commands: [{ type: 'remove_layer', layer_id: sourceId }] });
@@ -517,7 +517,7 @@ describe('native plugin graphs (runtime, real core)', () => {
     await publish(true);await new Promise(r=>setTimeout(r,500));const idle=await rpc!.send('frame_snapshot',{include_pixels:true});
     fire.burst++;await publish();await new Promise(r=>setTimeout(r,1100));const burst=await rpc!.send('frame_snapshot',{include_pixels:true});expect(burst.average_luma).toBeGreaterThan(idle.average_luma+.001);
     light.params.lightPower=2;light.params.hue=210;fire.emission='continuous';const liquid=makeEffect('liquid');liquid.params.x=.72;liquid.params.y=.15;scene.effects.push(liquid);await publish();await new Promise(r=>setTimeout(r,2200));const mixed=await rpc!.send('frame_snapshot',{include_pixels:true});expect(mixed.nonzero_pixels).toBeGreaterThan(2000);expect(mixed.rgba_b64).not.toBe(burst.rgba_b64);
-    const editor=await rpc!.send('frame_snapshot',{layer_id:layerId,max_dim:320,include_pixels:true});expect(editor.rgba_b64).toBeTruthy();expect(editor.width).toBeGreaterThan(0);expect(editor.nonzero_pixels).toBeGreaterThan(2000);
+    const editor=await rpc!.send('frame_snapshot',{metrics: true, layer_id:layerId,max_dim:320,include_pixels:true});expect(editor.rgba_b64).toBeTruthy();expect(editor.width).toBeGreaterThan(0);expect(editor.nonzero_pixels).toBeGreaterThan(2000);
     light.mods.lightPower={source:'lfo-sine',speed:.5,amount:1,invert:false,rangeMin:0,rangeMax:1};await publish();await new Promise(r=>setTimeout(r,300));const mod1=await rpc!.send('frame_snapshot',{include_pixels:true});await new Promise(r=>setTimeout(r,850));const mod2=await rpc!.send('frame_snapshot',{include_pixels:true});expect(mod1.rgba_b64).not.toBe(mod2.rgba_b64);
     const status=await rpc!.send('status');expect(status.last_frame_error).toBeNull();expect(status.last_shader_error).toBeNull();if(process.env.GA_SHADER_DEBUG)writeFileSync('/tmp/interactive-stack-mixed.json',JSON.stringify(mixed));await rpc!.send('submit_commands',{commands:[{type:'remove_layer',layer_id:layerId}]});
   },30000);
@@ -535,7 +535,7 @@ describe('native plugin graphs (runtime, real core)', () => {
       {type:'upsert_layer',layer_id:layerId,z_index:99998,opacity:1,blend_mode:'normal',corners:{topLeft:{x:0,y:0},topRight:{x:1,y:0},bottomRight:{x:1,y:1},bottomLeft:{x:0,y:1}}},
       {type:'set_native_graph_layer',layer_id:layerId,kind:'performer-world',instrument_source_id:sourceId,composite_source_id:sourceId,input_source_id:null,effect_graph:graph.config,params:{interactiveScene:scene}},
       {type:'bind_media_source',layer_id:layerId,source_id:sourceId,uri:'plugin://performer-world',source_type:'video'}]});return graph;};
-    const sourceAlpha=async()=>{const frame=await rpc!.send('frame_snapshot',{layer_id:layerId,width:160,height:90,include_pixels:false});return {alpha:Number(frame.mean_rgba[3]),transparent:Number(frame.transparent_pixels),pixels:frame.width*frame.height};};
+    const sourceAlpha=async()=>{const frame=await rpc!.send('frame_snapshot',{metrics: true, layer_id:layerId,width:160,height:90,include_pixels:false});return {alpha:Number(frame.mean_rgba[3]),transparent:Number(frame.transparent_pixels),pixels:frame.width*frame.height};};
     const report:string[]=[];
     for(const kind of ['architecture','garden','walls','ribbons','orbit','electric','light','balls','smoke','cloud','liquid','fire'] as const){
       const effect=makeEffect(kind),scene={...defaultInteractive(),seed:31,effects:[effect]};
