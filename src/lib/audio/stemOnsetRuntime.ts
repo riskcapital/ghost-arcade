@@ -66,6 +66,7 @@ export function onsetValue(cls: OnsetClass): number {
 let users = 0;
 let node: AudioWorkletNode | null = null;
 let tapped: AudioNode | null = null;
+let tappedKey: string | null = null;
 let release: (() => void) | null = null;
 let watch: ReturnType<typeof setInterval> | null = null;
 let offGraph: (() => void) | null = null;
@@ -95,7 +96,10 @@ function rewire(): Promise<void> {
     const detector = node;
     if (!users || !detector) return;
     const ctx = detector.context as AudioContext;
-    const found = await sourceNode(ctx, get(onsetSource)).catch(() => null);
+    const source = get(onsetSource);
+    // A Link Audio channel already tapped stays as it is: the watch need not open it again each second.
+    if (source.kind === 'link' && tapped && tappedKey === onsetSourceKey(source)) return;
+    const found = await sourceNode(ctx, source).catch(() => null);
     // Stopped (or restarted) while the source was opening: let it go.
     if (!users || node !== detector) {
       found?.release?.();
@@ -111,6 +115,7 @@ function rewire(): Promise<void> {
     release?.();
     tapped = found?.node ?? null;
     release = found?.release ?? null;
+    tappedKey = tapped ? onsetSourceKey(source) : null;
     if (tapped && tapped.context === ctx) tapped.connect(detector);
     if (!tapped) onsetValues.fill(0);
   }).catch((err) => {
@@ -153,6 +158,7 @@ function stop(): void {
     node = null;
   }
   tapped = null;
+  tappedKey = null;
   release?.();
   release = null;
   onsetValues.fill(0);
