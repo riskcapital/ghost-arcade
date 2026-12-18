@@ -350,6 +350,13 @@
     return v !== undefined ? v : (p as any).default;
   }
 
+  // The last ticked toggle of a keep-one set stays on.
+  function lastKept(p: ParamControl, _content?: unknown): boolean {
+    const set = p.keepOne;
+    if (!set || !paramValue(p) || !shaderDef) return false;
+    return set.every((key) => key === p.key || !paramValue(shaderDef.paramSchema.find((c) => c.key === key) ?? p));
+  }
+
   let layerPickerKey: string | null = null;
   let layerPickerFilter = '';
 
@@ -577,6 +584,7 @@
             <label class="toggle-row">
               <span class="row-label">{p.label}</span>
               <input type="checkbox" checked={paramValue(p)}
+                disabled={lastKept(p, content)}
                 onchange={(e) => setParam(p.key, (e.target as HTMLInputElement).checked)}
                 data-midi-path={`map:gpu:${p.key}`}
                 data-midi-label={p.label}
