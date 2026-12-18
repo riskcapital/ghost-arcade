@@ -4,6 +4,7 @@ import { allControls, apparitionParams } from '../scene';
 import { PARTICLE_LOOKS } from './particleTemplates';
 import { applyDancerFields, dancerBody, dancerSpec } from '$lib/dancer/dancerField';
 import { loadDancerClip } from '$lib/dancer/library';
+import { skinNuclei } from '$lib/dancer/bodies';
 
 type Field = Record<string, any>;
 const fieldOf = (scene: { forge: Record<string, unknown> }) => (scene.forge.producers as Field[]).find((p) => p.kind === 'particleField')!;
@@ -34,16 +35,17 @@ describe('Dancer node', () => {
       const t = 2 + f / 60;
       const field = fieldOf(applyDancerFields(apparitionParams(r.bundle!, values), { time: t, aspect: 16 / 9, key: 'studio-test' }));
       expect(field.dancer).toBeUndefined();
-      expect(field.nuclei).toHaveLength(18);
+      expect(field.nuclei).toHaveLength(48);
+      expect(field.skin).toBe('athletic-male');
       expect(field.target2[1]).toBe(1);
       const body = dancerBody(dancerSpec({ dancer: 'aist-krump', tempo: 'free', x: 1.2, size: 3 }, 'world'), t, 16 / 9)!;
-      body.joints.forEach((j, i) => expect(Math.hypot(field.nuclei[i][0] - j[0], field.nuclei[i][1] - j[1], field.nuclei[i][2] - j[2])).toBeLessThan(1e-3));
+      skinNuclei(body.joints, 'athletic-male', 1).forEach((n, i) => n.forEach((x, k) => expect(Math.abs(field.nuclei[i][k] - x)).toBeLessThan(1e-3)));
       // Three metres tall, standing on the floor about x = 1.2.
       const ys = body.joints.map((j) => j[1]);
       expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(2);
       expect(Math.min(...ys)).toBeGreaterThan(-0.2);
       expect(Math.abs(body.joints[5][0] - 1.2)).toBeLessThan(1);
-      const hand = field.nuclei[16];
+      const hand = field.nuclei[1];
       if (last) moved += Math.hypot(hand[0] - last[0], hand[1] - last[1]);
       last = hand;
     }

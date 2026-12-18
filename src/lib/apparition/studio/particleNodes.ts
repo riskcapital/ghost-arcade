@@ -8,6 +8,7 @@
  */
 import { PARTICLE_FORMS, PARTICLE_WAVES } from '../../forge/particleForms';
 import { DANCER_BARS_OPTIONS, DANCER_OPTIONS, DANCER_TEMPO_OPTIONS } from '../../dancer/dancerField';
+import { BODY_OPTIONS } from '../../dancer/bodies';
 import { DEFAULT_DANCER } from '../../dancer/catalog';
 import type { EmitContext, NodeDef, ParamDef, PortDef } from './nodes';
 
@@ -206,7 +207,7 @@ export const PARTICLE_NODES: NodeDef[] = [
     inputs: [], outputs: forceOut,
     params: [
       select('dancer', 'Dancer', DANCER_OPTIONS.filter(([id]) => id !== 'imported'), DEFAULT_DANCER),
-      select('tempo', 'Tempo', DANCER_TEMPO_OPTIONS, 'beat'), select('bars', 'Loop length', DANCER_BARS_OPTIONS, '0'),
+      select('body', 'Body', BODY_OPTIONS, 'auto'), select('tempo', 'Tempo', DANCER_TEMPO_OPTIONS, 'beat'), select('bars', 'Loop length', DANCER_BARS_OPTIONS, '0'),
       num('speed', 'Speed', 0.1, 3, 1), num('height', 'Height (m)', 0.3, 8, 1.75), num('offsetX', 'Offset X (m)', -4, 4, 0),
       num('floor', 'Floor (m)', -2, 4, 0), num('facing', 'Facing (°)', -180, 180, 0, 1), toggle('mirror', 'Mirror', false),
       num('thickness', 'Thickness', 0.2, 3, 1), num('hold', 'Hold', 0, 20, 10), num('lifeMin', 'Life min (s)', 0.2, 30, 1.6), num('lifeMax', 'Life max (s)', 0.2, 60, 3.4),
@@ -214,7 +215,7 @@ export const PARTICLE_NODES: NodeDef[] = [
     fieldPart: (c) => {
       const hold = V(c, 'hold'), height = V(c, 'height'), floor = V(c, 'floor'), x = V(c, 'offsetX');
       return {
-        dancer: { dancer: String(c.v('dancer')), tempo: String(c.v('tempo')), bars: Number(c.v('bars')), speed: V(c, 'speed'), place: 'world',
+        dancer: { dancer: String(c.v('dancer')), body: String(c.v('body')), tempo: String(c.v('tempo')), bars: Number(c.v('bars')), speed: V(c, 'speed'), place: 'world',
           x, y: floor, size: height, facing: V(c, 'facing'), mirror: c.v('mirror') === true, thickness: V(c, 'thickness') },
         start: { shape: 'ball', size: Math.round(height * 20) / 100, center: [x, floor + height * 0.55, 0] },
         // Particles live a while, then are born again on their limb: what a fast move tears off drifts away.

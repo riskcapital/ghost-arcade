@@ -40,6 +40,7 @@ pub(crate) mod pathtrace;
 pub(crate) mod swarm;
 pub(crate) mod particle_field;
 pub(crate) mod particle_field_scene;
+pub(crate) mod particle_field_skin;
 mod particle_forms;
 mod ink;
 mod ink_art;

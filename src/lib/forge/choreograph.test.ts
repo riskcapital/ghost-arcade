@@ -10,6 +10,7 @@ import { DANCER_LIBRARY } from '../dancer/catalog';
 import { isApparitionShaderId } from './apparition';
 import { CHOREO_IDS } from './choreographIds';
 import { choreographParams } from './choreograph';
+import { skinNuclei } from '../dancer/bodies';
 
 type Field = Record<string, any>;
 const drive = audioMotionFromDriven({ vxSwell: 0.8, vxPulse: 0.94, vxGlide: 0.68 });
@@ -43,7 +44,8 @@ describe('Choreograph (dancer Specter)', () => {
       expect(body.kind).toBe('particleField');
       expect(body.target[0]).toBe(4);
       expect(body.target2[1]).toBe(1);
-      expect(body.nuclei).toHaveLength(18);
+      expect(body.nuclei).toHaveLength(48);
+      expect(body.skin).toBeTruthy();
       expect(body.count).toBeGreaterThan(200_000);
       expect(body.audioMotion?.swell).toBeCloseTo(0.8);
       expect(JSON.stringify(forge)).not.toContain('null');
@@ -67,8 +69,12 @@ describe('Choreograph (dancer Specter)', () => {
       first = s;
       const body = dancerBody(dancerSpec({ dancer: 'aist-lock', tempo: 'free', x: 0.5, size: 0.6 }, 'stage'), t, 16 / 9)!;
       // Every field's skeleton is this frame's dancer.
-      for (const f of fields) body.joints.forEach((j, k) => expect(Math.hypot(f.nuclei[k][0] - j[0], f.nuclei[k][1] - j[1])).toBeLessThan(1e-3));
-      const hand = fields[0].nuclei[16];
+      const expected = skinNuclei(body.joints, 'athletic-male', 1);
+      for (const f of fields) {
+        expect(f.skin).toBe('athletic-male');
+        expected.forEach((n, i) => n.forEach((x, k) => expect(Math.abs(f.nuclei[i][k] - x)).toBeLessThan(1e-3)));
+      }
+      const hand = fields[0].nuclei[1];
       if (last) moved += Math.hypot(hand[0] - last[0], hand[1] - last[1]);
       last = hand;
       // Right of centre: half way to the frame's right edge (stage units, 2 tall).
