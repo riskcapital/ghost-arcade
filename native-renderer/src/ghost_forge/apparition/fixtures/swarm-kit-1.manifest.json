@@ -1,0 +1,431 @@
+{
+  "schemaVersion": 1,
+  "id": "swarm-kit-1",
+  "label": "Swarm Kit 1",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Shard Ring",
+      "kind": "blocks",
+      "maxStrips": 4000,
+      "steps": 1,
+      "lanes": 1,
+      "count": 4000,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.4878,
+          0.5114,
+          0.5605
+        ],
+        "metallic": 1,
+        "roughness": 0.1,
+        "clearcoat": 0.3,
+        "glow": 4
+      }
+    },
+    {
+      "name": "Helix Coil",
+      "kind": "strip",
+      "maxStrips": 6,
+      "steps": 96,
+      "lanes": 9,
+      "count": 6,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.4878,
+          0.5114,
+          0.5605
+        ],
+        "metallic": 1,
+        "roughness": 0.1,
+        "clearcoat": 0.3,
+        "glow": 4
+      }
+    },
+    {
+      "name": "Custom Magic",
+      "kind": "sim",
+      "maxStrips": 8000,
+      "steps": 1,
+      "lanes": 1,
+      "count": 8000,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.4878,
+          0.5114,
+          0.5605
+        ],
+        "metallic": 0.1,
+        "roughness": 0.1,
+        "clearcoat": 0.3,
+        "glow": 4
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "signals": [
+    {
+      "kind": "source",
+      "source": "onset:kick",
+      "feel": {
+        "smooth": 0.25,
+        "punch": 0.3,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 0,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "onset:bass",
+      "feel": {
+        "smooth": 0.25,
+        "punch": 0.3,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 2,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 1
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 2
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 3
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 4
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 5
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 6
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 7
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 8
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 9
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 10
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 11
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 12
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 13
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 14
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 15
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 16
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 17
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 18
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 19
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 20
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 21
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 23
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 24
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 25
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 26
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 27
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 28
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 29
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 30
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 31
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 32
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 33
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 34
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 35
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 36
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 37
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 38
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 39
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 40
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 41
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 42
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 43
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 44
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 45
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 46
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 47
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 48
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 49
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 50
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 51
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 52
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 53
+    }
+  ],
+  "stage": {
+    "lights": [
+      {
+        "position": [
+          -2,
+          3.9,
+          1.4
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1100,
+        "angle": 0.47
+      }
+    ],
+    "post": {
+      "passes": [
+        {
+          "kind": "feedback",
+          "params": [
+            0.93,
+            0.25,
+            0.15,
+            0.3,
+            0,
+            0
+          ],
+          "mix": 1
+        }
+      ]
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}

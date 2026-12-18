@@ -7,6 +7,7 @@ import { particleKitchenSink } from './studio/particleTemplates';
 import { describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { randomize } from './studio/random';
 import { compileGraph, lit } from './compiler';
 import { readGraphReply, catalogText } from './copilot';
 import { NODE_BY_TYPE, NODE_DEFS } from './studio/nodes';
@@ -72,6 +73,41 @@ const extraFixtures = [
   { ...randomGraph(6, 'wild'), id: 'wild-archetype-6' },
 ];
 
+/** Every Sound & Motion block: into kernels (through sig()) and into the stage. */
+const soundKit = buildGraph('sound-kit-1', 'Sound Kit 1', [
+  ['a', 'ribbonArray'], ['w', 'standingWave'], ['t', 'twist'], ['g', 'glowPulse'], ['m', 'pbrMetal'], ['spot', 'spotlight'], ['cam', 'camera'],
+  ['mm', 'musicMotion'], ['bs', 'beatStems'], ['lab', 'audioLabLive'], ['dn', 'dancerSignal'], ['li', 'liveInput'], ['st', 'stepSwitch'], ['out', 'output'], ['rr', 'reroute'],
+], [
+  ['a', 'rr.in'], ['rr', 'w.in'], ['w', 't.in'], ['t', 'g.in'], ['g', 'out.meshA'], ['m', 'out.materialA'], ['spot', 'out.lights'], ['cam', 'out.camera'],
+  ['mm.swell', 'w.amplitude'], ['bs.kick', 'g.gain'], ['dn.spread', 't.amount'], ['lab.beat', 'm.glow'], ['bs.snare', 'st.trigger'],
+  ['st', 'spot.intensity'], ['li', 'cam.orbit'],
+]);
+
+/** Picture effects (feedback, warp, custom 2D over the spectrum) and a custom SDF drawn as a lit surface with custom shading. */
+const pictureKit = buildGraph('picture-kit-1', 'Picture Kit 1', [
+  ['shape', 'customMagic', { mode: 'sdf' }], ['skin', 'customMagic', { mode: 'surface' }], ['surf', 'sdfSurface'],
+  ['fb', 'feedback'], ['wp', 'warp', { mode: '1' }], ['rd', 'customMagic'], ['fft', 'spectrumPicture'], ['live', 'livePicture', { layer: 'Camera' }],
+  ['bs', 'beatStems'], ['key', 'spotlight'], ['out', 'output'],
+], [
+  ['shape.field', 'surf.field'], ['surf', 'out.meshA'], ['skin.material', 'out.materialA'], ['key', 'out.lights'],
+  ['rd', 'fb.in'], ['fb', 'wp.in'], ['wp', 'out.picture'], ['fft', 'rd.picture'],
+  ['bs.kick', 'rd.d'], ['bs.bass', 'fb.zoom'], ['bs.vocal', 'shape.b'],
+]);
+
+/** Many forms: a dancer-scattered crystal swarm and helix combined, a custom boids simulation dressed in its own material, and feedback trails. */
+const swarmKit = buildGraph('swarm-kit-1', 'Swarm Kit 1', [
+  ['ring', 'blockRing', { count: 4000 }], ['sc', 'scatter', { layout: 'dancer' }], ['coil', 'helix'], ['both', 'combineForms'], ['tw', 'twist'],
+  ['boids', 'customMagic', { mode: 'sim', count: 8000 }], ['glass', 'pbrMetal', { metallic: 0.1 }], ['dress', 'dressForm'],
+  ['metal', 'pbrMetal'], ['fb', 'feedback'], ['bs', 'beatStems'], ['key', 'spotlight'], ['out', 'output'],
+], [
+  ['ring', 'sc.in'], ['sc', 'both.forms'], ['coil', 'both.forms'], ['both', 'tw.in'], ['tw', 'out.meshA'], ['metal', 'out.materialA'],
+  ['boids.swarm', 'dress.in'], ['glass', 'dress.material'], ['dress', 'out.forms'], ['key', 'out.lights'],
+  ['fb', 'out.picture'], ['bs.kick', 'boids.d'], ['bs.bass', 'sc.spread'],
+]);
+
+/** Wild mix draws: cross-family graphs, so their kernels and effect code are checked by the core's tests too. */
+const wildMixFixtures = [3, 11, 19, 27, 35, 43, 51, 59].map((seed, i) => ({ ...randomize(null, { mode: 'surprise', set: 'mix', seed, intensity: 'wild' }).graph!, id: `wild-mix-${i}` }));
+
 describe('the Apparition Studio compiler', () => {
   it('writes literals WGSL accepts', () => {
     expect([lit(1), lit(-2), lit(0.25), lit(1e-7), lit(NaN)]).toEqual(['1.0', '-2.0', '0.25', '0.0', '0.0']);
@@ -84,9 +120,10 @@ describe('the Apparition Studio compiler', () => {
   });
 
   it('compiles every template and graphs that use every node, fast', () => {
-    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink()];
+    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, swarmKit, ...wildMixFixtures];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
-    expect(NODE_DEFS.filter((d) => !used.has(d.type)).map((d) => d.type)).toEqual([]);
+    // A sub-block is a fold of other blocks (subBlocks.ts has its own tests).
+    expect(NODE_DEFS.filter((d) => !used.has(d.type) && d.type !== 'subBlock').map((d) => d.type)).toEqual([]);
     mkdirSync(FIXTURES, { recursive: true });
     const update = !!process.env.UPDATE_APPARITION_FIXTURES;
     for (const graph of graphs) {
@@ -129,10 +166,13 @@ describe('the Apparition Studio compiler', () => {
     expect(msgs(loop)).toContain('loop');
     const noField = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['k', 'anchor']], [['a', 'k.in'], ['k', 'out.meshA']]);
     expect(msgs(noField)).toContain('needs a field');
-    const live = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['m', 'pbrMetal'], ['l', 'lfo']], [['a', 'out.meshA'], ['m', 'out.materialA'], ['l', 'm.roughness']]);
-    expect(msgs(live)).toContain('can follow an Expose Control, not a live signal');
+    const live = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['m', 'pbrMetal'], ['l', 'strandCoords']], [['a', 'out.meshA'], ['m', 'out.materialA'], ['l.along', 'm.roughness']]);
+    expect(msgs(live)).toContain('not a signal that changes along the shape');
+    // A live signal into a material setting is evaluated once a frame on the signal bus.
+    const lfo = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['m', 'pbrMetal'], ['l', 'lfo']], [['a', 'out.meshA'], ['m', 'out.materialA'], ['l', 'm.roughness']]);
+    expect(msgs(lfo)).toBe('');
     const huge = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray', { count: 2000, detail: '144', lanes: '12' }]], [['a', 'out.meshA']]);
-    expect(msgs(huge)).toContain('the limit is 400,000');
+    expect(msgs(huge)).toContain('one mesh can hold 2,400,000');
     const blocksOnly = buildGraph('x', 'X', [['out', 'output'], ['a', 'blockGrid'], ['d', 'anchor'], ['s', 'sdfShape']], [['a', 'd.in'], ['s', 'd.field'], ['d', 'out.meshA']]);
     expect(compileGraph(blocksOnly).issues).toEqual([]);
     const twoFields = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['d', 'anchor'], ['r', 'fieldRepel'], ['s', 'sdfShape'], ['g', 'glassCore']],

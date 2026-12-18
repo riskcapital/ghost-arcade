@@ -43,7 +43,7 @@ pub(crate) fn test_render(device: &wgpu::Device, queue: &wgpu::Queue, spec: &Spe
         for (frame, time) in [0.5f32, 2.0].into_iter().enumerate() {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Apparition test") });
             let words = uniforms(spec, [time * spec.motion[0], spec.motion[1], spec.motion[2], spec.motion[4]], time, 1. / 60., [1., 0.4, 0.6, 1.], i as u32, mesh, frame as u32);
-            kernel.dispatch(queue, &mut encoder, &words, mesh.count);
+            kernel.dispatch(queue, &mut encoder, &words, mesh.count, "apparition-test");
             if frame == 1 && used > 0 {
                 encoder.copy_buffer_to_buffer(&kernel.mesh.vertices, 0, &readback, 0, bytes);
             }
@@ -142,6 +142,11 @@ impl crate::App {
     pub(crate) fn apparition_validate(&mut self, params: &Value) -> Value {
         if let Some(p) = params.get("studioPreview") {
             return self.renderer.as_ref().map_or(Value::Null, |r| super::preview::poll(&r.device, &r.queue, p, [self.audio0, self.audio1, self.audio2]));
+        }
+        // A Custom block's 2D code, checked the way the effects chain will compile it.
+        if let Some(code) = params.get("fxCheck").and_then(Value::as_str) {
+            let diagnostics = super::post::check_custom(code);
+            return json!({ "ok": diagnostics.is_empty(), "diagnostics": diagnostics });
         }
         // Pure worlds use the built-in Mercurial pipeline. There is no user
         // kernel to dispatch or read back. Mixed graphs still send their

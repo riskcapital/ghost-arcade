@@ -19,6 +19,7 @@ import { inkDefs } from '../../forge/ink';
 import { INK_IDS } from '../../forge/inkIds';
 import { inkGraph, layoutGraph } from './templates';
 import { recipeGraph } from './recipes';
+import { addEffect, attempt, wildMixGraph, wireSound } from './wildMix';
 
 /** 2: Surprise builds from the built-in Specters' recipes (recipes.ts). */
 export const GENERATOR_VERSION = 2;
@@ -36,6 +37,7 @@ export const RECIPE_SETS = [
   ['space', 'Outer space'],
   ['sculpture', 'Sculpture'],
   ['particles', 'Particles'],
+  ['mix', 'Wild mix'],
 ] as const;
 export type RecipeSet = (typeof RECIPE_SETS)[number][0];
 
@@ -162,17 +164,24 @@ function swapType(g: ApparitionGraph, node: GraphNode, type: string) {
 
 const pick = <T>(rand: () => number, list: T[]) => list[Math.floor(rand() * list.length)];
 
+/** One to four landmark kinds, mixed in the same flight. */
+export function landmarks(rand: () => number): Record<string, boolean> {
+  const keys = ['shrineAbbey', 'shrineSpires', 'shrineEye', 'shrineRings'];
+  const first = Math.floor(rand() * 4);
+  return Object.fromEntries(keys.map((k, i) => [k, i === first || rand() < 0.3]));
+}
+
 /** A whole new draft from a built-in recipe (recipes.ts); locked aspects come from the base graph. */
 function surpriseGraph(seed: number, rand: () => number, intensity: Intensity, base: ApparitionGraph | null, locks: Set<Lock>, set: RecipeSet) {
   // A world set draws exactly what its seed gives there, so a seed replays it.
   const g = set === 'ink' ? inkGraph(pick(rand, [...INK_IDS]), {
     seed: 1 + Math.floor(rand() * 9998), travel: 0.4 + rand() * 1.6, flight: 1,
-    shrine: 1 + Math.floor(rand() * 4), bank: rand(), warp: intensity === 'wild' ? 0.85 + rand() * 0.15 : rand() * 0.72,
+    ...landmarks(rand), bank: rand(), warp: intensity === 'wild' ? 0.85 + rand() * 0.15 : rand() * 0.72,
     accent: pick(rand, [[255, 61, 20], [84, 232, 221], [255, 185, 36], [239, 54, 118]]),
     reach: rand(), build: rand(), turn: 0.4 + rand() * 0.6, echo: 0.4 + rand() * 0.6,
     fracture: intensity === 'wild' ? 0.76 : 0.12 + rand() * 0.3, keyLight: rand() * 2 - 1,
     weather: rand(), grain: 0.1 + rand() * 0.5, disc: 0.5 + rand(), relief: 0.72 + rand() * 0.64,
-  }) : set === 'specters' ? recipeGraph(rand, intensity, seed) : randomGraph(seed, set);
+  }) : set === 'specters' ? recipeGraph(rand, intensity, seed) : set === 'mix' ? wildMixGraph(rand, intensity, seed) : randomGraph(seed, set);
   if (base) carryLocked(g, base, locks);
   // A new form gets the recipe's name; with the silhouette locked it is still the same piece.
   if (base && locks.has('silhouette')) {
@@ -241,6 +250,15 @@ function mutateGraph(base: ApparitionGraph, rand: () => number, opts: Required<P
       if (others.length) swapType(g, n, pick(rand, others));
     }
   }
+  // Structural Remix: rewire the music, add or change a picture effect, swap a material.
+  if (!similar && opts.intensity !== 'low' && !branch) {
+    const moves: Array<() => boolean> = [];
+    if (!locks.has('bindings')) moves.push(() => wireSound(g, rand), () => rewireSound(g, rand));
+    if (!locks.has('material')) moves.push(() => swapMaterial(g, rand));
+    moves.push(() => addEffect(g, rand), () => swapEffect(g, rand));
+    const count = opts.intensity === 'wild' ? 2 : 1;
+    for (let i = 0, done = 0; i < 8 && done < count; i++) if (pick(rand, moves)()) done++;
+  }
   if (opts.intensity === 'wild' && !similar && !locks.has('silhouette') && !branch) {
     const out = g.nodes.find((n) => n.type === 'output');
     if (out && !g.wires.some((w) => w.to.node === out.id && ['meshB', 'ink'].includes(w.to.port))) {
@@ -259,6 +277,47 @@ function mutateGraph(base: ApparitionGraph, rand: () => number, opts: Required<P
     n.y = Math.round((to?.y ?? 40) + 150);
   }
   return g;
+}
+
+const SOUND_TYPES = new Set(['beatStems', 'musicMotion', 'dancerSignal', 'audioLabLive', 'liveInput', 'audioBands', 'kickSnare']);
+
+/** Move one existing music wire to another output of its block (Kick to Bass, Swell to Pulse). */
+function rewireSound(g: ApparitionGraph, rand: () => number): boolean {
+  return attempt(g, (next) => {
+    const wires = next.wires.filter((w) => SOUND_TYPES.has(next.nodes.find((n) => n.id === w.from.node)?.type ?? ''));
+    if (!wires.length) return false;
+    const w = pick(rand, wires);
+    const outs = NODE_BY_TYPE.get(next.nodes.find((n) => n.id === w.from.node)!.type)!.outputs.filter((o) => o.type === 'scalar' && o.key !== w.from.port);
+    if (!outs.length) return false;
+    w.from = { ...w.from, port: pick(rand, outs).key };
+    return true;
+  });
+}
+
+const MATERIALS = ['pbrMetal', 'surface'];
+/** Swap a mesh's material for the other kind, keeping its wires. */
+function swapMaterial(g: ApparitionGraph, rand: () => number): boolean {
+  return attempt(g, (next) => {
+    const mats = next.nodes.filter((n) => MATERIALS.includes(n.type));
+    if (!mats.length) return false;
+    const n = pick(rand, mats);
+    swapType(next, n, MATERIALS.find((t) => t !== n.type)!);
+    perturb(next, rand, (m) => m === n, 0.6, 0.5);
+    return true;
+  });
+}
+
+const EFFECTS = ['feedback', 'warp'];
+/** Change a picture effect into the other kind. */
+function swapEffect(g: ApparitionGraph, rand: () => number): boolean {
+  return attempt(g, (next) => {
+    const fx = next.nodes.filter((n) => EFFECTS.includes(n.type));
+    if (!fx.length) return false;
+    const n = pick(rand, fx);
+    swapType(next, n, EFFECTS.find((t) => t !== n.type)!);
+    perturb(next, rand, (m) => m === n, 0.6, 0.5);
+    return true;
+  });
 }
 
 /** The largest normalized change of any setting: 0 identical, 1 for a structural change. */
