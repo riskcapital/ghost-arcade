@@ -65,4 +65,10 @@ describe('SVG layer wiring in the panels', () => {
     expect(panel).toContain('data-midi-path={`${midiPrefix}:svg:${param.key}`}');
     expect(panel).toContain('SVG_AUTOMATABLE_PARAMS');
   });
+
+  it('a preset clears a lit look, and the 2D extrude controls hide under a lit look', () => {
+    const tray = read('SVGSourceTray.svelte');
+    expect(tray).toMatch(/\.\.\.config,\s*\/\/[^\n]*\n\s*look3d: null,/);
+    expect(tray).toContain("{#if !svgLook3d($selectedSVGContent) && ($selectedSVGContent.renderMode ?? 'source') === 'extrude'}");
+  });
 });

@@ -452,6 +452,8 @@
         ...base,
         ...(current ? { panX: current.panX, panY: current.panY, contentScale: current.contentScale } : {}),
         ...config,
+        // A preset is a classic look: a lit look picked before goes.
+        look3d: null,
         svgSource: current?.svgSource ?? '',
       });
       recordDiscreteAction();
@@ -706,7 +708,7 @@
               <Creative3dControls layer={$selectedSVGLayer} toggle={false} inset={0} />
             {/if}
 
-            {#if ($selectedSVGContent.renderMode ?? 'source') === 'extrude'}
+            {#if !svgLook3d($selectedSVGContent) && ($selectedSVGContent.renderMode ?? 'source') === 'extrude'}
               <div class="param-row">
                 <label>Material</label>
                 <select
