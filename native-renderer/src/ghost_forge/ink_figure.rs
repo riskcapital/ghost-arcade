@@ -1,32 +1,8 @@
-//! Second Skin. Rings follow the joints of a walking skeleton. The same
-//! indexed points drive the paper facets, thread network and projected shadow.
+//! Second Skin. One continuous low-poly body (modelled in the ink model
+//! script) is skinned to a walking skeleton. The same indexed points drive
+//! the paper facets, thread network and projected shadow.
+use super::mesh::{self, add, blend, cross, dot, mul, sub, unit, Gait, V};
 use super::*;
-type V = [f32; 3];
-fn add(a: V, b: V) -> V {
-    std::array::from_fn(|i| a[i] + b[i])
-}
-fn sub(a: V, b: V) -> V {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-fn mul(a: V, f: f32) -> V {
-    a.map(|v| v * f)
-}
-fn dot(a: V, b: V) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-fn cross(a: V, b: V) -> V {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-fn unit(a: V) -> V {
-    mul(a, 1. / dot(a, a).max(1e-8).sqrt())
-}
-fn blend(a: V, b: V, q: f32) -> V {
-    add(a, mul(sub(b, a), q))
-}
 fn ease(x: f32, a: f32, b: f32) -> f32 {
     let q = ((x - a) / (b - a)).clamp(0., 1.);
     q * q * (3. - 2. * q)
@@ -36,179 +12,52 @@ fn yaw([x, y, z]: V, angle: f32) -> V {
     [cs * x + sn * z, y, cs * z - sn * x]
 }
 
-#[derive(Default)]
 struct Skin {
     points: Vec<V>,
     faces: Vec<[usize; 3]>,
 }
 impl Skin {
-    // Adjacent sections share indices, so a stray node pulls all its edges with it.
-    fn loft(&mut self, n: usize, m: usize, point: impl Fn(usize, usize, f32) -> V) {
-        let start = self.points.len();
-        for row in 0..m {
-            for j in 0..n {
-                self.points.push(point(row, j, TAU * j as f32 / n as f32));
-                if row == 0 {
-                    continue;
-                }
-                let a = start + (row - 1) * n + j;
-                let b = start + (row - 1) * n + (j + 1) % n;
-                if (j + row) % 2 == 0 {
-                    self.faces.extend([[a, b, a + n], [b, b + n, a + n]])
-                } else {
-                    self.faces.extend([[a, b, b + n], [a, b + n, a + n]])
-                }
-            }
-        }
-    }
-    // Joint centres run from the fingers / toes up to the socket.
-    fn limb(&mut self, sections: &[(V, f32, f32)]) {
-        self.loft(7, sections.len(), |i, _, a| {
-            let (p, rx, rz) = sections[i];
-            let tangent = unit(sub(
-                sections[(i + 1).min(sections.len() - 1)].0,
-                sections[i.saturating_sub(1)].0,
-            ));
-            let right = unit(cross(tangent, [0., 0., 1.]));
-            let front = cross(right, tangent);
-            let (s, c) = (a + 0.14 * (i % 2) as f32).sin_cos();
-            add(p, add(mul(right, s * rx), mul(front, c * rz)))
-        })
-    }
-    fn body(&mut self, s: &Spec, t: f32, phase: f32, mask: f32) {
-        let gait = t * 4.7;
-        let step = s.stride;
-        let bob = 0.035 * step * (gait * 2.).cos();
-        let sway = step * 0.047 * gait.sin();
-        let girth = 0.77 + s.build * 0.5 + (phase * TAU).sin() * 0.14;
-        let tilt = 0.07 * gait.sin() * step;
-        let chest = 0.025 * (t * 2.).sin() + 0.06 * s.energy;
-        let rings = [
-            (0.79, 0.065, 0.072),
-            (0.87, 0.154, 0.113),
-            (0.98, 0.146, 0.101),
-            (1.09, 0.117, 0.093),
-            (1.23, 0.163, 0.115),
-            (1.35, 0.183 + chest * 0.4, 0.124 + chest),
-            (1.435, 0.215, 0.086),
-            (1.493, 0.078, 0.066),
-            (1.557, 0.059, 0.056),
-            (1.62, 0.049, 0.05),
-        ];
-        self.loft(10, rings.len(), |i, _, a| {
-            let (y, w, d) = rings[i];
-            let (sn, cs) = (a + (i % 2) as f32 * 0.13).sin_cos();
-            let x = w * sn * girth;
-            let twist = (y - 1.16) * 0.83 * step * gait.sin();
-            add(
-                [sway, y + bob + x * tilt, 0.03 * (y - 0.92)],
-                yaw([x, 0., cs * d], twist),
-            )
+    fn new(s: &Spec, t: f32, phase: f32, mask: f32) -> (Self, usize) {
+        let m = mesh::model("figure");
+        let reach = |sign: f32| {
+            (s.reach * (0.5 + 0.5 * (1.7 * t + 1.38 * sign).sin()) + s.energy * 0.24).min(1.)
+        };
+        let joints = mesh::walk(&Gait {
+            phase: t * 4.7,
+            stride: s.stride,
+            swing: 0.8,
+            reach: [reach(1.), reach(-1.)],
+            twist: 0.,
+            look: 0.19 * (t * 1.34).sin() * (1. - mask),
+            hold: false,
         });
-        for sign in [-1., 1.] {
-            let swing = sign * step * gait.sin();
-            let lift = step * (sign * gait.cos()).max(0.);
-            let ankle = [sign * 0.091, 0.08 + 0.123 * lift, 0.355 * swing];
-            let hip = [sign * 0.095 * girth + sway, 0.9 + bob, 0.046 * swing];
-            let knee = add(blend(ankle, hip, 0.49), [0., 0., 0.042 + 0.165 * lift]);
-            let foot = |y: f32, z: f32| add(ankle, [sign * z * 0.19, y, z]);
-            self.limb(&[
-                (foot(-0.078, 0.067), 0.049, 0.124),
-                (foot(-0.042, 0.061), 0.056, 0.13),
-                (ankle, 0.041, 0.05),
-                (blend(ankle, knee, 0.62), 0.068, 0.078),
-                (knee, 0.057, 0.069),
-                (blend(knee, hip, 0.66), 0.088 * girth, 0.096),
-                (hip, 0.091 * girth, 0.107),
-            ]);
-            let reach = s.reach * (0.5 + 0.5 * (1.7 * t + 1.38 * sign).sin()) + s.energy * 0.24;
-            let shoulder = [
-                sway + sign * 0.196 * girth,
-                1.411 + bob + tilt * sign * 0.2,
-                -0.064 * swing,
-            ];
-            let elbow = add(
-                shoulder,
-                [
-                    sign * (0.06 + 0.145 * reach),
-                    -0.294 + 0.14 * reach,
-                    -0.06 - 0.176 * swing,
-                ],
-            );
-            let wrist = add(
-                elbow,
-                [
-                    -sign * 0.085 * reach,
-                    -0.244 + 0.38 * reach,
-                    0.088 + 0.19 * reach - 0.085 * swing,
-                ],
-            );
-            let hand = add(
-                wrist,
-                [sign * 0.016, -0.138 + 0.14 * reach, 0.024 + 0.13 * reach],
-            );
-            self.limb(&[
-                (hand, 0.009, 0.017),
-                (blend(hand, wrist, 0.53), 0.035, 0.048),
-                (wrist, 0.027, 0.034),
-                (blend(wrist, elbow, 0.7), 0.05, 0.054),
-                (elbow, 0.042, 0.046),
-                (blend(elbow, shoulder, 0.66), 0.059, 0.065),
-                (shoulder, 0.067, 0.075),
-                (add(shoulder, [-sign * 0.03, 0.049, 0.]), 0.039, 0.042),
-            ]);
-        }
-        // Collapse the shoulders into a pedestal, then let them unravel.
-        for p in &mut self.points {
+        let mut bones = vec![];
+        joints.bones(m, &mut bones);
+        let mut points = vec![];
+        m.skin(&bones, &mut points);
+        // Body width and breathing, about the spine.
+        let girth = 0.86 + s.build * 0.3 + (phase * TAU).sin() * 0.05;
+        let chest = 1. + 0.025 * (t * 2.).sin() + 0.06 * s.energy;
+        let centre = blend(joints.neck, joints.top, 0.5);
+        let grow = 1. + mask * 4.36;
+        let lifted = [centre[0] * (1. - mask), centre[1] - 0.72 * mask, centre[2]];
+        for (i, p) in points.iter_mut().enumerate() {
+            if i >= m.head {
+                *p = add(lifted, mul(sub(*p, centre), grow));
+                continue;
+            }
+            let k = if p[1] > 1.05 && p[1] < 1.47 { girth * chest } else { girth };
+            p[0] = joints.pelvis[0] + (p[0] - joints.pelvis[0]) * k;
+            // Collapse the shoulders into a pedestal, then let them unravel.
             *p = mul(*p, 1. - 0.89 * mask);
         }
-    }
-    fn head(&mut self, t: f32, mask: f32, step: f32) {
-        // Jaw, lips, nose tip, socket, brow, temples and crown.
-        let rings = [
-            (-0.125, 0.018, 0.037, 0.044),
-            (-0.108, 0.061, 0.084, 0.018),
-            (-0.078, 0.074, 0.098, 0.01),
-            (-0.053, 0.084, 0.099, 0.007),
-            (-0.024, 0.092, 0.098, 0.004),
-            (0.002, 0.094, 0.093, 0.),
-            (0.03, 0.092, 0.108, 0.),
-            (0.079, 0.089, 0.102, -0.01),
-            (0.122, 0.062, 0.076, -0.013),
-            (0.144, 0.001, 0.001, -0.013),
-        ];
-        let center = [
-            0.047 * step * (t * 4.7).sin() * (1. - mask),
-            1.659 + step * 0.035 * (t * 9.4).cos() * (1. - mask) - 0.72 * mask,
-            0.045,
-        ];
-        self.loft(16, rings.len(), |i, j, a| {
-            let (mut y, w, d, mut z) = rings[i];
-            let (sn, cs) = a.sin_cos();
-            let k = j.min(16 - j);
-            if k == 0 {
-                z += [0., 0., 0.012, 0.008, 0.053, 0.028, 0.006, 0., 0., 0.][i];
-            }
-            if k == 1 || k == 2 {
-                if i == 5 {
-                    z -= 0.024;
-                }
-                if i == 6 {
-                    y += 0.009;
-                }
-                if i == 4 {
-                    y += 0.012;
-                }
-            }
-            let x = sn * w * (1. + 0.18 * mask * (t * 1.5 + y * 21.).sin());
-            add(
-                center,
-                mul(
-                    yaw([x, y, cs * d + z], 0.19 * (t * 1.34).sin()),
-                    1. + mask * 4.36,
-                ),
-            )
-        })
+        (
+            Self {
+                points,
+                faces: m.faces.clone(),
+            },
+            m.head,
+        )
     }
 }
 impl Plate<'_> {
@@ -232,10 +81,7 @@ impl Plate<'_> {
             let k = scale * camera / (camera - z).max(0.52);
             [x * k, 490. + (0.926 - y) * k]
         };
-        let mut mesh = Skin::default();
-        mesh.body(s, t, phase, mask);
-        let head = mesh.points.len();
-        mesh.head(t, mask, s.stride);
+        let (mut mesh, head) = Skin::new(s, t, phase, mask);
         let tear = s.fracture
             * (0.2 + s.energy * 0.4 + s.hit * 0.66 + 0.48 * (phase * TAU * 2.).cos().max(0.));
         let mut points = Vec::with_capacity(mesh.points.len());
@@ -249,8 +95,8 @@ impl Plate<'_> {
                 a.sin() * 1.14,
             ];
             let pull = tear
-                * (0.055 + 0.43 * h(j, 93).powi(6))
-                * if i < head { 0.77 } else { 0.24 + 1.2 * mask };
+                * (0.04 + 0.16 * h(j, 93).powi(4))
+                * if i < head { 0.77 } else { 0.1 + 0.4 * mask };
             let offset = [
                 (a + t).cos() * pull,
                 (a - t).sin() * pull * 0.8,
@@ -351,21 +197,44 @@ impl Plate<'_> {
                 }
             }
         }
+        // Facets back to front. Each edge prints once, with the nearer of
+        // its two facets, so shared lines keep one weight.
         let verts = &mesh.points;
+        let edges = &mesh::model("figure").edges;
         let z = |f: &[usize; 3]| verts[f[0]][2] + verts[f[1]][2] + verts[f[2]][2];
-        mesh.faces.sort_unstable_by(|a, b| z(a).total_cmp(&z(b)));
-        for [a, b, c] in mesh.faces {
+        let mut order: Vec<usize> = (0..mesh.faces.len()).collect();
+        order.sort_unstable_by(|&a, &b| z(&mesh.faces[a]).total_cmp(&z(&mesh.faces[b])));
+        let mut rank = vec![0; order.len()];
+        for (r, &n) in order.iter().enumerate() {
+            rank[n] = r;
+        }
+        let facing: Vec<f32> = mesh
+            .faces
+            .iter()
+            .map(|&[a, b, c]| {
+                let [p, q, r] = [a, b, c].map(|i| verts[i]);
+                dot(unit(cross(sub(q, p), sub(r, p))), unit(sub([0., 0.926, camera], p)))
+            })
+            .collect();
+        let mut owned: Vec<(usize, usize)> = edges
+            .iter()
+            .enumerate()
+            .map(|(e, &(_, _, f0, f1, _))| {
+                let r = if f1 == usize::MAX { rank[f0] } else { rank[f0].max(rank[f1]) };
+                (r, e)
+            })
+            .collect();
+        owned.sort_unstable_by_key(|o| o.0);
+        let mut next = 0;
+        for (r, &n) in order.iter().enumerate() {
+            let [a, b, c] = mesh.faces[n];
             let body = if a < head { dissolve } else { 1. };
-            if body == 0. {
-                continue;
-            }
-            let [p, q, r] = [a, b, c].map(|i| verts[i]);
-            let normal = unit(cross(sub(q, p), sub(r, p)));
-            let view = unit(sub([0., 0.926, camera], p));
-            let facing = dot(normal, view);
+            let [p, q, _] = [a, b, c].map(|i| verts[i]);
+            let normal = unit(cross(sub(q, p), sub(verts[c], p)));
+            let facing_n = facing[n];
             let [u, v, w] = [a, b, c].map(|i| points[i]);
             let light = dot(normal, key).max(0.);
-            let rim = (1. - facing.abs()).powi(3);
+            let rim = (1. - facing_n.abs()).powi(3);
             let seam = h(a as i32, s.seed);
             let shade = 0.14 + 0.77 * light + 0.082 * seam;
             let albedo = mix(self.blue, self.white, 0.44 + light * 0.56);
@@ -375,18 +244,37 @@ impl Plate<'_> {
                 rim * (0.28 + s.hit * 0.62),
             );
             let solid = ease(settle, 0.54 + seam * 0.24, 1.) * body * s.skin;
-            if facing > 0. && solid > 0.01 {
+            if body > 0. && facing_n > 0. && solid > 0.01 {
                 self.tri(u, v, w, alpha(color, solid));
             }
-            let wire = body
+            let wire = (body
                 * (0.16 + 0.84 * s.cut)
-                * (1. - 0.74 * solid)
-                * (0.045 + 0.915 * settle + s.hit * 0.22);
-            if facing > 0. || solid < 0.7 {
-                let line = alpha(if seam < 0.19 { self.red } else { self.white }, wire);
-                self.line(u, v, 0.87, line);
-                self.line(v, w, 0.87, line);
-                self.line(w, u, 0.87, line);
+                * (1. - 0.7 * solid)
+                * (0.045 + 0.915 * settle + s.hit * 0.22)
+                * 1.35)
+                .min(1.);
+            while next < owned.len() && owned[next].0 == r {
+                let (i, j, f0, f1, crease) = edges[owned[next].1];
+                next += 1;
+                if body == 0. {
+                    continue;
+                }
+                let front = facing[f0] > 0. || (f1 != usize::MAX && facing[f1] > 0.);
+                let outline = f1 != usize::MAX && (facing[f0] > 0.) != (facing[f1] > 0.);
+                if !front && solid >= 0.7 {
+                    continue;
+                }
+                let k = if !front {
+                    0.45
+                } else if outline {
+                    1.25
+                } else if crease {
+                    1.
+                } else {
+                    0.8
+                };
+                let pen = if h(i as i32 + j as i32, s.seed) < 0.12 { self.red } else { self.white };
+                self.line(points[i], points[j], if outline { 1.1 } else { 0.8 }, alpha(pen, (wire * k).min(1.)));
             }
         }
         for (i, &[x, y]) in points.iter().enumerate() {
@@ -394,7 +282,7 @@ impl Plate<'_> {
                 continue;
             }
             let r = h(i as i32, s.seed);
-            if r > 1. - 0.33 * s.detail {
+            if r > 1. - if i < head { 0.33 } else { 0.11 } * s.detail {
                 let size = 1.45 + 1.9 * s.hit + 1.15 * r;
                 let color = if i % 3 == 0 { self.red } else { self.white };
                 self.oval(

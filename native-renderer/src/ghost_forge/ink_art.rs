@@ -4,6 +4,8 @@
 mod flight;
 #[path = "ink_figure.rs"]
 mod figure;
+#[path = "ink_mesh.rs"]
+mod mesh;
 #[path = "ink_traffic.rs"]
 mod traffic;
 use serde_json::Value;
@@ -805,21 +807,6 @@ impl Plate<'_> {
                         strip(self, a, b, 0.13, 0.14, self.black);
                         strip(self, a, b, 0.167, 0.249, alpha(self.black, 0.6));
                     }
-                    if z < 5. && h(j, i + 73) < s.figures * 0.7 {
-                        let u = x(a * 0.95);
-                        let foot = vy + a * 0.30;
-                        let size = a * (0.10 + 0.08 * h(j, i + 105));
-                        self.oval(u, foot - size, size * 0.104, size * 0.135, self.black);
-                        self.oval(u, foot - size * 0.62, size * 0.18, size * 0.32, self.black);
-                        for dir in [-1., 1.] {
-                            self.line(
-                                [u, foot - size * 0.5],
-                                [u + dir * size * 0.12, foot],
-                                size * 0.105,
-                                self.black,
-                            );
-                        }
-                    }
                     self.line(point(a, -0.016), point(a, 0.29), weight * 2., self.black);
                     self.line(point(a, -0.128), point(a, -0.05), weight, wall);
                 }
@@ -918,74 +905,7 @@ impl Plate<'_> {
                 }
             }
         }
-        if s.cars > 0. || s.robots > 0. {
-            self.traffic(vx, vy, road);
-        }
-        if s.figures <= 0. {
-            return;
-        }
-        // Hand-inked umbrella canopies. Every walking figure owns its stride.
-        for row in 0..15 {
-            let a = (row as f32 / 14.).powi(2);
-            let y = vy + 25. + a * 472.;
-            let r = 15. + a * 128.;
-            let count = (10. - a * 5.) as i32;
-            for i in -count..=count {
-                let j = row * 101 + i + s.seed;
-                if h(j, 99) > s.figures {
-                    continue;
-                }
-                let phase = self.t * (2. + h(j, 23)) + j as f32;
-                let u = vx + (i as f32 + h(j, 15) - 0.5) * r * 1.38 + phase.sin() * r * 0.08;
-                let v = y + r * (h(j, 97) * 0.6 + 0.035 * (phase * 2.).sin());
-                self.umbrella(u, v, r, j);
-            }
-        }
-    }
-    fn umbrella(&mut self, x: f32, y: f32, r: f32, j: i32) {
-        let c = if h(j, 31) < 0.113 {
-            self.red
-        } else {
-            mix(self.black, self.blue, 0.08 + 0.31 * h(j, 171))
-        };
-        let pole = [x, y - r * 0.16];
-        let feet = y + r * 2.58;
-        self.oval(x, y + r * 0.56, r * 0.19, r * 0.27, self.black);
-        self.oval(x, y + r * 1.2, r * 0.41, r * 0.64, self.black);
-        for dir in [-1., 1.] {
-            let stride = (self.t * 3.7 + j as f32).sin();
-            self.line(
-                [x + dir * r * 0.14, y + r * 1.48],
-                [x + dir * r * (0.14 + stride * 0.16), feet],
-                r * 0.145,
-                self.black,
-            );
-        }
-        if h(j, 191) < 0.14 {
-            return;
-        }
-        self.line(pole, [x, y + r * 1.1], 1.8, self.black);
-        for i in -5..5 {
-            let edge = |m: i32| {
-                let u = m as f32 * 0.2;
-                [x + u * r, y + r * (0.31 + 0.16 * u * u)]
-            };
-            let l = edge(i);
-            let a = edge(i + 1);
-            let mid = [(l[0] + a[0]) * 0.5, (l[1] + a[1]) * 0.5 - r * 0.051];
-            let rib = |pt: P| {
-                [
-                    (pt[0] - x) * 0.7 + x,
-                    y - r * 0.15 + (pt[0] - x).abs() * 0.17,
-                ]
-            };
-            let col = mix(c, self.black, 0.078 * (i + 5) as f32);
-            self.tri(pole, rib(l), rib(a), col);
-            self.quad(rib(l), l, mid, rib(a), col);
-            self.tri(rib(a), mid, a, col);
-            self.line(rib(l), rib(a), 0.92, alpha(self.white, 0.44));
-            self.line(rib(l), l, 0.9, alpha(self.white, 0.17));
-        }
+        self.traffic(vx, vy, road);
     }
 }
 fn saturate(mut c: C, t: f32) -> C {
@@ -1090,7 +1010,9 @@ impl Plate<'_> {
                 let start = ((shift - w) / stride).floor() as i32 - 1;
                 for j in start..=start + (w * 2. / stride) as i32 + 3 {
                     let x = j as f32 * stride - shift + 325.;
-                    let y = base - 76.;
+                    // Stand on this layer's own ridge: the silhouette printed
+                    // next covers everything below its line.
+                    let y = ridge(((x + shift) / pitch).round() as i32)[1] + 6.;
                     self.beam(
                         x,
                         y,
@@ -1099,7 +1021,10 @@ impl Plate<'_> {
                         self.white,
                     );
                     if s.shrine > 0.5 && h(j, key) < s.ruins {
-                        self.temple(x, y, 0.42 + a * 0.13, key + j, self.black);
+                        let size = 0.42 + a * 0.13;
+                        let r = size * (0.34 + 1.12 * s.spire_size);
+                        self.footing(x, y, r, 178. * r, key + j, col, mix(col, self.white, 0.3));
+                        self.temple(x, y, size, key + j, self.black);
                     } else if desert && s.shrine < 0.5 && h(j, key) < s.ruins {
                         self.spire(
                             x,
