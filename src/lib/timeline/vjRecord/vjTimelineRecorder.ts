@@ -5,7 +5,8 @@
  * layer (vj/clipFromLayer.ts) that plays on a deck row becomes a block of
  * that layer's own content on the layer's row, from its launch until the
  * row plays something else or stops. The clip transition it came in on is
- * the block's fade in; the one the next clip comes in on, its fade out. Each
+ * the block's fade in; the one the next clip comes in on, its fade out. A
+ * Map Blocks clip records its own wall, not the layer's current one. Each
  * deck records on its own, so an A/B pair gives a block per layer; the
  * fader's own moves are not recorded.
  */
@@ -13,6 +14,7 @@ import { get } from 'svelte/store';
 import type { Layer, ShowClipMedia } from '../../types';
 import type { VJClip, VJClipLauncherState } from '../../stores/vjClipLauncher';
 import { effectiveClipTransition } from '../../stores/vjClipTransitions';
+import { defaultClipTimingForBehavior } from '../../forge/mapBlocks';
 
 /** One deck row as the recorder sees it. */
 export interface VjRecordRow {
@@ -32,7 +34,20 @@ export interface VjTimelineRecorderDeps {
   write(layer: Layer, media: ShowClipMedia, start: number, end: number, fades: { fadeIn: number; fadeOut: number }): string | null;
 }
 
-interface Open { clipId: string; layerId: string; name: string; start: number; fadeIn: number }
+interface Open { clipId: string; layerId: string; name: string; start: number; fadeIn: number; media: ShowClipMedia }
+
+/** What a recorded block plays: the layer's content, or a Map Blocks clip's own wall. */
+function recordedMedia(clip: VJClip): ShowClipMedia {
+  if (clip.type === 'map-blocks' && clip.mapBlocksContent) {
+    return {
+      kind: 'map-blocks', name: clip.name, src: clip.src,
+      mapBlocksContent: clip.mapBlocksContent,
+      ...(clip.mapBlocksLookId ? { mapBlocksLookId: clip.mapBlocksLookId } : {}),
+      mapBlocksTiming: defaultClipTimingForBehavior(clip.mapBlocksContent.behavior),
+    };
+  }
+  return { kind: 'layer', name: clip.name, src: '' };
+}
 
 /** A clip the recorder writes: made from a Map layer, and something a deck plays. */
 function recordable(clip: VJClip | null): clip is VJClip & { sourceLayerId: string } {
@@ -62,7 +77,7 @@ export function createVjTimelineRecorder(deps: VjTimelineRecorderDeps) {
     if (!o) return;
     const layer = deps.layerOf(o.layerId);
     if (!layer) return;
-    deps.write(layer, { kind: 'layer', name: o.name, src: '' }, o.start, end, { fadeIn: o.fadeIn, fadeOut });
+    deps.write(layer, o.media, o.start, end, { fadeIn: o.fadeIn, fadeOut });
   }
 
   return {
@@ -84,7 +99,7 @@ export function createVjTimelineRecorder(deps: VjTimelineRecorderDeps) {
         if (current && current.clipId === clip?.id) continue;
         // The next clip's transition is this block's fade out.
         if (current) close(row.key, t, clip ? row.transition : 0);
-        if (clip) open.set(row.key, { clipId: clip.id, layerId: clip.sourceLayerId, name: clip.name, start: t, fadeIn: row.transition });
+        if (clip) open.set(row.key, { clipId: clip.id, layerId: clip.sourceLayerId, name: clip.name, start: t, fadeIn: row.transition, media: recordedMedia(clip) });
       }
       for (const key of [...open.keys()]) if (!seen.has(key)) close(key, t, 0);
     },
