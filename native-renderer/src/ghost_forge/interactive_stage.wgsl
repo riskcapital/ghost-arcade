@@ -154,6 +154,33 @@ fn spawn(i: u32, gen: u32) -> Ball {
     b.pos = vec4f(P.spawn_c.xyz + j * P.spawn_e.xyz, P.look.w * (1.0 + spread) * hero);
     let k = vec3f(rnd(s + 4u), rnd(s + 5u), rnd(s + 6u)) * 2.0 - 1.0;
     b.vel = vec4f(k * vec3f(0.6, 0.2, 0.25), 0.0);
+    if (P.flags.w < -0.5) {
+        // A spectral figure (spawn_e.x is its size): grains born on the skin of a
+        // hooded head and a shroud that flares and ripples toward its hem,
+        // wisps trailing below, flattened toward the wall. They drift up and off it.
+        let sz = P.spawn_e.x * 2.0;
+        let part = rnd(s + 9u);
+        let a = rnd(s + 10u) * 6.2831853;
+        let inward = 1.0 - 0.18 * rnd(s + 11u);
+        var q: vec3f;
+        if (part < 0.28) {
+            let u = rnd(s + 12u) * 2.0 - 1.0;
+            let ring = sqrt(max(0.0, 1.0 - u * u));
+            q = vec3f(cos(a) * ring, u, sin(a) * ring) * 0.2 * sz * inward + vec3f(0.0, 0.58 * sz, 0.0);
+        } else if (part < 0.86) {
+            let v = rnd(s + 12u);
+            let r = (0.13 + 0.3 * v * v + 0.05 * sin(v * 9.0)) * sz;
+            let hem = sin(a * 5.0 + P.counts.w * 1.3) * 0.07 * sz * v;
+            q = vec3f(cos(a) * r * inward, mix(0.38, -0.72, v) * sz + hem, sin(a) * r * inward);
+        } else {
+            let v = rnd(s + 12u);
+            let lane = floor(rnd(s + 13u) * 5.0) - 2.0;
+            q = vec3f(lane * 0.11 * sz + sin(v * 7.0 + P.counts.w + lane) * 0.06 * sz, (-0.72 - 0.45 * v) * sz, 0.0);
+        }
+        q.z *= 0.45;
+        b.pos = vec4f(P.spawn_c.xyz + q, P.look.w * (1.0 + spread));
+        b.vel = vec4f(vec3f(k.x * 0.04, 0.06 + 0.05 * k.y, k.z * 0.02), 0.0);
+    }
     b.info = vec4f(rnd(s + 7u), f32(gen), 0.0, 0.0);
     b.extra = vec4f(0.0);
     return b;
@@ -282,6 +309,20 @@ fn skin_shell(@builtin(global_invocation_id) gid: vec3u) {
         o.color = pack_unorm(vec4f(lum, lum, lum, 1.0));
     }
     if (!alive(b)) { o.p = vec3f(0.0, -100.0, 0.0); shell_out[k] = o; return; }
+    if (P.flags.x < 0.5 && P.flags.w >= 1.0) {
+        // A snow flake: a soft flattened lens, tumbling slowly on its own axis,
+        // shrinking away as the snow melts.
+        let seed = b.info.x * 6.2831853;
+        let spin = seed + P.counts.w * (0.25 + 0.5 * fract(b.info.x * 5.3)) * select(1.0, 0.15, length(b.vel.xyz) < 0.2);
+        let tilt = 0.6 + fract(b.info.x * 9.7) * 1.2;
+        let cy = cos(spin); let sy = sin(spin); let cx = cos(tilt); let sx = sin(tilt);
+        let m = mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, cx, sx), vec3f(0.0, -sx, cx)) * mat3x3f(vec3f(cy, 0.0, -sy), vec3f(0.0, 1.0, 0.0), vec3f(sy, 0.0, cy));
+        let flat = vec3f(1.0, 0.32, 1.0);
+        o.n = normalize(m * (t.xyz / flat));
+        o.p = b.pos.xyz + m * (t.xyz * flat) * shown_radius(b) * (1.0 - fract(P.flags.w)) + vec3f(0.0, P.look.x, 0.0);
+        shell_out[k] = o;
+        return;
+    }
     o.p = b.pos.xyz + t.xyz * shown_radius(b) + vec3f(0.0, P.look.x, 0.0);
     shell_out[k] = o;
 }
@@ -382,7 +423,7 @@ fn skin_links(@builtin(global_invocation_id) gid: vec3u) {
     if (!alive(a) || !alive(b) || len > reach || len < 1e-4) { o.p = vec3f(0.0, -100.0, 0.0); o.color = 0u; band_out[k] = o; return; }
     var side = cross(d / len, vec3f(0.0, 0.0, 1.0));
     if (dot(side, side) < 1e-4) { side = vec3f(1.0, 0.0, 0.0); }
-    side = normalize(side) * P.look.w * 0.18;
+    side = normalize(side) * P.look.w * 0.3;
     let end = select(a.pos.xyz, b.pos.xyz, corner == 1u || corner == 2u);
     let off = select(-side, side, corner >= 2u);
     o.p = end + off + vec3f(0.0, P.look.x, 0.0);
