@@ -30,7 +30,7 @@ const AUTHORING_TOOLS = [
           enum: ['layers', 'effects', 'signals', 'apparition', 'shaders', 'map-blocks', 'media', 'groups', 'audio-lab', 'ableton', 'vj', 'timeline', 'interactive', 'creative', 'hardware', 'show-pad'],
         },
         section: { type: 'string', description: 'audio-lab only: tones, kits, songs, visual-voices, cables or all.' },
-        family: { type: 'string', description: 'apparition only: world, particle, form, deform, look, signal or output.' },
+        family: { type: 'string', description: 'apparition only: world, particle, form, deform, look, signal, fx, custom or output.' },
         effectType: { type: 'string', description: 'effects only: one effect\'s params in full.' },
         layerId: { type: 'string', description: 'signals only: the target keys of this layer.' },
       },
@@ -50,6 +50,18 @@ const AUTHORING_TOOLS = [
         layerId: { type: 'string', description: 'For target layer.' },
         sim: { type: 'string', enum: ['map', 'stage'], description: 'For target sim (default map).' },
         maxWidth: { type: 'number', description: '64..1920, default 1024.' },
+        audio: {
+          type: 'object',
+          description: 'For target studio: a held moment of music the draft hears (its signals and the preview\'s bands), '
+            + 'all 0..1. compareQuiet true returns quiet and this moment side by side, how much the picture moved, '
+            + 'both visual scores and the signal values, so audio reactivity can be checked before saving.',
+          properties: {
+            bass: { type: 'number' }, mid: { type: 'number' }, high: { type: 'number' },
+            kick: { type: 'number' }, snare: { type: 'number' }, vocal: { type: 'number' },
+            beatPhase: { type: 'number' }, t: { type: 'number', description: 'Seconds on the clock (default 4).' },
+            compareQuiet: { type: 'boolean' },
+          },
+        },
       },
     },
   },
@@ -215,14 +227,16 @@ const AUTHORING_TOOLS = [
   {
     name: 'get_apparition_graph',
     description:
-      'Read an Apparition node graph: target studio (the agent draft), layer (the system on an Apparition '
-      + 'layer; a Stage layer also lists its objects), or template (a starter from get_schema("apparition")).',
+      'Read an Apparition node graph: target studio (the Studio open on screen, else the agent draft), layer (the '
+      + 'system on an Apparition layer; a Stage layer also lists its objects), template (a starter from '
+      + 'get_schema("apparition")), or builtin (a built-in Specter such as an ink world, by specterId).',
     inputSchema: {
       type: 'object',
       properties: {
-        target: { type: 'string', enum: ['studio', 'layer', 'template'] },
+        target: { type: 'string', enum: ['studio', 'layer', 'template', 'builtin'] },
         layerId: { type: 'string' },
         templateId: { type: 'string' },
+        specterId: { type: 'string', description: 'For target builtin: an ink world id (forge-…) or a template id.' },
       },
       required: ['target'],
     },
@@ -237,6 +251,7 @@ const AUTHORING_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
+        builtin: { type: 'string', description: 'Fork a built-in Specter (an ink world id or a template id) as the starting graph.' },
         target: { type: 'string', enum: ['studio', 'layer'] },
         layerId: { type: 'string' },
         graph: { type: 'object', description: 'A whole graph: { label, nodes:[{id,type,values}], wires:[{from:{node,port},to:{node,port}}] }.' },

@@ -13,10 +13,12 @@
 import { inkDefs } from '../forge/ink';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import type { BundleFiles } from './api';
-import { STAGE_CONTROL_KEYS, PARAM_SLOTS, MAX_VERTICES, meshVertices, parseBundle, type ApparitionBundle, type ApparitionCapability, type MeshMaterial } from './schema';
+import { STAGE_CONTROL_KEYS, PARAM_SLOTS, MAX_MESHES, MAX_MESH_VERTICES, MAX_VERTICES, meshVertices, parseBundle, type ApparitionBundle, type ApparitionCapability, type MeshMaterial } from './schema';
 import { PARTICLE_BUDGET, mergeField } from './studio/particleNodes';
+import { flattenGraph } from './studio/graphPasses';
 import { compatible, type ApparitionGraph, type GraphNode, type ParamValue, type PortType } from './studio/graph';
-import { CONTROL_NODE_TYPES, NODE_BY_TYPE, inputPins, type EmitContext, type FieldAccess, type MeshShape, type NodeDef } from './studio/nodes';
+import { CONTROL_NODE_TYPES, NODE_BY_TYPE, inputPins, type EmitContext, type FieldAccess, type HostContext, type MeshShape, type NodeDef } from './studio/nodes';
+import { SIGNAL_SLOTS, type SigArg, type SigRef, type SignalSlot } from './signals';
 
 export interface CompileIssue {
   node?: string;
@@ -37,6 +39,16 @@ export interface CompileResult {
   issues: CompileIssue[];
   /** Milliseconds the compile took. */
   ms: number;
+  /** For the Studio's live view: every signal output and wire as a bus slot (sparklines, living wires). Not saved. */
+  monitor?: SignalMonitor;
+}
+
+export interface SignalMonitor {
+  slots: SignalSlot[];
+  /** `node:port` → slot. */
+  outputs: Record<string, number>;
+  /** wire id → the slot the setting it drives follows. */
+  wires: Record<string, number>;
 }
 
 /** A number as a WGSL f32 literal. */
@@ -61,7 +73,7 @@ function controlKey(name: string, taken: Set<string>): string {
 }
 
 export function compileGraph(graph: ApparitionGraph): CompileResult {
-  return emitGraph(graph);
+  return emitGraph(flattenGraph(graph));
 }
 
 // First discover settings actually read by the active mesh/field variant.
@@ -161,6 +173,86 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
   }
   if (controls.length > PARAM_SLOTS) issues.push({ message: `${controls.length} controls; a system can expose ${PARAM_SLOTS}` });
 
+  // The signal bus: live signals evaluated once a frame on the host, for
+  // settings the kernels do not compute (a Goo's glow, a light's power, a
+  // particle field's speed) and for Sound & Motion blocks everywhere.
+  const hostSlots: SignalSlot[] = [];
+  const hostMemo = new Map<string, number | null>();
+  const normOf = new Map<number, number>();
+  const pushSlot = (slot: SignalSlot) => {
+    if (hostSlots.length >= SIGNAL_SLOTS) {
+      issues.push({ message: `more than ${SIGNAL_SLOTS} live signals; simplify the wiring` });
+      return SIGNAL_SLOTS - 1;
+    }
+    hostSlots.push(slot);
+    return hostSlots.length - 1;
+  };
+  const hostVisiting = new Set<string>();
+  const slotBlocks = new Map<string, number>();
+  function hostSignal(nodeId: string, port: string): number | null {
+    const memo = `${nodeId}:${port}`;
+    if (hostMemo.has(memo)) return hostMemo.get(memo)!;
+    const node = nodes.get(nodeId);
+    const def = defs.get(nodeId);
+    if (!node || !def || hostVisiting.has(memo)) return null;
+    hostVisiting.add(memo);
+    let slot: number | null = null;
+    if (controlKeys.has(nodeId) && node.type !== 'colorControl') {
+      slot = pushSlot({ kind: 'source', source: `param:${controlKeys.get(nodeId)}`, raw: true });
+    } else if (def.host) {
+      const hc: HostContext = {
+        v: (key) => valueOf(node, def, key),
+        arg: (key): SigArg => {
+          const from = source(nodeId, key);
+          if (from) {
+            const at = hostSignal(from.node, from.port);
+            if (at === null) throw new HostUnavailable();
+            return { s: at };
+          }
+          return Number(valueOf(node, def, key)) || 0;
+        },
+        push: pushSlot,
+        out: (norm, range) => {
+          const n = pushSlot(norm);
+          const mapped = pushSlot({ kind: 'map', of: n, range });
+          normOf.set(mapped, n);
+          return mapped;
+        },
+      };
+      try {
+        slot = def.host(hc, port);
+      } catch (e) {
+        if (!(e instanceof HostUnavailable)) throw e;
+        slot = null;
+      }
+    }
+    hostVisiting.delete(memo);
+    hostMemo.set(memo, slot);
+    return slot;
+  }
+  /** The slot a wire into `node.key` follows: its own sweep when the wire has a range. */
+  function wireSlot(node: GraphNode, key: string, from: { node: string; port: string }): number | null {
+    const slot = hostSignal(from.node, from.port);
+    if (slot === null) return null;
+    const wire = graph.wires.find((w) => w.to.node === node.id && w.to.port === key && w.from.node === from.node && w.from.port === from.port);
+    const norm = normOf.get(slot);
+    if (wire?.range && norm !== undefined && wire.range.every(Number.isFinite)) {
+      const memo = `${slot}>${wire.range[0]},${wire.range[1]}`;
+      if (!hostMemo.has(memo)) hostMemo.set(memo, pushSlot({ kind: 'map', of: norm, range: [wire.range[0], wire.range[1]] }));
+      return hostMemo.get(memo)!;
+    }
+    return slot;
+  }
+  const FIXED_KEYS = new Set(['count', 'seed']);
+  const liveRef = (node: GraphNode, def: NodeDef, key: string, from: { node: string; port: string }): SigRef | null => {
+    if (FIXED_KEYS.has(key)) {
+      issues.push({ node: node.id, message: `${def.label}: ${def.params.find((p) => p.key === key)?.label ?? key} is fixed when the system builds, so it cannot follow a live signal` });
+      return null;
+    }
+    const slot = wireSlot(node, key, from);
+    return slot === null ? null : { $sig: slot };
+  };
+
   const live = new Map<string, LayerSetting>();
   for (const setting of plan ?? []) {
     if (setting.slot === undefined) continue;
@@ -202,6 +294,10 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
       v: (key) => valueOf(node, def, key),
       n: (key) => {
         const from = wired(key);
+        if (from && defs.get(from.node)?.bus) {
+          const slot = wireSlot(node, key, from);
+          return slot === null ? '0.0' : `sig(${slot}u)`;
+        }
         if (from) return signal(from.node, from.port, 'scalar', geoPos);
         const setting = binding(node, key);
         return setting ? `param(${setting.slot}u)` : lit(Number(valueOf(node, def, key)));
@@ -218,10 +314,21 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
         const from = wired(key);
         if (from) {
           if (controlKeys.has(from.node) && nodes.get(from.node)?.type !== 'colorControl') return `$${controlKeys.get(from.node)}`;
-          issues.push({ node: node.id, message: `${def.label}: ${def.params.find((p) => p.key === key)?.label ?? key} can follow an Expose Control, not a live signal` });
+          const ref = liveRef(node, def, key, from);
+          if (ref) return ref as unknown as number;
+          if (!FIXED_KEYS.has(key)) issues.push({ node: node.id, message: `${def.label}: ${def.params.find((p) => p.key === key)?.label ?? key} can follow a Sound & Motion block, an Expose Control or math on them, not a signal that changes along the shape` });
         }
         const setting = binding(node, key);
         return setting ? '$' + setting.control.key : Number(valueOf(node, def, key));
+      },
+      s: (key) => {
+        const from = wired(key);
+        if (from) {
+          const ref = liveRef(node, def, key, from);
+          if (ref) return ref as unknown as number;
+          if (!FIXED_KEYS.has(key)) issues.push({ node: node.id, message: `${def.label}: ${def.params.find((p) => p.key === key)?.label ?? key} can follow a Sound & Motion block or math on one, not a signal that changes along the shape` });
+        }
+        return Number(valueOf(node, def, key));
       },
       mc: (key) => {
         const from = wired(key);
@@ -233,6 +340,14 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
         return setting ? '$' + setting.control.key : linear(valueOf(node, def, key) as number[]);
       },
       slot: () => slots.get(node.id) ?? 0,
+      slots: (list) => {
+        const hit = slotBlocks.get(node.id);
+        if (hit !== undefined) return hit;
+        const base = hostSlots.length;
+        for (const sl of list) pushSlot(sl);
+        slotBlocks.set(node.id, base);
+        return base;
+      },
       field: (key): FieldAccess => {
         const from = source(node.id, key);
         if (!from) return { eval: () => '1e3', normal: () => 'vec3f(0.0, 1.0, 0.0)', anchor: (p) => p };
@@ -306,14 +421,43 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
   };
 
   // Meshes: walk each output mesh back to its emitter.
-  type Mesh = { shape: MeshShape; chain: GraphNode[]; material: MeshMaterial; name: string };
+  type Mesh = { shape: MeshShape; chain: GraphNode[]; material: MeshMaterial; name: string; surfaceCode?: string; sim?: { spawn: string; step: string } };
   const meshes: Mesh[] = [];
+  // Each mesh: from an Output input back to its form. Combine forms splits a
+  // chain into one mesh per form it takes (the blocks after it apply to each);
+  // Dress gives a chain its own material.
+  type Start = { from: { node: string; port: string }; matPort?: string };
+  const starts: Start[] = [];
   for (const [port, matPort] of [['meshA', 'materialA'], ['meshB', 'materialB']] as const) {
-    let from = source(out.id, port);
-    if (!from) continue;
-    const chain: GraphNode[] = [];
+    const from = source(out.id, port);
+    if (from) starts.push({ from, matPort });
+  }
+  for (const from of into.get(`${out.id}:forms`) ?? []) starts.push({ from });
+  const materialOf = (node: string | undefined, fallbackPort?: string) => {
+    const matFrom = node ? source(node, 'material') : fallbackPort ? source(out.id, fallbackPort) : undefined;
+    if (!matFrom) return { material: {} as MeshMaterial, surfaceCode: undefined };
+    const n = nodes.get(matFrom.node)!;
+    const d = defs.get(matFrom.node);
+    return { material: d?.material?.(ctx(n)) ?? {}, surfaceCode: d?.surfaceCode?.(ctx(n)) };
+  };
+  const walk = (start: { node: string; port: string } | undefined, suffix: GraphNode[], dress: string | undefined, fallbackPort: string | undefined, depth: number) => {
+    let from = start;
+    const chain: GraphNode[] = [...suffix];
+    let dressNode = dress;
     while (from) {
       const node = nodes.get(from.node)!;
+      if (node.type === 'combineForms') {
+        const forms = into.get(`${node.id}:forms`) ?? [];
+        if (!forms.length) issues.push({ node: node.id, message: 'Combine forms has no forms coming in' });
+        if (depth < 8) for (const f of forms) walk(f, chain, dressNode, fallbackPort, depth + 1);
+        return;
+      }
+      if (node.type === 'dressForm') {
+        dressNode ??= node.id;
+        from = source(node.id, 'in');
+        if (!from) issues.push({ node: node.id, message: 'Dress has no mesh coming in' });
+        continue;
+      }
       chain.unshift(node);
       const def = defs.get(node.id)!;
       if (def.shape) break;
@@ -322,17 +466,24 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     }
     const head = chain[0];
     const headDef = head && defs.get(head.id);
-    if (!head || !headDef?.shape) continue;
+    if (!head || !headDef?.shape) return;
     const shape = headDef.shape(ctx(head));
     const kind = shape.kind;
     for (const node of chain) {
       const def = defs.get(node.id)!;
-      if (!(kind === 'strip' ? def.strand : def.block)) issues.push({ node: node.id, message: `${def.label} does not work on ${kind === 'strip' ? 'strands' : 'blocks'}` });
+      if (kind === 'sdf' || kind === 'sim') {
+        if (node !== head) issues.push({ node: node.id, message: kind === 'sdf' ? `${def.label} cannot reshape an SDF surface: change its field instead` : `${def.label} cannot reshape a simulation: change its step code instead` });
+      } else if (!(kind === 'strip' ? def.strand : def.block)) issues.push({ node: node.id, message: `${def.label} does not work on ${kind === 'strip' ? 'strands' : 'blocks'}` });
       collectSignalFields(node.id);
     }
-    const matFrom = source(out.id, matPort);
-    const material: MeshMaterial = matFrom ? (defs.get(matFrom.node)?.material?.(ctx(nodes.get(matFrom.node)!)) ?? {}) : {};
-    meshes.push({ shape, chain, material, name: headDef.label });
+    const { material, surfaceCode } = materialOf(dressNode, dressNode ? undefined : fallbackPort);
+    meshes.push({ shape, chain, material, name: headDef.label, surfaceCode, ...(kind === 'sim' && headDef.sim ? { sim: headDef.sim(ctx(head)) } : {}) });
+  };
+  for (const st of starts) walk(st.from, [], undefined, st.matPort ?? 'materialA', 0);
+  if (meshes.length > MAX_MESHES) issues.push({ node: out.id, message: `${meshes.length} meshes; a system can draw ${MAX_MESHES}` });
+  for (const m of meshes) {
+    const v = meshVertices(m.shape.kind, m.shape.maxStrips, m.shape.steps, m.shape.lanes);
+    if (v > MAX_MESH_VERTICES) issues.push({ node: m.chain[0].id, message: `${m.name} needs ${v.toLocaleString('en-US')} vertices; one mesh can hold ${MAX_MESH_VERTICES.toLocaleString('en-US')}` });
   }
   const hasSubsystem = !!(source(out.id, 'pelagic') || source(out.id, 'matter') || source(out.id, 'glass') ||
     (into.get(`${out.id}:cloth`)?.length) || (into.get(`${out.id}:surfaces`)?.length) || source(out.id, 'particles') || source(out.id, 'goo') || source(out.id, 'field') || source(out.id, 'ink'));
@@ -351,7 +502,11 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     const code = (kind === 'strip' ? def.strand : def.block)?.(ctx(node, geoPos)) ?? '';
     return `    // ${def.label} (${node.id})\n    {\n    ${code}\n    }\n`;
   };
-  const chainFns = meshes.map((m, i) => m.shape.kind === 'strip'
+  const sims = meshes.filter((m) => m.sim);
+  if (sims.length > 1) issues.push({ message: 'a system can run one simulation; put the other on its own layer' });
+  const simFns = sims.length ? `fn spawn(i: u32) -> Particle {\n    ${sims[0].sim!.spawn}\n}\nfn step(i: u32, p_in: Particle) -> Particle {\n    var p = p_in;\n    ${sims[0].sim!.step}\n    return p;\n}\n` : '';
+  const helperCode = [...new Set(meshes.flatMap((m) => m.chain))].map((n) => defs.get(n.id)?.helpers?.(ctx(n)) ?? '').filter(Boolean).join('');
+  const chainFns = meshes.map((m, i) => m.shape.kind === 'sdf' || m.shape.kind === 'sim' ? '' : m.shape.kind === 'strip'
     ? `fn mesh${i}(strip: u32, t: f32) -> StrandState {\n    var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(0.0), 0.0);\n${m.chain.map((n) => step(n, 'strip')).join('')}    return s;\n}\n`
     : `fn mesh${i}(index: u32) -> BlockState {\n    let strip = index;\n    let t = 0.0;\n    var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));\n${m.chain.map((n) => step(n, 'blocks')).join('')}    return b;\n}\n`);
   const strips = meshes.map((m, i) => ({ m, i })).filter((x) => x.m.shape.kind === 'strip');
@@ -360,23 +515,29 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
   if (strips.length) {
     entries += strips.length === 1
       ? `fn weave(strip: u32, t: f32) -> Strand {\n    let s = mesh${strips[0].i}(strip, t);\n    return Strand(s.p, s.radius, s.glow, s.flat);\n}\n`
-      : `fn weave(strip: u32, t: f32) -> Strand {\n    var s = mesh${strips[0].i}(strip, t);\n    if (u.meshIndex == ${strips[1].i}u) { s = mesh${strips[1].i}(strip, t); }\n    return Strand(s.p, s.radius, s.glow, s.flat);\n}\n`;
+      : `fn weave(strip: u32, t: f32) -> Strand {\n    var s = mesh${strips[0].i}(strip, t);\n${strips.slice(1).map((x) => `    if (u.meshIndex == ${x.i}u) { s = mesh${x.i}(strip, t); }\n`).join('')}    return Strand(s.p, s.radius, s.glow, s.flat);\n}\n`;
   }
   if (blocks.length) {
     entries += blocks.length === 1
       ? `fn block(index: u32) -> Block {\n    let b = mesh${blocks[0].i}(index);\n    return Block(b.center, b.size, b.rotation, b.glow);\n}\n`
-      : `fn block(index: u32) -> Block {\n    var b = mesh${blocks[0].i}(index);\n    if (u.meshIndex == ${blocks[1].i}u) { b = mesh${blocks[1].i}(index); }\n    return Block(b.center, b.size, b.rotation, b.glow);\n}\n`;
+      : `fn block(index: u32) -> Block {\n    var b = mesh${blocks[0].i}(index);\n${blocks.slice(1).map((x) => `    if (u.meshIndex == ${x.i}u) { b = mesh${x.i}(index); }\n`).join('')}    return Block(b.center, b.size, b.rotation, b.glow);\n}\n`;
   }
   const header = `// Generated by Apparition Studio from "${graph.label.replace(/[\r\n]/g, ' ')}". Edit the graph, not this file.\n`;
   const builtIn = source(out.id, 'ink')
     ? '// Ink Worlds use the native illustration renderer. Edit the scene through its graph.\n'
     : '// Mercurial uses built-in GPU kernels. Connect a mesh to generate custom WGSL.\n';
+  // A material's own shading: every vertex of its mesh (and its uvs).
+  const shaded = meshes.map((m, i) => ({ m, i })).filter((x) => x.m.surfaceCode);
+  const surfaceFn = shaded.length
+    ? shaded.map(({ m, i }) => `fn surface${i}(p: vec3f, n: vec3f, uv: vec2f, glow: vec3f) -> vec3f {\n    ${m.surfaceCode}\n}\n`).join('')
+      + `fn surface(p: vec3f, n: vec3f, uv: vec2f, glow: vec3f) -> vec3f {\n${shaded.map(({ i }) => `    if (u.meshIndex == ${i}u) { return surface${i}(p, n, uv, glow); }\n`).join('')}    return glow;\n}\n`
+    : '';
   const mesh = !meshes.length ? header + builtIn : `${header}
 struct StrandState { p: vec3f, root: vec3f, dir: vec3f, radius: f32, glow: vec3f, flat: f32 };
 struct BlockState { center: vec3f, size: vec3f, rotation: vec3f, glow: vec3f, root: vec3f };
 
-${chainFns.join('\n')}
-${entries}`;
+${helperCode}${chainFns.join('\n')}
+${entries}${surfaceFn}${simFns}`;
 
   // field.wgsl: one or more SDF fields. Single glassCore keeps default empty field.wgsl.
   let field = '';
@@ -425,7 +586,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const illustration = one('ink');
   let inkPlate: Record<string, unknown> | undefined;
   if (illustration) {
-    if (graph.wires.some(w => w.to.node === out.id && w.to.port !== 'ink')) {
+    if (graph.wires.some(w => w.to.node === out.id && w.to.port !== 'ink' && w.to.port !== 'picture')) {
       issues.push({ node: out.id, message: 'Ink fills the frame. Put the other output branches on a separate layer.' });
     }
     // Unplugging an effect silences it, including default-on effects in the edition.
@@ -438,7 +599,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       const c = ctx(entry.node);
       for (const p of entry.def.params) {
         if (p.key !== 'sceneId' && !edition?.paramSchema.some(control => control.key === p.key)) continue;
-        const value = p.kind === 'select' ? c.v(p.key) : p.kind === 'color' ? c.mc(p.key) : c.m(p.key);
+        const value = p.kind === 'select' || p.kind === 'toggle' ? c.v(p.key) : p.kind === 'color' ? c.mc(p.key) : c.m(p.key);
         // Ink uses near-black spot colors. Leave enough precision for byte values 1–3.
         inkPlate![p.key] = Array.isArray(value)
           ? (c.v(p.key) as number[]).map(x => Math.pow(x / 255, 2.2))
@@ -556,6 +717,37 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
     }
     pfield.modes = modes;
   }
+  // Picture effects: from the Output's Picture effects input back to the first block (which reads the scene).
+  let post: { passes: unknown[]; picture?: string } | undefined;
+  {
+    let from = source(out.id, 'picture');
+    const passes: unknown[] = [];
+    const pictures = new Set<string>();
+    const seen = new Set<string>();
+    while (from && !seen.has(from.node)) {
+      seen.add(from.node);
+      const node = nodes.get(from.node)!;
+      const def = defs.get(from.node)!;
+      stageNodes.add(node.id);
+      const c = ctx(node);
+      if (def.fx) {
+        if (node.type === 'customMagic' && String(node.values.mode ?? 'fx') !== 'fx') issues.push({ node: node.id, message: 'Custom Magic: set Mode to 2D effect to use it as a picture effect' });
+        passes.unshift(def.fx(c));
+        const pic = source(node.id, 'picture');
+        const pdef = pic && defs.get(pic.node);
+        if (pic && pdef?.picture) {
+          pictures.add(pdef.picture(ctx(nodes.get(pic.node)!)));
+          stageNodes.add(pic.node);
+        }
+      } else if (def.picture) {
+        issues.push({ node: node.id, message: `${def.label} is a second picture: wire it into an effect's Second picture input` });
+      }
+      from = source(node.id, 'in');
+    }
+    if (pictures.size > 1) issues.push({ node: out.id, message: 'Picture effects can share one second picture; use the same Live picture for all of them' });
+    if (passes.length > 6) issues.push({ node: out.id, message: `${passes.length} picture effects; a system can run 6` });
+    if (passes.length) post = { passes: passes.slice(0, 6), ...(pictures.size ? { picture: [...pictures][0] } : {}) };
+  }
   const motion = memoryNode ? NODE_BY_TYPE.get('memory')!.motion!(ctx(memoryNode)) : { speed: 1, pressure: 0.3, fracture: 0.3, memory: 0.5, regrowth: 0.5 };
   const capabilities: ApparitionCapability[] = [];
   if (fluid) capabilities.push('fluid');
@@ -571,12 +763,14 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
     tags: ['studio'],
     meshes: meshes.map((m) => ({
       name: m.name, kind: m.shape.kind, maxStrips: m.shape.maxStrips, steps: m.shape.steps, lanes: m.shape.lanes,
+      ...(m.shape.kind === 'sdf' ? { extent: m.shape.extent ?? 1.25 } : {}),
       count: binding(m.chain[0], 'count')?.control.key ?? m.shape.maxStrips, castsShadow: true, material: m.material,
     })),
     ...(glassNode?.def.glass ? { glass: glassNode.def.glass(ctx(glassNode.node)) } : {}),
     motion,
     controls,
     looks: [],
+    ...(hostSlots.length ? { signals: hostSlots } : {}),
     stage: {
       ...services,
       ...(cam ? {
@@ -599,6 +793,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       ...(goo ? { goo } : {}),
       ...(inkPlate ? { inkPlate } : {}),
       ...(pfield ? { field: pfield } : {}),
+      ...(post ? { post } : {}),
       fog: { density: smokeNode?.def.smoke?.(ctx(smokeNode.node)) ?? (world ? 0.004 : 0.008), ...(envData?.fog ?? {}) },
       optics: {
         bloom: cam?.bloom ?? flight?.bloom ?? (world ? 0.095 : 0.04),
@@ -669,5 +864,27 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const files: BundleFiles = { manifest: JSON.stringify(manifest, null, 2), mesh, field };
   const parsed = parseBundle(files);
   for (const i of parsed.issues) issues.push({ message: `${i.file}: ${i.message}` });
-  return done({ files, bundle: parsed.bundle, issues, settings: plan });
+  // The live view's slots, added after the manifest is written so the bundle never carries them.
+  const kept = issues.length;
+  const monitor: SignalMonitor = { slots: hostSlots, outputs: {}, wires: {} };
+  for (const node of graph.nodes) {
+    const def = defs.get(node.id);
+    if (def?.family !== 'signal') continue;
+    for (const o of def.outputs) {
+      if (o.type !== 'scalar') continue;
+      const slot = hostSignal(node.id, o.key);
+      if (slot !== null) monitor.outputs[`${node.id}:${o.key}`] = slot;
+    }
+  }
+  for (const w of graph.wires) {
+    const to = nodes.get(w.to.node);
+    if (!w.id || !to || !defs.get(w.from.node)?.outputs.some((o) => o.key === w.from.port && o.type === 'scalar')) continue;
+    const slot = wireSlot(to, w.to.port, w.from);
+    if (slot !== null) monitor.wires[w.id] = slot;
+  }
+  issues.length = kept;
+  return done({ files, bundle: parsed.bundle, issues, settings: plan, monitor: { ...monitor, slots: [...hostSlots] } });
 }
+
+/** A signal that cannot be evaluated on the host (it changes along the shape). */
+class HostUnavailable extends Error {}

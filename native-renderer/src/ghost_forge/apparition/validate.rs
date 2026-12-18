@@ -26,28 +26,46 @@ pub(crate) const MAX_SOURCE_BYTES: usize = 64 * 1024;
 pub(crate) enum MeshKind {
     Strip,
     Blocks,
+    /// The field (`apparitionField`) as a lit surface: a grid of cells, one
+    /// vertex each, quads where the field changes sign (surface nets).
+    Sdf,
+    /// A persistent simulation: `spawn(i)` once, then `step(i, p)` every
+    /// frame over the last frame's state (`peer(j)`), each particle drawn as
+    /// a block. The state lives on the GPU between frames (64 bytes each).
+    Sim,
 }
 
 impl MeshKind {
     pub(crate) fn parse(s: &str) -> Self {
-        if s == "blocks" { MeshKind::Blocks } else { MeshKind::Strip }
+        match s {
+            "blocks" => MeshKind::Blocks,
+            "sdf" => MeshKind::Sdf,
+            "sim" => MeshKind::Sim,
+            _ => MeshKind::Strip,
+        }
     }
     pub(crate) fn entry(self) -> &'static str {
         match self {
             MeshKind::Strip => "apparition_strip",
             MeshKind::Blocks => "apparition_blocks",
+            MeshKind::Sdf => "apparition_sdf",
+            MeshKind::Sim => "apparition_sim",
         }
     }
-    fn function(self) -> &'static str {
+    fn function(self) -> Option<&'static str> {
         match self {
-            MeshKind::Strip => "weave",
-            MeshKind::Blocks => "block",
+            MeshKind::Strip => Some("weave"),
+            MeshKind::Blocks => Some("block"),
+            MeshKind::Sdf => None,
+            MeshKind::Sim => Some("step"),
         }
     }
     fn signature(self) -> &'static str {
         match self {
             MeshKind::Strip => "fn weave(strip: u32, u: f32) -> Strand",
             MeshKind::Blocks => "fn block(index: u32) -> Block",
+            MeshKind::Sdf => "fn apparitionField(v: vec3f, core: vec4f) -> f32",
+            MeshKind::Sim => "fn step(i: u32, p: Particle) -> Particle (and fn spawn(i: u32) -> Particle)",
         }
     }
 }
@@ -112,12 +130,14 @@ fn apparition_strip(@builtin(workgroup_id) apparition_group: vec3u, @builtin(loc
     let radius = apparition_path[row].w;
     let lanes = max(u.lanes, 3u);
     let glow = select(vec3f(0.0), s.emission, ok && all(abs(s.emission) < vec3f(1e4)));
-    let color = packColor(glow);
+    let lane_count = f32(max(u.lanes, 3u) - 1u);
     for (var j = 0u; j < lanes; j++) {{
         let a = f32(j) * TAU / f32(lanes - 1u);
         let offset = side * cos(a) + binormal * (sin(a) * thin);
         let n = normalize(side * (cos(a) * thin) + binormal * sin(a));
-        apparition_vertices[(k * APPARITION_ROWS + row) * lanes + j] = Vertex(p + offset * radius, 0u, n, color);
+        let uv = vec2f(f32(j) / lane_count, t);
+        let at = p + offset * radius;
+        apparition_vertices[(k * APPARITION_ROWS + row) * lanes + j] = Vertex(at, apparition_uv(uv), n, apparition_shade(at, n, uv, glow));
     }}
 }}
 "#
@@ -134,7 +154,7 @@ fn apparition_blocks(@builtin(global_invocation_id) apparition_id: vec3u) {
     let half = select(vec3f(0.0), abs(b.size) * 0.5, ok);
     let c = select(vec3f(0.0), b.center, ok);
     let r = select(vec3f(0.0), b.rotation, ok);
-    let color = packColor(select(vec3f(0.0), b.emission, ok && all(abs(b.emission) < vec3f(1e4))));
+    let glow = select(vec3f(0.0), b.emission, ok && all(abs(b.emission) < vec3f(1e4)));
     for (var f = 0u; f < 6u; f++) {
         let axis = f / 2u;
         let sgn = select(-1.0, 1.0, f % 2u == 1u);
@@ -144,7 +164,147 @@ fn apparition_blocks(@builtin(global_invocation_id) apparition_id: vec3u) {
         for (var q = 0u; q < 4u; q++) {
             let s = vec2f(select(-1.0, 1.0, (q & 1u) == 1u), select(-1.0, 1.0, (q & 2u) == 2u));
             let local = (n + ta * s.x + tb * s.y) * half;
-            apparition_vertices[k * 24u + f * 4u + q] = Vertex(c + rot3(local, r), 0u, rot3(n, r), color);
+            let at = c + rot3(local, r);
+            let uv = s * 0.5 + 0.5;
+            apparition_vertices[k * 24u + f * 4u + q] = Vertex(at, apparition_uv(uv), rot3(n, r), apparition_shade(at, rot3(n, r), uv, glow));
+        }
+    }
+}
+"#;
+
+/// The surface-nets entry: cell `k` of an `res`³ grid (res in the low byte of
+/// `steps`, the half extent in cm above it) writes its vertex and the quads
+/// of its three lower edges (degenerate where the field keeps its sign).
+fn sdf_entry(steps: u32) -> String {
+    let res = (steps & 0xff).clamp(8, 96);
+    let extent = ((steps >> 8).clamp(20, 600)) as f32 / 100.0;
+    format!(
+        r#"
+const APPARITION_RES: u32 = {res}u;
+const APPARITION_EXTENT: f32 = {extent:.3};
+@group(0) @binding(2) var<storage, read_write> apparition_indices: array<u32>;
+fn apparition_grid(c: vec3u) -> vec3f {{
+    return vec3f(0.0, 0.9, 0.0) + (vec3f(c) / f32(APPARITION_RES) * 2.0 - 1.0) * APPARITION_EXTENT;
+}}
+fn apparition_cell(x: i32, y: i32, z: i32) -> u32 {{
+    let r = i32(APPARITION_RES);
+    let q = clamp(vec3i(x, y, z), vec3i(0), vec3i(r - 1));
+    return u32(q.x + q.y * r + q.z * r * r);
+}}
+@compute @workgroup_size(64)
+fn apparition_sdf(@builtin(global_invocation_id) apparition_id: vec3u) {{
+    let r = APPARITION_RES;
+    let k = apparition_id.x;
+    if (k >= r * r * r) {{ return; }}
+    let c = vec3u(k % r, (k / r) % r, k / (r * r));
+    var d: array<f32, 8>;
+    for (var q = 0u; q < 8u; q++) {{
+        let o = vec3u(q & 1u, (q >> 1u) & 1u, (q >> 2u) & 1u);
+        let v = apparitionField(apparition_grid(c + o), u.core);
+        d[q] = select(1e3, v, abs(v) < 1e6);
+    }}
+    // The vertex: the mean of the cell's edge crossings.
+    var sum = vec3f(0.0);
+    var hits = 0.0;
+    for (var e = 0u; e < 12u; e++) {{
+        let axis = e / 4u;
+        let w = e % 4u;
+        var a = 0u;
+        if (axis == 0u) {{ a = (w & 1u) * 2u + (w >> 1u) * 4u; }}
+        if (axis == 1u) {{ a = (w & 1u) + (w >> 1u) * 4u; }}
+        if (axis == 2u) {{ a = (w & 1u) + (w >> 1u) * 2u; }}
+        let b = a + select(select(4u, 2u, axis == 1u), 1u, axis == 0u);
+        if ((d[a] < 0.0) != (d[b] < 0.0)) {{
+            let t = clamp(d[a] / (d[a] - d[b]), 0.0, 1.0);
+            let pa = vec3f(f32(a & 1u), f32((a >> 1u) & 1u), f32((a >> 2u) & 1u));
+            let pb = vec3f(f32(b & 1u), f32((b >> 1u) & 1u), f32((b >> 2u) & 1u));
+            sum += mix(pa, pb, t);
+            hits += 1.0;
+        }}
+    }}
+    let cellSize = 2.0 * APPARITION_EXTENT / f32(r);
+    let local = select(vec3f(0.5), sum / max(hits, 1.0), hits > 0.0);
+    let p = apparition_grid(c) + local * cellSize;
+    let h = cellSize * 0.5;
+    let g = vec3f(
+        apparitionField(p + vec3f(h, 0.0, 0.0), u.core) - apparitionField(p - vec3f(h, 0.0, 0.0), u.core),
+        apparitionField(p + vec3f(0.0, h, 0.0), u.core) - apparitionField(p - vec3f(0.0, h, 0.0), u.core),
+        apparitionField(p + vec3f(0.0, 0.0, h), u.core) - apparitionField(p - vec3f(0.0, 0.0, h), u.core));
+    let n = select(vec3f(0.0, 1.0, 0.0), normalize(g), length(g) > 1e-7);
+    let uv = vec2f(p.x, p.z) * 0.5 + 0.5;
+    apparition_vertices[k] = Vertex(p, apparition_uv(uv), n, apparition_shade(p, n, uv, vec3f(0.0)));
+    // Quads on the three edges from this cell's lower corner.
+    let x = i32(c.x);
+    let y = i32(c.y);
+    let z = i32(c.z);
+    for (var axis = 0u; axis < 3u; axis++) {{
+        let far = select(select(4u, 2u, axis == 1u), 1u, axis == 0u);
+        var ok = (d[0] < 0.0) != (d[far] < 0.0);
+        var q0 = k;
+        var q1 = k;
+        var q2 = k;
+        var q3 = k;
+        if (axis == 0u) {{
+            ok = ok && y > 0 && z > 0;
+            q1 = apparition_cell(x, y - 1, z); q2 = apparition_cell(x, y - 1, z - 1); q3 = apparition_cell(x, y, z - 1);
+        }} else if (axis == 1u) {{
+            ok = ok && z > 0 && x > 0;
+            q1 = apparition_cell(x, y, z - 1); q2 = apparition_cell(x - 1, y, z - 1); q3 = apparition_cell(x - 1, y, z);
+        }} else {{
+            ok = ok && x > 0 && y > 0;
+            q1 = apparition_cell(x - 1, y, z); q2 = apparition_cell(x - 1, y - 1, z); q3 = apparition_cell(x, y - 1, z);
+        }}
+        let base = (k * 3u + axis) * 6u;
+        let flip = d[0] > 0.0;
+        let a1 = select(q1, q3, flip);
+        let a3 = select(q3, q1, flip);
+        apparition_indices[base] = select(0u, q0, ok);
+        apparition_indices[base + 1u] = select(0u, a1, ok);
+        apparition_indices[base + 2u] = select(0u, q2, ok);
+        apparition_indices[base + 3u] = select(0u, q0, ok);
+        apparition_indices[base + 4u] = select(0u, q2, ok);
+        apparition_indices[base + 5u] = select(0u, a3, ok);
+    }}
+}}
+"#
+    )
+}
+
+/// The simulation's state and entry. The state struct and `peer` come before
+/// the bundle's code (it uses them); the entry after.
+pub(crate) const SIM_HEAD: &str = r#"
+struct Particle { pos: vec3f, life: f32, vel: vec3f, size: f32, color: vec3f, seed: f32, data: vec4f };
+@group(0) @binding(3) var<storage, read> apparition_prev: array<Particle>;
+@group(0) @binding(4) var<storage, read_write> apparition_next: array<Particle>;
+fn peer(j: u32) -> Particle { return apparition_prev[min(j, max(u.stripCount, 1u) - 1u)]; }
+"#;
+const SIM_ENTRY: &str = r#"
+@compute @workgroup_size(64)
+fn apparition_sim(@builtin(global_invocation_id) apparition_id: vec3u) {
+    let k = apparition_id.x;
+    if (k >= u.stripCount) { return; }
+    var p: Particle;
+    if (u.frame <= 2u) { p = spawn(k); } else { p = step(k, apparition_prev[k]); }
+    let ok = all(abs(p.pos) < vec3f(100.0)) && all(abs(p.vel) < vec3f(1000.0)) && abs(p.size) < 10.0;
+    if (!ok) { p = spawn(k); }
+    apparition_next[k] = p;
+    let half = vec3f(abs(p.size) * 0.5) * vec3f(0.6, 0.6, 1.8);
+    let dir = select(vec3f(0.0, 0.0, 1.0), normalize(p.vel), length(p.vel) > 1e-5);
+    let yaw = atan2(dir.x, dir.z);
+    let pitch = -asin(clamp(dir.y, -1.0, 1.0));
+    let r = vec3f(pitch, yaw, 0.0);
+    let glow = clamp(p.color, vec3f(0.0), vec3f(1e3));
+    for (var f = 0u; f < 6u; f++) {
+        let axis = f / 2u;
+        let sgn = select(-1.0, 1.0, f % 2u == 1u);
+        let n = vec3f(select(0.0, sgn, axis == 0u), select(0.0, sgn, axis == 1u), select(0.0, sgn, axis == 2u));
+        let ta = vec3f(select(0.0, 1.0, axis == 2u), select(0.0, 1.0, axis == 0u), select(0.0, 1.0, axis == 1u));
+        let tb = cross(n, ta);
+        for (var q = 0u; q < 4u; q++) {
+            let s = vec2f(select(-1.0, 1.0, (q & 1u) == 1u), select(-1.0, 1.0, (q & 2u) == 2u));
+            let at = p.pos + rot3((n + ta * s.x + tb * s.y) * half, r);
+            let uv = s * 0.5 + 0.5;
+            apparition_vertices[k * 24u + f * 4u + q] = Vertex(at, apparition_uv(uv), rot3(n, r), apparition_shade(at, rot3(n, r), uv, glow));
         }
     }
 }
@@ -157,6 +317,10 @@ fn assemble(mesh: &str, field: &str, kind: MeshKind, steps: u32) -> (String, Reg
     source.push('\n');
     source.push_str(GLASS_CORE);
     source.push('\n');
+    // Other meshes of a system with a simulation compile its functions too.
+    if kind == MeshKind::Sim || mesh.contains("Particle") {
+        source.push_str(SIM_HEAD);
+    }
     let field_is_default = field.trim().is_empty();
     let field_line = lines(&source);
     source.push_str(if field_is_default { DEFAULT_FIELD } else { field });
@@ -165,9 +329,22 @@ fn assemble(mesh: &str, field: &str, kind: MeshKind, steps: u32) -> (String, Reg
     source.push_str(mesh);
     source.push('\n');
     let engine_line = lines(&source);
+    // A mesh may shade itself: `fn surface(p, n, uv, glow) -> vec3f` sets each
+    // vertex's glow and turns on its uvs. Without it, uvs stay 0 (as before).
+    if has_function(mesh, "surface") {
+        // Half floats by hand (pack2x16float needs a capability not every device has).
+        source.push_str("fn apparition_half(x: f32) -> u32 { let b = bitcast<u32>(clamp(x, -60000.0, 60000.0)); let s = (b >> 16u) & 0x8000u; let e = i32((b >> 23u) & 0xffu) - 112; if (e <= 0) { return s; } return s | (u32(min(e, 30)) << 10u) | ((b >> 13u) & 0x3ffu); }\n");
+        source.push_str("fn apparition_uv(uv: vec2f) -> u32 { return apparition_half(uv.x) | (apparition_half(uv.y) << 16u); }\n");
+        source.push_str("fn apparition_shade(p: vec3f, n: vec3f, uv: vec2f, glow: vec3f) -> u32 { let c = surface(p, n, uv, glow); return packColor(select(glow, c, all(abs(c) < vec3f(1e4)))); }\n");
+    } else {
+        source.push_str("fn apparition_uv(uv: vec2f) -> u32 { return 0u; }\n");
+        source.push_str("fn apparition_shade(p: vec3f, n: vec3f, uv: vec2f, glow: vec3f) -> u32 { return packColor(glow); }\n");
+    }
     match kind {
         MeshKind::Strip => source.push_str(&strip_entry(steps + 1)),
         MeshKind::Blocks => source.push_str(BLOCKS_ENTRY),
+        MeshKind::Sdf => source.push_str(&sdf_entry(steps)),
+        MeshKind::Sim => source.push_str(SIM_ENTRY),
     }
     (source, Regions { field: field_line, mesh: mesh_line, engine: engine_line, field_is_default })
 }
@@ -379,8 +556,12 @@ fn has_function(src: &str, name: &str) -> bool {
 pub(crate) fn check(mesh: &str, field: &str, kind: MeshKind, steps: u32) -> Result<String, Vec<Diagnostic>> {
     let mut problems = lint("mesh.wgsl", mesh);
     problems.extend(lint("field.wgsl", field));
-    if !has_function(mesh, kind.function()) {
-        problems.push(diag("mesh.wgsl", 0, 0, format!("must define `{}`", kind.signature())));
+    if let Some(f) = kind.function() {
+        if !has_function(mesh, f) || (kind == MeshKind::Sim && !has_function(mesh, "spawn")) {
+            problems.push(diag("mesh.wgsl", 0, 0, format!("must define `{}`", kind.signature())));
+        }
+    } else if field.trim().is_empty() {
+        problems.push(diag("field.wgsl", 0, 0, "an SDF surface needs a field: define `fn apparitionField(v: vec3f, core: vec4f) -> f32`"));
     }
     if !field.trim().is_empty() && !has_function(field, "apparitionField") {
         problems.push(diag("field.wgsl", 0, 0, "must define `fn apparitionField(v: vec3f, core: vec4f) -> f32`"));

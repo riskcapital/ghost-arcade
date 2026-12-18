@@ -90,3 +90,27 @@ describe('get_schema', () => {
     expect(text).not.toMatch(/render3d|renderMode/);
   });
 });
+
+describe('co-creating in the open Studio', () => {
+  it('reads and writes the document on screen, and forks built-in Specters', async () => {
+    const { registerLiveStudio } = await import('../../apparition/studio/liveStudio');
+    const { INK_IDS } = await import('../../forge/inkIds');
+    let doc = GRAPH_TEMPLATES[0].make();
+    const notes: string[] = [];
+    const unlink = registerLiveStudio({ get: () => JSON.parse(JSON.stringify(doc)), set: (g, note) => ((doc = g), notes.push(note)) });
+    const read = await executeApparitionTool('get_apparition_graph', { target: 'studio' });
+    expect(JSON.parse(read.text!).live).toBe(true);
+    // A patch applies to what is on screen, not to a hidden copy.
+    const out = doc.nodes.find((n) => n.type === 'output')!;
+    const w = await write({ patch: { setValues: { [doc.nodes.find((n) => n.type === 'spotlight')?.id ?? out.id]: {} } } });
+    expect(w.isError).toBeFalsy();
+    expect(notes.length).toBe(1);
+    // A built-in ink world forks into the Studio, ready to edit.
+    const b = await executeApparitionTool('get_apparition_graph', { target: 'builtin', specterId: INK_IDS[0] });
+    expect(JSON.parse(b.text!).graph.nodes.some((n: { type: string }) => n.type === 'inkPlate')).toBe(true);
+    const f = await write({ builtin: INK_IDS[0] });
+    expect(f.isError).toBeFalsy();
+    expect(doc.nodes.some((n) => n.type === 'inkPlate')).toBe(true);
+    unlink();
+  });
+});

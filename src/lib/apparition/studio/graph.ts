@@ -11,53 +11,71 @@ export type PortType =
   | 'mercury' | 'creatures' | 'tendrils' | 'relics' | 'garden' | 'palette' | 'response' | 'flight' | 'coating'
   // The particle field: the system, and what feeds it.
   | 'ink' | 'inkShadow' | 'inkFigure' | 'inkLighting' | 'inkCamera' | 'inkTerrain' | 'inkArchitecture' | 'inkTraffic' | 'inkSky' | 'inkWeather' | 'inkPrint' | 'inkMusic'
-  | 'pfield' | 'pemit' | 'pforce' | 'prender' | 'pfinish' | 'pquality';
-export type Family = 'ink' | 'world' | 'particle' | 'form' | 'deform' | 'look' | 'signal' | 'output';
+  | 'pfield' | 'pemit' | 'pforce' | 'prender' | 'pfinish' | 'pquality'
+  // A picture (2D effects).
+  | 'texture'
+  // A reroute dot: whatever runs through it.
+  | 'any';
+export type Family = 'ink' | 'world' | 'particle' | 'form' | 'deform' | 'look' | 'signal' | 'fx' | 'custom' | 'output';
 export type ParamValue = number | boolean | string | [number, number, number];
 
-/** Visual wire & port colors by data type so signal, geometry, field and stage flows read at a glance. */
-export const PORT_COLORS: Record<PortType, string> = {
-  strands: '#5fc9d6',
-  blocks: '#5fc9d6',
-  geo: '#5fc9d6',
-  field: '#a78bfa',
-  scalar: '#5cc29a',
-  color: '#f5a962',
-  material: '#65e3cb',
-  glass: '#60c5ff',
-  matter: '#60c5ff',
-  cloth: '#f472b6',
-  surface: '#cbd5e1',
-  particles: '#fde047',
-  goo: '#f78fc6',
-  inkShadow: '#8899aa', inkFigure: '#ff9472', inkLighting: '#ffcb81',
-  ink: '#f3e4cc', inkCamera: '#a0baf9', inkTerrain: '#96cebb', inkArchitecture: '#edb870',
-  inkTraffic: '#f58166', inkSky: '#8eb9fa', inkWeather: '#94b6bb', inkPrint: '#f4b4c8', inkMusic: '#c0a0f3',
-  pfield: '#fde047',
-  pemit: '#fcd34d',
-  pforce: '#fb923c',
-  prender: '#facc15',
-  pfinish: '#65e3cb',
-  pquality: '#cbd5e1',
-  environment: '#d9a85a',
-  light: '#fbbf24',
-  camera: '#38bdf8',
-  smoke: '#d9a85a',
-  fluid: '#d9a85a',
-  pelagic: '#65e3cb',
-  school: '#65e3cb',
-  plankton: '#eb9bce',
-  thermocline: '#eb9bce',
-  mercury: '#eb9bce',
-  creatures: '#eb9bce',
-  tendrils: '#eb9bce',
-  relics: '#eb9bce',
-  garden: '#eb9bce',
-  palette: '#eb9bce',
-  response: '#eb9bce',
-  flight: '#eb9bce',
-  coating: '#eb9bce',
+/**
+ * The five kinds of block, each with one colour that its header, its pins and
+ * the wires leaving it share, so a graph reads at a glance:
+ * - sound: what drives it (audio, beats, stems, dancers, sensors, controls);
+ * - forms: what exists in 3D (meshes, fields, matter, particle fields, worlds);
+ * - look: how it looks (materials, lights, cameras, skies, haze);
+ * - atmosphere: pictures and 2D effects (feedback, warp, live pictures);
+ * - custom: your own code.
+ */
+export type Category = 'sound' | 'forms' | 'look' | 'atmosphere' | 'custom';
+export const CATEGORY_COLORS: Record<Category, string> = {
+  sound: '#5cc29a',
+  forms: '#5fc9d6',
+  look: '#efa860',
+  atmosphere: '#a78bfa',
+  custom: '#f4d06f',
 };
+
+const PORT_CATEGORY: Record<PortType, Category> = {
+  scalar: 'sound', inkMusic: 'sound', response: 'sound',
+  strands: 'forms', blocks: 'forms', geo: 'forms', field: 'forms', matter: 'forms', cloth: 'forms', particles: 'forms', goo: 'forms',
+  pfield: 'forms', pemit: 'forms', pforce: 'forms',
+  pelagic: 'forms', plankton: 'forms', thermocline: 'forms', school: 'forms', mercury: 'forms', creatures: 'forms', tendrils: 'forms',
+  relics: 'forms', garden: 'forms', flight: 'forms',
+  ink: 'forms', inkShadow: 'forms', inkFigure: 'forms', inkTerrain: 'forms', inkArchitecture: 'forms', inkTraffic: 'forms',
+  inkSky: 'forms', inkWeather: 'forms',
+  color: 'look', material: 'look', glass: 'look', surface: 'look', environment: 'look', light: 'look', camera: 'look', smoke: 'look',
+  fluid: 'look', palette: 'look', coating: 'look', prender: 'look', pfinish: 'look', pquality: 'look',
+  inkLighting: 'look', inkCamera: 'look', inkPrint: 'look',
+  any: 'forms',
+  texture: 'atmosphere',
+};
+
+/** A port type's kind of block. */
+export function portCategory(type: PortType | string): Category {
+  return PORT_CATEGORY[type as PortType] ?? 'forms';
+}
+
+/** Wire & port colours by the kind of data they carry (one per category). */
+export const PORT_COLORS = Object.fromEntries(
+  Object.entries(PORT_CATEGORY).map(([type, cat]) => [type, CATEGORY_COLORS[cat]]),
+) as Record<PortType, string>;
+
+/** A port type's colour; unknown types read as forms. */
+export function portColor(type: PortType | string): string {
+  return CATEGORY_COLORS[portCategory(type)];
+}
+
+/** Which kind of block a node family is. */
+export function familyCategory(family: Family): Category | null {
+  if (family === 'signal') return 'sound';
+  if (family === 'look') return 'look';
+  if (family === 'fx') return 'atmosphere';
+  if (family === 'custom') return 'custom';
+  if (family === 'output') return null;
+  return 'forms';
+}
 
 export interface GraphNode {
   id: string;
@@ -68,6 +86,21 @@ export interface GraphNode {
   /** Per-setting layer control preferences: pin always publishes it, hide
    *  keeps it out of the automatic picks, label renames the control. */
   layerControls?: Record<string, { mode?: 'pin' | 'hide'; label?: string }>;
+  /** Bypassed: a deformer passes its input straight through; anything else is left out. */
+  bypass?: boolean;
+  /** Shows every setting as a pin on the canvas, not only the wired ones. */
+  expanded?: boolean;
+}
+
+/** A labelled backdrop behind a group of blocks (layout only; never compiled). */
+export interface GraphFrame {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color?: string;
 }
 
 export interface WireEnd {
@@ -80,6 +113,8 @@ export interface GraphWire {
   id?: string;
   from: WireEnd;
   to: WireEnd;
+  /** A Sound & Motion wire's own sweep on the setting it drives: the signal's 0..1 maps to [low, high]. */
+  range?: [number, number];
 }
 
 export interface ApparitionGraph {
@@ -92,6 +127,8 @@ export interface ApparitionGraph {
   wires: GraphWire[];
   /** How Random made this graph, so it can be replayed (studio/random.ts). */
   random?: { generator: number; seed: number; mode: string; intensity: string; locks: string[]; set?: string };
+  /** Section frames on the canvas. */
+  frames?: GraphFrame[];
 }
 
 export function emptyGraph(id = 'my-apparition', label = 'My Apparition'): ApparitionGraph {
@@ -109,7 +146,7 @@ export function newNodeId(graph: ApparitionGraph, type: string): string {
 
 /** Can a wire of `from` type plug into an input of `to` type? */
 export function compatible(from: PortType, to: PortType): boolean {
-  if (from === to) return true;
+  if (from === to || from === 'any' || to === 'any') return true;
   if (to === 'geo') return from === 'strands' || from === 'blocks' || from === 'geo';
   if (from === 'geo') return to === 'strands' || to === 'blocks';
   return false;

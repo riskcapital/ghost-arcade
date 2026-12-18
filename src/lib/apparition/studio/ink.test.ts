@@ -47,6 +47,17 @@ describe('Ink Worlds', () => {
       tint: 0,
     });
   });
+  it('mixes landmark kinds from the Alien Shrines checkboxes, and opens old single-kind graphs the same', () => {
+    const g = inkGraph('forge-vesper-divide', { shrineAbbey: false, shrineSpires: true, shrineEye: false, shrineRings: true });
+    const plate = apparitionParams(reload(g)).forge.inkPlate as { shrines: number };
+    expect(plate.shrines).toBe(0b1010);
+    // A graph saved with the old single number (2 = Spires) still draws Spires only.
+    const old = inkGraph('forge-vesper-divide');
+    const arch = old.nodes.find((n) => n.type === 'inkArchitecture')!;
+    for (const k of ['shrineAbbey', 'shrineSpires', 'shrineEye', 'shrineRings']) delete arch.values[k];
+    arch.values.shrine = 2;
+    expect((apparitionParams(reload(old)).forge.inkPlate as { shrines: number }).shrines).toBe(0b10);
+  });
   it('explains the full frame constraint when connecting a second output', () => {
     const g = inkGraph('forge-null-summit');
     g.nodes.push({ id: 'lamp', type: 'spotlight', x: 0, y: 0, values: {} });

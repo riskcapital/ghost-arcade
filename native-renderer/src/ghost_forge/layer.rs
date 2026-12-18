@@ -596,6 +596,10 @@ pub(crate) struct ForgeSceneDesc {
     pub(crate) places: super::stage::Placements,
     /// A camera rig (`camera.rig`), when the scene asks for one.
     pub(crate) rig: Option<super::stage::CameraRig>,
+    /// 2D passes over the finished picture (`post`: Feedback, Warp, custom fx).
+    pub(crate) post: Option<super::apparition::post::PostSpec>,
+    /// The music's spectrum (256) then waveform (256), for the 2D passes.
+    pub(crate) audio_shape: Option<Box<[f32; 512]>>,
     /// Refractive caustics (`optics.caustics`, `"auto"` by `qualityTier`)
     /// and their strength (`optics.causticStrength`).
     pub(crate) caustics: (super::caustics::CausticMode, f32),
@@ -696,6 +700,40 @@ pub(crate) fn scene_params(params: &Value) -> &Value {
     params.get("apparition").or_else(|| params.get("forge")).unwrap_or(params)
 }
 
+/// `p` with every signal binding (`{"$sig": n}`) replaced by `p.signals[n]`,
+/// or None when the scene carries no signals. The app resolves bindings
+/// itself; this lets a hand-written or agent-written scene use them too.
+pub(crate) fn bind_signals(p: &Value) -> Option<Value> {
+    let list: Vec<f64> = p.get("signals")?.as_array()?.iter().take(super::apparition::SIGNAL_SLOTS).map(|x| x.as_f64().filter(|n| n.is_finite()).unwrap_or(0.)).collect();
+    fn walk(v: &mut Value, s: &[f64], depth: u32) {
+        if depth > 10 {
+            return;
+        }
+        match v {
+            Value::Object(o) => {
+                if o.len() == 1 {
+                    if let Some(slot) = o.get("$sig").and_then(Value::as_u64) {
+                        *v = serde_json::json!(s.get(slot as usize).copied().unwrap_or(0.));
+                        return;
+                    }
+                }
+                for x in o.values_mut() {
+                    walk(x, s, depth + 1);
+                }
+            }
+            Value::Array(a) => {
+                for x in a.iter_mut() {
+                    walk(x, s, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = p.clone();
+    walk(&mut out, &list, 0);
+    Some(out)
+}
+
 /// Particle fields one scene may run.
 pub(crate) const MAX_FIELDS: usize = 4;
 
@@ -711,6 +749,17 @@ impl ForgeSceneDesc {
 
     /// Consume an unmodulated scene so motion rates never compound between frames.
     pub(crate) fn with_master_audio(mut self, [audio0, audio1, audio2]: [[f32; 4]; 3]) -> Self {
+        // A preview without the analyser's spectrum: one shaped from the bands.
+        if self.post.is_some() && self.audio_shape.is_none() {
+            let mut shape = Box::new([0f32; 512]);
+            for x in 0..256 {
+                let f = x as f32 / 255.;
+                let band = if f < 0.12 { audio0[1] } else if f < 0.5 { audio0[2] } else { audio1[0] };
+                shape[x] = (band * (1.0 - 0.5 * f) * (0.8 + 0.2 * (x as f32 * 0.7).sin())).clamp(0., 1.);
+                shape[256 + x] = (audio0[0] * (f * 40.0).sin()).clamp(-1., 1.);
+            }
+            self.audio_shape = Some(shape);
+        }
         let raw_bands = [audio0[1], audio2[1].max(audio0[3])];
         for producer in &mut self.producers {
             producer.hear(raw_bands);
@@ -718,7 +767,8 @@ impl ForgeSceneDesc {
                 p.bands = [audio0[1], audio2[1], audio0[2], audio0[3].max(audio2[2])];
             }
             if let Producer::Apparition(a) = producer {
-                a.audio = [audio0, [audio2[1], audio2[2], audio1[2], audio1[3]]];
+                // level, bass, mid, high (the high band, not treble) / kick, snare, beat phase, bpm.
+                a.audio = [[audio0[0], audio0[1], audio0[2], audio1[0]], [audio2[1], audio2[2], audio1[2], audio1[3]]];
             }
             if let Producer::Goo(g) = producer {
                 g.beat = audio2[1].max(audio0[3]);
@@ -730,6 +780,9 @@ impl ForgeSceneDesc {
     /// Read the scene description (see [`scene_params`]).
     pub(crate) fn from_params(params: &Value) -> Self {
         let p = scene_params(params);
+        // A scene carrying its signal bus: every `{"$sig": n}` binding takes this frame's value.
+        let bound = bind_signals(p);
+        let p = bound.as_ref().unwrap_or(p);
         // An Interactive Stage brings its own haze, optics and dust.
         let staged = p.get("interactiveStage").map(|stage| {
             let mut scene = super::interactive_stage::scene(stage, p.get("qualityTier").or_else(|| params.get("qualityTier")).and_then(Value::as_str));
@@ -897,7 +950,32 @@ impl ForgeSceneDesc {
         let loop_period = f(p, "loopPeriod", 0.0, 600.0, 0.0);
         let loop_camera = LoopCamera::parse(p.get("loopCamera").and_then(Value::as_str));
         let beams = p.get("beams").and_then(Value::as_array).map_or_else(Vec::new, |list| list.iter().take(MAX_BEAMS).filter_map(beam).collect());
-        Self { ink: p.get("inkPlate").filter(|v| v.is_object()).map(super::ink_art::Spec::read), camera, lights, fog, smoke, optics, ambient, producers, environment, room, motion, finish, gobos, caustics, impulses, beams, places, rig, loop_period, loop_camera }
+        Self { ink: p.get("inkPlate").filter(|v| v.is_object()).map(super::ink_art::Spec::read), camera, lights, fog, smoke, optics, ambient, producers, environment, room, motion, finish, gobos, caustics, impulses, beams, places, rig, loop_period, loop_camera,
+            post: p.get("post").and_then(super::apparition::post::PostSpec::parse), audio_shape: None }
+    }
+
+    /// The music's spectrum (any length, 0..1) and waveform (any length, -1..1) for the 2D passes.
+    pub(crate) fn with_audio_shape(mut self, spectrum: &[f32], wave: &[f32]) -> Self {
+        if self.post.is_none() {
+            return self;
+        }
+        let mut shape = Box::new([0f32; 512]);
+        let sample = |list: &[f32], x: usize| -> f32 {
+            if list.is_empty() {
+                return 0.;
+            }
+            let at = x as f32 / 255. * (list.len() - 1) as f32;
+            let i = at.floor() as usize;
+            let t = at - i as f32;
+            let b = list[(i + 1).min(list.len() - 1)];
+            list[i] * (1. - t) + b * t
+        };
+        for x in 0..256 {
+            shape[x] = sample(spectrum, x).clamp(0., 1.);
+            shape[256 + x] = sample(wave, x).clamp(-1., 1.);
+        }
+        self.audio_shape = Some(shape);
+        self
     }
 
     /// Producers named in the description that draw nothing yet.
@@ -1087,6 +1165,9 @@ pub(crate) struct ForgeLayer {
     goo: Option<super::goo::Engine>,
     /// The picture riding a goo: a layer's current frame (`gooSource`).
     pub(crate) goo_frame: Option<wgpu::TextureView>,
+    /// The 2D passes over the finished picture, and the picture they may read (`post.picture`).
+    post: Option<super::apparition::post::PostChain>,
+    pub(crate) post_picture: Option<wgpu::TextureView>,
     /// An Interactive layer's flat effects: its 2D graph's frame
     /// (`interactiveStage.flatSource`), thrown onto the stage by a projector
     /// at the eye, so they land on the blocks as light.
@@ -1217,6 +1298,8 @@ impl ForgeLayer {
             interactive: None,
             goo: None,
             goo_frame: None,
+            post: None,
+            post_picture: None,
             interactive_flat: None,
             mercurial: None,
             reveal: None,
@@ -1459,7 +1542,22 @@ impl ForgeLayer {
         if let Some(spec) = &desc.ink {
             let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
             let press = self.ink.get_or_insert_with(|| super::ink::Press::new(device, self.width, self.height, self.format));
-            press.render(device, queue, encoder, spec, time, aspect, output);
+            match desc.post.as_ref() {
+                // Picture effects over the illustration.
+                Some(post) => {
+                    let (w, h, format) = (self.width, self.height, self.format);
+                    if self.post.as_ref().is_none_or(|c| !c.matches(w, h, format)) {
+                        self.post = Some(super::apparition::post::PostChain::new(device, w, h, format));
+                    }
+                    let chain = self.post.as_mut().unwrap();
+                    press.render(device, queue, encoder, spec, time, aspect, chain.scene_view());
+                    if let Some(shape) = desc.audio_shape.as_deref() {
+                        chain.upload_audio(queue, shape);
+                    }
+                    chain.encode(device, queue, encoder, post, time, 0., self.post_picture.as_ref(), output);
+                }
+                None => press.render(device, queue, encoder, spec, time, aspect, output),
+            }
             return;
         }
         if self.ink.take().is_some() { self.reset_history(); }
@@ -2271,7 +2369,25 @@ impl ForgeLayer {
             ps.mark_initialized();
         }
         if self.stages >= 3 {
-            self.forge.encode_optics(device, encoder, output);
+            match desc.post.as_ref() {
+                Some(spec) => {
+                    let (w, h, format) = (self.width, self.height, self.format);
+                    if self.post.as_ref().is_none_or(|c| !c.matches(w, h, format)) {
+                        self.post = Some(super::apparition::post::PostChain::new(device, w, h, format));
+                    }
+                    let chain = self.post.as_mut().unwrap();
+                    self.forge.encode_optics(device, encoder, chain.scene_view());
+                    if let Some(shape) = desc.audio_shape.as_deref() {
+                        chain.upload_audio(queue, shape);
+                    }
+                    let beat = desc.producers.iter().find_map(|p| if let Producer::Apparition(a) = p { Some(a.audio[1][2]) } else { None }).unwrap_or(0.);
+                    chain.encode(device, queue, encoder, spec, time, beat, self.post_picture.as_ref(), output);
+                }
+                None => {
+                    self.post = None;
+                    self.forge.encode_optics(device, encoder, output);
+                }
+            }
             if blocks_alpha || desc.optics.cutout {
                 let format = self.format;
                 if self.cutout.as_ref().is_none_or(|c| !c.matches(format)) {
@@ -2297,6 +2413,7 @@ impl ForgeLayer {
     pub(crate) fn memory_bytes(&self) -> u64 {
         let mut total = self.forge.memory_bytes() + self.ink.as_ref().map_or(0, |p| p.bytes());
         if let Some(m) = &self.matter { total += m.memory_bytes(); }
+        if let Some(p) = &self.post { total += p.memory_bytes(); }
         if let Some(r) = &self.runoff { total += r.memory_bytes(); }
         for mesh in self.meshes.values() { total += mesh.memory_bytes(); }
         for depth in self.depths.values() { total += depth.mesh.memory_bytes(); }
@@ -2452,6 +2569,7 @@ impl crate::App {
         let target = renderer.slots.ensure_generated(slot, width, height);
         let format = target.texture.format();
         let desc = ForgeSceneDesc::from_params(&graph_layer.params)
+            .with_audio_shape(self.audio_visual.spectrum(), self.audio_visual.waveform())
             .with_master_audio([self.audio0, self.audio1, self.audio2]);
         // Data rooms are hard-edged boxes: draw them at 2x and average down,
         // when the doubled size fits the GPU.
@@ -2556,6 +2674,13 @@ impl crate::App {
             .and_then(|id| self.scene_layers.get(id))
             .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
             .map(|(slot, rect)| (slot.sample_view("Forge Map Blocks Room"), rect));
+        // A 2D pass's second picture: a layer's current frame (never this layer's own).
+        layer.post_picture = desc.post.as_ref().and_then(|p| p.picture.as_deref())
+            .and_then(|id| id.strip_prefix("layer-frame:"))
+            .filter(|id| *id != graph_layer.layer_id)
+            .and_then(|id| self.scene_layers.get(id))
+            .and_then(|scene| scene.frame_slot.map(|slot| renderer.slots.slot(slot)))
+            .map(|slot| slot.view("Forge Post Picture", 0, 1));
         // A particle field born from a layer: that layer's current frame.
         layer.field_frame = desc.producers.iter().find_map(|p| match p {
             Producer::Field(d) => d.picture.as_deref(),
@@ -2651,7 +2776,8 @@ mod tests {
         let Producer::Mercurial(world) = &live.producers[0] else { panic!() };
         assert_eq!(world.bands, [0.6, 0.8, 0.3, 0.4]);
         let Producer::Apparition(mesh) = &live.producers[1] else { panic!() };
-        assert_eq!(mesh.audio, [bands[0], [0.8, 0.4, 0.25, 120.]]);
+        // level, bass, mid, high (audio1.x, the high band, not treble) / kick, snare, beat phase, bpm.
+        assert_eq!(mesh.audio, [[0.9, 0.6, 0.3, bands[1][0]], [0.8, 0.4, 0.25, 120.]]);
         let quiet = draft.with_master_audio([[0.; 4]; 3]);
         let Producer::Mercurial(world) = &quiet.producers[0] else { panic!() };
         assert_eq!(world.bands, [0.; 4]);
@@ -2826,6 +2952,10 @@ mod tests {
 
     #[test]
     fn an_empty_description_is_the_default_studio() {
+        let bound = bind_signals(&serde_json::json!({ "signals": [0.25, 3.5], "producers": [{ "kind": "goo", "glow": { "$sig": 1 }, "n": [{ "$sig": 0 }, 2] }] })).unwrap();
+        assert_eq!(bound["producers"][0]["glow"], serde_json::json!(3.5));
+        assert_eq!(bound["producers"][0]["n"][0], serde_json::json!(0.25));
+        assert!(bind_signals(&serde_json::json!({ "producers": [] })).is_none());
         let desc = ForgeSceneDesc::from_params(&serde_json::json!({}));
         assert_eq!(desc.lights.len(), 4);
         assert_eq!(desc.producers.len(), 5);

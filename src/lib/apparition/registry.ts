@@ -13,9 +13,10 @@ import { get, writable } from 'svelte/store';
 import { onElectronEvent } from '$lib/bridge';
 import { deriveDefaults, type GpuShaderDef } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
-import { listBundles, readBundle, validateInCore, type StoredBundle } from './api';
+import { checkFxInCore, listBundles, readBundle, validateInCore, type StoredBundle } from './api';
 import { AUDIO_MOTION_PRODUCERS, setApparitionMotionCheck, setApparitionMusicDefault } from '$lib/audio/audioMotion';
 import { allControls, apparitionParams } from './scene';
+import { layerSignals } from './signals';
 import { parseBundle, type ApparitionBundle, type BundleIssue } from './schema';
 import type { ApparitionGraph } from './studio/graph';
 
@@ -80,9 +81,13 @@ export function getApparitionDef(shaderId: string): GpuShaderDef | undefined {
 }
 
 /** A layer's Forge description, or an empty scene while its bundle is missing. */
-export function apparitionLayerParams(shaderId: string, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null, motion?: AudioMotion | null): Record<string, unknown> {
+export function apparitionLayerParams(shaderId: string, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null, motion?: AudioMotion | null, frame?: { key: string; time: number }): Record<string, unknown> {
   const bundle = getApparitionSystem(shaderId)?.bundle;
-  return bundle ? apparitionParams(bundle, values, live, motion) : { forge: { producers: [] } };
+  if (!bundle) return { forge: { producers: [] } };
+  // Its signal bus, evaluated once this frame from the layer's live inputs.
+  const slots = bundle.manifest.signals;
+  const signals = slots?.length && frame ? layerSignals(frame.key, slots, frame.time, motion ?? null, values ?? null) : null;
+  return apparitionParams(bundle, values, live, motion, signals);
 }
 
 export function bundleDef(bundle: ApparitionBundle): GpuShaderDef {
@@ -127,7 +132,13 @@ async function check(stored: StoredBundle): Promise<InstalledSystem> {
   if (!bundle || issues.length) return { id: stored.id, shaderId, issues };
   // The WGSL, checked by the core's compiler (skipped while the core is not running).
   const core = await validateInCore(bundleProducer(bundle)).catch(() => null);
-  const wgslIssues = core && !core.ok ? core.diagnostics : [];
+  const wgslIssues = core && !core.ok ? [...core.diagnostics] : [];
+  // Custom picture-effect code, checked the way the effects chain compiles it.
+  for (const pass of bundle.manifest.stage.post?.passes ?? []) {
+    if (pass.kind !== 'custom' || !pass.code) continue;
+    const fx = await checkFxInCore(pass.code);
+    if (fx && !fx.ok) wgslIssues.push(...fx.diagnostics);
+  }
   // A layer playing a bundle that now fails keeps its last good kernels in
   // the core, which reports the error; the card shows it here.
   return { id: stored.id, shaderId, bundle, issues: wgslIssues, def: bundleDef(bundle), graph, thumbnail: stored.files.thumbnail };
