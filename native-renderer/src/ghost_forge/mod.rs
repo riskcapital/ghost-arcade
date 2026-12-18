@@ -1081,6 +1081,12 @@ pub(crate) struct GhostForge {
     /// frame's pass also traces bounce light.
     gtao: Option<gtao::Gtao>,
     bounce_on: bool,
+    /// This frame's scene has haze to draw (fog, floor mist or smoke): the
+    /// froxel volume and its composite run. Without it they are skipped
+    /// (the picture is the same: no haze leaves every pixel as it was).
+    haze_on: bool,
+    /// The froxel history is stale (the volume skipped frames).
+    haze_stale: bool,
     /// Targets of the last render scales (`set_render_scale`).
     scale_cache: Vec<gbuffer::FrameTargets>,
     /// The display aspect when it differs from the targets' (a Forge layer
@@ -1153,6 +1159,8 @@ impl GhostForge {
             hiz: None,
             gtao: None,
             bounce_on: false,
+            haze_on: true,
+            haze_stale: false,
             scale_cache: Vec::new(),
             display_aspect: None,
             loop_period: 0.0,
@@ -1325,6 +1333,11 @@ impl GhostForge {
         uniforms.misc[2] = if self.frame_index == 0 { 0.0 } else { jitter_frame as f32 };
         uniforms.plume = self.plume;
         self.fog.prepare_smoke(device, scene.time, &mut uniforms.plume);
+        self.haze_on = scene.fog.density > 0.0 || scene.optics.cinema.mist > 0.0 || uniforms.plume[0][0] > 0.0 || self.fog.field().is_some();
+        // Lens passes with nothing to do this frame (optics.rs `encode`).
+        self.optics.focus_on = scene.optics.max_coc > 0.0;
+        self.optics.bloom_on = scene.optics.bloom > 0.0;
+        self.optics.streak_on = scene.optics.streak > 0.0;
         self.optics.aa = scene.optics.aa;
         self.optics.finish = scene.optics.cinematic.then_some(optics::FinishPass { grain: scene.optics.grain, tone: scene.optics.tone, streak: scene.optics.streak > 0.0 });
         if scene.optics.cinematic {
@@ -1505,8 +1518,18 @@ impl GhostForge {
     }
 
     /// The froxel volume (with history) and its composite over the frame.
-    pub(crate) fn encode_fog(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, frame: &PreparedFrame) {
-        self.fog.encode_volume(device, encoder, &frame.lit_group, self.frame_index, &self.targets.depth.1);
+    pub(crate) fn encode_fog(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, frame: &PreparedFrame) {
+        // No haze and no depth of field (whose circle of confusion the
+        // composite writes): the optics start from the G-buffer itself.
+        if !self.haze_on && !self.optics.focus_on {
+            self.optics.direct = Some((self.targets.hdr_color.0.clone(), self.targets.hdr_color.1.clone()));
+            self.haze_stale = true;
+            return;
+        }
+        self.optics.direct = None;
+        // Coming back after skipped frames: start the volume afresh.
+        let index = if std::mem::take(&mut self.haze_stale) { 0 } else { self.frame_index };
+        self.fog.encode_volume(device, encoder, &frame.lit_group, index, &self.targets.depth.1);
         self.fog.encode_apply(device, encoder, &self.kit, &self.frame, &self.targets, self.optics.scene_view());
     }
 
