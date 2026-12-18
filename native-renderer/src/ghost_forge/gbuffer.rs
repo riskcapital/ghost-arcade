@@ -978,7 +978,13 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     }
     let ao_diffuse = gtao_multibounce(ao, albedo);
     let spec_ao = gtao_specular(n_v, ao, rough);
-    color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * (env_diffuse(ambient_n) + emissive_bounce * bounce_dir) * occlusion * ao_diffuse;
+    // Bounce: what is on screen lights what it faces (gtao.rs); the flat
+    // estimate then only fills what the occlusion leaves open.
+    var ambient_light = (env_diffuse(ambient_n) + emissive_bounce * bounce_dir) * ao_diffuse;
+    if (frame.cinema2.x > 0.0 && gtao.w >= 0.0) {
+        ambient_light = env_diffuse(ambient_n) * ao_diffuse + emissive_bounce * bounce_dir * ao + gtao_gi * frame.cinema2.x;
+    }
+    color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * ambient_light * occlusion;
     // Glossy metal and lacquer reflect what is really around them (last
     // frame's picture) where the screen-space trace finds it, with a smooth
     // emissive-tinted horizon fallback when rays leave the frame.
@@ -1395,6 +1401,8 @@ pub(crate) fn lit_frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             uniform_layout_entry(9, wgpu::ShaderStages::FRAGMENT),
             // Last frame's ambient occlusion and bent normals (gtao.rs).
             entry(10, float(wgpu::TextureViewDimension::D2)),
+            // And the light it bounced (gtao.rs, High and above).
+            entry(11, float(wgpu::TextureViewDimension::D2)),
         ],
     })
 }

@@ -12,6 +12,7 @@
  * The Rust side of the contract: native-renderer/src/ghost_forge/apparition/.
  */
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
+import { isEnvironmentRoom, type EnvironmentRoom } from '$lib/forge/environmentRooms';
 
 export const APPARITION_SCHEMA_VERSION = 1;
 /** Kernel parameter slots: the first 16 controls, in order, are param(0)..param(15). */
@@ -259,7 +260,7 @@ const GOO_CENTRE_FINISHES = ['auto', 'mirror', 'gold', 'lacquer', 'pearl', 'glas
 
 /** Reflected HDR sky/studio environment & ambient balance. */
 export interface EnvironmentDecl {
-  kind?: 'studio' | 'dusk';
+  kind?: 'studio' | 'dusk' | EnvironmentRoom;
   azimuth?: number;
   elevation?: number;
   sunIntensity?: number;
@@ -576,7 +577,7 @@ function normalizeStage(
   if (isObject(s.environment)) {
     const e = s.environment;
     out.environment = {
-      ...(e.kind === 'dusk' || e.kind === 'studio' ? { kind: e.kind } : {}),
+      ...(e.kind === 'dusk' || e.kind === 'studio' || isEnvironmentRoom(e.kind) ? { kind: e.kind } : {}),
       ...(isNum(e.azimuth) ? { azimuth: e.azimuth } : {}),
       ...(isNum(e.elevation) ? { elevation: e.elevation } : {}),
       ...(isNum(e.sunIntensity) ? { sunIntensity: e.sunIntensity } : {}),
