@@ -3067,6 +3067,8 @@ export interface Model3DContent {
   apparitionStage?: boolean;
   /** Volumetric haze density 0..1 (with the stage). */
   apparitionHaze?: number;
+  /** A low floor mist in the haze 0 (off)..1 (with the stage). */
+  apparitionMist?: number;
   /** Depth of field 0 (all sharp)..1 (shallow). */
   apparitionFocus?: number;
   /** Screen-space reflections 0..1. */

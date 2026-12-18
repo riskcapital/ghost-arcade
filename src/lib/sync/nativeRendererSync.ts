@@ -253,7 +253,7 @@ import {
 import { COMPOSITE_FX_LUT_OWNER, lightBounceBlend, liveEffectAudioParams, liveValuesForSceneLayer, LUT_TABLE_PRUNE_DEBOUNCE_MS, memoizedEffectPass, nativeEffectPassAudioKeys, nativeEffectPassDescriptorIds, nativeEffectPassesForLayer, nativeEffectPassesToRender, nativeEffectPassOutputSource, nativeEffectPassReadsAudio, type NativeEffectPassRuntime, nativeEffectPassStructureKey, nativeGpuParams, nativeHeartbeatEffectDescriptors, nativeLayerEdgeEffectsState, type NativeLayerEdgeEffectsState, nativeLutTableIds, nativeUnsupportedEffectTypes, customEffectPrecompileCommands, resetCustomEffectPrecompiles, type OverrideValues, quantizeNative, sameEdgeEffectLayerContext, SHADER_ANIMATION_STALL_MS, sharedIsfAnchors, splitInteractiveOverrides, textClipTime, withLiveCompositionValues } from './native/effects';
 import { nativeCompositorBackgroundOpacity } from './native/backgroundOpacity';
 import { noteLayerFit } from './native/effects';
-import { analogSynthGraph, AUDIO_REACTIVE_ROUTE_KINDS, graphParamsKey, missingNativeGraphRouteRequirements, NATIVE_AUDIO_VISUAL_KINDS, NATIVE_CORE_OWNED_GRAPH_KINDS, NATIVE_EXTERNALLY_QUEUED_GRAPH_KINDS, NATIVE_POINT_CLOUD_MAX_POINTS, nativeGraphBufferBase64, nativeGraphBufferPrefixesForRoute, nativeGraphBufferSafeId, nativeGraphCompositeSourceId, nativeGraphInstrumentIds, nativeGraphInstrumentSourceId, type NativeGraphLayerRoute, nativeGraphManifestById, nativeGraphOutputSource, nativeGraphParamsForLayer, nativeGraphReadyRouteKinds, nativeGraphRenderSource, type NativeGraphRouteKind, type NativeGraphRoutePair, type NativeGraphRouteState, nativePointCloudBufferBase64, nativeShaderCode, scene3dPluginGraph, setForgeLoopCamera, setForgeLoopPeriod, setForgeOfflineRender, sourceSignature, splatForgeLayerPath, sourceValuesSignature, stableNativeGraphKey, timedNativePluginGraph } from './native/graphs';
+import { analogSynthGraph, AUDIO_REACTIVE_ROUTE_KINDS, graphParamsKey, missingNativeGraphRouteRequirements, NATIVE_AUDIO_VISUAL_KINDS, NATIVE_CORE_OWNED_GRAPH_KINDS, NATIVE_EXTERNALLY_QUEUED_GRAPH_KINDS, NATIVE_POINT_CLOUD_MAX_POINTS, nativeGraphBufferBase64, nativeGraphBufferPrefixesForRoute, nativeGraphBufferSafeId, nativeGraphCompositeSourceId, nativeGraphInstrumentIds, nativeGraphInstrumentSourceId, type NativeGraphLayerRoute, nativeGraphManifestById, nativeGraphOutputSource, nativeGraphParamsForLayer, nativeGraphReadyRouteKinds, nativeGraphRenderSource, type NativeGraphRouteKind, type NativeGraphRoutePair, type NativeGraphRouteState, nativePointCloudBufferBase64, nativeShaderCode, scene3dPluginGraph, setForgeFullResolution, setForgeLoopCamera, setForgeLoopPeriod, setForgeOfflineRender, sourceSignature, splatForgeLayerPath, sourceValuesSignature, stableNativeGraphKey, timedNativePluginGraph } from './native/graphs';
 import {
   contentFitCode,
   expandCustomScreenRenderBounds,
@@ -1564,6 +1564,7 @@ export class NativeRendererSync {
    * out of reach. See `nativeGraphQuality.ts` for the resolution order.
    */
   private nativeGraphQuality(): NativeGraphQualityState {
+    setForgeFullResolution(get(settings).performance.forgeRenderResolution === 'full');
     return resolveNativeGraphQuality({
       mode: get(settings).performance.gpuInstrumentQuality ?? 'auto',
       status: this.latestNativeStatus,

@@ -105,7 +105,7 @@ export interface NodeDef {
   goo?(c: EmitContext): GooDecl;
   /** Particle field nodes: their part of the field's description (particleNodes.ts). */
   fieldPart?(c: EmitContext): Record<string, unknown>;
-  environment?(c: EmitContext): { environment: EnvironmentDecl; optics?: StageDecl['optics'] };
+  environment?(c: EmitContext): { environment: EnvironmentDecl; optics?: StageDecl['optics']; fog?: { mist?: number } };
   light?(c: EmitContext): LightDecl;
   camera?(c: EmitContext): Record<string, unknown>;
   smoke?(c: EmitContext): number;
@@ -949,6 +949,7 @@ const looks: NodeDef[] = [
       num('streak', 'Anamorphic streak', 0, 0.12, 0.008, 0.001),
       num('dispersion', 'Lens dispersion', 0, 0.025, 0.003, 0.001),
       num('vignette', 'Vignette', 0, 1.2, 0.28), num('shutter', 'Motion blur', 0, 0.8, 0),
+      num('mist', 'Floor mist', 0, 1, 0, 0.01),
     ],
     environment: (c) => ({
       environment: {
@@ -976,6 +977,7 @@ const looks: NodeDef[] = [
         vignette: Number(c.v('vignette')),
         shutter: Number(c.v('shutter')),
       },
+      ...(Number(c.v('mist')) > 0 ? { fog: { mist: Number(c.v('mist')) } } : {}),
     }),
   },
   {

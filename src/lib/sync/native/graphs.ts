@@ -848,6 +848,12 @@ let forgeOfflineRender = false;
 export function setForgeOfflineRender(on: boolean): void {
   forgeOfflineRender = on;
 }
+/** Settings → Render resolution: Full renders every live Apparition scene at
+ *  native size (no automatic scale, no resolution governor). */
+let forgeFullResolution = false;
+export function setForgeFullResolution(on: boolean): void {
+  forgeFullResolution = on;
+}
 /** The export's loop camera (`ForgeSceneDesc.loopCamera`); `scene` leaves the
  *  scene's own motion. Only read while a loop period is set. */
 let forgeLoopCameraMode = 'scene';
@@ -928,6 +934,18 @@ export function nativeGraphParamsForLayer(
   kind: NativeGraphRouteKind,
   quality: NativeGraphQualityState = DEFAULT_NATIVE_GRAPH_QUALITY,
   /** The stack the layer sits in: Glass refracts the layer below it. */
+  layers?: readonly Layer[],
+): Record<string, any> {
+  const params = graphParamsForLayer(layer, kind, quality, layers);
+  // Read beside the scene by the core (layer.rs `fullResolution`), whatever its shape.
+  if (kind === 'forge' && forgeFullResolution && params && typeof params === 'object') params.fullResolution = true;
+  return params;
+}
+
+function graphParamsForLayer(
+  layer: Layer,
+  kind: NativeGraphRouteKind,
+  quality: NativeGraphQualityState,
   layers?: readonly Layer[],
 ): Record<string, any> {
   // A GhostFX or HandFX look drawn by Apparition (apparitionFx.ts): tracked
