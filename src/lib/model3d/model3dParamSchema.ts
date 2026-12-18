@@ -92,6 +92,7 @@ export const MODEL3D_AUTOMATABLE_PARAMS: readonly Model3DParamDescriptor[] = [
   p('beatExplode', 'Beat Explode', '3D Beat', 0, 2, 0.01),
   // Apparition (model3dApparition.ts)
   p('apparitionHaze', 'Haze', '3D Apparition', 0, 1, 0.01),
+  p('apparitionMist', 'Floor mist', '3D Apparition', 0, 1, 0.01),
   p('apparitionFocus', 'Depth of field', '3D Apparition', 0, 1, 0.01),
   p('apparitionReflections', 'Reflections', '3D Apparition', 0, 1, 0.01),
 ] as const;

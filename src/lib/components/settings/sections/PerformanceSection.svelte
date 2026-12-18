@@ -18,6 +18,7 @@
   import { isDesktopApp, openExternalUrl } from '$lib/bridge';
   import { settings, type ShaderQualityMode, type GpuInstrumentQualityMode, type AppSettings } from '../../../stores/settings';
   import { getNativeRendererStatus } from '../../../api/native-renderer';
+  import { nativeRendererRuntime } from '../../../stores/nativeRenderer';
   import { checkDecodeCapabilities, type DecodeCapabilityRow } from '../../../video/decodeCapabilities';
   import { decodeBadge, videoDecodeHealth } from '../../../video/videoDecodeHealth';
   import { convertForSmoothPlayback } from '../../../video/playbackConversionFlow';
@@ -78,6 +79,12 @@
     .map(([path, health]) => ({ path, health, badge: decodeBadge(health) }))
     .filter((entry) => !!entry.badge));
 
+  // While Auto is on, the scale the last 3D layer actually rendered at.
+  const liveScale = $derived.by(() => {
+    const t = $nativeRendererRuntime.frameProfile?.telemetry;
+    return t && t.output_width > 0 ? Math.round((t.render_width / t.output_width) * 100) : null;
+  });
+
   function setPerformance(patch: Partial<AppSettings['performance']>) {
     settings.update((s) => ({ ...s, performance: { ...s.performance, ...patch } }));
   }
@@ -103,6 +110,17 @@
       {#each gpuInstrumentQualityModes as mode}
         <option value={mode.value}>{mode.label}</option>
       {/each}
+    </select>
+  </SettingsRow>
+  <SettingsRow title="Render resolution" forId="forge-resolution" anchor="render-resolution">
+    {#snippet hint()}
+      How large 3D layers render live. Auto renders smaller above 1080p and steps down while the GPU is over budget, then sharpens back to the output; Full always renders at native size. Exports always render at native size.
+      {#if ($settings.performance.forgeRenderResolution ?? 'auto') === 'auto' && liveScale !== null}<b>Rendering at {liveScale}% now.</b>{/if}
+    {/snippet}
+    <select id="forge-resolution" value={$settings.performance.forgeRenderResolution ?? 'auto'}
+      onchange={(e) => settings.setForgeRenderResolution(e.currentTarget.value as 'auto' | 'full')}>
+      <option value="auto">Auto (recommended)</option>
+      <option value="full">Full resolution</option>
     </select>
   </SettingsRow>
   <SettingsRow title="Output frame rate" forId="output-fps" anchor="frame-rate"

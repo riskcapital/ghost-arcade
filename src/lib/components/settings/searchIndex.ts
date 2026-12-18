@@ -48,6 +48,7 @@ export const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   { section: 'output:recording', label: 'Screenshot folder', anchor: 'save-location', keywords: 'save location folder directory' },
   { section: 'output:performance', label: 'Shader quality', anchor: 'shader-quality', keywords: 'render scale resolution gpu lag slow' },
   { section: 'output:performance', label: 'GPU instrument budget', anchor: 'gpu-budget', keywords: 'particles performance gpu' },
+  { section: 'output:performance', label: 'Render resolution', anchor: 'render-resolution', keywords: '3d apparition native full resolution render scale governor' },
   { section: 'output:performance', label: 'Output frame rate', anchor: 'frame-rate', keywords: 'fps 60 30 24 framerate' },
   { section: 'output:performance', label: 'Video memory', anchor: 'video-memory', keywords: 'vram memory gpu stutter' },
   { section: 'output:performance', label: 'Clips that may lag', anchor: 'media-health', keywords: 'convert smooth playback hardware decode codec' },

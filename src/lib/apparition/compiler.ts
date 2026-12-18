@@ -599,7 +599,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       ...(goo ? { goo } : {}),
       ...(inkPlate ? { inkPlate } : {}),
       ...(pfield ? { field: pfield } : {}),
-      fog: { density: smokeNode?.def.smoke?.(ctx(smokeNode.node)) ?? (world ? 0.004 : 0.008) },
+      fog: { density: smokeNode?.def.smoke?.(ctx(smokeNode.node)) ?? (world ? 0.004 : 0.008), ...(envData?.fog ?? {}) },
       optics: {
         bloom: cam?.bloom ?? flight?.bloom ?? (world ? 0.095 : 0.04),
         exposure: cam?.exposure ?? flight?.exposure ?? (world ? 1.05 : 1),

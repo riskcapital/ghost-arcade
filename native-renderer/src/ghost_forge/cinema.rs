@@ -31,12 +31,15 @@ pub(crate) struct CinemaLighting {
     pub(crate) auto_scale: bool,
     /// An offline render (export): native scale, the Ultra lighting.
     pub(crate) offline: bool,
+    /// Settings → Render resolution: Full (`fullResolution`): native size
+    /// live, no automatic scale and no resolution governor.
+    pub(crate) full_resolution: bool,
 }
 
 impl Default for CinemaLighting {
     /// Off: what a scene got before (and what Low gets).
     fn default() -> Self {
-        Self { ambient_occlusion: 0.0, ao_quality: GtaoQuality::Balanced, contact_shadows: false, soft_shadows: false, bounce: 0.0, mist: 0.0, auto_scale: false, offline: false }
+        Self { ambient_occlusion: 0.0, ao_quality: GtaoQuality::Balanced, contact_shadows: false, soft_shadows: false, bounce: 0.0, mist: 0.0, auto_scale: false, offline: false, full_resolution: false }
     }
 }
 
@@ -79,6 +82,7 @@ impl CinemaLighting {
             mist: 0.0,
             auto_scale: o.get("renderScale").is_none(),
             offline,
+            full_resolution: false,
         }
     }
 }
