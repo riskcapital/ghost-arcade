@@ -11,7 +11,9 @@ export type PortType =
   | 'mercury' | 'creatures' | 'tendrils' | 'relics' | 'garden' | 'palette' | 'response' | 'flight' | 'coating'
   // The particle field: the system, and what feeds it.
   | 'ink' | 'inkShadow' | 'inkFigure' | 'inkLighting' | 'inkCamera' | 'inkTerrain' | 'inkArchitecture' | 'inkTraffic' | 'inkSky' | 'inkWeather' | 'inkPrint' | 'inkMusic'
-  | 'pfield' | 'pemit' | 'pforce' | 'prender' | 'pfinish' | 'pquality';
+  | 'pfield' | 'pemit' | 'pforce' | 'prender' | 'pfinish' | 'pquality'
+  // A reroute dot: whatever runs through it.
+  | 'any';
 export type Family = 'ink' | 'world' | 'particle' | 'form' | 'deform' | 'look' | 'signal' | 'fx' | 'custom' | 'output';
 export type ParamValue = number | boolean | string | [number, number, number];
 
@@ -44,6 +46,7 @@ const PORT_CATEGORY: Record<PortType, Category> = {
   color: 'look', material: 'look', glass: 'look', surface: 'look', environment: 'look', light: 'look', camera: 'look', smoke: 'look',
   fluid: 'look', palette: 'look', coating: 'look', prender: 'look', pfinish: 'look', pquality: 'look',
   inkLighting: 'look', inkCamera: 'look', inkPrint: 'look',
+  any: 'forms',
 };
 
 /** A port type's kind of block. */
@@ -80,6 +83,21 @@ export interface GraphNode {
   /** Per-setting layer control preferences: pin always publishes it, hide
    *  keeps it out of the automatic picks, label renames the control. */
   layerControls?: Record<string, { mode?: 'pin' | 'hide'; label?: string }>;
+  /** Bypassed: a deformer passes its input straight through; anything else is left out. */
+  bypass?: boolean;
+  /** Shows every setting as a pin on the canvas, not only the wired ones. */
+  expanded?: boolean;
+}
+
+/** A labelled backdrop behind a group of blocks (layout only; never compiled). */
+export interface GraphFrame {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color?: string;
 }
 
 export interface WireEnd {
@@ -106,6 +124,8 @@ export interface ApparitionGraph {
   wires: GraphWire[];
   /** How Random made this graph, so it can be replayed (studio/random.ts). */
   random?: { generator: number; seed: number; mode: string; intensity: string; locks: string[]; set?: string };
+  /** Section frames on the canvas. */
+  frames?: GraphFrame[];
 }
 
 export function emptyGraph(id = 'my-apparition', label = 'My Apparition'): ApparitionGraph {
@@ -123,7 +143,7 @@ export function newNodeId(graph: ApparitionGraph, type: string): string {
 
 /** Can a wire of `from` type plug into an input of `to` type? */
 export function compatible(from: PortType, to: PortType): boolean {
-  if (from === to) return true;
+  if (from === to || from === 'any' || to === 'any') return true;
   if (to === 'geo') return from === 'strands' || from === 'blocks' || from === 'geo';
   if (from === 'geo') return to === 'strands' || to === 'blocks';
   return false;

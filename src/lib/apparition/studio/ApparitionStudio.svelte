@@ -9,7 +9,7 @@
 -->
 <script lang="ts">
   import { get } from 'svelte/store';
-  import { onDestroy, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { POUR_SETTINGS, pourGroup } from '../schema';
   import { completeWithAI } from '$lib/api/ai-client';
   import { compileGraph } from '../compiler';
@@ -32,7 +32,7 @@
   import { addToStage, freeSpot, retargetInstance } from '../stageEdit';
   import Monitor from './Monitor.svelte';
   import { acceptsControl, connect, suggestions } from './creative';
-  import { firstViableForm, formFor, soloGraph } from './audition';
+  import { firstViableForm, soloGraph } from './audition';
   import {
     History,
     LatestWork,
@@ -69,7 +69,32 @@
   import { applyDancerFields } from '../../dancer/dancerField';
   import { inkDefs } from '../../forge/ink';
   import { FAMILY_LABELS, NODE_BY_TYPE, NODE_DEFS, defaultValues, inputPins, type NodeDef, type ParamDef } from './nodes';
-  import { GRAPH_TEMPLATES, nodeHeight } from './templates';
+  import { GRAPH_TEMPLATES } from './templates';
+  import AuditionBar from './AuditionBar.svelte';
+  import BlockPicker from './BlockPicker.svelte';
+  import Minimap from './Minimap.svelte';
+  import { AuditionEngine } from './auditionAudio';
+  import { SignalRuntime } from '../signals';
+  import { FEEL_KEYS } from './soundNodes';
+  import {
+    CARD_W,
+    CARD_HEAD,
+    SPARK_H,
+    autoTidy,
+    cardHeight,
+    clipText,
+    copySelection,
+    frameAround,
+    hasSpark,
+    inBox,
+    inFrame,
+    parseClip,
+    pasteClip,
+    pinPoint,
+    shownInputs,
+    type Clip,
+  } from './canvasOps';
+  import { soloBranch } from './audition';
 
   interface Props {
     graph?: ApparitionGraph;
@@ -226,14 +251,17 @@
   let view = $state<View>(target ? 'stage' : 'result');
   let audition = $state<{ graph: ApparitionGraph; label: string } | null>(null);
   let lastGood = $state<{ scene: string; revision: number } | null>(null);
-  const soloForm = $derived(
-    formFor(graph, selected ?? graph.wires.find((w) => w.id === selectedWire)?.from.node ?? null),
-  );
+  /** Solo works on any block that reaches the Output: its branch alone, lit and framed. */
+  const soloTarget = $derived.by(() => {
+    const id = selected ?? graph.wires.find((w) => w.id === selectedWire)?.from.node ?? null;
+    if (!id) return null;
+    const g = soloBranch(graph, id);
+    return g ? { graph: g, label: NODE_BY_TYPE.get(nodeById.get(id)?.type ?? '')?.label ?? '' } : null;
+  });
   const autoForm = $derived(!result.bundle && !lastGood ? firstViableForm(graph) : null);
   const preview = $derived.by(() => {
     if (audition) return { graph: audition.graph, label: `Try · ${audition.label}` };
-    if (view === 'solo' && soloForm)
-      return { graph: soloGraph(graph, soloForm), label: `Solo · ${NODE_BY_TYPE.get(soloForm.type)?.label}` };
+    if (view === 'solo' && soloTarget) return { graph: soloTarget.graph, label: `Solo · ${soloTarget.label}` };
     if (autoForm)
       return { graph: soloGraph(graph, autoForm), label: `Auditioning ${NODE_BY_TYPE.get(autoForm.type)?.label}` };
     return { graph, label: view === 'stage' ? 'In Stage' : 'Result' };
@@ -272,8 +300,24 @@
   const monitorWarning = $derived(
     !scene && lastGood ? `Showing revision ${lastGood.revision} · ${firstIssue?.message ?? 'incomplete graph'}` : '',
   );
+  // ── Audition & live signals ───────────────────────────────────────────
+  const engine = new AuditionEngine();
+  /** The canvas's live view (sparklines, living wires, range dots). */
+  const canvasBus = new SignalRuntime();
+  /** The preview's own bus: the bundle's slots, as a layer would run them. */
+  const previewBus = new SignalRuntime();
+  let liveValues: Float32Array = canvasBus.values;
+  const sparkHistory = new Map<number, Float32Array>();
+  let sparkAt = 0;
   function liveInkScene() {
     const bundle = previewResult.bundle;
+    const slots = bundle?.manifest.signals;
+    if (bundle && slots?.length) {
+      const scene = apparitionParams(bundle, null, null, null, previewBus.evaluate(slots, engine));
+      return (bundle.manifest.stage.field as { dancer?: unknown } | undefined)?.dancer
+        ? applyDancerFields(scene, { time: performance.now() / 1000, aspect: 16 / 9, key: '_studioDraft' })
+        : scene;
+    }
     // A Dancer's field moves every frame: this frame's skeleton.
     if (bundle && (bundle.manifest.stage.field as { dancer?: unknown } | undefined)?.dancer) {
       return applyDancerFields(apparitionParams(bundle), { time: performance.now() / 1000, aspect: 16 / 9, key: '_studioDraft' });
@@ -281,6 +325,96 @@
     const ink = bundle?.manifest.stage.inkPlate;
     if (!bundle || !ink?.music || typeof ink.sceneId !== 'string') return;
     return apparitionParams(bundle, null, null, specterAudioMotion({ shaderId: ink.sceneId }));
+  }
+  // Once a frame: the audition advances, the canvas's bus runs, and the
+  // sparklines, living wires and range dots follow it (straight to the DOM).
+  onMount(() => {
+    let raf = 0;
+    const loop = () => {
+      raf = requestAnimationFrame(loop);
+      engine.params = Object.fromEntries((result.bundle?.manifest.controls ?? []).map((c) => [c.key, 'default' in c ? c.default : 0]));
+      engine.frame();
+      const mon = result.monitor;
+      if (!mon || !canvas) return;
+      liveValues = canvasBus.evaluate(mon.slots, engine);
+      sparkAt = (sparkAt + 1) % 90;
+      for (const slot of Object.values(mon.outputs)) {
+        let h = sparkHistory.get(slot);
+        if (!h) sparkHistory.set(slot, (h = new Float32Array(90)));
+        h[sparkAt] = liveValues[slot];
+      }
+      for (const el of canvas.querySelectorAll<SVGPathElement>('path[data-live-slot]')) {
+        const v = liveValues[Number(el.dataset.liveSlot)] ?? 0;
+        const src = wireSource.get(el);
+        const k = Math.max(0, Math.min(1, src ? (v - src[0]) / (src[1] - src[0] || 1) : v));
+        el.style.opacity = String(0.45 + 0.55 * k);
+        el.style.strokeWidth = String(1.6 + 2.6 * k);
+      }
+      for (const c of canvas.querySelectorAll<HTMLCanvasElement>('canvas[data-spark]')) drawSpark(c, c.dataset.spark!, mon.outputs);
+      for (const d of document.querySelectorAll<HTMLElement>('[data-live-dot]')) {
+        const v = liveValues[Number(d.dataset.liveDot)] ?? 0;
+        const lo = Number(d.dataset.lo), hi = Number(d.dataset.hi);
+        d.style.left = `calc(${Math.max(0, Math.min(100, ((v - lo) / (hi - lo || 1)) * 100))}% - 4px)`;
+      }
+    };
+    loop();
+    return () => {
+      cancelAnimationFrame(raf);
+      engine.stop();
+    };
+  });
+  /** A living wire's own sweep, to scale its glow to 0..1. */
+  const wireSource = new WeakMap<Element, [number, number]>();
+  $effect(() => {
+    void wires;
+    void tick().then(() => {
+      for (const el of canvas?.querySelectorAll<SVGPathElement>('path[data-live-slot]') ?? []) {
+        const c = wires.find((x) => String(x.live) === el.dataset.liveSlot);
+        const src = c && nodeById.get(c.w.from.node);
+        const r = c?.w.range ?? (src && NODE_BY_TYPE.get(src.type)?.bus ? [Number(src.values.rangeMin ?? 0), Number(src.values.rangeMax ?? 1)] : undefined);
+        if (r) wireSource.set(el, r as [number, number]);
+      }
+    });
+  });
+  function drawSpark(c: HTMLCanvasElement, nodeId: string, outputs: Record<string, number>) {
+    const g = c.getContext('2d');
+    if (!g) return;
+    const n = nodeById.get(nodeId);
+    const def = n && defOf(n);
+    if (!def) return;
+    const w = c.width, h = c.height;
+    g.clearRect(0, 0, w, h);
+    const color = famColor(def.family);
+    const ports = def.outputs.filter((o) => outputs[`${nodeId}:${o.key}`] !== undefined);
+    // The wired outputs, or the first, drawn as lines; the first filled.
+    const shown = ports.filter((o) => graph.wires.some((x) => x.from.node === nodeId && x.from.port === o.key));
+    const list = (shown.length ? shown : ports.slice(0, 1)).slice(0, 3);
+    const lo = Number(n!.values.rangeMin ?? 0), hi = Number(n!.values.rangeMax ?? 1);
+    list.forEach((o, k) => {
+      const hist = sparkHistory.get(outputs[`${nodeId}:${o.key}`]);
+      if (!hist) return;
+      g.beginPath();
+      for (let i = 0; i < 90; i++) {
+        const v = hist[(sparkAt + 1 + i) % 90];
+        const y = h - 3 - Math.max(0, Math.min(1, (v - lo) / (hi - lo || 1))) * (h - 6);
+        const x = (i / 89) * w;
+        if (i) g.lineTo(x, y);
+        else g.moveTo(x, y);
+      }
+      g.strokeStyle = color;
+      g.globalAlpha = k === 0 ? 1 : 0.55;
+      g.lineWidth = 3;
+      g.stroke();
+      if (k === 0) {
+        g.lineTo(w, h);
+        g.lineTo(0, h);
+        g.closePath();
+        g.globalAlpha = 0.14;
+        g.fillStyle = color;
+        g.fill();
+      }
+      g.globalAlpha = 1;
+    });
   }
   const monitorLabel = $derived(`${preview.label} · rev ${revision}`);
 
@@ -310,9 +444,7 @@
   // ── Graph view ───────────────────────────────────────────────────────
 
   const famColor = (f: Family) => { const c = familyCategory(f); return c ? CATEGORY_COLORS[c] : 'var(--ga-ink-0)'; };
-  const NODE_W = 196;
-  const HEAD = 30;
-  const ROW = 20;
+  const NODE_W = CARD_W;
   // Hide unused controls when switching editions, while leaving existing
   // wires visible so the artist can detach or restore them.
   const defOf = (n: GraphNode): NodeDef | undefined => {
@@ -327,26 +459,47 @@
   };
   const nodeById = $derived(new Map(graph.nodes.map((n) => [n.id, n])));
   $effect(() => {
+    if (selected && !picked.includes(selected)) picked = [selected];
+  });
+  $effect(() => {
+    if (picked.some((id) => !nodeById.has(id))) picked = picked.filter((id) => nodeById.has(id));
+  });
+  $effect(() => {
     if (selected && !nodeById.has(selected)) selected = null;
     if (selectedWire && !graph.wires.some((w) => w.id === selectedWire)) selectedWire = null;
   });
 
   function outPoint(n: GraphNode, port: string) {
-    const i = Math.max(0, defOf(n)?.outputs.findIndex((p) => p.key === port) ?? 0);
-    return { x: n.x + NODE_W, y: n.y + HEAD + 4 + i * ROW + ROW / 2 };
+    return pinPoint(defOf(n), n, graph.wires, 'out', port);
   }
   function inPoint(n: GraphNode, port: string) {
-    const def = defOf(n);
-    const outs = def?.outputs.length ?? 0;
-    const i = Math.max(0, def ? inputPins(def).findIndex((p) => p.key === port) : 0);
-    return { x: n.x, y: n.y + HEAD + 4 + (outs + i) * ROW + ROW / 2 };
+    return pinPoint(defOf(n), n, graph.wires, 'in', port, dragFits);
   }
+  const heightOf = (n: GraphNode) => cardHeight(defOf(n), n, graph.wires, dragFits);
+  /** A point along a wire (t from its output end): the cable's × sits near its input, clear of a second click. */
+  const bezierAt = (a: { x: number; y: number }, b: { x: number; y: number }, t: number) => {
+    const dx = Math.max(40, Math.abs(b.x - a.x) * 0.5);
+    const u = 1 - t;
+    const x = u * u * u * a.x + 3 * u * u * t * (a.x + dx) + 3 * u * t * t * (b.x - dx) + t * t * t * b.x;
+    const y = u * u * u * a.y + 3 * u * u * t * a.y + 3 * u * t * t * b.y + t * t * t * b.y;
+    return { x, y };
+  };
   const curve = (a: { x: number; y: number }, b: { x: number; y: number }) => {
     const dx = Math.max(40, Math.abs(b.x - a.x) * 0.5);
     return `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}`;
   };
-  const wireType = (w: GraphWire) =>
-    defOf(nodeById.get(w.from.node)!)?.outputs.find((p) => p.key === w.from.port)?.type ?? 'scalar';
+  const wireType = (w: GraphWire): PortType => {
+    const from = nodeById.get(w.from.node);
+    if (from?.type === 'reroute') return rerouteType(from);
+    return defOf(from!)?.outputs.find((p) => p.key === w.from.port)?.type ?? 'scalar';
+  };
+  /** A reroute dot carries whatever runs into it. */
+  function rerouteType(n: GraphNode, depth = 0): PortType {
+    const up = graph.wires.find((w) => w.to.node === n.id);
+    const from = up && nodeById.get(up.from.node);
+    if (!up || !from || depth > 32) return 'any';
+    return from.type === 'reroute' ? rerouteType(from, depth + 1) : (defOf(from)?.outputs.find((p) => p.key === up.from.port)?.type ?? 'any');
+  }
   const wires = $derived(
     graph.wires.flatMap((w) => {
       const a = nodeById.get(w.from.node);
@@ -354,7 +507,8 @@
       if (!a || !b || !w.id) return [];
       const p = outPoint(a, w.from.port);
       const q = inPoint(b, w.to.port);
-      return [{ w, id: w.id, d: curve(p, q), p, q, type: wireType(w) }];
+      const live = result.monitor?.wires[w.id];
+      return [{ w, id: w.id, d: curve(p, q), p, q, type: a.type === 'reroute' ? rerouteType(a) : wireType(w), live }];
     }),
   );
   /** While tracing (a selection or a drag), paths not touching it fade. */
@@ -382,7 +536,18 @@
     hover: { node: string; port: string; ok: boolean; replace: boolean } | null;
   }
   let wireDrag = $state<WireDrag | null>(null);
-  let nodeDrag: { id: string; sx: number; sy: number; ox: number; oy: number; split: string | null } | null = null;
+  /** While a wire is dragged from an output: the inputs it could plug into show on every card. */
+  const dragFits = $derived(wireDrag && wireDrag.fixed === 'from' ? (p: { type: PortType }) => compatible(wireDrag!.type, p.type) : undefined);
+  let nodeDrag: { id: string; sx: number; sy: number; ox: number; oy: number; split: string | null; others: Array<{ n: GraphNode; ox: number; oy: number }> } | null = null;
+  /** Every selected block (box select, shift-click); `selected` is the one the inspector shows. */
+  let picked = $state<string[]>([]);
+  let marquee = $state<{ a: { x: number; y: number }; b: { x: number; y: number }; add: boolean } | null>(null);
+  let frameDrag: { id: string; sx: number; sy: number; ox: number; oy: number; nodes: Array<{ n: GraphNode; ox: number; oy: number }> } | null = null;
+  let spaceHeld = false;
+  let lastWireTap = { id: '', at: 0 };
+  let clip: Clip | null = null;
+  /** A wire dropped on a block's body: which of its settings to drive. */
+  let targetMenu = $state<{ x: number; y: number; node: string; from: WireEnd } | null>(null);
   let splitWire = $state<string | null>(null);
   let panDrag: { sx: number; sy: number; ox: number; oy: number } | null = null;
   let tray = $state<{ x: number; y: number; drag: WireDrag | null; query: string; at: { x: number; y: number } } | null>(null);
@@ -396,6 +561,9 @@
     splitWire = null;
     tray = null;
     pinMenu = null;
+    marquee = null;
+    frameDrag = null;
+    targetMenu = null;
     const before = history.cancel();
     if (before !== null && before !== JSON.stringify(graph)) graph = JSON.parse(before);
   }
@@ -419,23 +587,54 @@
   function canvasDown(e: PointerEvent) {
     tray = null;
     pinMenu = null;
+    targetMenu = null;
     const hit = e.target as HTMLElement;
     // Panels over the canvas keep their own clicks: capturing here would swallow them.
-    if (hit.closest('.chooser, .pop')) return;
-    if (e.button !== 0 || hit.closest('.node, .hit, .handle, .inline-x')) return;
-    selected = null;
+    if (hit.closest('.chooser, .pop, .picker, .minimap, .ctools')) return;
+    if (hit.closest('.node, .hit, .handle, .inline-x, .fhead')) return;
+    // Middle or right drag, Space or Alt: move the view. A plain drag selects a box.
+    if (e.button === 1 || e.button === 2 || spaceHeld || e.altKey) {
+      e.preventDefault();
+      panDrag = { sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
+      capture(e);
+      return;
+    }
+    if (e.button !== 0) return;
+    if (!e.shiftKey) {
+      selected = null;
+      picked = [];
+    }
     selectedWire = null;
-    panDrag = { sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
+    const p = toGraph(e);
+    marquee = { a: p, b: p, add: e.shiftKey };
     capture(e);
   }
   function nodeDown(e: PointerEvent, n: GraphNode) {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('.port')) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.port, .qi')) return;
     e.stopPropagation();
     tray = null;
-    selected = n.id;
+    targetMenu = null;
     selectedWire = null;
+    if (e.shiftKey) {
+      picked = picked.includes(n.id) ? picked.filter((x) => x !== n.id) : [...picked, n.id];
+      selected = picked.includes(n.id) ? n.id : (picked[0] ?? null);
+      return;
+    }
+    if (!picked.includes(n.id)) picked = [n.id];
+    selected = n.id;
     begin('drag:' + n.id);
-    nodeDrag = { id: n.id, sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y, split: null };
+    const others = picked.filter((id) => id !== n.id).map((id) => nodeById.get(id)).filter(Boolean).map((m) => ({ n: m!, ox: m!.x, oy: m!.y }));
+    nodeDrag = { id: n.id, sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y, split: null, others };
+    capture(e);
+  }
+  function frameDown(e: PointerEvent, id: string) {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const f = graph.frames?.find((x) => x.id === id);
+    if (!f) return;
+    begin('frame:' + id);
+    frameDrag = { id, sx: e.clientX, sy: e.clientY, ox: f.x, oy: f.y, nodes: inFrame(graph, f).map((nid) => nodeById.get(nid)!).filter(Boolean).map((n) => ({ n, ox: n.x, oy: n.y })) };
+    picked = frameDrag.nodes.map((x) => x.n.id);
     capture(e);
   }
   function startWire(e: PointerEvent, d: Omit<WireDrag, 'x' | 'y' | 'hover'>) {
@@ -510,12 +709,25 @@
       pan = { x: panDrag.ox + e.clientX - panDrag.sx, y: panDrag.oy + e.clientY - panDrag.sy };
       return;
     }
+    if (marquee) {
+      marquee = { ...marquee, b: toGraph(e) };
+      return;
+    }
+    if (frameDrag) {
+      const f = graph.frames?.find((x) => x.id === frameDrag!.id);
+      const dx = (e.clientX - frameDrag.sx) / zoom, dy = (e.clientY - frameDrag.sy) / zoom;
+      if (f) Object.assign(f, { x: Math.round(frameDrag.ox + dx), y: Math.round(frameDrag.oy + dy) });
+      for (const o of frameDrag.nodes) Object.assign(o.n, { x: Math.round(o.ox + dx), y: Math.round(o.oy + dy) });
+      return;
+    }
     if (nodeDrag) {
       const n = nodeById.get(nodeDrag.id);
       if (!n) return;
-      n.x = Math.round(nodeDrag.ox + (e.clientX - nodeDrag.sx) / zoom);
-      n.y = Math.round(nodeDrag.oy + (e.clientY - nodeDrag.sy) / zoom);
-      splitWire = splittable(n) ? wireUnder(e) : null;
+      const dx = (e.clientX - nodeDrag.sx) / zoom, dy = (e.clientY - nodeDrag.sy) / zoom;
+      n.x = Math.round(nodeDrag.ox + dx);
+      n.y = Math.round(nodeDrag.oy + dy);
+      for (const o of nodeDrag.others) Object.assign(o.n, { x: Math.round(o.ox + dx), y: Math.round(o.oy + dy) });
+      splitWire = !nodeDrag.others.length && splittable(n) ? wireUnder(e) : null;
     }
   }
 
@@ -543,11 +755,33 @@
 
   function up(e: PointerEvent) {
     divider = null;
+    if (marquee) {
+      const m = marquee;
+      marquee = null;
+      if (Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y) > 4) {
+        const ids = inBox(graph, m.a, m.b, heightOf);
+        picked = m.add ? [...new Set([...picked, ...ids])] : ids;
+        selected = picked.length === 1 ? picked[0] : (picked[0] ?? null);
+      }
+    }
+    if (frameDrag) {
+      frameDrag = null;
+      end();
+    }
     if (wireDrag) {
       const d = wireDrag;
       wireDrag = null;
       const h = hoverAt(e);
-      if (h?.ok) {
+      const under = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+      // Drag-to-slider: a signal wire dropped on a setting in the inspector drives it.
+      const slider = !h && d.fixed === 'from' && d.type === 'scalar' ? under?.closest<HTMLElement>('[data-param]') : null;
+      const card = !h && d.fixed === 'from' && !slider ? under?.closest<HTMLElement>('[data-node]') : null;
+      if (slider && selectedNode) {
+        driveSetting(d.end, selectedNode.id, slider.dataset.param!);
+      } else if (card && card.dataset.node !== d.end.node) {
+        const c = toCanvas(e);
+        targetMenu = { x: c.x, y: c.y, node: card.dataset.node!, from: d.end };
+      } else if (h?.ok) {
         const wire =
           d.fixed === 'from'
             ? { from: d.end, to: { node: h.node, port: h.port } }
@@ -572,6 +806,143 @@
     }
     panDrag = null;
     if (history.gesture?.startsWith('scrub:')) end();
+  }
+
+  /** A Sound & Motion output: its own sweep on the setting (from the setting's value, up 40% of its range). */
+  function defaultRange(from: WireEnd, node: GraphNode, key: string): [number, number] | undefined {
+    if (!NODE_BY_TYPE.get(nodeById.get(from.node)?.type ?? '')?.bus) return undefined;
+    const p = defOf(node)?.params.find((x) => x.key === key);
+    if (!p || p.min === undefined || p.max === undefined) return undefined;
+    const v = Math.min(p.max, Math.max(p.min, Number(node.values[key] ?? p.default)));
+    const span = p.max - p.min;
+    const hi = Math.min(p.max, v + span * 0.4);
+    const lo = hi - v < span * 0.05 ? Math.max(p.min, v - span * 0.4) : v;
+    const round = (x: number) => Math.round(x * 1000) / 1000;
+    return [round(lo), round(hi)];
+  }
+  /** Wire `from` into setting `key` of `nodeId` (drag-to-slider, the setting picker). */
+  function driveSetting(from: WireEnd, nodeId: string, key: string) {
+    const node = nodeById.get(nodeId);
+    if (!node) return;
+    let ok = false;
+    edit(() => {
+      ok = connect(graph, { from, to: { node: nodeId, port: key } });
+      const range = defaultRange(from, node, key);
+      const w = graph.wires.find((x) => x.to.node === nodeId && x.to.port === key && x.from.node === from.node);
+      if (ok && w && range) w.range = range;
+    });
+    status = ok ? `${defOf(nodeById.get(from.node)!)?.label} now drives ${defOf(node)?.params.find((p) => p.key === key)?.label ?? key}.` : 'That would make a loop.';
+  }
+  /** The settings and inputs of a block a wire of `type` can drive. */
+  function settingTargets(nodeId: string, type: PortType) {
+    const n = nodeById.get(nodeId);
+    const def = n && defOf(n);
+    return def ? inputPins(def).filter((p) => compatible(type, p.type)) : [];
+  }
+  function toggle(n: GraphNode, key: 'bypass' | 'expanded') {
+    edit(() => {
+      if (n[key]) delete n[key];
+      else n[key] = true;
+    });
+  }
+  function soloNode(n: GraphNode) {
+    selected = n.id;
+    picked = [n.id];
+    view = view === 'solo' && selected === n.id ? 'result' : 'solo';
+  }
+  /** Double-click a wire: a reroute dot there, to bend it. */
+  function insertReroute(wid: string, e: MouseEvent) {
+    const w = graph.wires.find((x) => x.id === wid);
+    if (!w) return;
+    const at = toGraph(e);
+    edit(() => {
+      const id = newNodeId(graph, 'reroute');
+      graph.nodes.push({ id, type: 'reroute', x: Math.round(at.x - 6), y: Math.round(at.y - 6), values: {} });
+      graph.wires = graph.wires.filter((x) => x.id !== wid);
+      connect(graph, { from: w.from, to: { node: id, port: 'in' } });
+      connect(graph, { ...w, from: { node: id, port: 'out' } });
+    });
+  }
+  function tidy() {
+    edit(() => autoTidy(graph, heightOf));
+    void tick().then(fit);
+  }
+  /** A labelled frame around the selected blocks. */
+  function frameSelection() {
+    const nodes = (picked.length ? picked : selected ? [selected] : []).map((id) => nodeById.get(id)!).filter(Boolean);
+    if (!nodes.length) return void (status = 'Select some blocks to frame.');
+    edit(() => {
+      graph.frames = [...(graph.frames ?? []), { id: `f${Date.now().toString(36)}`, label: 'Section', ...frameAround(nodes, heightOf) }];
+    });
+  }
+  function renameFrame(id: string, label: string) {
+    edit(() => {
+      const f = graph.frames?.find((x) => x.id === id);
+      if (f) f.label = label.trim().slice(0, 40) || 'Section';
+    });
+  }
+  function removeFrame(id: string) {
+    edit(() => {
+      graph.frames = graph.frames?.filter((x) => x.id !== id);
+      if (!graph.frames?.length) delete graph.frames;
+    });
+  }
+  function copy() {
+    const c = copySelection(graph, picked.length ? picked : selected ? [selected] : []);
+    if (!c) return false;
+    clip = c;
+    void navigator.clipboard?.writeText(clipText(c)).catch(() => {});
+    status = `Copied ${c.nodes.length} block${c.nodes.length === 1 ? '' : 's'}.`;
+    return true;
+  }
+  async function paste(at = pointer) {
+    const text = await navigator.clipboard?.readText().catch(() => '');
+    const c = (text && parseClip(text)) || clip;
+    if (!c) return;
+    edit(() => {
+      picked = pasteClip(graph, c, at);
+      selected = picked[0] ?? null;
+    });
+  }
+  function duplicate() {
+    const c = copySelection(graph, picked.length ? picked : selected ? [selected] : []);
+    if (!c) return;
+    const x = Math.min(...c.nodes.map((n) => n.x)) + 40, y = Math.min(...c.nodes.map((n) => n.y)) + 40;
+    edit(() => {
+      picked = pasteClip(graph, c, { x, y });
+      selected = picked[0] ?? null;
+    });
+  }
+
+  /** Drag either end of a wire's sweep on the inspector's track. */
+  function rangeDown(e: PointerEvent, w: GraphWire, r: [number, number], lo: number, hi: number, stepSize: number) {
+    e.preventDefault();
+    const track = e.currentTarget as HTMLElement;
+    const rect = track.getBoundingClientRect();
+    const at = (x: number) => {
+      const v = lo + ((x - rect.left) / rect.width) * (hi - lo);
+      return Math.min(hi, Math.max(lo, Math.round(v / stepSize) * stepSize));
+    };
+    const v0 = at(e.clientX);
+    const end = Math.abs(v0 - r[0]) <= Math.abs(v0 - r[1]) ? 0 : 1;
+    const live = graph.wires.find((x) => x.id === w.id);
+    if (!live) return;
+    begin('range:' + w.id);
+    const set = (x: number) => {
+      const next: [number, number] = [...(live.range ?? r)] as [number, number];
+      next[end] = Math.round(at(x) * 1000) / 1000;
+      live.range = next;
+    };
+    set(e.clientX);
+    const moveFn = (ev: PointerEvent) => set(ev.clientX);
+    const upFn = () => {
+      window.removeEventListener('pointermove', moveFn);
+      window.removeEventListener('pointerup', upFn);
+      history.end(JSON.stringify(graph));
+      syncHistory();
+    };
+    window.addEventListener('pointermove', moveFn);
+    window.addEventListener('pointerup', upFn);
   }
 
   /** Insert node `id` into cable `wid`, both edges in one step (inside the drag's history entry). */
@@ -602,7 +973,6 @@
 
   // ── Insert tray (drop in empty space, Tab, double-click) ──────────────
   function trayChoices(t: NonNullable<typeof tray>) {
-    const q = t.query.trim().toLowerCase();
     const d = t.drag;
     const fits = (def: NodeDef) => {
       if (def.type === 'output' && graph.nodes.some((n) => n.type === 'output')) return false;
@@ -612,10 +982,7 @@
         : def.outputs.some((p) => compatible(p.type, d.type));
     };
     const rank = (def: NodeDef) => (d && d.fixed === 'from' && ['geo', 'strands', 'blocks'].includes(d.type) ? (def.family === 'deform' ? 0 : 1) : 0);
-    return NODE_DEFS.filter(fits)
-      .filter((def) => !q || `${def.label} ${def.description}`.toLowerCase().includes(q))
-      .sort((a, b) => rank(a) - rank(b))
-      .slice(0, q ? 8 : 5);
+    return NODE_DEFS.filter((def) => def.type !== 'reroute' && fits(def)).sort((a, b) => rank(a) - rank(b));
   }
   function placeNode(def: NodeDef, at: { x: number; y: number }) {
     const id = newNodeId(graph, def.type);
@@ -628,6 +995,7 @@
     if (!t) return;
     edit(() => {
       const id = placeNode(def, t.at);
+      selected = id;
       const d = t.drag;
       if (!d) return;
       const pinIn = inputPins(def).find((p) => compatible(d.type, p.type));
@@ -674,13 +1042,22 @@
 
   function removeSelected() {
     if (selectedWire) return disconnect(selectedWire);
-    if (!selected) return;
-    const id = selected;
+    const ids = new Set(picked.length ? picked : selected ? [selected] : []);
+    if (!ids.size) return;
     edit(() => {
-      graph.nodes = graph.nodes.filter((n) => n.id !== id);
-      graph.wires = graph.wires.filter((w) => w.from.node !== id && w.to.node !== id);
+      // Deleting a reroute dot joins its wire back up.
+      for (const id of ids) {
+        const n = nodeById.get(id);
+        if (n?.type !== 'reroute') continue;
+        const up = graph.wires.find((w) => w.to.node === id);
+        const downs = graph.wires.filter((w) => w.from.node === id);
+        if (up) for (const d of downs) graph.wires.push({ ...d, from: up.from });
+      }
+      graph.nodes = graph.nodes.filter((n) => !ids.has(n.id));
+      graph.wires = graph.wires.filter((w) => !ids.has(w.from.node) && !ids.has(w.to.node));
     });
     selected = null;
+    picked = [];
   }
 
   function frame(ids: string[] | null) {
@@ -691,7 +1068,7 @@
     const xs = list.map((n) => n.x);
     const ys = list.map((n) => n.y);
     const w = Math.max(...xs) + NODE_W - Math.min(...xs);
-    const h = Math.max(...list.map((n) => n.y + nodeHeight(n))) - Math.min(...ys);
+    const h = Math.max(...list.map((n) => n.y + heightOf(n))) - Math.min(...ys);
     zoom = Math.min(1.1, Math.max(0.3, Math.min(rect.width / (w + 80), rect.height / (h + 80))));
     pan = {
       x: rect.width / 2 - (Math.min(...xs) + w / 2) * zoom,
@@ -706,8 +1083,8 @@
       e.preventDefault();
       e.stopPropagation();
       // The active gesture first, then menus, then the chooser, then the Studio.
-      if (wireDrag || nodeDrag || panDrag || history.gesture) return cancelGestures();
-      if (tray || pinMenu) return void ((tray = null), (pinMenu = null));
+      if (wireDrag || nodeDrag || panDrag || marquee || frameDrag || history.gesture) return cancelGestures();
+      if (tray || pinMenu || targetMenu) return void ((tray = null), (pinMenu = null), (targetMenu = null));
       if (randomOpen) return leaveRandom(false);
       if (typing) return (e.target as HTMLElement).blur();
       if (choosing) return void (choosing = false);
@@ -723,7 +1100,29 @@
       e.preventDefault();
       return redo();
     }
+    if (mod && e.key.toLowerCase() === 'c') {
+      if (copy()) e.preventDefault();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'v') {
+      e.preventDefault();
+      return void paste();
+    }
+    if (mod && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      return duplicate();
+    }
+    if (mod && e.key.toLowerCase() === 'a' && !choosing) {
+      e.preventDefault();
+      picked = graph.nodes.map((n) => n.id);
+      return;
+    }
     if (mod) return;
+    if (e.key === ' ') {
+      spaceHeld = true;
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
       return removeSelected();
@@ -740,13 +1139,19 @@
       if (!nudging) begin('nudge:' + n.id);
       nudging = true;
       const step = e.shiftKey ? 50 : 10;
-      if (e.key === 'ArrowLeft') n.x -= step;
-      if (e.key === 'ArrowRight') n.x += step;
-      if (e.key === 'ArrowUp') n.y -= step;
-      if (e.key === 'ArrowDown') n.y += step;
+      const all = new Set([n.id, ...picked]);
+      for (const id of all) {
+        const m = nodeById.get(id);
+        if (!m) continue;
+        if (e.key === 'ArrowLeft') m.x -= step;
+        if (e.key === 'ArrowRight') m.x += step;
+        if (e.key === 'ArrowUp') m.y -= step;
+        if (e.key === 'ArrowDown') m.y += step;
+      }
     }
   }
   function keyUp(e: KeyboardEvent) {
+    if (e.key === ' ') spaceHeld = false;
     if (nudging && e.key.startsWith('Arrow')) {
       nudging = false;
       end();
@@ -791,10 +1196,6 @@
     [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
   const shortValue = (v: ParamValue) =>
     (Array.isArray(v) ? '' : typeof v === 'number' ? String(Math.round(v * 100) / 100) : String(v)).slice(0, 10);
-  const GLYPH: Record<string, string> = {
-    strands: '〰', blocks: '▦', geo: '▲', scalar: '#', color: '◆', field: '◎', material: '◐', glass: '◇',
-    light: '☀', camera: '⌖', smoke: '≋', fluid: '≈',
-  };
 
   // ── Random ───────────────────────────────────────────────────────────
   let randomOpen = $state(false);
@@ -1186,6 +1587,7 @@
       {/if}
 
       <main class="center">
+        <AuditionBar {engine} />
         {#if inspect === 'graph'}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
@@ -1198,6 +1600,15 @@
             style="background-size: {24 * zoom}px {24 * zoom}px; background-position: {pan.x}px {pan.y}px;"
           >
             <div class="world" style="transform: translate({pan.x}px, {pan.y}px) scale({zoom});">
+              {#each graph.frames ?? [] as f (f.id)}
+                <div class="gframe" style="left: {f.x}px; top: {f.y}px; width: {f.w}px; height: {f.h}px; --fc: {f.color ?? 'var(--ga-ink-2)'}">
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <div class="fhead" onpointerdown={(e) => frameDown(e, f.id)}>
+                    <input class="flabel" value={f.label} aria-label="Section name" onpointerdown={(e) => e.stopPropagation()} onchange={(e) => renameFrame(f.id, e.currentTarget.value)} />
+                    <button class="fx" title="Remove the frame (keeps its blocks)" aria-label="Remove frame" onpointerdown={(e) => e.stopPropagation()} onclick={() => removeFrame(f.id)}>×</button>
+                  </div>
+                </div>
+              {/each}
               <svg class="wires" aria-hidden="true">
                 {#each wires as c (c.id)}
                   {@const faded = traced && !(traced.has(c.w.from.node) && traced.has(c.w.to.node))}
@@ -1215,19 +1626,30 @@
                     }}
                     onpointerdown={(e) => {
                       e.stopPropagation();
+                      // A second press on the same wire (or Alt-click): a reroute dot there.
+                      const now = performance.now();
+                      if (e.altKey || (lastWireTap.id === c.id && now - lastWireTap.at < 400)) {
+                        lastWireTap = { id: '', at: 0 };
+                        return insertReroute(c.id, e);
+                      }
+                      lastWireTap = { id: c.id, at: now };
                       selectedWire = c.id;
                       selected = null;
+                      picked = [];
                       tray = null;
                     }}
                   />
                   <path
                     d={c.d}
                     class="wire"
+                    class:live={c.live !== undefined}
+                    data-live-slot={c.live}
                     style:stroke={portColor(c.type)}
                     class:sel={selectedWire === c.id}
                     class:faded
                     class:moving={wireDrag?.moving === c.id}
                     class:split={splitWire === c.id}
+                    class:bypassed={nodeById.get(c.w.from.node)?.bypass || nodeById.get(c.w.to.node)?.bypass}
                   />
                 {/each}
                 {#if wireDrag}
@@ -1246,7 +1668,7 @@
               {#each wires.filter((c) => c.id === selectedWire && !wireDrag) as c (c.id)}
                 <button
                   class="inline-x"
-                  style="left: {(c.p.x + c.q.x) / 2 - 9}px; top: {(c.p.y + c.q.y) / 2 - 9}px"
+                  style="left: {bezierAt(c.p, c.q, 0.82).x - 9}px; top: {bezierAt(c.p, c.q, 0.82).y - 9}px"
                   onpointerdown={(e) => e.stopPropagation()}
                   onclick={() => disconnect(c.id)}
                   title="Disconnect (Delete)"
@@ -1257,84 +1679,134 @@
               {/each}
               {#each graph.nodes as n (n.id)}
                 {@const def = defOf(n)}
-                <!-- svelte-ignore a11y_no_static_element_interactions -->
-                <div
-                  class="node"
-                  class:sel={selected === n.id}
-                  class:faded={traced && !traced.has(n.id)}
-                  class:issue={result.issues.some((i) => i.node === n.id)}
-                  style="left: {n.x}px; top: {n.y}px; width: {NODE_W}px;"
-                  onpointerdown={(e) => nodeDown(e, n)}
-                >
-                  <div class="nhead"><span class="sw" style:background={famColor(def?.family ?? 'output')}></span>{def?.label ?? n.type}</div>
-                  <div class="rows">
-                    {#each def?.outputs ?? [] as p}
-                      {@const h = wireDrag?.hover}
-                      <div class="row out">
-                        <span>{p.label}</span><span class="glyph">{GLYPH[p.type] ?? ''}</span>
-                        <span
-                          class="port"
-                          style:--pin={portColor(p.type)}
-                          class:match={wireDrag?.fixed === 'to' && compatible(p.type, wireDrag.type)}
-                          class:hot={h?.node === n.id && h.port === p.key}
-                          data-port-node={n.id}
-                          data-port={p.key}
-                          data-side="from"
-                          data-type={p.type}
-                          onpointerdown={(e) => outDown(e, n, p.key, p.type)}
-                          title={`${p.label} · ${p.type}`}
-                        ></span>
-                      </div>
-                    {/each}
-                    {#each def ? inputPins(def) : [] as p}
-                      {@const wired = !!wiredPin(n.id, p.key)}
-                      {@const h = wireDrag?.hover}
-                      <div class="row in">
-                        <span
-                          class="port"
-                          style:--pin={portColor(p.type)}
-                          class:empty={!wired}
-                          class:match={wireDrag?.fixed === 'from' && compatible(wireDrag.type, p.type) &&
-                            acceptsControl(def!, p.type, nodeById.get(wireDrag.end.node)?.type)}
-                          class:hot={h?.node === n.id && h.port === p.key}
-                          class:replace={h?.node === n.id && h.port === p.key && h.replace}
-                          data-port-node={n.id}
-                          data-port={p.key}
-                          data-side="to"
-                          data-type={p.type}
-                          onpointerdown={(e) => inDown(e, n, p.key, p.type)}
-                          title={`${p.label} · ${p.type}${p.multi ? ' · several' : ''}`}
-                        ></span>
-                        <span class="glyph">{GLYPH[p.type] ?? ''}</span>
-                        <span class="pin-label">{p.label}</span>
-                        {#if wired}
-                          <span class="val from">← {defOf(nodeById.get(wiredPin(n.id, p.key)!.from.node)!)?.label?.split(' ')[0] ?? ''}</span>
-                        {:else if n.values[p.key] !== undefined}
-                          {#if Array.isArray(n.values[p.key])}<span class="chip-c" style="background: {hex(n.values[p.key])}"></span>{:else}<span class="val">{shortValue(n.values[p.key])}</span>{/if}
-                        {/if}
-                      </div>
-                    {/each}
+                {@const color = n.type === 'reroute' ? portColor(rerouteType(n)) : famColor(def?.family ?? 'output')}
+                {#if n.type === 'reroute'}
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <div class="node reroute" class:sel={picked.includes(n.id)} data-node={n.id} style="left: {n.x}px; top: {n.y}px; --cat: {color}" onpointerdown={(e) => nodeDown(e, n)}>
+                    <span class="port" style:--pin={color} data-port-node={n.id} data-port="in" data-side="to" data-type="any" onpointerdown={(e) => inDown(e, n, 'in', 'any')} title="Reroute"></span>
+                    <span class="port out" style:--pin={color} data-port-node={n.id} data-port="out" data-side="from" data-type={rerouteType(n)} onpointerdown={(e) => outDown(e, n, 'out', rerouteType(n))} title="Reroute"></span>
                   </div>
-                </div>
+                {:else}
+                  {@const ins = def ? shownInputs(def, n, graph.wires, dragFits) : []}
+                  {@const outs = def?.outputs ?? []}
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <div
+                    class="node"
+                    class:sel={selected === n.id}
+                    class:picked={picked.includes(n.id) && selected !== n.id}
+                    class:faded={traced && !traced.has(n.id)}
+                    class:issue={result.issues.some((i) => i.node === n.id)}
+                    class:bypass={n.bypass}
+                    data-node={n.id}
+                    style="left: {n.x}px; top: {n.y}px; width: {NODE_W}px; --cat: {color}"
+                    onpointerdown={(e) => nodeDown(e, n)}
+                  >
+                    <div class="nhead">
+                      <span class="ntitle">{def?.label ?? n.type}</span>
+                      {#if n.type !== 'output'}
+                        <span class="quick">
+                          <button class="qi" class:on={n.bypass} title={n.bypass ? 'Bypassed: click to turn it back on' : 'Bypass'} aria-label="Bypass" onclick={() => toggle(n, 'bypass')}>◉</button>
+                          <button class="qi" class:on={view === 'solo' && selected === n.id} title="Solo" aria-label="Solo" onclick={() => soloNode(n)}>☆</button>
+                          {#if def && def.params.some((p) => p.pin !== false && (p.kind === 'number' || p.kind === 'color'))}
+                            <button class="qi" class:on={n.expanded} title={n.expanded ? 'Show only wired settings' : 'Show every setting as a pin'} aria-label="Show settings" onclick={() => toggle(n, 'expanded')}>{n.expanded ? '−' : '+'}</button>
+                          {/if}
+                        </span>
+                      {/if}
+                    </div>
+                    {#if hasSpark(def)}
+                      <canvas class="spark" data-spark={n.id} width={(NODE_W - 20) * 2} height={SPARK_H * 2} aria-hidden="true"></canvas>
+                    {/if}
+                    <div class="rows">
+                      {#each Array.from({ length: Math.max(ins.length, outs.length) }) as _, i}
+                        {@const pi = ins[i]}
+                        {@const po = outs[i]}
+                        {@const h = wireDrag?.hover}
+                        <div class="row">
+                          {#if pi}
+                            {@const wired = wiredPin(n.id, pi.key)}
+                            <span
+                              class="port"
+                              style:--pin={portColor(pi.type)}
+                              class:empty={!wired}
+                              class:match={wireDrag?.fixed === 'from' && compatible(wireDrag.type, pi.type) && acceptsControl(def!, pi.type, nodeById.get(wireDrag.end.node)?.type)}
+                              class:hot={h?.node === n.id && h.port === pi.key}
+                              class:replace={h?.node === n.id && h.port === pi.key && h.replace}
+                              data-port-node={n.id}
+                              data-port={pi.key}
+                              data-side="to"
+                              data-type={pi.type}
+                              onpointerdown={(e) => inDown(e, n, pi.key, pi.type)}
+                              title={`${pi.label}${pi.multi ? ' · several' : ''}`}
+                            ></span>
+                            <span class="pin-label">{pi.label}</span>
+                            {#if wired && def?.params.some((p) => p.key === pi.key)}
+                              <span class="val from">← {defOf(nodeById.get(wired.from.node)!)?.label?.split(' ')[0] ?? ''}</span>
+                            {:else if !wired && n.values[pi.key] !== undefined && !Array.isArray(n.values[pi.key])}
+                              <span class="val">{shortValue(n.values[pi.key])}</span>
+                            {/if}
+                          {:else}<span></span>{/if}
+                          {#if po}
+                            <span class="out-label">{po.label}</span>
+                            <span
+                              class="port out"
+                              style:--pin={portColor(po.type)}
+                              class:match={wireDrag?.fixed === 'to' && compatible(po.type, wireDrag.type)}
+                              class:hot={h?.node === n.id && h.port === po.key}
+                              data-port-node={n.id}
+                              data-port={po.key}
+                              data-side="from"
+                              data-type={po.type}
+                              onpointerdown={(e) => outDown(e, n, po.key, po.type)}
+                              title={po.label}
+                            ></span>
+                          {/if}
+                        </div>
+                      {/each}
+                    </div>
+                  </div>
+                {/if}
               {/each}
+              {#if marquee}
+                <div class="marquee" style="left: {Math.min(marquee.a.x, marquee.b.x)}px; top: {Math.min(marquee.a.y, marquee.b.y)}px; width: {Math.abs(marquee.b.x - marquee.a.x)}px; height: {Math.abs(marquee.b.y - marquee.a.y)}px"></div>
+              {/if}
             </div>
 
+            <div class="ctools">
+              <button onclick={tidy} title="Lay the graph out left to right">Tidy</button>
+              <button onclick={frameSelection} disabled={!picked.length && !selected} title="A labelled frame around the selected blocks">Frame</button>
+              <button onclick={duplicate} disabled={!picked.length && !selected} title="Duplicate (⌘D)">Duplicate</button>
+            </div>
+            {#if canvas && graph.nodes.length > 1}
+              <Minimap
+                boxes={graph.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.type === 'reroute' ? 12 : NODE_W, h: heightOf(n), color: n.type === 'reroute' ? 'var(--ga-ink-2)' : famColor(defOf(n)?.family ?? 'output') }))}
+                {pan}
+                {zoom}
+                view={{ w: canvas.clientWidth, h: canvas.clientHeight }}
+                onpan={(p) => (pan = p)}
+              />
+            {/if}
+
             {#if tray}
-              {@const list = trayChoices(tray)}
-              <div class="pop tray" style="left: {tray.x}px; top: {tray.y}px" onpointerdown={(e) => e.stopPropagation()} role="menu" tabindex="-1">
-                <div class="h">
-                  {tray.drag ? (tray.drag.moving ? 'Reroute this branch' : 'Connect to…') : selectedWire && !tray.drag ? 'Cable' : 'Add node'}
-                </div>
-                {#if !tray.drag || !selectedWire}
-                  <!-- svelte-ignore a11y_autofocus -->
-                  <input class="search" placeholder="Search" bind:value={tray.query} autofocus onkeydown={(e) => e.key === 'Enter' && list[0] && chooseTray(list[0])} />
-                {/if}
-                {#each list as def (def.type)}
-                  <button class="v" onclick={() => chooseTray(def)}><b>{def.label}</b><small>{def.description}</small></button>
+              <BlockPicker
+                x={tray.x}
+                y={tray.y}
+                title={tray.drag ? (tray.drag.moving ? 'Reroute this branch' : 'Connect to') : selectedWire ? 'Cable' : 'Add a block'}
+                defs={trayChoices(tray)}
+                onchoose={chooseTray}
+                oncancel={() => (tray = null)}
+                action={tray.drag?.moving || (!tray.drag && selectedWire) ? { label: 'Disconnect', hint: 'Remove this branch only', run: () => disconnect(tray?.drag?.moving ?? selectedWire) } : null}
+              />
+            {/if}
+            {#if targetMenu}
+              {@const tm = targetMenu}
+              {@const fromType = defOf(nodeById.get(tm.from.node)!)?.outputs.find((p) => p.key === tm.from.port)?.type ?? 'scalar'}
+              <div class="pop tray" style="left: {tm.x}px; top: {tm.y}px" onpointerdown={(e) => e.stopPropagation()} role="menu" tabindex="-1">
+                <div class="h">Drive a setting of {defOf(nodeById.get(tm.node)!)?.label}</div>
+                {#each settingTargets(tm.node, fromType) as p (p.key)}
+                  <button class="v" onclick={() => ((targetMenu = null), driveSetting(tm.from, tm.node, p.key))}><b>{p.label}</b></button>
+                {:else}
+                  <p class="d">Nothing on this block takes that wire.</p>
                 {/each}
-                {#if tray.drag?.moving || (!tray.drag && selectedWire)}
-                  <button class="v danger" onclick={() => disconnect(tray?.drag?.moving ?? selectedWire)}><b>Disconnect</b><small>Remove this branch only</small></button>
-                {/if}
               </div>
             {/if}
             {#if pinMenu}
@@ -1394,7 +1866,7 @@
           <div class="vtabs">
             <div class="seg">
               <button class:on={view === 'result'} onclick={() => (view = 'result')}>Result</button>
-              <button class:on={view === 'solo'} disabled={!soloForm} onclick={() => (view = 'solo')} title={soloForm ? '' : 'Select a form or something it feeds'}>Solo</button>
+              <button class:on={view === 'solo'} disabled={!soloTarget} onclick={() => (view = 'solo')} title={soloTarget ? '' : 'Select a block that reaches the Output'}>Solo</button>
               <button class:on={view === 'stage'} disabled={!destParams || stageFull} onclick={() => (view = 'stage')} title={destParams ? '' : 'No Stage to preview in'}>In Stage</button>
             </div>
           </div>
@@ -1402,6 +1874,7 @@
             onframe={(jpeg, shown) => (lastFrame = { jpeg, scene: shown })}
             scene={monitorScene}
             liveScene={liveInkScene}
+            liveAudio={() => engine.coreAudio()}
             hold={!!judging}
             still={judging ? judgeStill : ''}
             label={judging ? `Random · ${judging}` : monitorLabel}
@@ -1435,9 +1908,26 @@
               {#if selectedNode.type === 'matterSystem' && p.key === 'stageCollision'}
                 <p class="d hint">For liquid presets, move the emitter with the layer pad. Negative gravity Y pulls down. Drive Splash impulse with a kick.</p>
               {/if}
-              <div class="pr property-row" class:numeric={!wire && (p.kind === 'number' || p.kind === 'int')}>
+              <div class="pr property-row" class:numeric={!wire && (p.kind === 'number' || p.kind === 'int')} data-param={p.kind === 'number' && p.pin !== false ? p.key : undefined}>
                 <span class="plabel">{p.label}</span>
-                {#if wire}
+                {#if wire && p.kind === 'number' && result.monitor?.wires[wire.id ?? ''] !== undefined}
+                  {@const src = nodeById.get(wire.from.node)}
+                  {@const bus = !!NODE_BY_TYPE.get(src?.type ?? '')?.bus}
+                  {@const r = wire.range ?? (bus && src ? [Number(src.values.rangeMin ?? 0), Number(src.values.rangeMax ?? 1)] : null)}
+                  {@const lo = p.min ?? 0}
+                  {@const hi = p.max ?? 1}
+                  {@const pct = (x: number) => Math.max(0, Math.min(100, ((x - lo) / (hi - lo || 1)) * 100))}
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <span
+                    class="span2 modtrack"
+                    title={bus ? 'Drag the ends to set how far the signal moves this setting' : ''}
+                    onpointerdown={(e) => bus && r && rangeDown(e, wire, r as [number, number], lo, hi, p.step ?? 0.01)}
+                  >
+                    {#if r}<span class="modbar" style="left: {Math.min(pct(r[0]), pct(r[1]))}%; width: {Math.abs(pct(r[1]) - pct(r[0]))}%"></span>{/if}
+                    <span class="moddot" data-live-dot={result.monitor?.wires[wire.id ?? '']} data-lo={lo} data-hi={hi}></span>
+                  </span>
+                  <span class="follows"><b>{defOf(src!)?.label?.split(' ')[0] ?? ''}</b> · <button class="link" onclick={() => disconnect(wire.id!)}>detach</button></span>
+                {:else if wire}
                   <span class="follows"
                     >follows {defOf(nodeById.get(wire.from.node)!)?.label ?? wire.from.node} ·
                     <button class="link" onclick={() => disconnect(wire.id!)}>detach</button></span
@@ -2028,37 +2518,87 @@
     opacity: 0.45;
   }
   .nhead {
+    position: relative;
     display: flex;
-    gap: 7px;
+    gap: 6px;
     align-items: center;
-    height: 30px;
-    padding: 0 10px;
+    height: 28px;
+    padding: 0 6px 0 12px;
     font-weight: var(--ga-weight-control);
     font-size: var(--ga-text-control);
-    border-bottom: 1px solid var(--ga-line-2);
+    color: var(--ga-ink-0);
+    border-bottom: 1px solid var(--ga-line-1);
     cursor: grab;
+  }
+  .nhead::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    background: var(--cat);
+    border-top-left-radius: var(--ga-r-hard);
+  }
+  .ntitle {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .quick {
+    display: flex;
+    gap: 1px;
+    opacity: 0;
+    transition: opacity 120ms;
+  }
+  .node:hover .quick,
+  .node.sel .quick,
+  .quick:has(.on) {
+    opacity: 1;
+  }
+  .qi {
+    min-height: 0;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--ga-ink-2);
+    font-size: var(--ga-text-meta);
+    line-height: 1;
+  }
+  .qi:hover:not(:disabled) {
+    color: var(--ga-ink-0);
+    background: var(--ga-sub);
+  }
+  .qi.on {
+    color: var(--cat);
+  }
+  .spark {
+    display: block;
+    width: calc(100% - 20px);
+    height: 30px;
+    margin: 6px 10px 2px;
   }
   .rows {
     padding: 4px 0;
   }
-  .row.out,
-  .row.in {
+  .row {
     position: relative;
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 20px;
+    height: 19px;
     padding: 0 10px;
     color: var(--ga-ink-1);
+    font-size: var(--ga-text-meta);
   }
-  .row.out {
-    justify-content: flex-end;
-  }
-  .glyph {
-    font-size: var(--ga-text-micro);
-    color: var(--ga-ink-2);
-    width: 12px;
-    text-align: center;
+  .out-label {
+    margin-left: auto;
+    white-space: nowrap;
+    color: var(--ga-ink-1);
   }
   .pin-label {
     white-space: nowrap;
@@ -2066,7 +2606,6 @@
     text-overflow: ellipsis;
   }
   .val {
-    margin-left: auto;
     color: var(--ga-ink-2);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -2074,11 +2613,139 @@
   .val.from {
     color: var(--ga-green);
   }
-  .chip-c {
-    margin-left: auto;
-    width: 14px;
+  .node.picked {
+    border-color: color-mix(in srgb, var(--ga-selection-line) 60%, var(--ga-line-2));
+  }
+  .node.bypass {
+    opacity: 0.5;
+  }
+  .node.bypass .ntitle {
+    text-decoration: line-through;
+    text-decoration-color: var(--ga-ink-2);
+  }
+  .node.reroute {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--cat);
+    border: 2px solid var(--ga-slot);
+    box-shadow: none;
+    cursor: grab;
+  }
+  .node.reroute.sel {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  .node.reroute .port {
+    opacity: 0;
+    width: 10px;
     height: 10px;
-    border-radius: var(--ga-r-hard);
+    top: -1px;
+  }
+  .node.reroute .port:not(.out) {
+    left: -6px;
+  }
+  .node.reroute .port.out {
+    right: -6px;
+  }
+  .wire.live {
+    transition: none;
+  }
+  .wire.bypassed {
+    stroke-dasharray: 3 4;
+    opacity: 0.4;
+  }
+  .gframe {
+    position: absolute;
+    border: 1px solid color-mix(in srgb, var(--fc) 40%, transparent);
+    background: color-mix(in srgb, var(--fc) 5%, transparent);
+    border-radius: 6px;
+  }
+  .fhead {
+    display: flex;
+    align-items: center;
+    height: 26px;
+    padding: 0 4px 0 6px;
+    cursor: grab;
+  }
+  .flabel {
+    background: none;
+    border: 1px solid transparent;
+    color: var(--ga-ink-1);
+    font-size: var(--ga-text-meta);
+    min-height: 20px;
+    width: 60%;
+    padding: 0 4px;
+  }
+  .flabel:hover,
+  .flabel:focus {
+    border-color: var(--ga-line-2);
+  }
+  .fx {
+    margin-left: auto;
+    min-height: 0;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--ga-ink-2);
+  }
+  .gframe:not(:hover) .fx {
+    opacity: 0;
+  }
+  .marquee {
+    position: absolute;
+    border: 1px solid var(--ga-selection-line);
+    background: color-mix(in srgb, var(--ga-selection-line) 10%, transparent);
+    pointer-events: none;
+  }
+  .ctools {
+    position: absolute;
+    left: 10px;
+    top: 10px;
+    z-index: 4;
+    display: flex;
+    gap: 4px;
+  }
+  .ctools button {
+    background: color-mix(in srgb, var(--ga-raise) 92%, transparent);
+  }
+  .modtrack {
+    position: relative;
+    height: 4px;
+    margin: 0 2px;
+    background: var(--ga-line-2);
+    border-radius: 2px;
+    cursor: ew-resize;
+  }
+  .modtrack::before {
+    content: '';
+    position: absolute;
+    inset: -8px 0;
+  }
+  .modbar {
+    position: absolute;
+    top: -2px;
+    height: 8px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--ga-green) 28%, transparent);
+    border: 1px solid var(--ga-green);
+    box-sizing: border-box;
+  }
+  .moddot {
+    position: absolute;
+    top: -3px;
+    left: -4px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ga-green);
+    box-shadow: 0 0 8px var(--ga-green);
+    pointer-events: none;
+  }
+  .follows b {
+    color: var(--ga-green);
+    font-weight: 600;
   }
   .port {
     position: absolute;
@@ -2089,10 +2756,11 @@
     border: 2px solid var(--ga-slot);
     cursor: crosshair;
   }
-  .row.in .port {
+  .row .port {
     left: -7px;
   }
-  .row.out .port {
+  .row .port.out {
+    left: auto;
     right: -7px;
   }
   .liquid-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0; }
