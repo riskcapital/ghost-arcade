@@ -25,8 +25,9 @@
     still?: string;
     /** Hold the last frame without asking for new ones (another private render is using the core). */
     hold?: boolean;
-    /** Each new frame (a JPEG data URL) with the scene it shows. */
-    onframe?: (jpeg: string, scene: string) => void;
+    /** Each new frame with the scene it shows. `jpeg()` builds the JPEG data
+     *  URL only when it is asked for (a library thumbnail), not every frame. */
+    onframe?: (jpeg: () => string, scene: string) => void;
   }
   let { scene, liveScene, liveAudio, label, warning = '', onwarning, still = '', hold = false, onframe }: Props = $props();
 
@@ -53,20 +54,41 @@
     if (hold) sent = -1;
   });
 
-  type Frame = { accepted?: boolean; restart?: boolean; jpeg?: string; revision?: number; error?: string };
+  type Frame = { accepted?: boolean; restart?: boolean; jpeg?: string; jpeg_bytes?: Uint8Array; jpeg_b64?: string; revision?: number; error?: string };
+  // Frames come as raw JPEG bytes and show as a blob, not a base64 data URL.
   const request = (data: Record<string, unknown>) =>
-    invoke<Frame | null>('native_renderer_apparition_validate', { studioPreview: { session, ...data } });
+    invoke<Frame | null>('native_renderer_apparition_validate', { studioPreview: { session, bytes: true, ...data }, reply_bytes: true });
+  let frameEl: HTMLDivElement | undefined = $state();
+  /** On screen: the window is visible and the monitor is in view. A hidden
+   *  monitor asks for no frames, so it costs the GPU and the worker nothing. */
+  let inView = true;
+  let objectUrl = '';
+  function frameBytes(reply: Frame): Uint8Array | null {
+    if (reply.jpeg_bytes instanceof Uint8Array) return reply.jpeg_bytes;
+    const b64 = reply.jpeg_b64 ?? reply.jpeg;
+    return b64 ? Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) : null;
+  }
+  function dataUrlOf(bytes: Uint8Array): string {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return 'data:image/jpeg;base64,' + btoa(bin);
+  }
 
   onMount(() => {
     let timer: ReturnType<typeof setTimeout>;
     let idle = 0;
+    const observer = typeof IntersectionObserver === 'function' && frameEl
+      ? new IntersectionObserver((entries) => { inView = entries.some((e) => e.isIntersecting); })
+      : null;
+    if (observer && frameEl) observer.observe(frameEl);
+    const visible = () => inView && !(typeof document !== 'undefined' && document.hidden);
     async function poll() {
       if (closed) return;
       const current = revision;
       const value = scene;
       // Another private render (an agent's preview, a thumbnail) has the core's one preview: wait, then send again.
       if (previewBusy()) sent = -1;
-      if (!paused && !hold && !previewBusy() && value) {
+      if (!paused && !hold && !previewBusy() && value && visible()) {
         try {
           const live = liveScene?.();
           const audio = liveAudio?.();
@@ -83,10 +105,15 @@
               }
               if (reply.revision === current) {
                 if (reply.error) message = reply.error;
-                if (reply.jpeg) {
+                const bytes = frameBytes(reply);
+                if (bytes) {
                   idle = 0;
-                  image = 'data:image/jpeg;base64,' + reply.jpeg;
-                  onframe?.(image, value);
+                  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }));
+                  if (objectUrl) URL.revokeObjectURL(objectUrl);
+                  objectUrl = url;
+                  image = url;
+                  let dataUrl = '';
+                  onframe?.(() => (dataUrl ||= dataUrlOf(bytes)), value);
                   message = '';
                   const now = performance.now();
                   frames = [...frames.filter((t) => now - t < 1000), now];
@@ -100,12 +127,14 @@
           message = 'Preview unavailable';
         }
       }
-      if (!closed) timer = setTimeout(poll, paused || !scene || sent < 0 ? 180 : 33);
+      if (!closed) timer = setTimeout(poll, paused || !scene || sent < 0 || !visible() ? 180 : 33);
     }
     void poll();
     return () => {
       closed = true;
       clearTimeout(timer);
+      observer?.disconnect();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
       void request({ close: true }).catch(() => {});
     };
   });
@@ -119,7 +148,7 @@
 </script>
 
 <div class="monitor" class:full>
-  <div class="frame" class:native>
+  <div class="frame" class:native bind:this={frameEl}>
     {#if still}<img src={'data:image/jpeg;base64,' + still} alt="Random candidate" />
     {:else if image}<img src={image} alt="Draft preview" />{:else}<span class="empty">{message}</span>{/if}
     <span class="badge">{label}{paused ? ' · paused' : ''}</span>

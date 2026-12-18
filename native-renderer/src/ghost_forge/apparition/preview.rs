@@ -205,3 +205,37 @@ fn run(
         let _ = tx.try_send(Frame::Jpeg { revision, jpeg });
     }
 }
+
+#[cfg(test)]
+mod monitor_tests {
+    use serde_json::json;
+
+    /// The private monitor answers with raw JPEG bytes when asked (`bytes`),
+    /// and with base64 text otherwise (the Random judge and agent previews).
+    #[test]
+    fn the_monitor_sends_bytes_when_asked_and_text_otherwise() {
+        let Some(gpu) = crate::ghost_forge::test_gpu() else { return };
+        let audio = [[0f32; 4]; 3];
+        let ask = |session: &str, bytes: bool, scene: bool| {
+            let p = json!({ "session": session, "revision": 1, "bytes": bytes,
+                "scene": if scene { json!({ "forge": { "producers": [{ "kind": "goo" }] } }) } else { serde_json::Value::Null } });
+            let p = if scene { p } else { let mut p = p; p.as_object_mut().unwrap().remove("scene"); p };
+            super::poll(&gpu.device, &gpu.queue, &p, audio)
+        };
+        for (session, bytes, field) in [("bytes", true, "jpeg_b64"), ("text", false, "jpeg")] {
+            ask(session, bytes, true);
+            let start = std::time::Instant::now();
+            let reply = loop {
+                let reply = ask(session, bytes, false);
+                if reply.get(field).is_some() || start.elapsed() > std::time::Duration::from_secs(20) {
+                    break reply;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            };
+            let value = reply.get(field).and_then(|v| v.as_str()).unwrap_or("");
+            assert!(value.len() > 100, "{session}: {reply}");
+            assert_eq!(reply.get(if bytes { "jpeg" } else { "jpeg_b64" }), None);
+            super::poll(&gpu.device, &gpu.queue, &json!({ "session": session, "close": true }), audio);
+        }
+    }
+}
