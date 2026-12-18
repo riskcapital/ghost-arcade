@@ -112,6 +112,32 @@ pub(crate) fn judge(reports: &[MeshReport]) -> Vec<Diagnostic> {
     out
 }
 
+/// A producer drawn entirely by an engine subsystem (matter, cloth, primitives,
+/// particles, goo, particle fields): no user WGSL kernel to compile. A particle
+/// field's `mesh` is its instanced-shape material setting (a number array),
+/// not a user mesh kernel.
+fn engine_only(params: &Value) -> bool {
+    let kind = params.get("kind").and_then(Value::as_str);
+    let kernel_mesh = params.get("mesh").is_some_and(|m| kind != Some("particleField") || !m.is_array());
+    matches!(kind, Some("matter" | "cloth" | "primitive" | "particles" | "goo" | "particleField"))
+        && params.get("meshes").is_none()
+        && !kernel_mesh
+}
+
+#[cfg(test)]
+mod engine_only_tests {
+    use super::engine_only;
+    use serde_json::json;
+
+    #[test]
+    fn a_particle_field_with_a_shape_setting_needs_no_kernel() {
+        assert!(engine_only(&json!({ "kind": "particleField", "mesh": [0.2, 0.4, 1.0, null] })));
+        assert!(engine_only(&json!({ "kind": "goo" })));
+        assert!(!engine_only(&json!({ "kind": "goo", "mesh": { "wgsl": "x" } })));
+        assert!(!engine_only(&json!({ "kind": "apparition", "meshes": [] })));
+    }
+}
+
 impl crate::App {
     pub(crate) fn apparition_validate(&mut self, params: &Value) -> Value {
         if let Some(p) = params.get("studioPreview") {
@@ -134,11 +160,7 @@ impl crate::App {
         // Pure engine-subsystem graphs (matter, cloth, primitives, particles,
         // particle fields)
         // have no user WGSL kernel to compile.
-        if matches!(
-            params.get("kind").and_then(Value::as_str),
-            Some("matter" | "cloth" | "primitive" | "particles" | "goo" | "particleField")
-        ) && params.get("meshes").is_none() && params.get("mesh").is_none()
-        {
+        if engine_only(params) {
             return json!({ "ok": true, "diagnostics": [], "tested": false });
         }
         let spec = Spec::parse(params);
