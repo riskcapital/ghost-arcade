@@ -174,7 +174,13 @@ REAL_OBJECT_PRESETS.push(
     effects: () => [noBalls()],
     stage: (s) => {
       const c = centreOf(pick(s, ['burns'], 'largest', 1)[0]);
-      return { shadows: SHADOWS, swarm: { count: 9000, color: '#d9e6ff', glow: 1.5, size: 0.1, drift: 0.02, gravity: 0, at: { x: Math.min(0.9, c.x + 0.1), y: c.y - 0.08 }, float: 0.9, spread: 1.1, form: 'figure' } };
+      const at = { x: Math.min(0.9, c.x + 0.1), y: c.y - 0.08 };
+      // A soft luminous body (goo), and the figure's shadow from a hidden form of grains.
+      return {
+        shadows: SHADOWS,
+        goo: { count: 5, finish: 'glass', colorA: '#e8f0ff', colorB: '#b9ccff', glow: 2.2, size: 0.3, at, float: 0.9 },
+        swarm: { count: 2200, color: '#d9e6ff', glow: 0, size: 0.34, drift: 0.02, gravity: 0, at, float: 0.9, spread: 1.1, form: 'figure', hidden: true },
+      };
     },
   },
   {
