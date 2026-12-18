@@ -1916,6 +1916,11 @@ impl ForgeLayer {
                 if load.path != *path {
                     // A new file: the old cloud keeps drawing until it is read.
                     *load = SplatLoad::start(path.clone(), *max as usize);
+                } else if load.ready().is_ok() && !load.serves(*max as usize) {
+                    // A new Point Density: read again at it; the cloud drawing
+                    // now keeps drawing until that read is on the GPU.
+                    *load = SplatLoad::start(path.clone(), *max as usize);
+                    self.splat_cloud_paths.remove(&key);
                 }
                 let current = self.splat_clouds.contains_key(&key) && self.splat_cloud_paths.get(&key) == Some(path);
                 if !current {
@@ -2333,7 +2338,7 @@ impl crate::App {
             return;
         }
         let max = command.get("max").and_then(Value::as_u64).unwrap_or(2_000_000).clamp(1, super::splat_4d::SPLAT_MAX as u64) as usize;
-        let stale = self.forge_splat_preloads.get(layer_id).is_none_or(|load| load.path != path || load.ready().is_err());
+        let stale = self.forge_splat_preloads.get(layer_id).is_none_or(|load| load.path != path || load.ready().is_err() || !load.serves(max));
         if stale {
             self.forge_splat_preloads.insert(layer_id.to_string(), SplatLoad::start(path.to_string(), max));
         }
