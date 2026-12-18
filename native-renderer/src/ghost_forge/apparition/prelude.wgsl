@@ -25,6 +25,8 @@ struct ApparitionUniforms {
     conduct: array<vec4f, 4>,
     // the manifest's controls, in order: slider/toggle/select in x, colors in xyz
     params: array<vec4f, 16>,
+    // the signal bus: 256 live values evaluated once a frame (sig(i) reads one)
+    signals: array<vec4f, 64>,
 };
 
 struct Vertex { position: vec3f, uv: u32, normal: vec3f, color: u32 };
@@ -55,6 +57,7 @@ const TAU: f32 = 6.28318531;
 
 fn param(i: u32) -> f32 { return u.params[min(i, 15u)].x; }
 fn paramColor(i: u32) -> vec3f { return u.params[min(i, 15u)].xyz; }
+fn sig(i: u32) -> f32 { let k = min(i, 255u); return u.signals[k / 4u][k % 4u]; }
 fn kick() -> f32 { return u.transients.x; }
 fn snare() -> f32 { return u.transients.y; }
 

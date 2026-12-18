@@ -696,6 +696,40 @@ pub(crate) fn scene_params(params: &Value) -> &Value {
     params.get("apparition").or_else(|| params.get("forge")).unwrap_or(params)
 }
 
+/// `p` with every signal binding (`{"$sig": n}`) replaced by `p.signals[n]`,
+/// or None when the scene carries no signals. The app resolves bindings
+/// itself; this lets a hand-written or agent-written scene use them too.
+pub(crate) fn bind_signals(p: &Value) -> Option<Value> {
+    let list: Vec<f64> = p.get("signals")?.as_array()?.iter().take(super::apparition::SIGNAL_SLOTS).map(|x| x.as_f64().filter(|n| n.is_finite()).unwrap_or(0.)).collect();
+    fn walk(v: &mut Value, s: &[f64], depth: u32) {
+        if depth > 10 {
+            return;
+        }
+        match v {
+            Value::Object(o) => {
+                if o.len() == 1 {
+                    if let Some(slot) = o.get("$sig").and_then(Value::as_u64) {
+                        *v = serde_json::json!(s.get(slot as usize).copied().unwrap_or(0.));
+                        return;
+                    }
+                }
+                for x in o.values_mut() {
+                    walk(x, s, depth + 1);
+                }
+            }
+            Value::Array(a) => {
+                for x in a.iter_mut() {
+                    walk(x, s, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = p.clone();
+    walk(&mut out, &list, 0);
+    Some(out)
+}
+
 /// Particle fields one scene may run.
 pub(crate) const MAX_FIELDS: usize = 4;
 
@@ -731,6 +765,9 @@ impl ForgeSceneDesc {
     /// Read the scene description (see [`scene_params`]).
     pub(crate) fn from_params(params: &Value) -> Self {
         let p = scene_params(params);
+        // A scene carrying its signal bus: every `{"$sig": n}` binding takes this frame's value.
+        let bound = bind_signals(p);
+        let p = bound.as_ref().unwrap_or(p);
         // An Interactive Stage brings its own haze, optics and dust.
         let staged = p.get("interactiveStage").map(|stage| {
             let mut scene = super::interactive_stage::scene(stage, p.get("qualityTier").or_else(|| params.get("qualityTier")).and_then(Value::as_str));
@@ -2826,6 +2863,10 @@ mod tests {
 
     #[test]
     fn an_empty_description_is_the_default_studio() {
+        let bound = bind_signals(&serde_json::json!({ "signals": [0.25, 3.5], "producers": [{ "kind": "goo", "glow": { "$sig": 1 }, "n": [{ "$sig": 0 }, 2] }] })).unwrap();
+        assert_eq!(bound["producers"][0]["glow"], serde_json::json!(3.5));
+        assert_eq!(bound["producers"][0]["n"][0], serde_json::json!(0.25));
+        assert!(bind_signals(&serde_json::json!({ "producers": [] })).is_none());
         let desc = ForgeSceneDesc::from_params(&serde_json::json!({}));
         assert_eq!(desc.lights.len(), 4);
         assert_eq!(desc.producers.len(), 5);

@@ -72,6 +72,16 @@ const extraFixtures = [
   { ...randomGraph(6, 'wild'), id: 'wild-archetype-6' },
 ];
 
+/** Every Sound & Motion block: into kernels (through sig()) and into the stage. */
+const soundKit = buildGraph('sound-kit-1', 'Sound Kit 1', [
+  ['a', 'ribbonArray'], ['w', 'standingWave'], ['t', 'twist'], ['g', 'glowPulse'], ['m', 'pbrMetal'], ['spot', 'spotlight'], ['cam', 'camera'],
+  ['mm', 'musicMotion'], ['bs', 'beatStems'], ['lab', 'audioLabLive'], ['dn', 'dancerSignal'], ['li', 'liveInput'], ['st', 'stepSwitch'], ['out', 'output'],
+], [
+  ['a', 'w.in'], ['w', 't.in'], ['t', 'g.in'], ['g', 'out.meshA'], ['m', 'out.materialA'], ['spot', 'out.lights'], ['cam', 'out.camera'],
+  ['mm.swell', 'w.amplitude'], ['bs.kick', 'g.gain'], ['dn.spread', 't.amount'], ['lab.beat', 'm.glow'], ['bs.snare', 'st.trigger'],
+  ['st', 'spot.intensity'], ['li', 'cam.orbit'],
+]);
+
 describe('the Apparition Studio compiler', () => {
   it('writes literals WGSL accepts', () => {
     expect([lit(1), lit(-2), lit(0.25), lit(1e-7), lit(NaN)]).toEqual(['1.0', '-2.0', '0.25', '0.0', '0.0']);
@@ -84,7 +94,7 @@ describe('the Apparition Studio compiler', () => {
   });
 
   it('compiles every template and graphs that use every node, fast', () => {
-    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink()];
+    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
     expect(NODE_DEFS.filter((d) => !used.has(d.type)).map((d) => d.type)).toEqual([]);
     mkdirSync(FIXTURES, { recursive: true });
@@ -129,8 +139,11 @@ describe('the Apparition Studio compiler', () => {
     expect(msgs(loop)).toContain('loop');
     const noField = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['k', 'anchor']], [['a', 'k.in'], ['k', 'out.meshA']]);
     expect(msgs(noField)).toContain('needs a field');
-    const live = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['m', 'pbrMetal'], ['l', 'lfo']], [['a', 'out.meshA'], ['m', 'out.materialA'], ['l', 'm.roughness']]);
-    expect(msgs(live)).toContain('can follow an Expose Control, not a live signal');
+    const live = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['m', 'pbrMetal'], ['l', 'strandCoords']], [['a', 'out.meshA'], ['m', 'out.materialA'], ['l.along', 'm.roughness']]);
+    expect(msgs(live)).toContain('not a signal that changes along the shape');
+    // A live signal into a material setting is evaluated once a frame on the signal bus.
+    const lfo = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray'], ['m', 'pbrMetal'], ['l', 'lfo']], [['a', 'out.meshA'], ['m', 'out.materialA'], ['l', 'm.roughness']]);
+    expect(msgs(lfo)).toBe('');
     const huge = buildGraph('x', 'X', [['out', 'output'], ['a', 'ribbonArray', { count: 2000, detail: '144', lanes: '12' }]], [['a', 'out.meshA']]);
     expect(msgs(huge)).toContain('the limit is 400,000');
     const blocksOnly = buildGraph('x', 'X', [['out', 'output'], ['a', 'blockGrid'], ['d', 'anchor'], ['s', 'sdfShape']], [['a', 'd.in'], ['s', 'd.field'], ['d', 'out.meshA']]);

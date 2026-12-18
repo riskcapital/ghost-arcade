@@ -16,6 +16,7 @@ import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { listBundles, readBundle, validateInCore, type StoredBundle } from './api';
 import { AUDIO_MOTION_PRODUCERS, setApparitionMotionCheck, setApparitionMusicDefault } from '$lib/audio/audioMotion';
 import { allControls, apparitionParams } from './scene';
+import { layerSignals } from './signals';
 import { parseBundle, type ApparitionBundle, type BundleIssue } from './schema';
 import type { ApparitionGraph } from './studio/graph';
 
@@ -80,9 +81,13 @@ export function getApparitionDef(shaderId: string): GpuShaderDef | undefined {
 }
 
 /** A layer's Forge description, or an empty scene while its bundle is missing. */
-export function apparitionLayerParams(shaderId: string, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null, motion?: AudioMotion | null): Record<string, unknown> {
+export function apparitionLayerParams(shaderId: string, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null, motion?: AudioMotion | null, frame?: { key: string; time: number }): Record<string, unknown> {
   const bundle = getApparitionSystem(shaderId)?.bundle;
-  return bundle ? apparitionParams(bundle, values, live, motion) : { forge: { producers: [] } };
+  if (!bundle) return { forge: { producers: [] } };
+  // Its signal bus, evaluated once this frame from the layer's live inputs.
+  const slots = bundle.manifest.signals;
+  const signals = slots?.length && frame ? layerSignals(frame.key, slots, frame.time, motion ?? null, values ?? null) : null;
+  return apparitionParams(bundle, values, live, motion, signals);
 }
 
 export function bundleDef(bundle: ApparitionBundle): GpuShaderDef {

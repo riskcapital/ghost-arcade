@@ -908,7 +908,8 @@ function forgeShaderLayerParams(
   if (forgeShader.startsWith('apparition:')) {
     const params = specterParamsAtBackgroundOpacity(layer.gpuLayerContent?.params, layerBackgroundOpacity(layer));
     // A Dancer node's field: this frame's skeleton (dancer/dancerField.ts).
-    const scene = applyDancerFields(apparitionLayerParams(forgeShader, params, liveEmittersFor(layer.id), motion), {
+    const now = engineNowMs() / 1000;
+    const scene = applyDancerFields(apparitionLayerParams(forgeShader, params, liveEmittersFor(layer.id), motion, { key: layer.id, time: now }), {
       time: engineNowMs() / 1000, aspect: apparitionOutputAspect(), key: layer.id, pulse: motion?.pulse ?? 0,
     });
     return withQualityTier(withAudioMotion(scene, motion), quality);
