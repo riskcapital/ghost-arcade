@@ -1010,7 +1010,9 @@ impl Plate<'_> {
                 let start = ((shift - w) / stride).floor() as i32 - 1;
                 for j in start..=start + (w * 2. / stride) as i32 + 3 {
                     let x = j as f32 * stride - shift + 325.;
-                    let y = base - 76.;
+                    // Stand on this layer's own ridge: the silhouette printed
+                    // next covers everything below its line.
+                    let y = ridge(((x + shift) / pitch).round() as i32)[1] + 6.;
                     self.beam(
                         x,
                         y,
@@ -1019,7 +1021,10 @@ impl Plate<'_> {
                         self.white,
                     );
                     if s.shrine > 0.5 && h(j, key) < s.ruins {
-                        self.temple(x, y, 0.42 + a * 0.13, key + j, self.black);
+                        let size = 0.42 + a * 0.13;
+                        let r = size * (0.34 + 1.12 * s.spire_size);
+                        self.footing(x, y, r, 178. * r, key + j, col, mix(col, self.white, 0.3));
+                        self.temple(x, y, size, key + j, self.black);
                     } else if desert && s.shrine < 0.5 && h(j, key) < s.ruins {
                         self.spire(
                             x,
