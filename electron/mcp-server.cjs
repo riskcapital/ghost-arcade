@@ -27,6 +27,8 @@ const { randomUUID } = require('crypto');
 const { bearerToken, tokensEqual } = require('../server/pairing.cjs');
 const { AUTHORING_TOOLS } = require('./mcp-authoring-tools.cjs');
 const { MUSIC_TOOLS } = require('./mcp-music-tools.cjs');
+const { SHOW_TOOLS } = require('./mcp-show-tools.cjs');
+const { PRODUCTION_TOOLS } = require('./mcp-production-tools.cjs');
 const { TOOL_GROUPS, groupOf, normalizeGroups } = require('./mcp-tool-groups.cjs');
 
 const HOST = '127.0.0.1';
@@ -219,6 +221,10 @@ const TOOLS = [
   ...AUTHORING_TOOLS,
   // Audio Lab and Ableton Live (src/lib/mcp/tools/audioLabMcp.ts, abletonMcp.ts).
   ...MUSIC_TOOLS,
+  // VJ decks, the Timeline, Interactive and creative layers.
+  ...SHOW_TOOLS,
+  // Outputs, Sims, LEDs, renders, the project file and Show Pads.
+  ...PRODUCTION_TOOLS,
   // Stage Presenter: decks are slides that play on a layer. These design and
   // build decks; moving through a deck in front of an audience stays with the
   // person presenting.
