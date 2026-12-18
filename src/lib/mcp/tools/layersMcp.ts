@@ -46,6 +46,8 @@ export const LAYERS_TOOL_NAMES = [
 /** Layer types an agent can create, and the store action that makes each with its defaults. */
 const CREATORS: Record<string, (name?: string) => unknown> = {
   media: (name) => project.addLayer(name, 'media'),
+  // An Interactive Studio scene, opening on the Painting on fire preset.
+  interactive: (name) => project.addLayer(name, 'interactive'),
   gpu: (name) => project.addGPULayer(name),
   apparition: (name) => project.addApparitionLayer(name),
   'map-blocks': (name) => project.addMapBlocksLayer(name),

@@ -22,7 +22,7 @@ const TOOL_GROUPS = {
     'get_state', 'list_controls', 'read_control', 'get_output_frame',
     'list_surfaces', 'list_content', 'get_signals',
     'get_schema', 'get_preview_frame', 'list_media_library', 'get_apparition_graph',
-    'get_audio_lab_state', 'get_ableton_state',
+    'get_audio_lab_state', 'get_ableton_state', 'get_timeline',
   ],
   operate: [
     'set_control', 'set_layer', 'cast_content', 'play_audio_lab', 'history_action',
@@ -34,8 +34,10 @@ const TOOL_GROUPS = {
     'write_apparition_graph', 'save_apparition_specter',
     'check_custom_code', 'install_custom_code',
     'author_audio_lab_song', 'edit_audio_lab_track', 'patch_audio_lab_cables', 'link_ableton_visuals',
+    'edit_vj_deck', 'edit_timeline', 'edit_interactive_scene', 'edit_creative_layer',
+    'manage_project', 'write_show_pad',
   ],
-  hardware: ['set_led', 'ensure_feed', 'manage_link_audio'],
+  hardware: ['set_led', 'ensure_feed', 'manage_link_audio', 'manage_hardware', 'export_video'],
   presenter: [
     'get_deck_format', 'list_decks', 'get_deck', 'create_deck', 'write_deck', 'update_deck_element', 'show_deck_slide',
     'list_deck_templates', 'get_background_shader_rules', 'check_background_shader', 'set_deck_background', 'add_deck_chart',
