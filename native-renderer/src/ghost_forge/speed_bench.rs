@@ -36,7 +36,9 @@ fn output(gpu: &TestGpu) -> (wgpu::Texture, wgpu::TextureView) {
 }
 
 fn layer(gpu: &TestGpu) -> ForgeLayer {
+    let start = std::time::Instant::now();
     let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, W, H, super::optics::OUTPUT_FORMAT);
+    eprintln!("[speed] new layer {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
     layer.set_display_aspect(Some(W as f32 / H as f32));
     layer
 }
@@ -129,8 +131,14 @@ fn run(gpu: &TestGpu, name: &str, mut looks: Vec<Look>, stills: Option<&std::pat
     let (cpu_min, cpu_med) = stats(&mut cpu_tail.clone());
     // Pipelined wall time (two frames in flight), best and median of 5 blocks.
     let mut walls = Vec::new();
+    let mut walls_b = Vec::new();
+    let ab = std::env::var("GA_SPEED_AB").ok();
     let block = 30usize;
-    for b in 0..5 {
+    for b in 0..if ab.is_some() { 12 } else { 5 } {
+        let variant_b = ab.is_some() && b % 2 == 1;
+        if ab.as_deref() == Some("prepass") {
+            super::gbuffer::PREPASS_OFF.store(variant_b, std::sync::atomic::Ordering::Relaxed);
+        }
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         let start = std::time::Instant::now();
         let mut in_flight = std::collections::VecDeque::new();
@@ -142,7 +150,14 @@ fn run(gpu: &TestGpu, name: &str, mut looks: Vec<Look>, stills: Option<&std::pat
             }
         }
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-        walls.push(start.elapsed().as_secs_f64() * 1000.0 / block as f64);
+        let ms = start.elapsed().as_secs_f64() * 1000.0 / block as f64;
+        if variant_b { walls_b.push(ms) } else { walls.push(ms) }
+    }
+    if ab.is_some() {
+        super::gbuffer::PREPASS_OFF.store(false, std::sync::atomic::Ordering::Relaxed);
+        let (a_min, a_med) = stats(&mut walls.clone());
+        let (b_min, b_med) = stats(&mut walls_b);
+        eprintln!("[speed-ab] {name:28} A(on) min={a_min:.2} med={a_med:.2} | B(off) min={b_min:.2} med={b_med:.2} | ratio med={:.3}", a_med / b_med);
     }
     let (wall_min, wall_med) = stats(&mut walls);
     let mut rows: Vec<(String, f64, f64, usize)> = per.into_iter().map(|(k, mut v)| {

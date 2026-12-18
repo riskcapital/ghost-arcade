@@ -1497,8 +1497,9 @@ impl GhostForge {
             self.swarm_pass.encode(encoder, &frame.lit_group, swarm);
         }
         self.splat_pass.encode_shade_sort(encoder, &frame.lit_group, &frame.splats);
-        let mut pass = self.targets.begin_pass(encoder, true);
-        self.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws, frame.mirror_instances);
+        let prepassed = self.geometry.encode_prepass(encoder, &self.targets.depth.1, &frame.lit_group, &frame.draws, frame.mirror_instances);
+        let mut pass = if prepassed { self.targets.begin_pass_prepassed(encoder) } else { self.targets.begin_pass(encoder, true) };
+        self.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws, frame.mirror_instances, prepassed);
         for field in &frame.fields {
             self.field_pass.draw_surfaces(&mut pass, &frame.lit_group, field);
         }
