@@ -227,14 +227,16 @@ const AUTHORING_TOOLS = [
   {
     name: 'get_apparition_graph',
     description:
-      'Read an Apparition node graph: target studio (the agent draft), layer (the system on an Apparition '
-      + 'layer; a Stage layer also lists its objects), or template (a starter from get_schema("apparition")).',
+      'Read an Apparition node graph: target studio (the Studio open on screen, else the agent draft), layer (the '
+      + 'system on an Apparition layer; a Stage layer also lists its objects), template (a starter from '
+      + 'get_schema("apparition")), or builtin (a built-in Specter such as an ink world, by specterId).',
     inputSchema: {
       type: 'object',
       properties: {
-        target: { type: 'string', enum: ['studio', 'layer', 'template'] },
+        target: { type: 'string', enum: ['studio', 'layer', 'template', 'builtin'] },
         layerId: { type: 'string' },
         templateId: { type: 'string' },
+        specterId: { type: 'string', description: 'For target builtin: an ink world id (forge-…) or a template id.' },
       },
       required: ['target'],
     },
@@ -249,6 +251,7 @@ const AUTHORING_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
+        builtin: { type: 'string', description: 'Fork a built-in Specter (an ink world id or a template id) as the starting graph.' },
         target: { type: 'string', enum: ['studio', 'layer'] },
         layerId: { type: 'string' },
         graph: { type: 'object', description: 'A whole graph: { label, nodes:[{id,type,values}], wires:[{from:{node,port},to:{node,port}}] }.' },
