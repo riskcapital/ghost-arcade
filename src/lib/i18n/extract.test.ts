@@ -36,6 +36,12 @@ describe('i18n extractor', () => {
     expect(extractFrom(svelte, 'a.svelte')).toContain('Crossfade {0}s. Drag an edge to change its length, double-click to remove.');
   });
 
+  it('reads menu group headings and option labels', async () => {
+    const { extractFrom } = await load();
+    const found = extractFrom('<select><optgroup label="Lit finishes"><option value="a" label="Chrome look">x</option></optgroup></select>', 'Panel.svelte');
+    expect(found).toEqual(expect.arrayContaining(['Lit finishes', 'Chrome look']));
+  });
+
   it('reads label tables and text variables', async () => {
     const { extractFrom } = await load();
     const svelte = `<script lang="ts">

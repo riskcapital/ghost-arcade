@@ -157,8 +157,12 @@ function swapText(node: Text): void {
   node.data = out;
 }
 
+/** A menu group's heading and an option's own label are shown from their `label` attribute. */
+const LABELLED = new Set(['OPTGROUP', 'OPTION']);
+
 function swapAttributes(element: Element): void {
-  for (const name of ATTRIBUTES) {
+  const names: readonly string[] = LABELLED.has(element.tagName) ? [...ATTRIBUTES, 'label'] : ATTRIBUTES;
+  for (const name of names) {
     const current = element.getAttribute(name);
     if (current === null) continue;
     const states = attrState.get(element);
@@ -225,7 +229,7 @@ function observe(): void {
     childList: true,
     characterData: true,
     attributes: true,
-    attributeFilter: [...ATTRIBUTES],
+    attributeFilter: [...ATTRIBUTES, 'label'],
   });
 }
 

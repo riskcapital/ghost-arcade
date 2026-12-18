@@ -99,6 +99,11 @@ function scanTemplate(template, file) {
         const value = placeholders(m[2], literals);
         if (value.replace(/\{\d+\}/g, '').trim()) add(value.replace(/\u0000/g, ' '), file);
       }
+      // A menu group's heading (and an option's own label): the page shows the attribute.
+      if (/^<(optgroup|option)\b/i.test(tag)) {
+        const m = /\blabel="([^"]*)"/.exec(tag);
+        if (m && m[1].trim()) add(placeholders(m[1], literals).replace(/\u0000/g, ' '), file);
+      }
       for (const m of tag.matchAll(/=\{([^]*?)\}(?=[\s/>])/g)) literals.push(m[1]);
       i = j + 1; continue;
     }
