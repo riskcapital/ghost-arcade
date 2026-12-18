@@ -4,6 +4,8 @@
 mod flight;
 #[path = "ink_figure.rs"]
 mod figure;
+#[path = "ink_mesh.rs"]
+mod mesh;
 #[path = "ink_traffic.rs"]
 mod traffic;
 use serde_json::Value;
