@@ -7,6 +7,7 @@ import { particleKitchenSink } from './studio/particleTemplates';
 import { describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { randomize } from './studio/random';
 import { compileGraph, lit } from './compiler';
 import { readGraphReply, catalogText } from './copilot';
 import { NODE_BY_TYPE, NODE_DEFS } from './studio/nodes';
@@ -93,6 +94,9 @@ const pictureKit = buildGraph('picture-kit-1', 'Picture Kit 1', [
   ['bs.kick', 'rd.d'], ['bs.bass', 'fb.zoom'], ['bs.vocal', 'shape.b'],
 ]);
 
+/** Wild mix draws: cross-family graphs, so their kernels and effect code are checked by the core's tests too. */
+const wildMixFixtures = [3, 11, 19, 27, 35, 43, 51, 59].map((seed, i) => ({ ...randomize(null, { mode: 'surprise', set: 'mix', seed, intensity: 'wild' }).graph!, id: `wild-mix-${i}` }));
+
 describe('the Apparition Studio compiler', () => {
   it('writes literals WGSL accepts', () => {
     expect([lit(1), lit(-2), lit(0.25), lit(1e-7), lit(NaN)]).toEqual(['1.0', '-2.0', '0.25', '0.0', '0.0']);
@@ -105,7 +109,7 @@ describe('the Apparition Studio compiler', () => {
   });
 
   it('compiles every template and graphs that use every node, fast', () => {
-    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit];
+    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, ...wildMixFixtures];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
     expect(NODE_DEFS.filter((d) => !used.has(d.type)).map((d) => d.type)).toEqual([]);
     mkdirSync(FIXTURES, { recursive: true });

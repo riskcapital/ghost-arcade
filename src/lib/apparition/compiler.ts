@@ -540,7 +540,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const illustration = one('ink');
   let inkPlate: Record<string, unknown> | undefined;
   if (illustration) {
-    if (graph.wires.some(w => w.to.node === out.id && w.to.port !== 'ink')) {
+    if (graph.wires.some(w => w.to.node === out.id && w.to.port !== 'ink' && w.to.port !== 'picture')) {
       issues.push({ node: out.id, message: 'Ink fills the frame. Put the other output branches on a separate layer.' });
     }
     // Unplugging an effect silences it, including default-on effects in the edition.
@@ -553,7 +553,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       const c = ctx(entry.node);
       for (const p of entry.def.params) {
         if (p.key !== 'sceneId' && !edition?.paramSchema.some(control => control.key === p.key)) continue;
-        const value = p.kind === 'select' ? c.v(p.key) : p.kind === 'color' ? c.mc(p.key) : c.m(p.key);
+        const value = p.kind === 'select' || p.kind === 'toggle' ? c.v(p.key) : p.kind === 'color' ? c.mc(p.key) : c.m(p.key);
         // Ink uses near-black spot colors. Leave enough precision for byte values 1–3.
         inkPlate![p.key] = Array.isArray(value)
           ? (c.v(p.key) as number[]).map(x => Math.pow(x / 255, 2.2))

@@ -1,0 +1,251 @@
+{
+  "schemaVersion": 1,
+  "id": "wild-mix-2",
+  "label": "Wild mix J",
+  "author": "",
+  "description": "A Wild mix draw: ink crossed with other families.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "signals": [
+    {
+      "kind": "source",
+      "source": "dancer:aist-lock/bounce",
+      "feel": {
+        "smooth": 0.22,
+        "punch": 0.16,
+        "threshold": 0,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 0,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "map",
+      "of": 0,
+      "range": [
+        -0.042,
+        3
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "motion:energy",
+      "feel": {
+        "smooth": 0.5,
+        "punch": 0.06,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 3,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "map",
+      "of": 3,
+      "range": [
+        -0.211,
+        0.597
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "onset:hat",
+      "feel": {
+        "smooth": 0.43,
+        "punch": 0.61,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 6,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "map",
+      "of": 6,
+      "range": [
+        -0.151,
+        360
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "clock:bar",
+      "feel": {
+        "smooth": 0.51,
+        "punch": 0,
+        "threshold": 0,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 9,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "map",
+      "of": 9,
+      "range": [
+        0.516,
+        1.548
+      ]
+    }
+  ],
+  "stage": {
+    "inkPlate": {
+      "shadows": 0,
+      "echo": 0,
+      "skin": 0,
+      "reach": 0,
+      "stride": 0,
+      "turn": 0,
+      "fracture": 0,
+      "mask": 0,
+      "cars": 0,
+      "robots": 0,
+      "shrine": 0,
+      "flight": 0,
+      "warp": 0.49,
+      "quake": 0.83,
+      "horizon": 0.87,
+      "weather": 0.8347235866822302,
+      "beams": 1,
+      "disc": 1.05,
+      "fog": 0.68,
+      "wind": 0.78,
+      "grain": 0.66,
+      "screen": 0.55,
+      "bleed": 0.32,
+      "swell": 0.9,
+      "storm": 0.35,
+      "pace": 0.42,
+      "hitForce": 0.84,
+      "palette": 0.68,
+      "windows": 0.86,
+      "sceneId": "forge-umbra-basin",
+      "seed": 4525,
+      "relief": 1.018881987184286,
+      "detail": 0.8,
+      "cut": 0.8,
+      "speed": 1,
+      "travel": {
+        "$sig": 2
+      },
+      "zoom": 1.0170886946842075,
+      "cameraX": {
+        "$sig": 5
+      },
+      "cameraY": 0,
+      "cameraRoll": {
+        "$sig": 8
+      },
+      "depth": {
+        "$sig": 11
+      },
+      "altitude": 0.49,
+      "bank": 0.3225233582779765,
+      "shrineAbbey": false,
+      "shrineSpires": false,
+      "shrineEye": false,
+      "shrineRings": false,
+      "ruins": 1,
+      "spire_size": 0.69,
+      "sweep": 1,
+      "sunX": 0.21,
+      "ink": [
+        0.0012017395224384016,
+        0.00010718736234124402,
+        0.0008046584995130583
+      ],
+      "paper": [
+        1,
+        0.8671355375209047,
+        0.4819522370506978
+      ],
+      "accent": [
+        1,
+        0.49361620131107364,
+        0.013473396940142641
+      ],
+      "second": [
+        0.8355277914608409,
+        0.33445780792388924,
+        0.02201299491933654
+      ],
+      "line": 1,
+      "contrast": 1.09,
+      "music": 0.85
+    },
+    "post": {
+      "passes": [
+        {
+          "kind": "custom",
+          "params": [
+            0.5682757298927754,
+            0.022809411631897092,
+            0.031017452478408813,
+            0.29521750030107796,
+            0.5,
+            0.5
+          ],
+          "mix": 1,
+          "code": "// Turing patterns that grow out of the picture's bright parts and bloom on D.\n// The pattern lives in this pass's alpha, so it carries from frame to frame.\nfn fx(uv: vec2f) -> vec4f {\n    let px = texel() * (1.0 + P(1u) * 2.0);\n    let s = prev(uv).a;\n    var near = 0.0;\n    var far = 0.0;\n    for (var i = 0; i < 8; i++) {\n        let d = vec2f(cos(f32(i) * TAU / 8.0), sin(f32(i) * TAU / 8.0));\n        near += prev(uv + d * px * 1.5).a;\n        far += prev(uv + d * px * 5.0).a;\n    }\n    let seed = smoothstep(0.3, 0.9, luma(src(uv).rgb)) * (0.1 + P(3u));\n    // Grows where there is pattern nearby or light to seed it; fades where neither.\n    let alive = smoothstep(0.02, 0.2, near);\n    var b = clamp(s + sign(near - far) * 0.04 * (0.5 + P(0u)) * alive + seed * 0.08 - 0.004 + (hash21(uv * u.res + u.time) - 0.5) * 0.01 * alive, 0.0, 1.0);\n    if (u.frame < 3.0) { b = 0.0; }\n    let ink = hueRotate(vec3f(1.0, 0.42, 0.18), P(2u) * TAU) * b * 1.6;\n    return vec4f(mix(src(uv).rgb, ink, 0.55 * b), b);\n}"
+        },
+        {
+          "kind": "custom",
+          "params": [
+            0.6071557346731424,
+            0.6498515103012323,
+            0.4289243696257472,
+            0.5877344610635191,
+            0.5,
+            0.5
+          ],
+          "mix": 1,
+          "code": "// Turing patterns that grow out of the picture's bright parts and bloom on D.\n// The pattern lives in this pass's alpha, so it carries from frame to frame.\nfn fx(uv: vec2f) -> vec4f {\n    let px = texel() * (1.0 + P(1u) * 2.0);\n    let s = prev(uv).a;\n    var near = 0.0;\n    var far = 0.0;\n    for (var i = 0; i < 8; i++) {\n        let d = vec2f(cos(f32(i) * TAU / 8.0), sin(f32(i) * TAU / 8.0));\n        near += prev(uv + d * px * 1.5).a;\n        far += prev(uv + d * px * 5.0).a;\n    }\n    let seed = smoothstep(0.3, 0.9, luma(src(uv).rgb)) * (0.1 + P(3u));\n    // Grows where there is pattern nearby or light to seed it; fades where neither.\n    let alive = smoothstep(0.02, 0.2, near);\n    var b = clamp(s + sign(near - far) * 0.04 * (0.5 + P(0u)) * alive + seed * 0.08 - 0.004 + (hash21(uv * u.res + u.time) - 0.5) * 0.01 * alive, 0.0, 1.0);\n    if (u.frame < 3.0) { b = 0.0; }\n    let ink = hueRotate(vec3f(1.0, 0.42, 0.18), P(2u) * TAU) * b * 1.6;\n    return vec4f(mix(src(uv).rgb, ink, 0.55 * b), b);\n}"
+        }
+      ],
+      "picture": "fft"
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}

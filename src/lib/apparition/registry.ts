@@ -13,7 +13,7 @@ import { get, writable } from 'svelte/store';
 import { onElectronEvent } from '$lib/bridge';
 import { deriveDefaults, type GpuShaderDef } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
-import { listBundles, readBundle, validateInCore, type StoredBundle } from './api';
+import { checkFxInCore, listBundles, readBundle, validateInCore, type StoredBundle } from './api';
 import { AUDIO_MOTION_PRODUCERS, setApparitionMotionCheck, setApparitionMusicDefault } from '$lib/audio/audioMotion';
 import { allControls, apparitionParams } from './scene';
 import { layerSignals } from './signals';
@@ -132,7 +132,13 @@ async function check(stored: StoredBundle): Promise<InstalledSystem> {
   if (!bundle || issues.length) return { id: stored.id, shaderId, issues };
   // The WGSL, checked by the core's compiler (skipped while the core is not running).
   const core = await validateInCore(bundleProducer(bundle)).catch(() => null);
-  const wgslIssues = core && !core.ok ? core.diagnostics : [];
+  const wgslIssues = core && !core.ok ? [...core.diagnostics] : [];
+  // Custom picture-effect code, checked the way the effects chain compiles it.
+  for (const pass of bundle.manifest.stage.post?.passes ?? []) {
+    if (pass.kind !== 'custom' || !pass.code) continue;
+    const fx = await checkFxInCore(pass.code);
+    if (fx && !fx.ok) wgslIssues.push(...fx.diagnostics);
+  }
   // A layer playing a bundle that now fails keeps its last good kernels in
   // the core, which reports the error; the card shows it here.
   return { id: stored.id, shaderId, bundle, issues: wgslIssues, def: bundleDef(bundle), graph, thumbnail: stored.files.thumbnail };
