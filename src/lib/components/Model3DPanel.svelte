@@ -483,7 +483,8 @@
             </div>
           {/if}
 
-          {#if !litFinish}
+          <!-- The classic material while the model is drawn classic (a lit look paused) too. -->
+          {#if !litFinish || litPaused}
 
           <div class="property-row">
             <label>Color</label>

@@ -110,4 +110,17 @@ describe('lit models follow the Lighting preset', () => {
     const brass = params('none', 0, { apparitionFinish: 'brass' }).forge.producers.at(-1)!;
     expect(brass.material!.emissive![0]).toBeGreaterThan(0.5);
   });
+
+  it('Unlit keeps a video projection visible: the white screen is not made to glow', () => {
+    const c = { ...createDefaultModel3DContent(), apparitionFinish: 'projection', apparitionProjectionLayerId: 'video-1', lightingPreset: 'none' } as Model3DContent;
+    const scene = model3dApparitionParams(layer(c)) as { forge: { producers: Array<{ kind: string; material?: { emissive?: number[] } }>; lights: Array<{ goboSource?: string }> } };
+    const model = scene.forge.producers.find((p) => p.kind === 'model')!;
+    expect(Math.max(...(model.material?.emissive ?? [0, 0, 0]))).toBeLessThan(0.5);
+    expect(scene.forge.lights.some((l) => l.goboSource === 'layer-frame:video-1')).toBe(true);
+  });
+
+  it('shows the classic material controls while a lit look is paused (the classic graph draws it)', async () => {
+    const { readFileSync } = await import('node:fs');
+    expect(readFileSync('src/lib/components/Model3DPanel.svelte', 'utf8')).toContain('{#if !litFinish || litPaused}');
+  });
 });
