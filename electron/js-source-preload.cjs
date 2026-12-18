@@ -2,8 +2,8 @@
 //
 // The page is user-supplied HTML, so it gets these and nothing else from
 // Electron: parameter changes from the editor's sliders, the live audio
-// analysis, and in a render the render's clock steps (and its answer when a
-// step is drawn).
+// analysis, keys while the user drives the page, and in a render the
+// render's clock steps (and its answer when a step is drawn).
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('ghostHost', {
@@ -18,6 +18,11 @@ contextBridge.exposeInMainWorld('ghostHost', {
   onStep: (callback) => {
     if (typeof callback !== 'function') return;
     ipcRenderer.on('ghost-js:step', (_event, step) => callback(step));
+  },
+  // Keys from the layer's Drive switch, for pages that ask for the keyboard.
+  onKeys: (callback) => {
+    if (typeof callback !== 'function') return;
+    ipcRenderer.on('ghost-js:keys', (_event, events) => callback(events));
   },
   stepped: (n) => {
     if (Number.isSafeInteger(n)) ipcRenderer.send('ghost-js:stepped', n);
