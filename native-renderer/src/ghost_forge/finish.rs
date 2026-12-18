@@ -64,6 +64,8 @@ pub(crate) struct Finish {
     /// (`SpotLight::softness` < 0), so the projector paints nothing on it
     /// but what the effects throw.
     pub(crate) catcher: bool,
+    /// Casts its shadow but is not drawn: the shape behind a soft body's shadow.
+    pub(crate) shadow_only: bool,
 }
 
 impl Finish {
@@ -84,6 +86,7 @@ impl Finish {
         micro_scale: 40.0,
         micro_strength: 0.0,
         catcher: false,
+        shadow_only: false,
     };
 
     pub(crate) fn is_none(&self) -> bool {

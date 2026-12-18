@@ -123,7 +123,7 @@ export const REAL_OBJECT_PRESETS: RealObjectPreset[] = [
   },
   {
     id: 'paint-boxes', name: 'Paint down the boxes', description: 'Paint runs off the top boxes and down the stack.', starter: 'boxes', thumb: 'paint-boxes',
-    effects: (s) => [aimed('drips', pick(s, ['ledge', 'solid'], 'highest', 2), { hue: 335, variety: 0.25, size: 0.1, gloss: 0.95, flow: 0.35, amount: 5000, viscosity: 0.55, stick: 0.3, dry: 20, lifetime: 30, scatter: 0.3 }, 'Paint drips')],
+    effects: (s) => [aimed('drips', pick(s, ['ledge', 'solid'], 'highest', 2), { hue: 335, variety: 0.25, size: 0.1, gloss: 0.95, flow: 0.4, amount: 6000, viscosity: 0.35, stick: 0.15, dry: 25, lifetime: 40, scatter: 0.25 }, 'Paint drips')],
   },
   {
     id: 'paint-window', name: 'Paint down the window', description: 'Paint runs down the glass and off the shelves.', starter: 'wall', thumb: 'paint-window',
@@ -155,11 +155,32 @@ export const REAL_OBJECT_PRESETS: RealObjectPreset[] = [
 
 REAL_OBJECT_PRESETS.push(
   {
+    id: 'honey-pour', name: 'Honey pouring down the boxes', description: 'A glossy stream pours onto the top box, spreads over the lids and runs down the stack.', starter: 'boxes', thumb: 'honey-pour',
+    effects: (s) => {
+      const top = pick(s, ['ledge', 'solid'], 'highest', 1)[0];
+      const xs = top?.points.map((p) => p.x) ?? [0.5];
+      const e = makeEffect('fluid', 'point', true);
+      e.name = 'Honey';
+      e.params = { ...e.params, x: (Math.min(...xs) + Math.max(...xs)) / 2, y: Math.max(0.02, Math.min(...(top?.points.map((p) => p.y) ?? [0.2])) - 0.1), radius: 0.02, depth: 0.5, hue: 32, variety: 0, size: 0.55, gloss: 1, clear: 0.55, flow: 0.85, amount: 12000, viscosity: 0.35, swirl: 0.1, cling: 0.3, lifetime: 40 };
+      return [e];
+    },
+  },
+  {
+    id: 'mist-shelf', name: 'Mist rolling off the shelf', description: 'Soft cold fog gathers on the shelves and sills, then spills over the edges.', starter: 'wall', thumb: 'mist-shelf',
+    effects: (s) => pick(s, ['ledge'], 'highest', 2).map((o) => aimed('flames', [o], { size: 0.35, heat: 0.1, smoke: 0, embers: 0, glow: 0, flow: 1, amount: 3000, hue: 215, turbulence: 1.4, lifetime: 6, mist: 1 }, 'Mist')),
+  },
+  {
     id: 'ghost-gallery', name: 'Ghost in the gallery', description: 'A pale spirit drifts in front of the wall, its shadow falling on the painting.', starter: 'wall', thumb: 'ghost-gallery',
     effects: () => [noBalls()],
     stage: (s) => {
       const c = centreOf(pick(s, ['burns'], 'largest', 1)[0]);
-      return { shadows: SHADOWS, swarm: { count: 9000, color: '#d9e6ff', glow: 1.5, size: 0.1, drift: 0.02, gravity: 0, at: { x: Math.min(0.9, c.x + 0.1), y: c.y - 0.08 }, float: 0.9, spread: 1.1, form: 'figure' } };
+      const at = { x: Math.min(0.9, c.x + 0.1), y: c.y - 0.08 };
+      // A soft luminous body (goo), and the figure's shadow from a hidden form of grains.
+      return {
+        shadows: SHADOWS,
+        goo: { count: 5, finish: 'glass', colorA: '#e8f0ff', colorB: '#b9ccff', glow: 2.2, size: 0.3, at, float: 0.9 },
+        swarm: { count: 2200, color: '#d9e6ff', glow: 0, size: 0.34, drift: 0.02, gravity: 0, at, float: 0.9, spread: 1.1, form: 'figure', hidden: true },
+      };
     },
   },
   {
