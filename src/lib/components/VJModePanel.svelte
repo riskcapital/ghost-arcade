@@ -88,6 +88,11 @@
   import MediaTray from './MediaTray.svelte';
   import VJMappingLayers from './vj/VJMappingLayers.svelte';
   import { clipFromMappingLayer, MAPPING_LAYER_DRAG_TYPE } from '../vj/clipFromLayer';
+  import { mapBlocksClipFromPayload } from '../vj/mapBlocksClip';
+  import VJMapBlocksClipPanel from './VJMapBlocksClipPanel.svelte';
+  import { apparitionAvailable } from '../features';
+  // Map Blocks clips need the Apparition engine; without it they keep their slot and show as unavailable.
+  const mapBlocksEngine = apparitionAvailable();
   import VJClipTransform from './VJClipTransform.svelte';
   import VJClipLaunchOptions from './VJClipLaunchOptions.svelte';
   import VJLayerSettings from './VJLayerSettings.svelte';
@@ -1418,7 +1423,17 @@
     name?: string;
   };
 
-  type MediaTrayDropPayload = MediaTrayMediaPayload | MediaTrayLiveSourcePayload | MediaTrayPluginPayload | MediaTrayCreatorPayload | MediaTrayPresetPayload;
+  /** A Map Blocks look or preset card (Media Library or the Map Blocks panel). */
+  type MediaTrayMapBlocksPayload = {
+    id: string;
+    type: 'map-blocks';
+    name: string;
+    src?: string;
+    mapBlocksContent: unknown;
+    mapBlocksLookId?: string;
+  };
+
+  type MediaTrayDropPayload = MediaTrayMediaPayload | MediaTrayLiveSourcePayload | MediaTrayPluginPayload | MediaTrayCreatorPayload | MediaTrayPresetPayload | MediaTrayMapBlocksPayload;
 
   // Drag state for clips
   let draggedClip: VJDragPayload | null = null;
@@ -3249,6 +3264,9 @@
 
     // A Specter card or Look (named, pictured, on its Look) or the plain GPU card.
     if (payload.type === 'gpu') return specterClip(payload);
+
+    // A Map Blocks look or preset: a clip with its own copy of the wall.
+    if (payload.type === 'map-blocks') return mapBlocksClipFromPayload(payload);
 
     if (payload.type === 'text') {
       return {
@@ -5724,6 +5742,24 @@
             </div>
           {/if}
 
+          {#if selectedLayerIndex !== null && selectedLayerState?.activeClip?.type === 'map-blocks' && selectedLayerState.activeClip.mapBlocksContent}
+            {@const blocksClip = selectedLayerState.activeClip}
+            <div class="shader-params-panel map-blocks-params-panel">
+              <div class="shader-params-panel-header">
+                <span class="shader-params-overlay-title">
+                  {blocksClip.name || 'Map Blocks'}
+                  <span class="shader-params-layer-badge" style="background: rgba(232, 226, 214, 0.16); color: #e8e2d6;">BLK</span>
+                </span>
+              </div>
+              <div class="shader-params-panel-list">
+                <VJMapBlocksClipPanel
+                  content={blocksClip.mapBlocksContent!}
+                  onUpdate={(updates) => vjClipLauncher.updateActiveClipMapBlocksContent(selectedLayerIndex!, updates, paramDeck)}
+                />
+              </div>
+            </div>
+          {/if}
+
           <!-- Point Cloud (Splat) Parameters — Full controls via reusable SplatPanel -->
           {#if selectedLayerIndex !== null && selectedLayerState?.activeClip?.type === 'splat'}
             {@const splatClip = selectedLayerState.activeClip}
@@ -6202,7 +6238,7 @@
                     <img src={activeClip.thumbnail} alt={activeClip.name} class="live-preview-thumb" />
                   {:else}
                     <div class="live-preview-placeholder {activeClip.type}">
-                      {activeClip.type === 'shader' ? 'ISF' : activeClip.type === 'video' ? 'VID' : activeClip.type === 'spout' ? 'SPT' : activeClip.type === 'threejs' ? '3JS' : activeClip.type === 'synthvision' ? 'PERF' : activeClip.type === 'lines' ? 'LIN' : activeClip.type === 'lightpainting' ? 'LPT' : activeClip.type === 'interactive' ? 'INT' : activeClip.type === 'color' ? 'CLR' : activeClip.type === 'ghworld' ? 'WLD' : 'IMG'}
+                      {activeClip.type === 'shader' ? 'ISF' : activeClip.type === 'video' ? 'VID' : activeClip.type === 'spout' ? 'SPT' : activeClip.type === 'threejs' ? '3JS' : activeClip.type === 'synthvision' ? 'PERF' : activeClip.type === 'lines' ? 'LIN' : activeClip.type === 'lightpainting' ? 'LPT' : activeClip.type === 'interactive' ? 'INT' : activeClip.type === 'color' ? 'CLR' : activeClip.type === 'ghworld' ? 'WLD' : activeClip.type === 'map-blocks' ? 'BLK' : 'IMG'}
                     </div>
                   {/if}
                   <div class="live-indicator-dot"></div>
@@ -6302,10 +6338,13 @@
                 {@const isQueued = $deckPendingTriggers.some(p => (p.kind === 'column' ? (!states[layerIdx].locked && !states[layerIdx].ignoreColumnTrigger && (!p.layerIndices || p.layerIndices.includes(layerIdx))) : p.layerIndex === layerIdx) && p.columnIndex === colIdx && p.bank === bank)}
                 {@const isClipFirable = clip == null || clip.type !== 'preset' || $deckMapMode}
                 {@const isFileMissing = clipFileMissing(clip, $missingClipFiles)}
+                {@const isUnavailable = clip?.type === 'map-blocks' && !mapBlocksEngine}
                 {@const phoneFeedNotice = clip != null && isPhoneFeedUri(clip.src) ? phoneFeedCellNotice($phoneFeeds.get(phoneFeedKeyFromUri(clip.src) ?? 'camera')) : null}
                 <div
                   class="clip-cell"
                   class:file-missing={isFileMissing}
+                  class:unavailable={isUnavailable}
+                  title={isUnavailable ? 'Map Blocks needs the Apparition engine, which this build does not include. The clip is kept.' : undefined}
                   class:feed-offline={!!phoneFeedNotice}
                   class:fill-target={inFillRange(layerIdx, colIdx, bank, fillDrag)}
                   class:fill-source={fillDrag?.layer === layerIdx && fillDrag?.column === colIdx && fillDrag?.bank === bank}
@@ -6349,7 +6388,7 @@
                           </div>
                         {:else}
                         <div class="clip-placeholder {clip.type}">
-                          {clip.type === 'shader' ? 'ISF' : clip.type === 'video' ? 'VID' : clip.type === 'spout' ? 'SPT' : clip.type === 'threejs' ? '3JS' : clip.type === 'splat' ? 'PLY' : clip.type === 'model3d' ? '3DM' : clip.type === 'gpu' ? 'GPU' : clip.type === 'text' ? 'TXT' : clip.type === 'effect' ? 'FX' : clip.type === 'preset' ? 'MAP' : clip.type === 'slide' ? 'SLD' : clip.type === 'synthvision' ? 'PERF' : clip.type === 'lines' ? 'LIN' : clip.type === 'lightpainting' ? 'LPT' : clip.type === 'interactive' ? 'INT' : clip.type === 'color' ? 'CLR' : clip.type === 'ghworld' ? 'WLD' : 'IMG'}
+                          {clip.type === 'shader' ? 'ISF' : clip.type === 'video' ? 'VID' : clip.type === 'spout' ? 'SPT' : clip.type === 'threejs' ? '3JS' : clip.type === 'splat' ? 'PLY' : clip.type === 'model3d' ? '3DM' : clip.type === 'gpu' ? 'GPU' : clip.type === 'text' ? 'TXT' : clip.type === 'effect' ? 'FX' : clip.type === 'preset' ? 'MAP' : clip.type === 'slide' ? 'SLD' : clip.type === 'synthvision' ? 'PERF' : clip.type === 'lines' ? 'LIN' : clip.type === 'lightpainting' ? 'LPT' : clip.type === 'interactive' ? 'INT' : clip.type === 'color' ? 'CLR' : clip.type === 'ghworld' ? 'WLD' : clip.type === 'map-blocks' ? 'BLK' : 'IMG'}
                         </div>
                         {/if}
                       {/if}
