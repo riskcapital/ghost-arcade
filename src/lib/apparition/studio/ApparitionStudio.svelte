@@ -99,6 +99,7 @@
   } from './canvasOps';
   import { soloBranch } from './audition';
   import { blockCosts } from './blockCosts';
+  import { groupBlocks, nodeDef, saveSubBlock, savedSubBlocks, ungroupBlock, SUB_BLOCK } from './subBlocks';
   import { nativeRendererRuntime } from '../../stores/nativeRenderer';
 
   interface Props {
@@ -543,7 +544,7 @@
   // Hide unused controls when switching editions, while leaving existing
   // wires visible so the artist can detach or restore them.
   const defOf = (n: GraphNode): NodeDef | undefined => {
-    const def = NODE_BY_TYPE.get(n.type);
+    const def = nodeDef(n);
     if (!inkScene || !def || (def.family !== 'ink' && def.type !== 'output')) return def;
     const connected = (key: string) => graph.wires.some(w => w.to.node === n.id && w.to.port === key);
     const inputs = def.inputs.filter(p => connected(p.key) || p.key === 'ink' ||
@@ -1086,9 +1087,34 @@
     return NODE_DEFS.filter((def) => def.type !== 'reroute' && fits(def)).sort((a, b) => rank(a) - rank(b));
   }
   function placeNode(def: NodeDef, at: { x: number; y: number }) {
-    const id = newNodeId(graph, def.type);
-    graph.nodes.push({ id, type: def.type, x: Math.round(at.x), y: Math.round(at.y - 20), values: defaultValues(def) });
+    // A saved sub-block from My blocks.
+    const mine = def.type.startsWith('my:') ? myBlocks.find((b) => 'my:' + b.name === def.type) : undefined;
+    const type = mine ? SUB_BLOCK : def.type;
+    const id = newNodeId(graph, type);
+    graph.nodes.push({ id, type, x: Math.round(at.x), y: Math.round(at.y - 20), values: mine ? { title: mine.name, inner: mine.inner } : defaultValues(def) });
     return id;
+  }
+  // ── Sub-blocks ──
+  let myBlocks = $state(savedSubBlocks());
+  const myBlockDefs = $derived(myBlocks.map((b): NodeDef => ({ type: 'my:' + b.name, label: b.name, family: 'custom', description: 'One of My blocks (a saved sub-block).', inputs: [], outputs: [], params: [] })));
+  function group() {
+    const ids = picked.length ? picked : [];
+    if (ids.length < 2) return void (status = 'Select two or more blocks to fold into a sub-block.');
+    let id: string | null = null;
+    edit(() => (id = groupBlocks(graph, ids)));
+    if (id) {
+      selected = id;
+      picked = [id];
+      status = 'Folded into a sub-block. ⇧⌘G unfolds it.';
+    }
+  }
+  function ungroup(id = selected) {
+    const n = id ? nodeById.get(id) : undefined;
+    if (n?.type !== SUB_BLOCK) return;
+    let ids: string[] = [];
+    edit(() => (ids = ungroupBlock(graph, n.id)));
+    picked = ids;
+    selected = ids[0] ?? null;
   }
   function chooseTray(def: NodeDef) {
     const t = tray;
@@ -1212,6 +1238,10 @@
     if (mod && e.key.toLowerCase() === 'd') {
       e.preventDefault();
       return duplicate();
+    }
+    if (mod && e.key.toLowerCase() === 'g') {
+      e.preventDefault();
+      return e.shiftKey ? ungroup() : group();
     }
     if (mod && e.key.toLowerCase() === 'a' && !choosing) {
       e.preventDefault();
@@ -1902,7 +1932,7 @@
                 x={tray.x}
                 y={tray.y}
                 title={tray.drag ? (tray.drag.moving ? 'Reroute this branch' : 'Connect to') : selectedWire ? 'Cable' : 'Add a block'}
-                defs={trayChoices(tray)}
+                defs={tray.drag ? trayChoices(tray) : [...trayChoices(tray), ...myBlockDefs]}
                 onchoose={chooseTray}
                 oncancel={() => (tray = null)}
                 action={tray.drag?.moving || (!tray.drag && selectedWire) ? { label: 'Disconnect', hint: 'Remove this branch only', run: () => disconnect(tray?.drag?.moving ?? selectedWire) } : null}
@@ -2018,7 +2048,7 @@
                 <p class="d hint">Raise Flow to open this nozzle. Master pour controls all three streams.</p>
               {/if}
             {/if}
-            {#each selectedDef.params.filter((p) => selectedNode?.type !== 'matterSystem' || p.key === 'preset' || liquidGroup(p.key) === (liquid ? liquidTab : 'Material')) as p (p.key)}
+            {#each selectedDef.params.filter((p) => p.key !== 'inner' && (selectedNode?.type !== 'matterSystem' || p.key === 'preset' || liquidGroup(p.key) === (liquid ? liquidTab : 'Material'))) as p (p.key)}
               {@const wire = wiredPin(selectedNode.id, p.key)}
               {#if selectedNode.type === 'matterSystem' && p.key === 'stageCollision'}
                 <p class="d hint">For liquid presets, move the emitter with the layer pad. Negative gravity Y pulls down. Drive Splash impulse with a kick.</p>
@@ -2123,6 +2153,12 @@
                 </div>
               {/if}
             {/each}
+            {#if selectedNode.type === SUB_BLOCK}
+              <div class="row-actions">
+                <button onclick={() => (myBlocks = saveSubBlock(selectedNode!), (status = 'Saved to My blocks: find it in the block picker (Tab).'))}>Save to My blocks</button>
+                <button onclick={() => ungroup(selectedNode!.id)}>Ungroup</button>
+              </div>
+            {/if}
             <button class="danger-soft" onclick={removeSelected}>Delete node</button>
           {:else if selectedWire}
             <h3>Cable</h3>
@@ -2869,6 +2905,11 @@
   }
   .ctools button {
     background: color-mix(in srgb, var(--ga-raise) 92%, transparent);
+  }
+  .row-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 10px;
   }
   .modtrack {
     position: relative;

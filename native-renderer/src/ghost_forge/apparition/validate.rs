@@ -29,6 +29,10 @@ pub(crate) enum MeshKind {
     /// The field (`apparitionField`) as a lit surface: a grid of cells, one
     /// vertex each, quads where the field changes sign (surface nets).
     Sdf,
+    /// A persistent simulation: `spawn(i)` once, then `step(i, p)` every
+    /// frame over the last frame's state (`peer(j)`), each particle drawn as
+    /// a block. The state lives on the GPU between frames (64 bytes each).
+    Sim,
 }
 
 impl MeshKind {
@@ -36,6 +40,7 @@ impl MeshKind {
         match s {
             "blocks" => MeshKind::Blocks,
             "sdf" => MeshKind::Sdf,
+            "sim" => MeshKind::Sim,
             _ => MeshKind::Strip,
         }
     }
@@ -44,6 +49,7 @@ impl MeshKind {
             MeshKind::Strip => "apparition_strip",
             MeshKind::Blocks => "apparition_blocks",
             MeshKind::Sdf => "apparition_sdf",
+            MeshKind::Sim => "apparition_sim",
         }
     }
     fn function(self) -> Option<&'static str> {
@@ -51,6 +57,7 @@ impl MeshKind {
             MeshKind::Strip => Some("weave"),
             MeshKind::Blocks => Some("block"),
             MeshKind::Sdf => None,
+            MeshKind::Sim => Some("step"),
         }
     }
     fn signature(self) -> &'static str {
@@ -58,6 +65,7 @@ impl MeshKind {
             MeshKind::Strip => "fn weave(strip: u32, u: f32) -> Strand",
             MeshKind::Blocks => "fn block(index: u32) -> Block",
             MeshKind::Sdf => "fn apparitionField(v: vec3f, core: vec4f) -> f32",
+            MeshKind::Sim => "fn step(i: u32, p: Particle) -> Particle (and fn spawn(i: u32) -> Particle)",
         }
     }
 }
@@ -262,6 +270,46 @@ fn apparition_sdf(@builtin(global_invocation_id) apparition_id: vec3u) {{
     )
 }
 
+/// The simulation's state and entry. The state struct and `peer` come before
+/// the bundle's code (it uses them); the entry after.
+pub(crate) const SIM_HEAD: &str = r#"
+struct Particle { pos: vec3f, life: f32, vel: vec3f, size: f32, color: vec3f, seed: f32, data: vec4f };
+@group(0) @binding(3) var<storage, read> apparition_prev: array<Particle>;
+@group(0) @binding(4) var<storage, read_write> apparition_next: array<Particle>;
+fn peer(j: u32) -> Particle { return apparition_prev[min(j, max(u.stripCount, 1u) - 1u)]; }
+"#;
+const SIM_ENTRY: &str = r#"
+@compute @workgroup_size(64)
+fn apparition_sim(@builtin(global_invocation_id) apparition_id: vec3u) {
+    let k = apparition_id.x;
+    if (k >= u.stripCount) { return; }
+    var p: Particle;
+    if (u.frame <= 2u) { p = spawn(k); } else { p = step(k, apparition_prev[k]); }
+    let ok = all(abs(p.pos) < vec3f(100.0)) && all(abs(p.vel) < vec3f(1000.0)) && abs(p.size) < 10.0;
+    if (!ok) { p = spawn(k); }
+    apparition_next[k] = p;
+    let half = vec3f(abs(p.size) * 0.5) * vec3f(0.6, 0.6, 1.8);
+    let dir = select(vec3f(0.0, 0.0, 1.0), normalize(p.vel), length(p.vel) > 1e-5);
+    let yaw = atan2(dir.x, dir.z);
+    let pitch = -asin(clamp(dir.y, -1.0, 1.0));
+    let r = vec3f(pitch, yaw, 0.0);
+    let glow = clamp(p.color, vec3f(0.0), vec3f(1e3));
+    for (var f = 0u; f < 6u; f++) {
+        let axis = f / 2u;
+        let sgn = select(-1.0, 1.0, f % 2u == 1u);
+        let n = vec3f(select(0.0, sgn, axis == 0u), select(0.0, sgn, axis == 1u), select(0.0, sgn, axis == 2u));
+        let ta = vec3f(select(0.0, 1.0, axis == 2u), select(0.0, 1.0, axis == 0u), select(0.0, 1.0, axis == 1u));
+        let tb = cross(n, ta);
+        for (var q = 0u; q < 4u; q++) {
+            let s = vec2f(select(-1.0, 1.0, (q & 1u) == 1u), select(-1.0, 1.0, (q & 2u) == 2u));
+            let at = p.pos + rot3((n + ta * s.x + tb * s.y) * half, r);
+            let uv = s * 0.5 + 0.5;
+            apparition_vertices[k * 24u + f * 4u + q] = Vertex(at, apparition_uv(uv), rot3(n, r), apparition_shade(at, rot3(n, r), uv, glow));
+        }
+    }
+}
+"#;
+
 /// The assembled module text and where the bundle's files sit in it.
 fn assemble(mesh: &str, field: &str, kind: MeshKind, steps: u32) -> (String, Regions) {
     let mut source = String::with_capacity(PRELUDE.len() + GLASS_CORE.len() + mesh.len() + field.len() + 4096);
@@ -269,6 +317,10 @@ fn assemble(mesh: &str, field: &str, kind: MeshKind, steps: u32) -> (String, Reg
     source.push('\n');
     source.push_str(GLASS_CORE);
     source.push('\n');
+    // Other meshes of a system with a simulation compile its functions too.
+    if kind == MeshKind::Sim || mesh.contains("Particle") {
+        source.push_str(SIM_HEAD);
+    }
     let field_is_default = field.trim().is_empty();
     let field_line = lines(&source);
     source.push_str(if field_is_default { DEFAULT_FIELD } else { field });
@@ -292,6 +344,7 @@ fn assemble(mesh: &str, field: &str, kind: MeshKind, steps: u32) -> (String, Reg
         MeshKind::Strip => source.push_str(&strip_entry(steps + 1)),
         MeshKind::Blocks => source.push_str(BLOCKS_ENTRY),
         MeshKind::Sdf => source.push_str(&sdf_entry(steps)),
+        MeshKind::Sim => source.push_str(SIM_ENTRY),
     }
     (source, Regions { field: field_line, mesh: mesh_line, engine: engine_line, field_is_default })
 }
@@ -504,7 +557,7 @@ pub(crate) fn check(mesh: &str, field: &str, kind: MeshKind, steps: u32) -> Resu
     let mut problems = lint("mesh.wgsl", mesh);
     problems.extend(lint("field.wgsl", field));
     if let Some(f) = kind.function() {
-        if !has_function(mesh, f) {
+        if !has_function(mesh, f) || (kind == MeshKind::Sim && !has_function(mesh, "spawn")) {
             problems.push(diag("mesh.wgsl", 0, 0, format!("must define `{}`", kind.signature())));
         }
     } else if field.trim().is_empty() {

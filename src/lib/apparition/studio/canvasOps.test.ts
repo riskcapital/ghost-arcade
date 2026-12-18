@@ -63,3 +63,22 @@ describe('the Studio canvas', () => {
     expect(flattenGraph(g).nodes.some((n) => n.type === 'reroute')).toBe(false);
   });
 });
+
+describe('sub-blocks', () => {
+  it('fold a group of blocks into one, compile the same, and unfold again', async () => {
+    const { groupBlocks, ungroupBlock, expandSubBlocks, SUB_BLOCK } = await import('./subBlocks');
+    const g = t();
+    const before = compileGraph(g);
+    const ids = g.nodes.filter((n) => NODE_BY_TYPE.get(n.type)?.family === 'deform').map((n) => n.id);
+    const id = groupBlocks(g, ids, 'Gesture stack')!;
+    expect(id).toBeTruthy();
+    expect(g.nodes.filter((n) => n.type === SUB_BLOCK).length).toBe(1);
+    const folded = compileGraph(g);
+    expect(folded.issues).toEqual([]);
+    expect(folded.files!.manifest.replace(/"id": "[^"]*"/g, '')).toBe(before.files!.manifest.replace(/"id": "[^"]*"/g, ''));
+    expect(expandSubBlocks(g).nodes.some((n) => n.type === SUB_BLOCK)).toBe(false);
+    ungroupBlock(g, id);
+    expect(g.nodes.some((n) => n.type === SUB_BLOCK)).toBe(false);
+    expect(compileGraph(g).files!.mesh).toBe(before.files!.mesh);
+  });
+});

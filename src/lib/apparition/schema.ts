@@ -17,15 +17,21 @@ import { isEnvironmentRoom, type EnvironmentRoom } from '$lib/forge/environmentR
 import { SIGNAL_SLOTS, isSigRef, normalizeSlots, type SignalSlot } from './signals';
 
 export const APPARITION_SCHEMA_VERSION = 1;
-/** Kernel parameter slots: the first 16 controls, in order, are param(0)..param(15). */
-export const PARAM_SLOTS = 16;
-export const MAX_MESHES = 2;
-export const MAX_VERTICES = 400_000;
+/** Kernel parameter slots: the first 64 controls, in order, are param(0)..param(63). */
+export const PARAM_SLOTS = 64;
+/** Meshes one system may draw. */
+export const MAX_MESHES = 8;
+/** Vertices all of a system's meshes may hold together (a 100,000-block scatter is 2.4 million). */
+export const MAX_VERTICES = 2_600_000;
+/** Vertices one mesh may hold. */
+export const MAX_MESH_VERTICES = 2_400_000;
 export const MAX_STEPS = 192;
 export const MAX_LANES = 33;
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
 
-export type MeshKind = 'strip' | 'blocks' | 'sdf';
+export type MeshKind = 'strip' | 'blocks' | 'sdf' | 'sim';
+/** Particles one simulation may run (64 bytes each, twice: last frame and this). */
+export const SIM_MAX = 100_000;
 /** The finest SDF surface grid (64³ cells). */
 export const SDF_MAX_RES = 64;
 export type GlassCore = 'lattice' | 'blobs' | 'fold' | 'still';
@@ -389,6 +395,7 @@ export function issueText(issue: BundleIssue): string {
 
 export function meshVertices(kind: MeshKind, strips: number, steps: number, lanes: number): number {
   if (kind === 'sdf') return strips ** 3;
+  if (kind === 'sim') return strips * 24;
   return kind === 'blocks' ? strips * 24 : strips * (steps + 1) * lanes;
 }
 
@@ -475,10 +482,10 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
       bad(`${where}: must be an object`);
       return [];
     }
-    const kind: MeshKind = m.kind === 'blocks' ? 'blocks' : m.kind === 'sdf' ? 'sdf' : 'strip';
-    if (m.kind !== undefined && m.kind !== 'strip' && m.kind !== 'blocks' && m.kind !== 'sdf') bad(`${where}: kind must be "strip", "blocks" or "sdf"`);
+    const kind: MeshKind = m.kind === 'blocks' ? 'blocks' : m.kind === 'sdf' ? 'sdf' : m.kind === 'sim' ? 'sim' : 'strip';
+    if (m.kind !== undefined && !['strip', 'blocks', 'sdf', 'sim'].includes(m.kind)) bad(`${where}: kind must be "strip", "blocks", "sdf" or "sim"`);
     const int = (v: unknown, lo: number, hi: number, d: number) => (isNum(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d);
-    const maxStrips = kind === 'sdf' ? int(m.maxStrips, 8, SDF_MAX_RES, 48) : int(m.maxStrips, 1, 16384, 64);
+    const maxStrips = kind === 'sdf' ? int(m.maxStrips, 8, SDF_MAX_RES, 48) : kind === 'strip' ? int(m.maxStrips, 1, 16384, 64) : int(m.maxStrips, 1, SIM_MAX, 64);
     const steps = kind === 'strip' ? int(m.steps, 2, MAX_STEPS, 64) : 1;
     const lanes = kind === 'strip' ? int(m.lanes, 3, MAX_LANES, 9) : 1;
     vertices += meshVertices(kind, maxStrips, steps, lanes);

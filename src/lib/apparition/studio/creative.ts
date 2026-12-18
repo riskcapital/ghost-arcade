@@ -4,6 +4,7 @@ import { randomParticles } from './particleTemplates';
 import { compileGraph } from '../compiler';
 import { compatible, newNodeId, type ApparitionGraph, type GraphWire, type GraphNode, type ParamValue, type PortType } from './graph';
 import { NODE_BY_TYPE, inputPins, defaultValues, type NodeDef } from './nodes';
+import { nodeDef } from './subBlocks';
 import { buildGraph, layoutGraph, worldGraph } from './templates';
 import { keepLayout, nextWireId } from './document';
 
@@ -29,7 +30,7 @@ export function acceptsControl(dest: NodeDef, type: PortType, source?: string): 
  */
 export function connect(g: ApparitionGraph, wire: GraphWire, moving: string | number = -1) {
   const { from, to } = wire;
-  const def = (id: string) => NODE_BY_TYPE.get(g.nodes.find((n) => n.id === id)?.type ?? '');
+  const def = (id: string) => nodeDef(g.nodes.find((n) => n.id === id));
   const source = def(from.node)?.outputs.find((p) => p.key === from.port);
   const dest = def(to.node);
   const pin = dest && inputPins(dest).find((p) => p.key === to.port);
