@@ -123,7 +123,7 @@ export const REAL_OBJECT_PRESETS: RealObjectPreset[] = [
   },
   {
     id: 'paint-boxes', name: 'Paint down the boxes', description: 'Paint runs off the top boxes and down the stack.', starter: 'boxes', thumb: 'paint-boxes',
-    effects: (s) => [aimed('drips', pick(s, ['ledge', 'solid'], 'highest', 2), { hue: 335, variety: 0.25, size: 0.1, gloss: 0.95, flow: 0.35, amount: 5000, viscosity: 0.55, stick: 0.3, dry: 20, lifetime: 30, scatter: 0.3 }, 'Paint drips')],
+    effects: (s) => [aimed('drips', pick(s, ['ledge', 'solid'], 'highest', 2), { hue: 335, variety: 0.25, size: 0.1, gloss: 0.95, flow: 0.4, amount: 6000, viscosity: 0.35, stick: 0.15, dry: 25, lifetime: 40, scatter: 0.25 }, 'Paint drips')],
   },
   {
     id: 'paint-window', name: 'Paint down the window', description: 'Paint runs down the glass and off the shelves.', starter: 'wall', thumb: 'paint-window',
