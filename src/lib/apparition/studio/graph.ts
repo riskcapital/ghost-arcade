@@ -10,8 +10,9 @@ export type PortType =
   | 'pelagic' | 'plankton' | 'thermocline' | 'school'
   | 'mercury' | 'creatures' | 'tendrils' | 'relics' | 'garden' | 'palette' | 'response' | 'flight' | 'coating'
   // The particle field: the system, and what feeds it.
+  | 'ink' | 'inkShadow' | 'inkFigure' | 'inkLighting' | 'inkCamera' | 'inkTerrain' | 'inkArchitecture' | 'inkTraffic' | 'inkSky' | 'inkWeather' | 'inkPrint' | 'inkMusic'
   | 'pfield' | 'pemit' | 'pforce' | 'prender' | 'pfinish' | 'pquality';
-export type Family = 'world' | 'particle' | 'form' | 'deform' | 'look' | 'signal' | 'output';
+export type Family = 'ink' | 'world' | 'particle' | 'form' | 'deform' | 'look' | 'signal' | 'output';
 export type ParamValue = number | boolean | string | [number, number, number];
 
 /** Visual wire & port colors by data type so signal, geometry, field and stage flows read at a glance. */
@@ -29,6 +30,9 @@ export const PORT_COLORS: Record<PortType, string> = {
   surface: '#cbd5e1',
   particles: '#fde047',
   goo: '#f78fc6',
+  inkShadow: '#8899aa', inkFigure: '#ff9472', inkLighting: '#ffcb81',
+  ink: '#f3e4cc', inkCamera: '#a0baf9', inkTerrain: '#96cebb', inkArchitecture: '#edb870',
+  inkTraffic: '#f58166', inkSky: '#8eb9fa', inkWeather: '#94b6bb', inkPrint: '#f4b4c8', inkMusic: '#c0a0f3',
   pfield: '#fde047',
   pemit: '#fcd34d',
   pforce: '#fb923c',

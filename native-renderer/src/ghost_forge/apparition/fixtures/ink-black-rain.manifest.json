@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "id": "ink-black-rain",
+  "label": "Black Rain Remix",
+  "author": "",
+  "description": "A lateral rooftop chase. Lit windows, stepped spires, roof tanks and sweeping white searchlights in a city of black ink.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "inkPlate": {
+      "shadows": 0,
+      "echo": 0,
+      "skin": 0,
+      "reach": 0,
+      "stride": 0,
+      "turn": 0,
+      "fracture": 0,
+      "mask": 0,
+      "cars": 0,
+      "robots": 0,
+      "shrine": 0,
+      "flight": 0,
+      "warp": 0,
+      "quake": 0,
+      "horizon": 0,
+      "weather": 0.63,
+      "beams": 0.84,
+      "disc": 0.92,
+      "fog": 0.5,
+      "wind": 0.2,
+      "grain": 0.4,
+      "screen": 0.26,
+      "bleed": 0,
+      "swell": 0.9,
+      "storm": 0.35,
+      "pace": 0.42,
+      "hitForce": 0.84,
+      "palette": 0.68,
+      "windows": 0.86,
+      "sceneId": "forge-black-rain",
+      "seed": 43,
+      "relief": 1.23,
+      "detail": 0.8,
+      "cut": 0.8,
+      "speed": 1,
+      "travel": 1,
+      "zoom": 1,
+      "cameraX": 0,
+      "cameraY": 0,
+      "cameraRoll": 0,
+      "depth": 1,
+      "sweep": 1,
+      "sunX": 0.18,
+      "ink": [
+        0.000023328004666098932,
+        0.000023328004666098932,
+        0.0000569217657121931
+      ],
+      "paper": [
+        0.9658146535031301,
+        0.9573695761995268,
+        0.9322768502645428
+      ],
+      "accent": [
+        0.8355277914608409,
+        0.009696328701658229,
+        0.004116177093282753
+      ],
+      "second": [
+        0.9322768502645428,
+        0.940600707035753,
+        0.9239933352518732
+      ],
+      "line": 1,
+      "contrast": 1.18,
+      "music": 0.85
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}

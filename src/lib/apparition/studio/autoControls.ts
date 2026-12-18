@@ -11,6 +11,7 @@
  * picked, a label renames the control, and pinned settings (published by the
  * compiler itself) are skipped here and count against the budget.
  */
+import { inkDefs } from '../../forge/ink';
 import { ensureWireIds } from './document';
 import type { ApparitionGraph, GraphNode } from './graph';
 import { CONTROL_NODE_TYPES, NODE_BY_TYPE, inputPins, type ParamDef } from './nodes';
@@ -85,6 +86,8 @@ function choose(g: ApparitionGraph, budget: number): Pick[] {
   };
   if (out) walk(out.id);
 
+  const edition = g.nodes.find(n => live.has(n.id) && n.type === 'inkPlate')?.values.sceneId;
+  const ink = inkDefs.find(d => d.id === edition);
   const picks: Pick[] = [];
   const pref = (n: GraphNode, key: string) => n.layerControls?.[key];
   const free = (n: GraphNode, key: string) => !wired.has(`${n.id}:${key}`) && !pref(n, key)?.mode;
@@ -105,6 +108,15 @@ function choose(g: ApparitionGraph, budget: number): Pick[] {
     if (!live.has(n.id)) continue;
     const def = NODE_BY_TYPE.get(n.type);
     if (!def) continue;
+    if (def.family === 'ink') {
+      const order = ['speed', 'travel', 'zoom', 'accent', 'mask', 'echo', 'skin', 'fracture', 'reach', 'keyLight', 'warp', 'cars', 'robots', 'cameraRoll', 'relief',
+        'spire_size', 'hitForce', 'windows', 'line', 'paper', 'weather', 'swell', 'detail', 'grain'];
+      order.forEach((key, rank) => {
+        const setting = ink?.paramSchema.find(c => c.key === key);
+        if (setting) add(n, key, setting.label, n.type === 'inkCamera' ? 'Camera' : 'World', rank);
+      });
+      continue;
+    }
     // Stage producers (swarm, matter, cloth, surfaces) take their settings from the manifest, not a wire.
     if (STAGE_ONLY.has(n.type)) continue;
     if (n.type === 'goo') {

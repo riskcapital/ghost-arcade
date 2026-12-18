@@ -890,7 +890,7 @@ export function nativeGraphParamsForLayer(
     if (forgeShader === 'forge-mill') return withQualityTier(withAudioMotion(millParams(layer.gpuLayerContent?.params), motion), quality);
     if (forgeShader === 'forge-mercurial') return withQualityTier(withAudioMotion(mercurialParams(layer.gpuLayerContent?.params), motion), quality);
     if (forgeShader === 'apparition-stage') return withQualityTier(withAudioMotion(stageParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
-    if (forgeShader.startsWith('apparition:')) return withQualityTier(withAudioMotion(apparitionLayerParams(forgeShader, layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
+    if (forgeShader.startsWith('apparition:')) return withQualityTier(withAudioMotion(apparitionLayerParams(forgeShader, layer.gpuLayerContent?.params, liveEmittersFor(layer.id), motion), motion), quality);
     if (forgeShader === 'forge-sculpture' || forgeShader === 'forge-room') {
       const signals = get(dataHubLayout).signals;
       const rowOf = (name: string) => signals.find((s) => s.name === name)?.index ?? -1;

@@ -1,3 +1,6 @@
+import { isInk } from '../forge/inkIds';
+import { inkParams } from '../forge/ink';
+import type { AudioMotion } from '../audio/audioMotion';
 /**
  * A bundle and a layer's control values as the Forge scene description the
  * render core draws: camera, lights, fog, optics, the glass core (a matter
@@ -153,6 +156,7 @@ function fieldBackground(manifest: ApparitionManifest): { color: [number, number
 const PICTURE_LAYER_TYPES = ['media', 'gpu', 'text', 'svg', 'color', 'lines', 'splat', 'model3d', 'screen', 'pixel-fx', 'apparition', 'arcade', 'map-blocks', 'interactive', 'lightpainting', 'adv-lightpaint'];
 
 export function allControls(manifest: ApparitionManifest): ParamControl[] {
+  if (manifest.stage.inkPlate) return [...manifest.controls];
   const all = [...manifest.controls, ...stageControls(manifest)];
   if (!manifest.stage.goo) return all;
   // The Goo's sections mix kernel and scene controls: menus first, then colors, then sliders.
@@ -204,7 +208,7 @@ export function packParams(manifest: ApparitionManifest, values: Record<string, 
 }
 
 /** `live`: fingers on the Touch Stage, read by kernels as u.conduct (x, y, 0, pressure). */
-export function apparitionParams(bundle: ApparitionBundle, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null): { forge: Record<string, unknown> } {
+export function apparitionParams(bundle: ApparitionBundle, values?: Record<string, unknown> | null, live?: LiveEmitterSet | null, motion?: AudioMotion | null): { forge: Record<string, unknown> } {
   const { manifest } = bundle;
   const p = values ?? {};
   const controls = allControls(manifest);
@@ -267,6 +271,14 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     if (!Array.isArray(rgb) || rgb.length < 3) return [255, 255, 255];
     return [0, 1, 2].map((i) => Math.round(Math.pow(Math.min(1, Math.max(0, Number(rgb[i]) || 0)), 1 / 2.2) * 255)) as [number, number, number];
   };
+  const plate = manifest.stage.inkPlate;
+  if (plate && typeof plate.sceneId === 'string' && isInk(plate.sceneId)) {
+    const settings = Object.fromEntries(Object.entries(plate).map(([key, v]) => {
+      const x = resolve<unknown>(v, 0);
+      return [key, Array.isArray(x) ? linearToSrgb255(x) : x];
+    }));
+    return inkParams(plate.sceneId, settings, plate.music ? motion ?? null : null);
+  }
   // The finish object passes through; a preset name (older bundles) is converted here.
   const finishOf = (mat?: MeshMaterial): Record<string, unknown> => {
     if (mat?.finish && typeof mat.finish === 'object') return { ...mat.finish };

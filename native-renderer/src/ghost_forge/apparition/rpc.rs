@@ -136,7 +136,7 @@ impl crate::App {
         // have no user WGSL kernel to compile.
         if matches!(
             params.get("kind").and_then(Value::as_str),
-            Some("matter" | "cloth" | "primitive" | "particles" | "goo" | "particleField")
+            Some("inkPlate" | "matter" | "cloth" | "primitive" | "particles" | "goo" | "particleField")
         ) && params.get("meshes").is_none() && params.get("mesh").is_none()
         {
             return json!({ "ok": true, "diagnostics": [], "tested": false });

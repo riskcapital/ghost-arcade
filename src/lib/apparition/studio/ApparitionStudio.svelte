@@ -62,6 +62,8 @@
     type PortType,
     type WireEnd,
   } from './graph';
+  import { specterAudioMotion } from '../../audio/audioMotion';
+  import { inkDefs } from '../../forge/ink';
   import { FAMILY_LABELS, NODE_BY_TYPE, NODE_DEFS, defaultValues, inputPins, type NodeDef, type ParamDef } from './nodes';
   import { GRAPH_TEMPLATES, nodeHeight } from './templates';
 
@@ -210,7 +212,10 @@
   );
   const destList = $derived(destParams ? stageInstances(destParams) : []);
   const editing = $derived(!!target && target.layerId === destination);
-  const stageFull = $derived(!!destParams && !editing && !!cannotAdd(destList, 'apparition:_'));
+  const inkRoot = $derived(graph.wires.find(w => w.to.port === 'ink')?.from.node);
+  const inkScene = $derived(inkRoot ? inkDefs.find(d => d.id === graph.nodes.find(n => n.id === inkRoot)?.values.sceneId) : undefined);
+  const inkSettings = $derived(new Map(inkScene?.paramSchema.map(c => [c.key, c])));
+  const stageFull = $derived(!!inkScene || (!!destParams && !editing && !!cannotAdd(destList, 'apparition:_')));
 
   // ── Preview ──────────────────────────────────────────────────────────
   type View = 'result' | 'solo' | 'stage';
@@ -231,7 +236,7 @@
   });
   const previewResult = $derived(preview.graph === graph ? result : compileGraph(preview.graph));
   function stageScene(bundle: NonNullable<typeof result.bundle>): string {
-    if (!destParams) return '';
+    if (!destParams || bundle.manifest.stage.inkPlate) return '';
     const own = editing ? destList.find((s) => s.id === target!.instance) : undefined;
     const draft = { id: '_studioDraft', scene: apparitionParams(bundle, own?.params ?? {}) };
     let next: StageInstance[];
@@ -263,6 +268,12 @@
   const monitorWarning = $derived(
     !scene && lastGood ? `Showing revision ${lastGood.revision} · ${firstIssue?.message ?? 'incomplete graph'}` : '',
   );
+  function liveInkScene() {
+    const bundle = previewResult.bundle;
+    const ink = bundle?.manifest.stage.inkPlate;
+    if (!bundle || !ink?.music || typeof ink.sceneId !== 'string') return;
+    return apparitionParams(bundle, null, null, specterAudioMotion({ shaderId: ink.sceneId }));
+  }
   const monitorLabel = $derived(`${preview.label} · rev ${revision}`);
 
   /** Wire the auditioned form into the Output (adding a neutral surface if none). */
@@ -293,7 +304,18 @@
   const NODE_W = 196;
   const HEAD = 30;
   const ROW = 20;
-  const defOf = (n: GraphNode) => NODE_BY_TYPE.get(n.type);
+  // Hide unused controls when switching editions, while leaving existing
+  // wires visible so the artist can detach or restore them.
+  const defOf = (n: GraphNode): NodeDef | undefined => {
+    const def = NODE_BY_TYPE.get(n.type);
+    if (!inkScene || !def || (def.family !== 'ink' && def.type !== 'output')) return def;
+    const connected = (key: string) => graph.wires.some(w => w.to.node === n.id && w.to.port === key);
+    const inputs = def.inputs.filter(p => connected(p.key) || p.key === 'ink' ||
+      NODE_BY_TYPE.get(p.key)?.params.some(setting => inkSettings.has(setting.key)));
+    const params = def.params.filter(p => p.key === 'sceneId' || inkSettings.has(p.key) || connected(p.key))
+      .map(p => ({ ...p, label: inkSettings.get(p.key)?.label ?? p.label }));
+    return { ...def, inputs, params };
+  };
   const nodeById = $derived(new Map(graph.nodes.map((n) => [n.id, n])));
   $effect(() => {
     if (selected && !nodeById.has(selected)) selected = null;
@@ -1014,7 +1036,9 @@
     if (canvas && !choosing) void tick().then(fit);
   });
 
-  const families = ['world', 'particle', 'form', 'deform', 'look', 'signal', 'output'] as const;
+  const families = $derived(inkScene
+    ? ['ink', 'signal', 'world', 'particle', 'form', 'deform', 'look', 'output'] as const
+    : ['world', 'ink', 'particle', 'form', 'deform', 'look', 'signal', 'output'] as const);
   const shownDefs = $derived(
     NODE_DEFS.filter((d) => d.type !== 'output' || !graph.nodes.some((n) => n.type === 'output')).filter(
       (d) => !libQuery || `${d.label} ${d.description}`.toLowerCase().includes(libQuery.toLowerCase()),
@@ -1125,7 +1149,9 @@
       <button class:on={inspect !== 'graph'} onclick={() => (inspect = inspect === 'graph' ? 'manifest' : 'graph')}>Inspect</button>
       <button onclick={() => publish('save')} disabled={busy || !result.bundle}>Save to library</button>
       <button onclick={() => publish('layer')} disabled={busy || !result.bundle}>New layer</button>
-      {#if editing}
+      {#if inkScene}
+        <span class="d">Full frame · layer only</span>
+      {:else if editing}
         <button class="primary" onclick={() => publish('stage')} disabled={busy || !result.bundle}>Update object</button>
       {:else}
         <span class="split">
@@ -1381,6 +1407,7 @@
           <Monitor
             onframe={(jpeg, shown) => (lastFrame = { jpeg, scene: shown })}
             scene={monitorScene}
+            liveScene={liveInkScene}
             hold={!!judging}
             still={judging ? judgeStill : ''}
             label={judging ? `Random · ${judging}` : monitorLabel}
@@ -1899,6 +1926,7 @@
     border-radius: 2px;
     flex: none;
   }
+  .sw.ink { background: #f58166; }
   .sw.particle {
     background: #fde047;
   }

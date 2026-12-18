@@ -15,6 +15,7 @@ import { POUR_SETTINGS } from '../schema';
 import type { ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
 import { apparitionControls } from '../../forge/apparitionLook';
 import { mercurialControls, SPECIES_OPTIONS } from '../../forge/mercurial';
+import { INK_NODES } from './inkNodes';
 import { PARTICLE_NODES } from './particleNodes';
 import { GOO_BACKGROUND_OPTIONS, GOO_CENTRE_FINISH_OPTIONS, GOO_CENTRE_OPTIONS } from '../gooControls';
 import type { Family, ParamValue, PortType } from './graph';
@@ -1271,6 +1272,7 @@ const output: NodeDef = {
     { key: 'surfaces', label: 'Stage', type: 'surface', multi: true },
     { key: 'particles', label: 'Swarm', type: 'particles' },
     { key: 'goo', label: 'Goo', type: 'goo' },
+    { key: 'ink', label: 'Ink', type: 'ink' },
     { key: 'field', label: 'Particle Field', type: 'pfield' },
     { key: 'lights', label: 'Lights', type: 'light', multi: true },
     { key: 'environment', label: 'Sky & Optics', type: 'environment' },
@@ -1550,12 +1552,13 @@ const worlds: NodeDef[] = [
     worldSettings('audioDrive', 'impact', 'bassForce', 'spark', 'release')),
 ];
 
-export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...signals, output];
+export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...signals, output];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 /** Nodes that become a parameter slot (an inspector control). */
 export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc']);
 
 export const FAMILY_LABELS: Record<Family, string> = {
+  ink: 'Ink Worlds',
   world: 'Mercurial Worlds',
   particle: 'Particle Fields',
   form: 'Forms & Emitters',

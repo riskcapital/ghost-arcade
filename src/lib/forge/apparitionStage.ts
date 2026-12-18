@@ -19,6 +19,7 @@
 import type { GpuShaderDef, ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { deriveDefaults } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '../control/liveEmitters';
+import { isInk } from './inkIds';
 import { APPARITION_CATEGORY } from './apparition';
 import { apparitionControls, apparitionFinish, apparitionOptics } from './apparitionLook';
 import { getApparitionSystem } from '../apparition/registry';
@@ -322,6 +323,8 @@ export function duplicateInstance(list: StageInstance[], id: string): StageInsta
 /** Why an object cannot join this stage, or null. */
 export function cannotAdd(list: StageInstance[], system: string): string | null {
   if (list.length >= STAGE_SLOTS) return `This Stage already holds ${STAGE_SLOTS} objects`;
+  if (isInk(system) || getApparitionSystem(system)?.bundle?.manifest.stage.inkPlate)
+    return 'Ink worlds fill the frame. Add one as its own layer.';
   if (system === STAGE_SHADER_ID) return 'A Stage cannot hold another Stage';
   if (Object.hasOwn(BUILT_INS, system) && list.some((s) => s.system === system))
     return `${BUILT_INS[system].label} runs once per Stage; duplicate a Studio system instead`;

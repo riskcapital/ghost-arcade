@@ -11,6 +11,8 @@
   interface Props {
     /** The scene JSON to render, or '' when there is nothing to show. */
     scene: string;
+    /** Live values share the draft revision, so matching frames stay valid as audio changes. */
+    liveScene?: () => Record<string, unknown> | undefined;
     /** Badge text, e.g. "Result · rev 14". */
     label: string;
     /** Amber warning when the picture is older than the draft. */
@@ -23,7 +25,7 @@
     /** Each new frame (a JPEG data URL) with the scene it shows. */
     onframe?: (jpeg: string, scene: string) => void;
   }
-  let { scene, label, warning = '', onwarning, still = '', hold = false, onframe }: Props = $props();
+  let { scene, liveScene, label, warning = '', onwarning, still = '', hold = false, onframe }: Props = $props();
 
   let session = crypto.randomUUID();
   let image = $state('');
@@ -61,7 +63,8 @@
       const value = scene;
       if (!paused && !hold && value) {
         try {
-          const reply = await request({ revision: current, ...(sent === current ? {} : { scene: JSON.parse(value) }) });
+          const live = liveScene?.();
+          const reply = await request({ revision: current, ...(live || sent !== current ? { scene: live ?? JSON.parse(value) } : {}) });
           if (!closed && current === revision) {
             if (!reply || reply.restart) {
               sent = -1;
