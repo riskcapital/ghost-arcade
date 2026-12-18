@@ -1,6 +1,8 @@
 import { get } from 'svelte/store';
 import { project } from '../../stores/layers';
 import { recordDiscreteAction, runAsOneStep } from '../../stores/historyHooks';
+import { noteAgentStep } from '../mcpAudit';
+import { currentHistoryStep } from '../mcpHistory';
 import type { Layer } from '../../types';
 import type { McpToolResult } from '../mcpTools';
 
@@ -45,8 +47,13 @@ export function layerIds(): Set<string> {
  * step here covers both, and runAsOneStep folds everything into one.
  */
 export function oneStep(fn: () => void): void {
-  runAsOneStep(() => {
-    fn();
-    recordDiscreteAction();
-  });
+  try {
+    runAsOneStep(() => {
+      fn();
+      recordDiscreteAction();
+    });
+  } finally {
+    // The step this call made is the agent's (the activity pill's batch undo).
+    noteAgentStep(currentHistoryStep());
+  }
 }
