@@ -30,6 +30,8 @@ export const DESKTOP_LINK_CAPABILITIES = [
   'output-preview',
   'lightpainting-bulk',
   'ipad-link',
+  // mapping_edit_begin/commit: one undo step per iPad gesture, with conflicts (remoteGestures.ts).
+  'map-gestures',
   // studio_live_input: the Touch Stage's Pencil, fingers and tilt (control/liveInput.ts).
   'live-input',
   // lightpainting_bounce: Light Bounce for a light painting, relief from the iPad's depth feed (remoteLightBounce.ts).

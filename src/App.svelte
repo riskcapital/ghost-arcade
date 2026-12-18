@@ -123,7 +123,8 @@
   import {calibrationEscape,isTypingTarget,studioModalKeyAction} from './lib/utils/studioModalKeys';
   import { isTextEntryTarget, undoShortcut } from './lib/utils/undoShortcut';
   import {createNativeSourcePreview} from './lib/sync/nativeSourcePreview';
-  import {recordDiscreteAction,runAsOneStep,scheduleHistorySnapshot} from './lib/stores/historyHooks';
+  import {beginGesture,endGesture,recordDiscreteAction,runAsOneStep,scheduleHistorySnapshot} from './lib/stores/historyHooks';
+  import { RemoteGestures } from './lib/sync/remoteGestures';
 
   // ── Interactive Studio (desktop editor) ───────────────────────────────
   let pendingPhoneCalibration='';
@@ -5064,6 +5065,14 @@
         handlePhoneVisionNativeFrame(msg);
         break;
 
+      // A linked iPad's mapping gesture: its point edits until commit are one undo step here.
+      case 'mapping_edit_begin':
+        remoteGestures.begin(msg as Record<string, unknown>);
+        break;
+      case 'mapping_edit_commit':
+        remoteGestures.commit(msg as Record<string, unknown>);
+        break;
+
       case 'control_point': {
         const { layerId, corner, position } = (msg as unknown) as {
           layerId: string;
@@ -5825,6 +5834,34 @@
     ws.send(text);
   }
 
+  /** Gestures from a linked iPad (remoteGestures.ts). */
+  const remoteGestures = new RemoteGestures({
+    layer: (id) => (get(project).layers.find((l) => l.id === id) as any) ?? null,
+    begin: beginGesture,
+    end: endGesture,
+    send: (m) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); },
+  });
+  /** This desktop's identity for a linked iPad (kept across launches). */
+  const desktopLinkId = (() => {
+    try {
+      const k = 'ga.desktop.linkId';
+      const v = localStorage.getItem(k) || crypto.randomUUID();
+      localStorage.setItem(k, v);
+      return v;
+    } catch { return crypto.randomUUID(); }
+  })();
+  let linkRevision = 0, linkRevisionOf: unknown = null;
+  /** Who this desktop is, its project, outputs and what a linked iPad may do (relayed checked). */
+  function linkInfo(p: typeof $project) {
+    const open = get(openScreenOutputList);
+    const outputs = open.length
+      ? open.map((s) => ({ id: s.id, name: s.name, width: s.width, height: s.height }))
+      : [{ id: 'output', name: 'Output', width: p.width || 1920, height: p.height || 1080 }];
+    // A new revision for a changed project only, so an identical re-sent sync stays identical (and is not sent again).
+    if (p !== linkRevisionOf) { linkRevisionOf = p; linkRevision++; }
+    return { desktopId: desktopLinkId, name: 'Ghost Arcade', projectId: String(p.id ?? 'project'), revision: linkRevision, outputs, permissions: { geometry: true, performance: true, patterns: open.length > 0 } };
+  }
+
   function syncState() {
     if (ws && ws.readyState === WebSocket.OPEN) {
       try {
@@ -5833,6 +5870,7 @@
           project: $project,
           // What this desktop understands, so a linked iPad only sends what arrives (released desktops drop unknown types).
           capabilities: DESKTOP_LINK_CAPABILITIES,
+          link: linkInfo($project),
         }, _sanitizeForSync);
       } catch (err) {
         // Belt-and-suspenders: even with the replacer, an exotic
