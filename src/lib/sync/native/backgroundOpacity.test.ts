@@ -20,6 +20,11 @@ describe('Background opacity on the native core', () => {
     expect(nativeCompositorBackgroundOpacity(gpu(0.4), 'forge')).toBe(1);
   });
 
+  it('keys an illustrated (ink) Specter in the compositor: its plate skips the scene optics', () => {
+    const ink = { type: 'gpu', gpuLayerContent: { shaderId: 'forge-black-rain', params: {}, bgOpacity: 0.25 } } as unknown as Layer;
+    expect(nativeCompositorBackgroundOpacity(ink, 'forge')).toBe(0.25);
+  });
+
   it('leaves a scene as it is at full opacity', () => {
     const scene = { forge: { optics: { bloom: 0.1 } } };
     expect(withForgeBackgroundOpacity(scene, 1)).toBe(scene);

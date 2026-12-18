@@ -9,13 +9,16 @@
  *   orrery family) know their background from depth, so the scene keys it
  *   itself: what it drew stays opaque, glow over empty space fades by its
  *   brightness and the background colour goes under it at this opacity
- *   (`optics.background`, ghost_forge/optics.rs `keyed`).
+ *   (`optics.background`, ghost_forge/optics.rs `keyed`). The illustrated
+ *   (ink) Specters press their plate without the optics, so the compositor
+ *   keys them instead.
  * - Every other GPU layer is keyed by the compositor
  *   (`upsert_layer.background_opacity`, heartbeat.wgsl `layer_content`):
  *   its dark background is keyed out by brightness.
  */
 import type { Layer } from '$lib/types';
 import { hasShaderContent } from '$lib/types';
+import { isInk } from '$lib/forge/inkIds';
 
 const clamp01 = (value: unknown, fallback: number): number => {
   const n = Number(value);
@@ -34,7 +37,9 @@ export function nativeCompositorBackgroundOpacity(
   layer: Pick<Layer, 'type' | 'gpuLayerContent'>,
   routeKind: string | null | undefined,
 ): number {
-  if (routeKind === 'forge') return 1;
+  // An illustrated (ink) Specter draws its plate past the scene's optics, so
+  // the compositor keys its background like any other GPU layer.
+  if (routeKind === 'forge' && !isInk(String(layer.gpuLayerContent?.shaderId ?? '').toLowerCase())) return 1;
   return layerBackgroundOpacity(layer);
 }
 
