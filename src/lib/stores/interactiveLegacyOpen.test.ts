@@ -132,11 +132,14 @@ describe('Interactive projects from before the overhaul', () => {
     expect((layer('panel').source!.effectSource!.interactiveScene as any).world.apparition.surface).toBe('chrome');
   });
 
-  it('adds one Interactive layer that plays on the Apparition stage', () => {
+  it('adds one Interactive layer on the opening scene, a painting on fire; a stage scene plays on Apparition', async () => {
     open([]);
     const id = layers.project.addInteractive3DLayer()!;
-    const scene = get(layers.project).layers.find((l) => l.id === id)!.source!.effectSource!.interactiveScene;
-    expect(stage.usesInteractiveStage(scene)).toBe(true);
+    const scene: any = get(layers.project).layers.find((l) => l.id === id)!.source!.effectSource!.interactiveScene;
+    expect(scene.recipe).toBe('painting-fire');
+    const { applyRealObjectPreset } = await import('../interactive/realObjectPresets');
+    expect(layers.project.setInteractiveScene(id, applyRealObjectPreset(scene, 'plexus'))).toBe(true);
+    expect(stage.usesInteractiveStage(get(layers.project).layers.find((l) => l.id === id)!.source!.effectSource!.interactiveScene)).toBe(true);
   });
 
   it('follows the mapping: moving a mapped layer moves the stage blocks, the look kept', () => {

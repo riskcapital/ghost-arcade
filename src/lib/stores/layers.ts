@@ -4,7 +4,7 @@ import { hasShaderContent } from '$lib/types';
 import { migrateSplatForgeMode } from '../splat/splatForge';
 import { migrateCreative3dLayer } from '../forge/creative3d';
 import { layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
-import {sanitizeStoredInteractive, validateScene, type InteractiveScene} from '../mobile/studio/interactive';
+import {defaultInteractive, sanitizeStoredInteractive, validateScene, type InteractiveScene} from '../mobile/studio/interactive';
 import { safetyList } from '../community/blocklist';
 import { dropRetiredLayerSource, isRetiredEffectClip } from '../plugins/retiredEffects';
 import { addonUsable, checkAddons } from '../addons/addonAccess';
@@ -850,21 +850,25 @@ void main() {
      * reached.
      */
     /**
-     * An Interactive layer with its 3D world on: the shapes mapped on the
-     * other layers (or three plinths) standing out of a lit wall. It opens in
-     * the Interactive Studio like any Interactive layer.
+     * An Interactive layer on its opening scene, a painting on fire, with the
+     * shapes mapped on the other layers as its objects (or the scene's own
+     * starting outlines). It opens in the Interactive Studio like any
+     * Interactive layer.
      */
     addInteractive3DLayer(): string | undefined {
       const current = get({ subscribe });
-      const scene = reliefStarterScene(stageShapes(current.layers));
+      // The shapes mapped so far become the scene's objects; with none, the
+      // scene brings its own starting outlines.
+      const relief = reliefStarterScene(stageShapes(current.layers));
+      const mapped = stageShapes(current.layers).some((s) => s.points.length >= 3);
+      const objects = mapped ? { ...defaultInteractive(), surfaces: relief.surfaces.filter((s) => s.behavior === 'solid') } : undefined;
+      const scene = applyRealObjectPreset(objects, 'painting-fire');
       const id = this.addLayer('Interactive', 'interactive');
       if (!id) return undefined;
       update((project) => ({
         ...project,
         layers: project.layers.map((l) => l.id !== id || !l.source?.effectSource ? l : {
           ...l,
-          // The world has its own glow.
-          effects: [],
           source: { ...l.source, effectSource: { ...l.source.effectSource, interactiveScene: scene } },
         }),
       }));
