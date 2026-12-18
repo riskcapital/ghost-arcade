@@ -4,14 +4,41 @@
   import { HAND_FX_FACE_MODES } from '../renderer/nativeHandFxField';
   import { HAND_FX_BODY_MODES as FIELD_BODY_MODES } from '../renderer/nativeHandFxField';
   import { apparitionAvailable } from '../features';
-  // Body modes, the Apparition body look included.
-  const HAND_FX_BODY_MODES = [...FIELD_BODY_MODES, 'phantombody'];
+  import { importBvhFile } from '../dancer/importMotion';
+  import { DANCER_LIBRARY, DANCER_SOURCE_CREDIT } from '../dancer/catalog';
+  // Body modes, the Apparition body looks included.
+  const HAND_FX_BODY_MODES = [...FIELD_BODY_MODES, 'phantombody', 'bodywaves', 'bodyribbons', 'bodyecho', 'bodydust'];
+  let motionInput: HTMLInputElement | null = null;
+  let motionMessage = '';
+  async function importMotion(file: File | undefined) {
+    if (!file) return;
+    motionMessage = 'Reading the motion…';
+    try {
+      const { seconds, ...motion } = await importBvhFile(file);
+      const base = onUpdateEffectSource ? effectSource : ($selectedLayer?.source?.effectSource ?? effectSource);
+      if (base) commitEffectSource({ ...base, handfxDancer: 'imported', handfxDancerMotion: motion } as IntegratedEffectSource);
+      motionMessage = `${motion.name}: a ${seconds.toFixed(1)} s loop`;
+    } catch (error) {
+      motionMessage = `This file could not be used. ${error instanceof Error ? error.message : ''}`.trim();
+    }
+    if (motionInput) motionInput.value = '';
+  }
+  function dancerCredit(id: string): string {
+    const entry = DANCER_LIBRARY.find((d) => d.id === id);
+    return entry ? DANCER_SOURCE_CREDIT[entry.source] : '';
+  }
+  function dancerName(): string {
+    const id = getVal('handfxDancer', DANCER_LIBRARY[0].id);
+    if (id === 'imported') return (getVal('handfxDancerMotion', null) as { name?: string } | null)?.name ?? 'Imported motion';
+    return DANCER_LIBRARY.find((d) => d.id === id)?.name ?? '';
+  }
   let handStatus = '';
   onMount(() => {
     const refresh = () => {
       if (effectSource?.effectType !== 'handfx') return;
       const mode = getVal('handfxMode', 'bridge');
       const wantsBody = HAND_FX_BODY_MODES.includes(mode), wantsFace = HAND_FX_FACE_MODES.includes(mode);
+      if (getVal('handfxInput', 'live') === 'dancer') { handStatus = `Dancer loop · ${dancerName()}`; return; }
       if (getVal('handfxInput', 'live') === 'demo') { handStatus = wantsBody ? 'Rehearsal · virtual dancer' : wantsFace ? 'Rehearsal · virtual face' : 'Rehearsal · virtual hands'; return; }
       const error = mediaPipeSource.getError();
       if (error) { handStatus = `Camera error: ${error}`; return; }
@@ -57,6 +84,9 @@
     ? getPluginByEffectType(effectSource.effectType)
     : null;
   $: panelLayerId = controlLayerId ?? $selectedLayerId ?? '';
+  // The guide follows the look and the motion source as they change.
+  $: handMode = String((effectSource as Record<string, unknown> | null)?.handfxMode ?? 'bridge');
+  $: handInput = String((effectSource as Record<string, unknown> | null)?.handfxInput ?? 'live');
   // Analog Synth's panel (its presets and controls) loads once the add-on is
   // unlocked and a synth layer is shown.
   let AnalogSynthPanel: typeof import('./AnalogSynthPanel.svelte').default | null = null;
@@ -133,6 +163,10 @@
     bodyaura: 'A burning outline follows you. Wrists and ankles draw ribbons of light as they move.',
     facemask: 'Your face is a mask of light. Change expression fast to shatter it; hold still and it reforms.',
     facestream: 'Open your mouth to breathe out light. Turn your head to aim it; raise your brows to lift it.',
+    bodywaves: 'Every beat sheds a wave of light off the body. Trails sets how far the waves travel.',
+    bodyribbons: 'Hands, feet and head draw ribbons of light. Linger sets how long they stay.',
+    bodyecho: 'Fading copies of the last moves follow the body. Trails sets the gap between them.',
+    bodydust: 'The body is made of sand. Fast moves blow the grains off; they drift down and gather again.',
   };
 
   function colorToHex(value: any, fallback: any): string {
@@ -243,10 +277,10 @@
     {/if}
     {#if effectSource.effectType === 'handfx'}
       <div class="handfx-guide">
-        <span class="handfx-eyebrow">{HAND_FX_BODY_MODES.includes(getVal('handfxMode', 'bridge')) ? 'Body performance' : HAND_FX_FACE_MODES.includes(getVal('handfxMode', 'bridge')) ? 'Face performance' : 'Hand performance'}</span>
+        <span class="handfx-eyebrow">{HAND_FX_BODY_MODES.includes(handMode) ? 'Body performance' : HAND_FX_FACE_MODES.includes(handMode) ? 'Face performance' : 'Hand performance'}</span>
         <p role="status">{handStatus}</p>
-        <p>{getVal('handfxInput', 'live') === 'demo' ? 'Rehearsal plays a virtual performer. Switch to Live camera to perform.' : HAND_FX_BODY_MODES.includes(getVal('handfxMode', 'bridge')) ? 'Step back so the camera sees your whole body. Show camera and Camera opacity control the camera background; tracking stays on.' : HAND_FX_FACE_MODES.includes(getVal('handfxMode', 'bridge')) ? 'Face the camera. Show camera and Camera opacity control the camera background; tracking stays on.' : 'Bring your hands into view. Show camera and Camera opacity control the selfie background; tracking stays on.'}</p>
-        <p class="handfx-gesture">{gestureGuides[getVal('handfxMode', 'bridge')] ?? 'Move your hands to shape the visual. Layer it over video using Add or Screen blend.'}</p>
+        <p>{handInput === 'dancer' ? 'A recorded dancer moves the look. Lock to the beat fits the loop to whole bars of the song.' : handInput === 'demo' ? 'Rehearsal plays a virtual performer. Switch to Live camera to perform.' : HAND_FX_BODY_MODES.includes(handMode) ? 'Step back so the camera sees your whole body. Show camera and Camera opacity control the camera background; tracking stays on.' : HAND_FX_FACE_MODES.includes(handMode) ? 'Face the camera. Show camera and Camera opacity control the camera background; tracking stays on.' : 'Bring your hands into view. Show camera and Camera opacity control the selfie background; tracking stays on.'}</p>
+        <p class="handfx-gesture">{gestureGuides[handMode] ?? 'Move your hands to shape the visual. Layer it over video using Add or Screen blend.'}</p>
       </div>
     {/if}
 
@@ -296,6 +330,15 @@
             </div>
             {/if}
           </div>
+          {#if def.param === 'handfxDancer'}
+            <div class="control-row motion-row">
+              <span class="label">Motion</span>
+              <button class="motion-import" onclick={() => motionInput?.click()}>Import motion (BVH)…</button>
+              <input bind:this={motionInput} type="file" accept=".bvh" hidden onchange={(e) => importMotion(e.currentTarget.files?.[0])} />
+            </div>
+            {#if motionMessage}<p class="motion-message" role="status">{motionMessage}</p>{/if}
+            {#if dancerCredit(getVal('handfxDancer', def.default))}<p class="motion-message">{dancerCredit(getVal('handfxDancer', def.default))}</p>{/if}
+          {/if}
 
         {:else if def.type === 'toggle'}
           <div class="control-row toggle-row">
@@ -362,6 +405,10 @@
   .handfx-eyebrow { color: var(--ga-ink-2); font-size: var(--ga-text-eyebrow); font-weight: 700; letter-spacing: var(--ga-eyebrow-tracking); text-transform: uppercase; }
   .handfx-guide p { color: var(--ga-ink-1); font-size: var(--ga-text-control); line-height: 1.5; margin: 6px 0 0; }
   .handfx-guide .handfx-gesture { color: var(--ga-ink-0); }
+  .motion-import { box-sizing: border-box; width: 100%; min-width: 0; height: var(--ga-control-h); padding: 0 8px; border: 1px solid var(--ga-line-2); border-radius: var(--ga-r-hard); background: var(--ga-sub); color: var(--ga-ink-1); font: inherit; font-size: var(--ga-text-control); cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .motion-import:hover { color: var(--ga-ink-0); border-color: var(--ga-line-3); }
+  .motion-import:focus-visible { outline: 2px solid var(--ga-focus); outline-offset: 2px; }
+  .motion-message { margin: -2px 0 0; color: var(--ga-ink-2); font-size: var(--ga-text-control); line-height: 1.4; }
   .control-row select { box-sizing: border-box; min-width: 0; max-width: 100%; text-overflow: ellipsis; width: 100%; height: var(--ga-control-h); padding: 0 8px; color: var(--ga-ink-0); background: var(--ga-slot); border: 1px solid var(--ga-line-2); border-radius: var(--ga-r-hard); font: inherit; font-size: var(--ga-text-control); }
 
   .panel-empty {

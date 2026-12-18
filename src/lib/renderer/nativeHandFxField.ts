@@ -11,6 +11,7 @@
 // the live body, so a skipped first frame (async pipeline warm-up) costs
 // nothing.
 import type { PoseLandmark, SignalFrame } from '$lib/mediapipe/signals';
+import { dancerSignals, usesDancer } from '$lib/dancer/dancerSource';
 
 export const HAND_FX_FIELD_MODES = ['bodyswarm', 'bodyflow', 'bodyaura', 'facemask', 'facestream'] as const;
 export type HandFxFieldMode = typeof HAND_FX_FIELD_MODES[number];
@@ -918,9 +919,12 @@ export function packHandFxBody(input: HandFxFieldInput, previous: HandFxFieldSta
   const mode = HAND_FX_FIELD_MODES[modeIndex - HAND_FX_FIELD_MODE_BASE];
   const wantsBody = HAND_FX_BODY_MODES.includes(mode);
   const wantsFace = HAND_FX_FACE_MODES.includes(mode);
-  const pose = !wantsBody ? null : demo ? handFxDemoPose(input.time) : input.frame?.pose ?? null;
-  const face = !wantsFace ? null : demo ? handFxDemoFace(input.time) : input.frame?.face ?? null;
-  const stamp = demo ? input.time * 1000 : Number(input.frame?.timestamp ?? 0);
+  // A dancer loop stands in for the camera's body (dancer/dancerSource.ts).
+  const dancer = wantsBody && usesDancer(params) ? dancerSignals(params, input.time, Math.max(1, input.width) / Math.max(1, input.height)) : null;
+  const scripted = demo || usesDancer(params);
+  const pose = !wantsBody ? null : usesDancer(params) ? dancer?.pose ?? null : demo ? handFxDemoPose(input.time) : input.frame?.pose ?? null;
+  const face = !wantsFace ? null : demo ? handFxDemoFace(input.time) : usesDancer(params) ? null : input.frame?.face ?? null;
+  const stamp = scripted ? input.time * 1000 : Number(input.frame?.timestamp ?? 0);
   const state: HandFxFieldState = { ...(previous ?? {}) };
   const layout = handFxFieldLayout(params, input.width, input.height);
   const aspect = Math.max(1, input.width) / Math.max(1, input.height);

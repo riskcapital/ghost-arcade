@@ -1,0 +1,17 @@
+{
+  "note": "The bundled dancer loops. CMU: mocap.cs.cmu.edu (free to copy, modify and redistribute). AIST++: google.github.io/aistplusplus_dataset, 3D keypoints only, CC BY 4.0. bpm = the AIST Dance DB music tempo for that take.",
+  "clips": [
+    { "id": "cmu-05-02", "name": "Contemporary", "genre": "Modern dance", "source": "cmu", "file": "05_02" },
+    { "id": "cmu-05-13", "name": "Arabesque", "genre": "Ballet", "source": "cmu", "file": "05_13" },
+    { "id": "cmu-55-02", "name": "Lambada", "genre": "Lambada", "source": "cmu", "file": "55_02" },
+    { "id": "cmu-60-08", "name": "Salsa", "genre": "Salsa", "source": "cmu", "file": "60_08" },
+    { "id": "cmu-90-30", "name": "Squat kicks", "genre": "Russian folk dance", "source": "cmu", "file": "90_30" },
+    { "id": "cmu-141-12", "name": "Twist", "genre": "Twist", "source": "cmu", "file": "141_12", "minSeconds": 3 },
+    { "id": "aist-house", "name": "House", "genre": "House", "source": "aist", "file": "gHO_sFM_cAll_d20_mHO1_ch09", "bpm": 115 },
+    { "id": "aist-waack", "name": "Waacking", "genre": "Waack", "source": "aist", "file": "gWA_sFM_cAll_d25_mWA0_ch01", "bpm": 80 },
+    { "id": "aist-balletjazz", "name": "Ballet jazz", "genre": "Ballet jazz", "source": "aist", "file": "gJB_sFM_cAll_d07_mJB1_ch02", "bpm": 90 },
+    { "id": "aist-krump", "name": "Krump", "genre": "Krump", "source": "aist", "file": "gKR_sFM_cAll_d28_mKR5_ch06" },
+    { "id": "aist-lock", "name": "Locking", "genre": "Lock", "source": "aist", "file": "gLO_sFM_cAll_d15_mLO2_ch17", "bpm": 100 },
+    { "id": "aist-break", "name": "Breaking", "genre": "Break", "source": "aist", "file": "gBR_sFM_cAll_d06_mBR3_ch17", "bpm": 110 }
+  ]
+}

@@ -338,12 +338,17 @@ fn respawn(i: u32, s: u32) -> array<vec3f, 2> {
         let a = rnd(s ^ 0x7654321u) * 6.2831853;
         p += vec3f(cos(a), 0.0, sin(a)) * field.emit.w + d * 0.05;
         v = vec3f(-sin(a), 0.25, cos(a)) * field.emit_c.w;
-    } else if (mode == 1u) {
+    } else if (mode == 1u || mode == 4u) {
         g_age = 0.0;
         let seed = rnd(i * 7919u + 13u);
         let goal = target_of(i, seed, p);
         p = goal.xyz + d * field.emit.w;
         v = d * field.emit_c.w;
+        if (mode == 4u) {
+            // Thrown out from the chest (the first nucleus): the body's shape grows as a shell.
+            let out = goal.xyz - field.nuclei[0].xyz;
+            v = normalize(out + d * (0.3 * length(out) + 1e-3)) * field.emit_c.w;
+        }
         // Two hands: a particle born moving with its hand (layer2.z of the palm's velocity).
         if (u32(field.goal.x + 0.5) == 4u && u32(field.goal.w + 0.5) == 1u) {
             let group = pcg(seed_u(seed) ^ 0x2f6b1c3du) & 1u;
@@ -367,10 +372,19 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
     if (field.emit.x > 0.5) {
         let life = mix(field.emit.y, field.emit.z, rnd(s ^ 0x51ed270bu));
         if (age > life) {
-            let born = respawn(i, s ^ (u32(field.time.x * 60.0) * 2654435761u));
-            p = born[0];
-            v = born[1];
-            age = age - life;
+            // Mode 4 (born on the target in bursts): a spent particle waits out of
+            // sight until the burst gate (emit_c.x) opens, then all are born at once.
+            let burst = u32(field.emit.x + 0.5) == 4u;
+            if (!burst || field.emit_c.x > 0.5) {
+                let born = respawn(i, s ^ (u32(field.time.x * 60.0) * 2654435761u));
+                p = born[0];
+                v = born[1];
+                age = select(age - life, 0.0, burst);
+            } else {
+                pos[i] = vec4f(0.0, -1.0e4, 0.0, pos[i].w);
+                vel[i] = vec4f(0.0, 0.0, 0.0, age + dt);
+                return;
+            }
         }
     }
     age += dt;

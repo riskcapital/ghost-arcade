@@ -48,6 +48,8 @@ fn light_matter(p: vec3f, albedo: vec3f, view: vec3f, vs: VolumeSample) -> vec3f
 fn spark_glow(seed: f32, albedo: vec3f) -> vec3f {
     if (seed >= field.look.x) { return vec3f(0.0); }
     let twinkle = 0.55 + 0.45 * sin(lf(2.3, field.time.z) * field.time.x + seed * 977.0);
-    return normalize(albedo + vec3f(1e-3)) * field.look.y * twinkle * (1.0 + 1.5 * field.audio.y);
+    // loopv.w: the palette's brightness too (a palette by age fades the spark out).
+    let tint = mix(normalize(albedo + vec3f(1e-3)), albedo, field.loopv.w);
+    return tint * field.look.y * twinkle * (1.0 + 1.5 * field.audio.y);
 }
 
