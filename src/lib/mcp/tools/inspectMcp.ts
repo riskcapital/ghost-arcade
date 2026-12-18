@@ -15,6 +15,7 @@ import type { McpToolResult } from '../mcpTools';
 import { draftScene } from './apparitionMcp';
 import { libraryItems } from './codeMcp';
 import { audioLabHistoryAction } from './audioLabMcp';
+import { journalStatus, journalStep } from '../mcpJournal';
 import { isfManifest } from './layersMcp';
 import { UNKNOWN_LAYER, fail, layerById, ok } from './common';
 
@@ -149,6 +150,12 @@ async function previewFrame(input: Record<string, unknown>): Promise<McpToolResu
 
 async function historyAction(input: Record<string, unknown>): Promise<McpToolResult> {
   const action = String(input.action ?? '');
+  if (input.scope === 'journal') {
+    if (action === 'status') return ok({ scope: 'journal', ...journalStatus() });
+    if (action !== 'undo' && action !== 'redo') return fail('The agent journal takes undo, redo or status.');
+    const res = journalStep(action);
+    return res.ok ? ok({ scope: 'journal', [action === 'undo' ? 'undone' : 'redone']: res.label, ...journalStatus() }) : fail(res.reason ?? `Could not ${action}.`);
+  }
   if (input.scope === 'audio-lab') {
     if (action !== 'undo' && action !== 'redo' && action !== 'status') return fail('Audio Lab history takes undo, redo or status.');
     return audioLabHistoryAction(action);
