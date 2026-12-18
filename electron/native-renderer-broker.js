@@ -903,8 +903,9 @@ class NativeRendererBroker {
       case 'native_renderer_start_native_recording':
         return this.sendIfRunning('start_native_recording', args, { fallback: null, timeoutMs: 15000 });
       case 'native_renderer_stop_native_recording':
-        // Finalizing the MP4 writes the moov atom; give it room on a long take.
-        return this.sendIfRunning('stop_native_recording', args, { fallback: null, timeoutMs: 60000 });
+        // Answers at once with a stop job; the file finalizes off the render
+        // loop and is polled through native_recording_state.
+        return this.sendIfRunning('stop_native_recording', args, { fallback: null, timeoutMs: 15000 });
       case 'native_renderer_attach_slice_window':
         // Creating a window and a Vulkan surface takes a moment on a cold
         // driver; the Screen window waits on the answer before it loads.

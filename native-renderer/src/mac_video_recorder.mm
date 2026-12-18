@@ -20,6 +20,8 @@
 #import <IOSurface/IOSurface.h>
 
 #include <algorithm>
+#include <atomic>
+#include <memory>
 #include <string>
 
 namespace {
@@ -62,6 +64,10 @@ struct GhostMacVideoRecorder {
     int64_t last_claimed = -1;
     int64_t last_index = -1;
     bool finished = false;
+    // Finalization state, shared with the writer's completion handler so the
+    // handler never touches a recorder that has since been freed.
+    // 0 = not finishing, 1 = finishing, 2 = completion handler ran.
+    std::shared_ptr<std::atomic<int>> finish_state = std::make_shared<std::atomic<int>>(0);
 };
 
 GhostMacVideoRecorder *ghost_mac_recorder_open(const char *path, uint32_t width,
@@ -212,6 +218,62 @@ int ghost_mac_recorder_append(GhostMacVideoRecorder *recorder, uint32_t iosurfac
     }
 }
 
+namespace {
+
+// Begin finishing once. The completion handler holds the writer and the
+// shared state, never the recorder.
+void begin_finish_writing(GhostMacVideoRecorder *recorder) {
+    if (recorder->finished) return;
+    recorder->finished = true;
+    [recorder->input markAsFinished];
+    std::shared_ptr<std::atomic<int>> state = recorder->finish_state;
+    state->store(1);
+    AVAssetWriter *writer = recorder->writer;
+    [writer finishWritingWithCompletionHandler:^{
+        (void)writer;
+        state->store(2);
+    }];
+}
+
+// 0 = still writing, 1 = complete, -1 = failed or cancelled.
+int finish_result(GhostMacVideoRecorder *recorder, char *error, size_t error_capacity) {
+    if (recorder->finish_state->load() != 2) return 0;
+    const AVAssetWriterStatus status = recorder->writer.status;
+    if (status == AVAssetWriterStatusCompleted) return 1;
+    NSError *writerError = recorder->writer.error;
+    const char *what = status == AVAssetWriterStatusCancelled ? "cancelled" : "failed";
+    set_error(error, error_capacity,
+              std::string("native recording: finish ") + what + ": " +
+                  (writerError ? writerError.localizedDescription.UTF8String : "unknown"));
+    return -1;
+}
+
+} // namespace
+
+int ghost_mac_recorder_begin_finish(GhostMacVideoRecorder *recorder, char *error,
+                                    size_t error_capacity) {
+    @autoreleasepool {
+        if (!recorder) {
+            set_error(error, error_capacity, "native recording: no recorder");
+            return -1;
+        }
+        begin_finish_writing(recorder);
+        return 1;
+    }
+}
+
+int ghost_mac_recorder_poll_finish(GhostMacVideoRecorder *recorder, char *error,
+                                   size_t error_capacity) {
+    @autoreleasepool {
+        if (!recorder) {
+            set_error(error, error_capacity, "native recording: no recorder");
+            return -1;
+        }
+        if (!recorder->finished) return 0;
+        return finish_result(recorder, error, error_capacity);
+    }
+}
+
 int ghost_mac_recorder_finish(GhostMacVideoRecorder *recorder, uint64_t *frames,
                               double *duration_seconds, char *error,
                               size_t error_capacity) {
@@ -222,27 +284,18 @@ int ghost_mac_recorder_finish(GhostMacVideoRecorder *recorder, uint64_t *frames,
         }
         if (frames) *frames = recorder->frames;
         if (duration_seconds) *duration_seconds = ghost_mac_recorder_duration(recorder);
-        if (recorder->finished) return 1;
-        recorder->finished = true;
-
-        [recorder->input markAsFinished];
-        // finishWritingWithCompletionHandler is asynchronous, and the file has
-        // no moov atom until it lands. The caller is stopping a recording, so
-        // waiting here is right: returning early hands back an unplayable file.
-        dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        [recorder->writer finishWritingWithCompletionHandler:^{
-            dispatch_semaphore_signal(done);
-        }];
-        dispatch_semaphore_wait(done,
-                                dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)));
-        if (recorder->writer.status == AVAssetWriterStatusFailed) {
-            NSError *writerError = recorder->writer.error;
-            set_error(error, error_capacity,
-                      std::string("native recording: finish failed: ") +
-                          (writerError ? writerError.localizedDescription.UTF8String : "unknown"));
+        // Blocking form, kept for teardown. Live stops use begin/poll so the
+        // render thread never waits on the file.
+        begin_finish_writing(recorder);
+        const auto deadline = CFAbsoluteTimeGetCurrent() + 30.0;
+        while (recorder->finish_state->load() != 2 && CFAbsoluteTimeGetCurrent() < deadline) {
+            [NSThread sleepForTimeInterval:0.005];
+        }
+        if (recorder->finish_state->load() != 2) {
+            set_error(error, error_capacity, "native recording: the file did not finish writing in time");
             return -1;
         }
-        return 1;
+        return finish_result(recorder, error, error_capacity) == 1 ? 1 : -1;
     }
 }
 
