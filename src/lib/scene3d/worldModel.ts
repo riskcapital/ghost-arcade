@@ -93,6 +93,8 @@ export type ApparitionStage = {
   goo?: StageGoo;
   /** Real objects: shadows of what floats in front, thrown onto them. */
   shadows?: StageShadows;
+  /** Snow orbs: what melts the snow away so it falls afresh. Unset: a strong beat or a touch. */
+  snowMelt?: 'either' | 'beat' | 'touch' | 'never';
 };
 export type StageEmbers = { count: number; color: string; glow: number; rise: number };
 export const defaultStageEmbers = (): StageEmbers => ({ count: 4000, color: '#ff6a14', glow: 5, rise: 0.2 });
@@ -105,7 +107,7 @@ export type StageShadows = { light: number; soft: number; azimuth: number; eleva
 export const defaultStageShadows = (): StageShadows => ({ light: 0.35, soft: 0.4, azimuth: -25, elevation: 35, color: '#ffeedd' });
 export const defaultStageGoo = (): StageGoo => ({ count: 48, finish: 'chrome', colorA: '#ff4fa8', colorB: '#3f8cff', glow: 0, size: 0.5 });
 /** `links`: a plexus, grains joined by lines to neighbours nearer than this (metres, 0 none). */
-export type StageSwarm = { count: number; color: string; glow: number; size: number; drift: number; gravity: number; links?: number; at?: { x: number; y: number }; float?: number; spread?: number };
+export type StageSwarm = { count: number; color: string; glow: number; size: number; drift: number; gravity: number; links?: number; at?: { x: number; y: number }; float?: number; spread?: number; form?: 'cloud' | 'figure' };
 export const defaultStageSwarm = (): StageSwarm => ({ count: 4000, color: '#ff9a4a', glow: 3, size: 0.35, drift: 0.4, gravity: 0.25 });
 export type StageBeams = { count: number; color: string; power: number; spread: number; speed: number; follow: boolean };
 export const defaultStageBeams = (): StageBeams => ({ count: 3, color: '#ffd29a', power: 1, spread: 6, speed: 0.25, follow: true });
@@ -314,6 +316,7 @@ export function validateApparitionStage(raw: unknown): ApparitionStage {
       ...(w.at !== undefined ? { at: (() => { const p = obj(w.at, 'swarm position'); return { x: num(p.x, 'swarm x', 0.5, 0, 1), y: num(p.y, 'swarm y', 0.5, 0, 1) }; })() } : {}),
       ...(w.float !== undefined ? { float: num(w.float, 'swarm float', 0.6, 0, 4) } : {}),
       ...(w.spread !== undefined ? { spread: num(w.spread, 'swarm spread', 0.4, 0.05, 2) } : {}),
+      ...(w.form === 'figure' || w.form === 'cloud' ? { form: w.form } : {}),
     };
   }
   if (a.embers !== undefined) {
@@ -351,6 +354,7 @@ export function validateApparitionStage(raw: unknown): ApparitionStage {
       color: color(w.color, 'shadow light color', d4.color),
     };
   }
+  if (a.snowMelt !== undefined) out.snowMelt = pick(a.snowMelt, ['either', 'beat', 'touch', 'never'] as const, 'either', 'snow melt');
   if (a.follow !== undefined) out.follow = bool(a.follow, 'follow mapped layers', false);
   if (a.music !== undefined) {
     const m = obj(a.music, 'music');
