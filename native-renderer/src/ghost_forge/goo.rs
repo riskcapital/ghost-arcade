@@ -298,6 +298,8 @@ struct Uniform {
 }
 
 pub(crate) struct Engine {
+    /// Pixels a side of a screen tile (the shader's `TILE`).
+    tile: u32,
     /// Ping-pong: the step reads one and writes the other (`current`
     /// holds this frame's blobs after the step).
     blobs: [wgpu::Buffer; 2],
@@ -340,11 +342,22 @@ pub(crate) struct Engine {
 /// The step's source (it owns the blobs at group 0), the drawing's (it
 /// reads them at group 1, after the frame and lights) and the binning's
 /// (blobs into screen tiles, at group 0).
+#[cfg(test)]
+thread_local! {
+    /// Benches: the goo source the next engine compiles (A/B a shader edit).
+    pub(crate) static SOURCE_OVERRIDE: std::cell::RefCell<Option<&'static str>> = const { std::cell::RefCell::new(None) };
+}
+
 fn sources() -> (String, String, String) {
-    let past_line = |s: &'static str| s.split_once('\n').map_or("", |(_, d)| d);
-    let (head, rest) = SHADER.split_once("@compute").expect("goo step");
+    let past_line = |s: &str| -> String { s.split_once('\n').map_or(String::new(), |(_, d)| d.to_string()) };
+    #[cfg(test)]
+    let shader: &'static str = SOURCE_OVERRIDE.with(|o| *o.borrow()).unwrap_or(SHADER);
+    #[cfg(not(test))]
+    let shader: &'static str = SHADER;
+    let (head, rest) = shader.split_once("@compute").expect("goo step");
     let (step_body, after) = rest.split_once("// ── Drawing").expect("goo drawing");
-    let (drawing, binning) = past_line(after).split_once("// ── Binning").expect("goo binning");
+    let after = past_line(after);
+    let (drawing, binning) = after.split_once("// ── Binning").expect("goo binning");
     let read = head.replace("var<storage, read_write>", "var<storage, read>");
     let step = format!("{}@compute{}", head.replace("@group(1)", "@group(0)"), step_body);
     let draw = format!("{}{}{}{}", super::FRAME_PRELUDE, super::LIGHT_FNS, read, drawing);
@@ -352,8 +365,10 @@ fn sources() -> (String, String, String) {
     (step, draw, bin)
 }
 
-/// Pixels a side of a screen tile.
-const TILE: u32 = 32;
+/// Pixels a side of a screen tile: the shader's `TILE`, read from it.
+fn tile_px(source: &str) -> u32 {
+    source.split_once("const TILE: f32 = ").and_then(|(_, rest)| rest.split_once(';')).and_then(|(n, _)| n.trim().parse::<f32>().ok()).map_or(32, |n| n as u32)
+}
 /// Entries a blob can put in a tile: its strand's segments (a bead: one).
 const ENTRIES_PER_BLOB: u32 = 7;
 /// The most the tile lists may hold (bytes): at 4K a full 256-blob goo
@@ -371,6 +386,7 @@ impl Engine {
     pub(crate) fn new(device: &wgpu::Device, lit_layout: &wgpu::BindGroupLayout) -> Self {
         let module = |label: &str, src: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
         let (step_src, draw_src, bin_src) = sources();
+        let tile = tile_px(&draw_src);
         let step_module = module("Goo Step", step_src);
         let draw_module = module("Goo Draw", draw_src);
         let bin_module = module("Goo Bin", bin_src);
@@ -514,6 +530,7 @@ impl Engine {
             usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default());
         Self {
+            tile,
             blobs, current: 0, bounds, uniform, step, step_groups, draw, draw_layout, bin, bin_layout, tiles: None, composite, composite_layout, half: None,
             backdrop, hero, hero_glow, hero_state: [0.0; 3],
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -598,7 +615,7 @@ impl Engine {
     pub(crate) fn encode(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, targets: &super::gbuffer::FrameTargets, lit_group: &wgpu::BindGroup, picture: Option<&wgpu::TextureView>, view_proj: super::camera::Mat4, focal_px: f32, eye: super::camera::Vec3) {
         let (w, h) = (targets.width, targets.height);
         // Bin the blobs into screen tiles: a pixel then looks only at its tile's.
-        let (across, down) = (w.div_ceil(TILE), h.div_ceil(TILE));
+        let (across, down) = (w.div_ceil(self.tile), h.div_ceil(self.tile));
         let slots = tile_slots(self.frame.shape[0] as u32, across as u64 * down as u64);
         if self.tiles.as_ref().is_none_or(|t| t.0 != across || t.1 != down || t.2 != slots) {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {

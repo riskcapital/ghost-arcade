@@ -31,14 +31,16 @@ describe('speed scenes', () => {
       put(`blocks-${look}`, mapBlocksForgeParams({ id: 'blocks', mapBlocksContent: mapBlocksLookContent(look) } as any));
     }
     put('interactive-default', { apparition: { interactiveStage: interactiveStageDescription(reliefStarterScene([])) }, qualityTier: tier });
-    for (const id of ['goo-reliquary']) {
+    for (const id of ['goo-reliquary', 'goo-chrome', 'goo-paint-splash', 'goo-pastel-vortex']) {
       const t = GRAPH_TEMPLATES.find((x) => x.id === id)!;
       put(id, apparitionParams(compileGraph(t.make()).bundle!));
     }
-    for (const id of ['murmuration'] as const) put(`specter-${id}`, apparitionParams(compileGraph(PARTICLE_LOOKS[id]()).bundle!));
+    for (const id of ['murmuration', 'pigment', 'innerLight', 'atoms'] as const) put(`specter-${id}`, apparitionParams(compileGraph(PARTICLE_LOOKS[id]()).bundle!));
     put('reel-pulse-foundry', reelParams('forge-pulse-foundry', null, null, tier));
+    put('reel-corona-choir', reelParams('forge-corona-choir', null, null, tier));
     put('ink-black-rain', inkParams('forge-black-rain', null, null));
     put('ink-vesper-divide', inkParams('forge-vesper-divide', null, null));
     put('choreograph', choreographParams(null, null, tier, { time: 3, aspect: 16 / 9, key: 'speed' }));
+    put('choreograph-athletic', choreographParams({ dancerBody: 'athletic-female' }, null, tier, { time: 3, aspect: 16 / 9, key: 'speed2' }));
   });
 });
