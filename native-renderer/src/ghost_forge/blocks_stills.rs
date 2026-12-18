@@ -287,3 +287,45 @@ fn blocks_stills_and_budget() {
     let scoped = pollster::block_on(scope.pop());
     assert!(scoped.is_none(), "validation error: {scoped:?}");
 }
+
+/// A see-through wall keeps the same cut-out at any render scale: the
+/// cut-out reads the scaled depth where each output pixel lands on it
+/// (the resolution governor stepping the scale must not punch holes).
+#[test]
+fn blocks_cutout_holds_at_every_render_scale() {
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let (width, height) = (640u32, 360u32);
+    let coverage = |scale: f32| {
+        let mut d = desc(json!({ "open": 0.5, "room": "alpha", "cols": 8, "rows": 5, "behavior": "explode", "waveShape": "radial", "waveSpread": 0.6, "regions": [] }));
+        d.optics.render_scale = scale;
+        d.optics.cinema.auto_scale = false;
+        let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
+        let (out, view) = output(&gpu, width, height);
+        for f in 0..4 {
+            frame(&gpu, &mut layer, &d, 2.0 + f as f32 / 60.0, &view);
+        }
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let px = read_texture(&gpu, &out, 4);
+        // Covered share per quadrant.
+        let mut q = [0.0f32; 4];
+        for y in 0..height {
+            for x in 0..width {
+                let a = px[((y * width + x) * 4 + 3) as usize];
+                q[((y >= height / 2) as usize) * 2 + (x >= width / 2) as usize] += (a > 127) as u32 as f32;
+            }
+        }
+        q.map(|c| c / (width * height / 4) as f32)
+    };
+    let native = coverage(1.0);
+    eprintln!("native coverage per quadrant {native:?}");
+    assert!(native.iter().all(|c| *c > 0.1 && *c < 0.95), "the open wall shows holes in each quadrant: {native:?}");
+    for scale in [0.9, 0.7, 0.6] {
+        let scaled = coverage(scale);
+        for k in 0..4 {
+            assert!((scaled[k] - native[k]).abs() < 0.03, "scale {scale}, quadrant {k}: {:?} vs native {:?}", scaled, native);
+        }
+    }
+}

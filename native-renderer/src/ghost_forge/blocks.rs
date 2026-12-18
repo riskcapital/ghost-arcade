@@ -1721,19 +1721,26 @@ pub(crate) struct Cutout {
 const CUTOUT: &str = r#"
 @group(0) @binding(0) var depth: texture_depth_2d;
 
+struct CutOut {
+    @builtin(position) pos: vec4f,
+    @location(0) uv: vec2f,
+};
+
 @vertex
-fn vs_cutout(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+fn vs_cutout(@builtin(vertex_index) i: u32) -> CutOut {
     let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-    return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+    return CutOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
 }
 
 @fragment
-fn fs_cutout(@builtin(position) at: vec4f) -> @location(0) vec4f {
-    let p = vec2i(at.xy);
+fn fs_cutout(in: CutOut) -> @location(0) vec4f {
+    // The depth is at the render scale, which can be below the output's
+    // (resolution governor): read it where this output pixel lands on it.
+    let size = vec2i(textureDimensions(depth)) - 1;
+    let p = clamp(vec2i(in.uv * vec2f(textureDimensions(depth))), vec2i(0), size);
     if (textureLoad(depth, p, 0) < 1.0) { return vec4f(1.0); }
     // A pinhole (a pixel between splats that wrote no depth, its neighbours
     // nearly all did) is part of the surface, not a hole to the layer below.
-    let size = vec2i(textureDimensions(depth)) - 1;
     var covered = 0;
     for (var k = 0; k < 9; k++) {
         if (k == 4) { continue; }
