@@ -1,7 +1,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { describe, it } from 'vitest';
 import { interactiveStageDescription } from './interactiveStage';
-import { effect, realObjectsScene, type TracedWall } from '../renderer/realObjectsScenes';
+import { effect, realObjectsScene, tracedSurfaces, type TracedWall } from '../renderer/realObjectsScenes';
+import { applyRealObjectPreset } from '../interactive/realObjectPresets';
+import { defaultInteractive } from '../mobile/studio/interactive';
 import { defaultApparitionStage, type ApparitionStage } from '../scene3d/worldModel';
 import type { InteractiveScene } from '../mobile/studio/interactive';
 
@@ -37,6 +39,12 @@ describe.runIf(!!dir)('real objects on the stage', () => {
       // Goo clinging to the stack.
       'goo-boxes': staged(realObjectsScene(boxes, [effect('balls3d', 'point', none)]), { goo: { count: 48, finish: 'lacquer', colorA: '#ff3d6e', colorB: '#ff9a3d', glow: 0, size: 0.5 } }),
     };
+    // The scene presets themselves, on the traced test objects.
+    const asWall = (w: TracedWall) => ({ ...defaultInteractive(), surfaces: tracedSurfaces(w) });
+    for (const [id, on] of [['ghost-gallery', wall], ['snow-piling', wall], ['plexus', boxes], ['marbles', boxes]] as const) scenes[`preset-${id}`] = applyRealObjectPreset(asWall(on), id);
+    const lit = applyRealObjectPreset(asWall(boxes), 'marbles');
+    lit.world!.apparition = { ...lit.world!.apparition!, orbs: 'mercury', shadows: { light: 0.16, soft: 0.45, azimuth: -30, elevation: 32, color: '#ffe6cc' } };
+    scenes['marbles-shadows'] = lit;
     for (const [id, scene] of Object.entries(scenes)) writeFileSync(`${dir}/stage-${id}.json`, JSON.stringify(interactiveStageDescription(scene as InteractiveScene)));
   });
 });

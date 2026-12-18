@@ -11,7 +11,7 @@
  */
 import { defaultInteractive, objectRole, type InteractiveScene, type InteractiveSurface, type ObjectRole } from '../mobile/studio/interactive';
 import { makeEffect, type EffectKind, type InteractiveEffect } from '../mobile/studio/interactiveEffects';
-import { defaultReliefWorld, type ReliefWorld } from '../scene3d/worldModel';
+import { defaultApparitionStage, defaultReliefWorld, type ApparitionStage, type ReliefWorld } from '../scene3d/worldModel';
 
 /** Effects only, on black: the objects are catchers, nothing flat is thrown, no floor ledge. */
 export function realObjectsWorld(base?: ReliefWorld, patch: Partial<ReliefWorld> = {}): ReliefWorld {
@@ -97,7 +97,20 @@ export type RealObjectPreset = {
   thumb: string;
   effects: (scene: InteractiveScene) => InteractiveEffect[];
   world?: Partial<ReliefWorld>;
+  /** On the 3D stage: what floats in front of the objects, and their shadows. */
+  stage?: (scene: InteractiveScene) => Partial<ApparitionStage>;
 };
+
+/** The stage on real objects: no overhead shaft, gobo or haze; the objects only catch light. */
+const realStage = (patch: Partial<ApparitionStage>): ApparitionStage => ({
+  ...defaultApparitionStage(), surface: 'real-object', wallSurface: 'catcher', practical: 0, gobo: 0, haze: 0, wet: 0, ...patch,
+});
+const SHADOWS = { light: 0.3, soft: 0.45, azimuth: -30, elevation: 32, color: '#ffe6cc' };
+const centreOf = (s: InteractiveSurface | undefined) => s
+  ? { x: s.points.reduce((a, p) => a + p.x, 0) / s.points.length, y: s.points.reduce((a, p) => a + p.y, 0) / s.points.length }
+  : { x: 0.5, y: 0.4 };
+/** No balls of their own: the stage elements are the scene. */
+const noBalls = () => Object.assign(makeEffect('balls3d', 'point', false), { name: 'Balls', enabled: false });
 
 export const REAL_OBJECT_PRESETS: RealObjectPreset[] = [
   {
@@ -140,6 +153,27 @@ export const REAL_OBJECT_PRESETS: RealObjectPreset[] = [
   },
 ];
 
+REAL_OBJECT_PRESETS.push(
+  {
+    id: 'ghost-gallery', name: 'Ghost in the gallery', description: 'A pale spirit drifts in front of the wall, its shadow falling on the painting.', starter: 'wall', thumb: 'ghost-gallery',
+    effects: () => [noBalls()],
+    stage: (s) => {
+      const c = centreOf(pick(s, ['burns'], 'largest', 1)[0]);
+      return { shadows: SHADOWS, swarm: { count: 5000, color: '#d6e4ff', glow: 1.2, size: 0.18, drift: 0.03, gravity: 0, at: { x: Math.min(0.9, c.x + 0.08), y: c.y - 0.05 }, float: 0.9, spread: 0.8 } };
+    },
+  },
+  {
+    id: 'snow-piling', name: 'Snow piling up', description: 'Snow settles and builds on every ledge, slides off when heavy, melts away.', starter: 'wall', thumb: 'snow-piling',
+    effects: () => [Object.assign(makeEffect('balls3d', 'point', true), { name: 'Snow', params: { ...makeEffect('balls3d', 'point', false).params, x: 0.5, y: 0.03, radius: 0.5, size: 0, amount: 420, bounce: 0.05, friction: 1, lifetime: 60, variety: 0.4, flow: 1 } })],
+    stage: () => ({ orbs: 'snow', orbGlowColor: '#ffffff', heroShare: 0, shadows: { ...SHADOWS, light: 0.2 } }),
+  },
+  {
+    id: 'plexus', name: 'Plexus web', description: 'Glowing nodes joined by lines bounce round the objects, casting their web on the wall.', starter: 'boxes', thumb: 'plexus',
+    effects: () => [noBalls()],
+    stage: () => ({ shadows: SHADOWS, swarm: { count: 160, color: '#9fd8ff', glow: 3, size: 0.45, drift: 0.45, gravity: 0, links: 0.75 } }),
+  },
+);
+
 export const realObjectPreset = (id: string | undefined) => REAL_OBJECT_PRESETS.find((p) => p.id === id);
 
 /**
@@ -153,5 +187,9 @@ export function applyRealObjectPreset(scene: InteractiveScene | undefined, id: s
   const base = scene ?? { ...defaultInteractive(), surfaces: [] };
   const surfaces = solids(base).length ? base.surfaces : [...base.surfaces.filter((s) => s.behavior !== 'solid'), ...STARTER_OBJECTS[preset.starter]()];
   const next: InteractiveScene = { ...base, surfaces, name: base.name || preset.name, recipe: preset.id };
-  return { ...next, effects: preset.effects(next), world: realObjectsWorld(base.world, preset.world) };
+  const world = realObjectsWorld(base.world, preset.world);
+  // The stage's own elements go with the preset: none carried over from the last one.
+  world.apparition = preset.stage ? realStage(preset.stage(next)) : base.world?.apparition && realStage({ ...base.world.apparition, goo: undefined, swarm: undefined, embers: undefined, beams: undefined, shadows: undefined });
+  if (!world.apparition) delete world.apparition;
+  return { ...next, effects: preset.effects(next), world };
 }
