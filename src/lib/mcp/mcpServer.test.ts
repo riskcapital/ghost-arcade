@@ -89,6 +89,10 @@ describe('MCP handshake', () => {
       // Audio Lab and Ableton Live (audioLabMcp.ts, abletonMcp.ts)
       'get_audio_lab_state', 'author_audio_lab_song', 'edit_audio_lab_track', 'control_audio_lab_live', 'patch_audio_lab_cables',
       'get_ableton_state', 'control_ableton_live', 'link_ableton_visuals', 'manage_link_audio',
+      // VJ decks, Timeline, Interactive, creative layers (vjMcp, timelineMcp, interactiveMcp, creativeMcp)
+      'edit_vj_deck', 'get_timeline', 'edit_timeline', 'edit_interactive_scene', 'edit_creative_layer',
+      // Outputs, Sims, LEDs, renders, project, Show Pads (hardwareMcp, productionMcp)
+      'manage_hardware', 'export_video', 'manage_project', 'write_show_pad',
       // Stage Presenter (src/lib/presenter/deckMcp.ts)
       'get_deck_format', 'list_decks', 'get_deck', 'create_deck', 'write_deck', 'update_deck_element', 'show_deck_slide',
       'list_deck_templates', 'get_background_shader_rules', 'check_background_shader', 'set_deck_background', 'add_deck_chart',

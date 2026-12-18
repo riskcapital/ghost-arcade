@@ -696,6 +696,7 @@
   screenSetups.restoreOnLaunch();
   import { mcpStore } from './lib/mcp/mcpStore';
   import { registerMcpHistoryHandlers } from './lib/mcp/mcpHistory';
+  import { registerMcpProjectHandlers } from './lib/mcp/mcpProject';
   import McpActivityPill from './lib/components/McpActivityPill.svelte';
   import { checkForUpdate, type VersionCheckResult } from './lib/utils/versionCheck';
   import { fitToolbar } from './lib/utils/toolbarFit';
@@ -2643,6 +2644,11 @@
     void mcpStore.initialize();
     // AI clients undo through the Edit menu's own handlers.
     registerMcpHistoryHandlers({ undo: handleUndo, redo: handleRedo });
+    // AI clients save where the person already saved, through the same save.
+    registerMcpProjectHandlers({
+      info: () => ({ name: get(project).name ?? '', path: isDesktopApp ? currentProjectPath : null, unsaved: hasUnsavedChanges }),
+      save: () => saveComposition(),
+    });
 
     // Rejoin the Ableton Link session if the user had it enabled last
     // run (no-op otherwise; lazy — doesn't load the native addon until
