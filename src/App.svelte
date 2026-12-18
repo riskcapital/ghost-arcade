@@ -4906,7 +4906,7 @@
   /** Mapping edits a linked iPad sends as part of a gesture (dropped when that gesture was refused). */
   const GESTURE_EDITS = new Set(['control_point', 'mesh_point', 'mesh_bezier', 'mesh_tangents', 'layer_mask', 'warp_mode', 'mesh_resize']);
   function handleServerMessage(msg: { type: string; [key: string]: unknown }) {
-    if (GESTURE_EDITS.has(msg.type) && !remoteGestures.accepts(msg)) return;
+    if (GESTURE_EDITS.has(msg.type) && !remoteGestures.accepts({ gestureId: msg.gestureId })) return;
     switch (msg.type) {
       case 'client_count':
         clientCount = msg.count as number;
