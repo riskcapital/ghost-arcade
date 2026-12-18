@@ -1026,6 +1026,8 @@ impl Plate<'_> {
                     if s.shrine > 0.5 && h(j, key) < s.ruins {
                         let size = 0.42 + a * 0.13;
                         let r = size * (0.34 + 1.12 * s.spire_size);
+                        // The ridge printed next covers this below its line.
+                        self.rect(x - 170. * r, y, 340. * r, 700., col);
                         self.footing(x, y, r, 178. * r, key + j, col, mix(col, self.white, 0.3));
                         self.temple(x, y, size, key + j, self.black);
                     } else if desert && s.shrine < 0.5 && h(j, key) < s.ruins {
