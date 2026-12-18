@@ -56,19 +56,22 @@ export class StereoResampler {
     }
     // Frame index -1 is the previous chunk's last frame; 0..frames-1 this chunk's.
     const at = (i: number, ch: number) => (i < 0 ? (ch ? this.lastR : this.lastL) : input[i * 2 + ch]);
-    const out: number[] = [];
+    // Sized once (a frame to spare for rounding): no growing array on the audio path.
     let p = this.pos - 1;
+    const out = new Float32Array((Math.max(0, Math.floor((frames - 1 - p) / step)) + 2) * 2);
+    let n = 0;
     while (p <= frames - 1) {
       const i = Math.floor(p);
       const frac = p - i;
       const j = Math.min(i + 1, frames - 1);
-      out.push(at(i, 0) + (at(j, 0) - at(i, 0)) * frac, at(i, 1) + (at(j, 1) - at(i, 1)) * frac);
+      out[n++] = at(i, 0) + (at(j, 0) - at(i, 0)) * frac;
+      out[n++] = at(i, 1) + (at(j, 1) - at(i, 1)) * frac;
       p += step;
     }
     this.pos = p - (frames - 1);
     this.lastL = input[(frames - 1) * 2];
     this.lastR = input[(frames - 1) * 2 + 1];
-    return Float32Array.from(out);
+    return n === out.length ? out : out.subarray(0, n);
   }
 }
 
