@@ -41,7 +41,7 @@ export function effectParams(kind:EffectKind):EffectParam[]{
  if(kind==='flames')return [
   p('hue','Color',0,360,24),p('size','Flame size',0,1,.45),p('glow','Firelight',0,1,.6),p('smoke','Smoke',0,1,.5),p('embers','Embers',0,1,.4),
   p('x','Emitter X',0,1,.5,undefined,'Emitter'),p('y','Emitter Y',0,1,.85,undefined,'Emitter'),p('radius','Emitter width',.005,.5,.08,undefined,'Emitter'),p('flow','Flow rate',0,1,.6,undefined,'Emitter'),p('period','Pulse interval (s)',.2,12,2,undefined,'Emitter'),p('duration','Burst duration (s)',.05,4,.4,undefined,'Emitter'),
-  p('heat','Flame height',.1,3,1.2,undefined,'Fire'),p('turbulence','Turbulence',0,2,.8,undefined,'Fire'),p('lifetime','Dissipation (s)',.3,6,1.6,undefined,'Fire'),p('amount','Most particles',256,16384,1400,undefined,'Fire'),
+  p('heat','Flame height',.1,3,1.2,undefined,'Fire'),p('turbulence','Turbulence',0,2,.8,undefined,'Fire'),p('lifetime','Dissipation (s)',.3,6,1.6,undefined,'Fire'),p('amount','Most particles',256,16384,1400,undefined,'Fire'),p('mist','Mist',0,1,0,undefined,'Fire'),
  ];
  const look=[p('opacity','Opacity',0,1,1,25),p('hue','Color',0,360,kind==='fire'?22:kind==='liquid'?195:185,24)];
  if(kind==='light')return [...look,p('lightX','Position X',0,1,.25,0,'Position'),p('lightY','Position Y',0,1,.15,1,'Position'),p('lightHeight','Depth',.05,1,.7,2,'Position'),p('targetX','Aim X',0,1,.55,32,'Beam'),p('targetY','Aim Y',0,1,.75,33,'Beam'),p('spread','Beam spread',5,175,80,34,'Beam'),p('softness','Softness',0,1,.35,35,'Beam'),p('lightPower','Intensity',0,3,1.5,3),p('haze','Haze',0,1,.55,4),p('shadow','Shadow strength',0,1,1,36),p('falloff','Falloff',0,6,2,37),p('ambient','Ambient fill',0,1,.05,38),p('turbulence','Haze texture',0,2,.45,26)];

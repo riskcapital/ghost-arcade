@@ -250,6 +250,7 @@ pub(crate) fn finish(m: &Value, fallback: MaterialFinish) -> MaterialFinish {
         micro_scale: f(m, "microScale", 1.0, 400.0, fallback.micro_scale),
         micro_strength: f(m, "microStrength", 0.0, 1.0, fallback.micro_strength),
         catcher: fallback.catcher,
+        shadow_only: fallback.shadow_only,
     }
 }
 

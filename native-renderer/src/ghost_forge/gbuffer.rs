@@ -312,8 +312,8 @@ impl DrawUniforms {
             // x: mode + 1 (0: no model look), y: has a texture.
             // z: a catcher (real object), lit by the effects' lights only.
             look0: match draw.look {
-                Some(l) => [l.mode as f32 + 1.0, if draw.texture.is_some() { 1.0 } else { 0.0 }, if m.finish.catcher { 1.0 } else { 0.0 }, 0.0],
-                None => [0.0, 0.0, if m.finish.catcher { 1.0 } else { 0.0 }, 0.0],
+                Some(l) => [l.mode as f32 + 1.0, if draw.texture.is_some() { 1.0 } else { 0.0 }, if m.finish.catcher { 1.0 } else { 0.0 }, if m.finish.shadow_only { 1.0 } else { 0.0 }],
+                None => [0.0, 0.0, if m.finish.catcher { 1.0 } else { 0.0 }, if m.finish.shadow_only { 1.0 } else { 0.0 }],
             },
             look1: draw.look.map_or([0.0; 4], |l| l.p),
             look2: draw.look.map_or([0.0; 4], |l| l.rim),
@@ -487,6 +487,8 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     let dp2 = dpdy(in.world);
     let duv1 = dpdx(in.uv);
     let duv2 = dpdy(in.uv);
+    // Shadow only (look0.w): in the shadow maps, never on screen.
+    if (draw.look0.w > 0.5) { discard; }
     var n = normalize(in.normal);
     if (front == (in.reflected.x < 0.)) { n = -n; }
     // Bound the direct specular footprint on subpixel curves. Flat

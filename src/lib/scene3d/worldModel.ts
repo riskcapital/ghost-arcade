@@ -107,7 +107,7 @@ export type StageShadows = { light: number; soft: number; azimuth: number; eleva
 export const defaultStageShadows = (): StageShadows => ({ light: 0.35, soft: 0.4, azimuth: -25, elevation: 35, color: '#ffeedd' });
 export const defaultStageGoo = (): StageGoo => ({ count: 48, finish: 'chrome', colorA: '#ff4fa8', colorB: '#3f8cff', glow: 0, size: 0.5 });
 /** `links`: a plexus, grains joined by lines to neighbours nearer than this (metres, 0 none). */
-export type StageSwarm = { count: number; color: string; glow: number; size: number; drift: number; gravity: number; links?: number; at?: { x: number; y: number }; float?: number; spread?: number; form?: 'cloud' | 'figure' };
+export type StageSwarm = { count: number; color: string; glow: number; size: number; drift: number; gravity: number; links?: number; at?: { x: number; y: number }; float?: number; spread?: number; form?: 'cloud' | 'figure'; hidden?: boolean };
 export const defaultStageSwarm = (): StageSwarm => ({ count: 4000, color: '#ff9a4a', glow: 3, size: 0.35, drift: 0.4, gravity: 0.25 });
 export type StageBeams = { count: number; color: string; power: number; spread: number; speed: number; follow: boolean };
 export const defaultStageBeams = (): StageBeams => ({ count: 3, color: '#ffd29a', power: 1, spread: 6, speed: 0.25, follow: true });
@@ -317,6 +317,7 @@ export function validateApparitionStage(raw: unknown): ApparitionStage {
       ...(w.float !== undefined ? { float: num(w.float, 'swarm float', 0.6, 0, 4) } : {}),
       ...(w.spread !== undefined ? { spread: num(w.spread, 'swarm spread', 0.4, 0.05, 2) } : {}),
       ...(w.form === 'figure' || w.form === 'cloud' ? { form: w.form } : {}),
+      ...(w.hidden === true ? { hidden: true } : {}),
     };
   }
   if (a.embers !== undefined) {
