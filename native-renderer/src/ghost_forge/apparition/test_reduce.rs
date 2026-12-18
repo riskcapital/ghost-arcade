@@ -224,12 +224,19 @@ mod tests {
         read(&gpu.device, &readback, (floats.len() / 8) as u64, std::time::Instant::now() + std::time::Duration::from_secs(10)).unwrap()
     }
 
-    fn same(a: &MeshReport, b: &MeshReport) {
-        assert_eq!(a.vertices, b.vertices);
-        assert_eq!(a.finite, b.finite);
-        assert_eq!(a.min, b.min);
-        assert_eq!(a.max, b.max);
-        assert!((a.at_origin - b.at_origin).abs() < 1e-6, "{} vs {}", a.at_origin, b.at_origin);
+    fn matches(a: &MeshReport, b: &MeshReport) -> bool {
+        a.vertices == b.vertices && a.finite == b.finite && a.min == b.min && a.max == b.max
+            && (a.at_origin - b.at_origin).abs() < 1e-6
+    }
+
+    /// WGSL lets a GPU flush denormals to zero (WARP does, Metal does not),
+    /// so the GPU result must equal the CPU reference either as is or with
+    /// denormals flushed. Everything else must match exactly.
+    fn same(gpu: &MeshReport, floats: &[f32]) {
+        let exact = cpu_reference(floats);
+        let flushed: Vec<f32> = floats.iter().map(|x| if x.is_subnormal() { 0.0f32.copysign(*x) } else { *x }).collect();
+        let ftz = cpu_reference(&flushed);
+        assert!(matches(gpu, &exact) || matches(gpu, &ftz), "gpu {gpu:?}\nreference {exact:?}\nflushed {ftz:?}");
     }
 
     #[test]
@@ -254,7 +261,7 @@ mod tests {
         // correctness here, but several workgroups are.
         cases.push((0..70_000).flat_map(|i| vertex(i as f32, -(i as f32), 0.5)).collect());
         for floats in &cases {
-            same(&gpu_report(&gpu, floats), &cpu_reference(floats));
+            same(&gpu_report(&gpu, floats), floats);
         }
     }
 }

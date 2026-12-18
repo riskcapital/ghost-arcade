@@ -218,16 +218,20 @@ mod monitor_tests {
         let audio = [[0f32; 4]; 3];
         let ask = |session: &str, bytes: bool, scene: bool| {
             let p = json!({ "session": session, "revision": 1, "bytes": bytes,
-                "scene": if scene { json!({ "forge": { "producers": [{ "kind": "goo" }] } }) } else { serde_json::Value::Null } });
+                // The cheapest scene: this checks the transport, not how fast
+                // a look renders (a software adapter takes seconds per goo frame).
+                "scene": if scene { json!({ "forge": { "producers": [] } }) } else { serde_json::Value::Null } });
             let p = if scene { p } else { let mut p = p; p.as_object_mut().unwrap().remove("scene"); p };
             super::poll(&gpu.device, &gpu.queue, &p, audio)
         };
         for (session, bytes, field) in [("bytes", true, "jpeg_b64"), ("text", false, "jpeg")] {
-            ask(session, bytes, true);
+            // The scene goes along until the worker has taken it (as the Studio's monitor does).
+            let mut sent = ask(session, bytes, true)["accepted"] == true;
             let start = std::time::Instant::now();
             let reply = loop {
-                let reply = ask(session, bytes, false);
-                if reply.get(field).is_some() || start.elapsed() > std::time::Duration::from_secs(20) {
+                let reply = ask(session, bytes, !sent);
+                sent = sent || reply["accepted"] == true;
+                if reply.get(field).is_some() || start.elapsed() > std::time::Duration::from_secs(90) {
                     break reply;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(30));
