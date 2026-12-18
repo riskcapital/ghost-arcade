@@ -43,7 +43,7 @@ suite('Native live composite preview', () => {
       let preview: any;
       const deadline = Date.now() + 20000;
       do {
-        preview = await send('frame_snapshot', { live_output: true, include_pixels: true, max_dim: 32 });
+        preview = await send('frame_snapshot', { metrics: true, live_output: true, include_pixels: true, max_dim: 32 });
         if (Buffer.from(preview.rgba_b64, 'base64').some((v, i) => i % 4 !== 3 && v > 100)) break;
         await new Promise(resolve => setTimeout(resolve, 100));
       } while (Date.now() < deadline);
@@ -53,9 +53,9 @@ suite('Native live composite preview', () => {
       expect(bytes.length).toBe(32 * 16 * 4);
       await send('stop');
       const before = await send('status');
-      const frozen = await send('frame_snapshot', { live_output: true, include_pixels: true, max_dim: 128 });
+      const frozen = await send('frame_snapshot', { metrics: true, live_output: true, include_pixels: true, max_dim: 128 });
       for (let i = 0; i < 3; i++) {
-        const next = await send('frame_snapshot', { live_output: true, include_pixels: true, max_dim: 128 });
+        const next = await send('frame_snapshot', { metrics: true, live_output: true, include_pixels: true, max_dim: 128 });
         expect(next.frame_index).toBe(frozen.frame_index);
         expect(next.rgba_b64).toBe(frozen.rgba_b64);
       }

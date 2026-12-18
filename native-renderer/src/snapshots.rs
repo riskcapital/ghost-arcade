@@ -328,7 +328,7 @@ impl App {
             }));
             return Ok(());
         };
-        let pending = pending.without_metrics();
+        let pending = if bool_at(&req.params, &["metrics"]).unwrap_or(false) { pending } else { pending.without_metrics() };
         let response_tx = self.response_tx.clone();
         let id = req.id;
         preview_workers::spawn(move || {
