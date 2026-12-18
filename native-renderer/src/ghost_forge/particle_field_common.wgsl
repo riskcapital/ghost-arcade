@@ -21,8 +21,8 @@ struct Field {
     phys: vec4f,       // gravity, floor y, bounce, damping
     goal: vec4f,       // mode, seek, morph (skeleton: thickness), spread (skeleton: topology)
     goal2: vec4f,     // seek damping, turn (skeleton: presence 0), breath, (skeleton: presence 1)
-    emit: vec4f,       // mode, life min, life max, radius
-    emit_c: vec4f,     // centre xyz, speed
+    emit: vec4f,       // mode (4 = on the target in bursts), life min, life max, radius
+    emit_c: vec4f,     // centre xyz (mode 4: x = burst gate), speed
     pal_a: vec4f,      // palette a, driver
     pal_b: vec4f,      // palette b, driver scale
     pal_c: vec4f,      // palette c, image share
@@ -44,7 +44,7 @@ struct Field {
     layer2: vec4f,     // height, relief, picture on, hold
     extra: vec4f,      // sphere trace distance, glass shadow transmission, core intensity, core count
     extra2: vec4f,     // core colour rgb, core size
-    loopv: vec4f,      // loop start time, blend share of the period, on, unused
+    loopv: vec4f,      // loop start time, blend share of the period, on, spark tint
     rect: vec4f,       // the picture's uv rect in its frame (x, y, w, h)
     deformation: vec4f, // family, amplitude, frequency, speed
     nuclei: array<vec4f, 48>,
