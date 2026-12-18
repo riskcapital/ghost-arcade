@@ -227,7 +227,12 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
           swarm: {
             count: stage.swarm.count, color: linearRgb(stage.swarm.color), glow: stage.swarm.glow,
             // 0..1 to metres (4 mm to 40 mm), and the current's strength.
-            size: 0.004 + 0.036 * stage.swarm.size, drift: stage.swarm.drift * 6, gravity: stage.swarm.gravity, lifetime: 12,
+            size: 0.004 + 0.036 * stage.swarm.size, drift: stage.swarm.drift * 6, gravity: stage.swarm.gravity, lifetime: stage.swarm.links ? 60 : stage.swarm.at ? 4 : 12,
+            ...(stage.swarm.links ? { links: stage.swarm.links } : {}),
+            // Held over a point on the output, `float` metres off the wall: the same unprojection as the orbs' spawn.
+            ...(stage.swarm.at
+              ? { center: unprojectAt(geo, stage.swarm.at, wall ? Math.min(Math.max(0.3, (geo.pane || 1) * 0.9), 0.3 + (stage.swarm.float ?? 0.6)) : Math.min(geo.deepest, 0.6)), spread: stage.swarm.spread ?? 0.4 }
+              : {}),
           },
         }
       : {}),
@@ -239,8 +244,12 @@ export function interactiveStageDescription(scene: InteractiveScene, motion?: Au
           goo: {
             count: stage.goo.count, finish: stage.goo.finish, colorA: linearRgb(stage.goo.colorA), colorB: linearRgb(stage.goo.colorB),
             glow: stage.goo.glow, sizeMin: 0.08 + 0.12 * stage.goo.size, sizeMax: 0.25 + 0.45 * stage.goo.size, cohesion: 1.4, gravity: [0, 0, 0],
+            ...(stage.goo.at ? { home: unprojectAt(geo, stage.goo.at, wall ? Math.min(Math.max(0.3, (geo.pane || 1) * 0.9), 0.3 + (stage.goo.float ?? 0)) : Math.min(geo.deepest, 0.6)) } : {}),
           },
         }
+      : {}),
+    ...(stage.shadows && stage.shadows.light > 0
+      ? { shadows: { light: stage.shadows.light, soft: stage.shadows.soft, azimuth: stage.shadows.azimuth, elevation: stage.shadows.elevation, color: linearRgb(stage.shadows.color) } }
       : {}),
     ...(stage.beams && stage.beams.count > 0
       ? { beams: { count: stage.beams.count, color: linearRgb(stage.beams.color), power: stage.beams.power, spread: stage.beams.spread, speed: stage.beams.speed, follow: stage.beams.follow } }

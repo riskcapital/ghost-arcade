@@ -14,6 +14,8 @@
     defaultApparitionStage,
     defaultStageBeams,
     defaultStageSwarm,
+    defaultStageShadows,
+    type StageShadows,
     defaultStageEmbers,
     defaultStageGoo,
     GOO_FINISHES,
@@ -67,6 +69,7 @@
     { value: 'obsidian', label: 'Volcanic obsidian' },
     { value: 'emissive', label: 'Glowing bands' },
     { value: 'soap', label: 'Soap film' },
+    { value: 'snow', label: 'Snow' },
   ];
   const TRACKING: { value: TrackingSource; label: string }[] = [
     { value: 'off', label: 'Touch and mouse' },
@@ -126,6 +129,11 @@
   function setSwarm(patch: Partial<StageSwarm>, step = false) {
     const base = stage.swarm ?? { ...defaultStageSwarm(), count: 0 };
     setStage({ swarm: { ...base, ...patch } }, step);
+  }
+  const shadows = $derived<StageShadows>(stage.shadows ?? { ...defaultStageShadows(), light: 0 });
+  function setShadows(patch: Partial<StageShadows>, step = false) {
+    const base = stage.shadows ?? { ...defaultStageShadows(), light: 0 };
+    setStage({ shadows: { ...base, ...patch } }, step);
   }
   const embers = $derived<StageEmbers>(stage.embers ?? { ...defaultStageEmbers(), count: 0 });
   const setEmbers = (patch: Partial<StageEmbers>, step = false) => setStage({ embers: { ...(stage.embers ?? { ...defaultStageEmbers(), count: 0 }), ...patch } }, step);
@@ -293,6 +301,31 @@
         <label class="row"><span>Weight</span>
           <input type="range" min="0" max="1" step="0.01" value={swarm.gravity} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setSwarm({ gravity: +e.currentTarget.value })} />
           <output>{Math.round(swarm.gravity * 100)}%</output>
+        </label>
+        <label class="row"><span>Lines</span>
+          <input type="range" min="0" max="1.5" step="0.05" value={swarm.links ?? 0} title="Join grains nearer than this with lines: a plexus (up to 160 grains)" onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setSwarm({ links: +e.currentTarget.value })} />
+          <output>{swarm.links ? `${swarm.links.toFixed(2)} m` : 'Off'}</output>
+        </label>
+      {/if}
+    {/if}
+
+    {#if catcher}
+      <div class="section">Shadows</div>
+      <label class="row"><span>Wall light</span>
+        <input type="range" min="0" max="1" step="0.01" value={shadows.light} title="A faint light on the real objects, with the shadows of everything floating in front cut out of it" onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setShadows({ light: +e.currentTarget.value })} />
+        <output>{shadows.light ? `${Math.round(shadows.light * 100)}%` : 'Off'}</output>
+      </label>
+      {#if shadows.light > 0}
+        <label class="row"><span>Softness</span>
+          <input type="range" min="0" max="1" step="0.01" value={shadows.soft} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setShadows({ soft: +e.currentTarget.value })} />
+          <output>{Math.round(shadows.soft * 100)}%</output>
+        </label>
+        <label class="row"><span>Light from</span>
+          <input type="range" min="-180" max="180" step="5" value={shadows.azimuth} onpointerdown={onstart} onkeydown={startKey} oninput={(e) => setShadows({ azimuth: +e.currentTarget.value })} />
+          <output>{compass(shadows.azimuth)}</output>
+        </label>
+        <label class="row"><span>Wall tone</span>
+          <input type="color" value={shadows.color} onfocus={onstart} oninput={(e) => setShadows({ color: e.currentTarget.value })} /><i></i>
         </label>
       {/if}
     {/if}
