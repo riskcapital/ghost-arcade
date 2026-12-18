@@ -743,6 +743,7 @@
   import { history, canUndo, canRedo, outputHistoryPatch, showHistoryRestore, type HistorySnapshot } from './lib/stores/history';
   import { selectedScreenId, selectedScreenMaskId, screenMaskPlacing } from './lib/stores/screens';
   import { clearAutosaveSnapshot, findAutosave, hasAutosave, readAutosave, writeAutosave } from './lib/storage/autosaveStore';
+  import { createAutosaveGate } from './lib/storage/autosaveGate';
   import { recentFiles } from './lib/stores/recentFiles';
   import { initLicense, destroyLicense } from './lib/stores/license';
   import { startUpdateChecker, stopUpdateChecker } from './lib/stores/updateChecker';
@@ -1667,6 +1668,8 @@
 
   // Auto-save & crash recovery state
   let autosaveInterval: ReturnType<typeof setInterval> | null = null;
+  /** The autosave gate's store subscriptions (released with the interval). */
+  let autosaveStoreWatch: Array<() => void> = [];
   // An autosave left by an earlier session that has not been recovered or
   // discarded yet. It is not this session's to clear.
   let autosaveFromEarlierSession = false;
@@ -1789,6 +1792,8 @@
       document.documentElement.classList.remove('native-primary-presenter');
       document.body.classList.remove('native-primary-presenter');
     }
+    for (const stop of autosaveStoreWatch) stop();
+    autosaveStoreWatch = [];
     if (autosaveInterval) {
       clearInterval(autosaveInterval);
       autosaveInterval = null;
@@ -2765,16 +2770,22 @@
     }
 
     // --- Auto-save interval: every 30 seconds ---
-    // A VJ show can have no mapping layers at all; its clips are worth keeping.
-    const hasVjClips = () => {
-      const vj = get(vjClipLauncher);
-      const anyClip = (grid: unknown) => Array.isArray(grid) && grid.some((row) => Array.isArray(row) && row.some(Boolean));
-      return anyClip(vj.clipGrid) || anyClip(vj.bankBClipGrid)
-        || (vj.blocks ?? []).some((block: any) => anyClip(block.clipGrid) || anyClip(block.bankBClipGrid));
-    };
+    // Edit signals for the autosave gate: any of these changing means the
+    // next tick must look; otherwise a clean, quiet project is not exported.
+    const autosaveGate = createAutosaveGate();
+    const touchAutosave = () => autosaveGate.touch();
+    let autosaveStep: unknown = null;
+    autosaveStoreWatch = [project, showTimeline, stage3dScene, vjClipLauncher, musicStudio, layerSequencer, keyframeTimeline,
+      projectionSimHistoryVersion, mediaRelinkVersion, vjEditVersion, automatedRecalls]
+      .map((store) => (store as { subscribe: (fn: () => void) => () => void }).subscribe(touchAutosave));
     autosaveInterval = setInterval(() => {
       // Nothing to recover while the recovery offer is still open.
       if (showRecoveryModal) return;
+      const step = history.currentStepId();
+      if (step !== autosaveStep || hasPendingHistorySnapshot() || studioUnrecordedEdit) autosaveGate.touch();
+      autosaveStep = step;
+      const now = Date.now();
+      if (!autosaveGate.shouldCheck(now)) return;
       // One export serves both the check and the autosave written below.
       let parts: ProjectDirtyParts | undefined;
       try {
@@ -2786,12 +2797,15 @@
       // Only unsaved work is worth recovering. Writing the autosave every
       // 30 s regardless (and clearing it only on Save or New) meant nearly
       // every launch offered to recover a project that had been saved.
-      if (!refreshUnsavedChanges(parts)) {
+      const dirty = refreshUnsavedChanges(parts);
+      autosaveGate.checked(now, dirty);
+      if (!dirty) {
         if (!autosaveFromEarlierSession) clearAutosave();
         return;
       }
-      const proj = get(project);
-      if (proj.layers.length > 0 || hasVjClips()) {
+      // Any unsaved work is kept, not only work with layers or VJ clips: a
+      // show-only, Stage-only or Studio-only project is recoverable too.
+      {
         autosaveFromEarlierSession = false;
         // A project too large for localStorage (a p5.js sketch carrying its
         // sounds, a Stage 3D scene with an inline model) is kept whole in
