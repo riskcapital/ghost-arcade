@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { get } from 'svelte/store';
-import { forgeSplatHandoff, forgeSplatLoadFor, forgeSplatLoads, parseForgeSplatLoad, setForgeSplatLoads, type ForgeSplatLoad } from './forgeSplatLoads';
+import { forgeSplatHandoff, forgeSplatLoadFor, forgeSplatLoads, parseForgeSplatLoad, setForgeSplatLoads, type ForgeSplatLoad, forgeSplatWantsPreload } from './forgeSplatLoads';
 
 const loading = (path: string, progress = 0.3): ForgeSplatLoad => ({ state: 'loading', path, stage: 'read', progress });
 const ready = (path: string): ForgeSplatLoad => ({ state: 'ready', path, points: 1000 });
@@ -60,5 +61,16 @@ describe('forge splat hand-off', () => {
     expect(parseForgeSplatLoad({ path: '/a.ply', state: 'ready', points: 1000 })).toEqual(ready('/a.ply'));
     expect(parseForgeSplatLoad({ state: 'ready' })).toBeNull();
     expect(parseForgeSplatLoad('ready')).toBeNull();
+  });
+});
+
+describe('a Splat file that failed to read', () => {
+  it('is not asked for again every frame (no retry loop, no flicker)', () => {
+    expect(forgeSplatWantsPreload(forgeSplatHandoff({ preloads: true, onForge: false, load: { path: '/a.ply', state: 'failed' } as never }))).toBe(false);
+    expect(forgeSplatWantsPreload(forgeSplatHandoff({ preloads: true, onForge: false, load: null }))).toBe(true);
+    expect(forgeSplatWantsPreload(forgeSplatHandoff({ preloads: true, onForge: true, load: null }))).toBe(false);
+    // The sync asks through it.
+    const src = readFileSync('src/lib/sync/nativeRendererSync.ts', 'utf8');
+    expect(src).toContain('if (forgeSplatWantsPreload(handoff)) this.wantForgeSplatPreload');
   });
 });

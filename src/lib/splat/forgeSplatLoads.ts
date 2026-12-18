@@ -69,3 +69,13 @@ export function forgeSplatHandoff(input: { preloads: boolean; onForge: boolean; 
   if (!input.preloads || input.onForge || input.load?.state === 'ready') return 'forge';
   return input.load?.state === 'failed' ? 'points' : 'preload';
 }
+
+/**
+ * Whether to (keep) asking the core to read the file ahead: only while it is
+ * on its way. A read that failed is not asked for again every frame (the core
+ * would start it over each time, and the status would flicker); the layer
+ * stays on the point renderer.
+ */
+export function forgeSplatWantsPreload(handoff: 'forge' | 'preload' | 'points'): boolean {
+  return handoff === 'preload';
+}

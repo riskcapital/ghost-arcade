@@ -163,7 +163,7 @@ import {
 import { model3dApparitionSourceId, model3dUsesApparition, setModel3dMeshDiagonal } from '$lib/renderer/model3dApparition';
 import { splatClassicOnlyReason, splatForgeMaxSplats, splatUsesForge } from '$lib/splat/splatForge';
 import { apparitionAvailable } from '$lib/features';
-import { forgeSplatHandoff, forgeSplatLoadFor, forgeSplatLoads } from '$lib/splat/forgeSplatLoads';
+import { forgeSplatHandoff, forgeSplatLoadFor, forgeSplatLoads, forgeSplatWantsPreload } from '$lib/splat/forgeSplatLoads';
 import {
   buildSmoke3DNativeComputeGraph,
   buildSmoke3DNativePrecompileCommands,
@@ -2192,7 +2192,7 @@ export class NativeRendererSync {
       onForge: this.forgeSplatOnForge(layer.id),
       load: forgeSplatLoadFor(get(forgeSplatLoads), layer.id, path),
     });
-    if (handoff !== 'forge') this.wantForgeSplatPreload(layer.id, path, splatForgeMaxSplats(content));
+    if (forgeSplatWantsPreload(handoff)) this.wantForgeSplatPreload(layer.id, path, splatForgeMaxSplats(content));
     return handoff === 'forge';
   }
 
