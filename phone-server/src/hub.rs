@@ -115,6 +115,9 @@ pub struct Hub {
     capabilities: Option<Value>,
     /// Who the desktop is and what a linked iPad may do (its sync's `link`), checked.
     link: Option<Value>,
+    /// Whether the desktop has sent a project yet: until then `project` is a stand-in, and a sync
+    /// says so (`pending`) so a linked iPad waits for the real one.
+    desktop_synced: bool,
     media: Value,
     vj_clips: Option<Value>,
     compositions: Value,
@@ -345,6 +348,7 @@ impl Hub {
             })),
             capabilities: None,
             link: None,
+            desktop_synced: false,
             media: json!([]),
             vj_clips: None,
             compositions: json!([]),
@@ -704,6 +708,9 @@ impl Hub {
         if let Some(c) = &self.capabilities {
             out.insert("capabilities".into(), c.clone());
         }
+        if !self.desktop_synced {
+            out.insert("pending".into(), Value::Bool(true));
+        }
         if let Some(l) = &self.link {
             out.insert("link".into(), l.clone());
             out.insert("desktopOnline".into(), Value::Bool(self.desktop.is_some()));
@@ -734,12 +741,15 @@ impl Hub {
                         self.close(d, 4409, "host replaced", Duration::from_secs(30));
                     }
                 self.desktop = Some(sender);
+                // A desktop (re)starting may have another project: what is kept is a stand-in until it syncs.
+                self.desktop_synced = false;
                 self.reply(sender, &json!({ "type": "desktop_registered" }));
                 self.send_studio_peers();
                 eprintln!("[*] Desktop client registered");
             }
             "sync" => {
                 self.project = msg.get("project").cloned();
+                self.desktop_synced = true;
                 self.capabilities = clean_capabilities(msg.get("capabilities"));
                 self.link = clean_link(msg.get("link"));
                 let out = self.sync_message();

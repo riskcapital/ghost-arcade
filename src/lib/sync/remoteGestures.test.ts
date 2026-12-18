@@ -37,6 +37,10 @@ describe('iPad mapping gestures on the desktop (sidecar M0)', () => {
     r.g.begin({ gestureId: 'g', layerId: 'L', base: stale });
     expect(r.depth()).toBe(0);
     expect(r.sent.at(-1)).toMatchObject({ type: 'mapping_edit_conflict', gestureId: 'g', layerId: 'L', base: mapGeometrySignature(layer()) });
+    // Its points, already on their way, are not applied; other gestures' and plain edits are.
+    expect(r.g.accepts({ gestureId: 'g' })).toBe(false);
+    expect(r.g.accepts({ gestureId: 'other' })).toBe(true);
+    expect(r.g.accepts({})).toBe(true);
   });
 
   it('a gesture whose commit is lost ends by itself, and a dropped link ends them all', () => {

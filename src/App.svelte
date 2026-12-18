@@ -4903,7 +4903,10 @@
   }
   /** Phone apps already named in the log (a phone asks for capabilities until it is answered). */
   const phoneClientsLogged=new Set<string>();
+  /** Mapping edits a linked iPad sends as part of a gesture (dropped when that gesture was refused). */
+  const GESTURE_EDITS = new Set(['control_point', 'mesh_point', 'mesh_bezier', 'mesh_tangents', 'layer_mask', 'warp_mode', 'mesh_resize']);
   function handleServerMessage(msg: { type: string; [key: string]: unknown }) {
+    if (GESTURE_EDITS.has(msg.type) && !remoteGestures.accepts(msg)) return;
     switch (msg.type) {
       case 'client_count':
         clientCount = msg.count as number;
@@ -5990,6 +5993,10 @@
   $: phoneLinkedStore.set(phoneLinked);
 
   $: if (phoneLinked && $project) {
+    schedulePhoneProjectSync();
+  }
+  // A Screen opening or closing changes the outputs and scan permission a linked iPad is told (linkInfo).
+  $: if (phoneLinked && $openScreenOutputList) {
     schedulePhoneProjectSync();
   }
 

@@ -242,8 +242,12 @@ let projectState = {
 let desktopCapabilities = null;
 // Who the desktop is and what the linked iPad may do (its sync's `link`), checked and passed on.
 let desktopLinkInfo = null;
+// Whether the desktop has sent a project yet. Until then projectState is an empty stand-in: a
+// linked iPad is told so (pending) and waits for the real one instead of taking it as an empty desktop.
+let desktopSynced = false;
 function syncMessage() {
   const out = desktopCapabilities ? { type: 'sync', project: projectState, capabilities: desktopCapabilities } : { type: 'sync', project: projectState };
+  if (!desktopSynced) out.pending = true;
   // A linked iPad trusts a snapshot only while the desktop that sent it is still here.
   if (desktopLinkInfo) { out.link = desktopLinkInfo; out.desktopOnline = !!desktopClient && desktopClient.readyState === 1; }
   return out;
@@ -606,6 +610,8 @@ function handleMessage(sender, msg) {
       }
       if (desktopClient && desktopClient !== sender) desktopClient.close(4409, 'host replaced');
       desktopClient = sender;
+      // A desktop (re)starting may have another project: what is kept is a stand-in until it syncs.
+      desktopSynced = false;
       sender.send(JSON.stringify({ type: 'desktop_registered' }));
       sendStudioPeers();
       console.log('[*] Desktop client registered');
@@ -614,6 +620,7 @@ function handleMessage(sender, msg) {
     case 'sync':
       // Desktop sends full state update
       projectState = msg.project;
+      desktopSynced = true;
       desktopCapabilities = cleanCapabilities(msg.capabilities);
       desktopLinkInfo = cleanLinkInfo(msg.link);
       // Broadcast to all other clients

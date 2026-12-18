@@ -19,6 +19,8 @@ export const GESTURE_TIMEOUT_MS = 10_000;
 
 export class RemoteGestures {
   private open = new Map<string, { layerId: string; timer: ReturnType<typeof setTimeout> }>();
+  /** Gestures refused as conflicts (newest last, bounded): their point edits are dropped. */
+  private refused = new Set<string>();
   constructor(private hooks: Hooks) {}
 
   get count() { return this.open.size; }
@@ -30,10 +32,21 @@ export class RemoteGestures {
     const now = mapGeometrySignature(layer);
     if (!layer || (typeof msg.base === 'string' && msg.base && msg.base !== now)) {
       this.hooks.send({ type: 'mapping_edit_conflict', gestureId, layerId, base: now, gone: !layer });
+      this.refused.add(gestureId);
+      if (this.refused.size > 64) this.refused.delete(this.refused.values().next().value as string);
       return;
     }
     this.hooks.begin();
     this.open.set(gestureId, { layerId, timer: setTimeout(() => this.commit({ gestureId }), GESTURE_TIMEOUT_MS) });
+  }
+
+  /**
+   * Whether an edit may be applied: not when it belongs to a gesture refused as a conflict (the iPad
+   * sends its points right behind the begin, before it hears the answer). Edits without a gesture
+   * (older iPads, phones) always may.
+   */
+  accepts(msg: { gestureId?: unknown }): boolean {
+    return typeof msg.gestureId !== 'string' || !this.refused.has(msg.gestureId);
   }
 
   commit(msg: { gestureId?: unknown }) {
