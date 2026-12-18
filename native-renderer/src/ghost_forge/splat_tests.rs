@@ -601,6 +601,45 @@ fn splat_4d_motion_preview() {
     assert!(scoped.is_none(), "validation error: {scoped:?}");
 }
 
+/// Point Density: a lower count asked of a Splat layer reads the file again
+/// at that count (the cloud drawing now stays until it is on the GPU).
+#[test]
+fn splat_point_density_takes_effect() {
+    let Some(gpu) = test_gpu() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("ga-splat-density-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = dir.join("density.ply");
+    std::fs::copy(format!("{}/assets/default-scan.ply", env!("CARGO_MANIFEST_DIR")), &a).unwrap();
+    let a = a.to_string_lossy().to_string();
+    let (width, height) = (160u32, 90u32);
+    let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
+    let out = output(&gpu, width, height);
+    let view = out.create_view(&Default::default());
+    let scene = |max: u32| {
+        let mut scan = scan_params(1.55, 1.68);
+        scan["path"] = json!(a.clone());
+        scan["maxSplats"] = json!(max);
+        desc(&Shot::lit(KEY_LEFT), &scan)
+    };
+    let settle = |layer: &mut ForgeLayer, max: u32| {
+        let start = std::time::Instant::now();
+        loop {
+            render(&gpu, layer, &scene(max), &view, 1);
+            let status = layer.splat_load_status().unwrap();
+            if status["state"].as_str() == Some("ready") { return status["points"].as_u64().unwrap(); }
+            assert!(start.elapsed().as_secs() < 60, "never loaded: {status}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    assert_eq!(settle(&mut layer, 170_000), 170_000);
+    let fewer = settle(&mut layer, 20_000);
+    assert!(fewer <= 40_000, "Point Density 20000 still draws {fewer} points");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Loading order: the app's preload and the Forge layer that then asks for
 /// the same file share one read; a layer reports it loading, then ready
 /// once on the GPU; a new file loads behind the old cloud, which keeps

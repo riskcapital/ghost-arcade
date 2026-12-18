@@ -633,7 +633,7 @@ impl SplatLoad {
     /// Whether this read can stand in for one of `max` Gaussians: it reads
     /// at least as many, or it holds the whole file. A finished read of far
     /// more than asked (a lower Point Density) is not used.
-    fn serves(&self, max: usize) -> bool {
+    pub(crate) fn serves(&self, max: usize) -> bool {
         match self.ready() {
             Ok(Some(cloud)) => {
                 let complete = cloud.gaussians.len() as u64 >= cloud.source_count;
