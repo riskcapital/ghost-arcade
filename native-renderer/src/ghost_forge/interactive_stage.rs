@@ -43,6 +43,10 @@ pub(crate) const MAX_TOUCHES: usize = 8;
 /// Shell sphere: rings x segments (smooth enough for a mirror at 1080p).
 const RINGS: u32 = 20;
 const SEGMENTS: u32 = 32;
+/// Small orbs (snow, sand, marbles under 7 cm): a lighter shell, a sixth of the triangles.
+const RINGS_LO: u32 = 8;
+const SEGMENTS_LO: u32 = 12;
+const SMALL_ORB: f32 = 0.07;
 /// Band ring: segments around x tube sides.
 const BAND_SEGMENTS: u32 = 40;
 const BAND_SIDES: u32 = 4;
@@ -206,6 +210,8 @@ pub(crate) struct Orbs {
     pub(crate) bounce: f32,
     pub(crate) friction: f32,
     pub(crate) finish: OrbFinish,
+    /// Snow: what melts it away (then it falls afresh): 1 the beat, 2 a touch, 3 either, 0 never.
+    pub(crate) melt: u8,
     pub(crate) glow: Vec3,
     /// Seconds an orb lives before it shrinks out and falls in again (0: forever).
     pub(crate) lifetime: f32,
@@ -307,6 +313,8 @@ pub(crate) struct Swarm {
     /// (the stage's frame; the app puts it over an object, in front of the
     /// wall): a spirit drifting there. None: over the whole stage.
     pub(crate) home: Option<(Vec3, f32)>,
+    /// Held as a spectral figure rather than a cloud.
+    pub(crate) figure: bool,
 }
 
 /// The stage's moving beams: narrow spots from above that sweep the stage
@@ -392,6 +400,7 @@ impl Settings {
             bounce: num(o, "bounce", 0.0, 0.98, 0.55),
             friction: num(o, "friction", 0.0, 1.0, 0.25),
             finish: OrbFinish::parse(o.get("finish").and_then(Value::as_str).unwrap_or("mercury")),
+            melt: match o.get("melt").and_then(Value::as_str).unwrap_or("either") { "never" => 0, "beat" => 1, "touch" => 2, _ => 3 },
             glow: vec3(o.get("glow"), [0.2, 2.6, 3.2]),
             spawn: (vec3(spawn.get("center"), [0.0, h * 0.42, 0.45]), vec3(spawn.get("extent"), [w * 0.4, h * 0.06, 0.3])),
         };
@@ -449,6 +458,7 @@ impl Settings {
                     gravity: num(w, "gravity", 0.0, 1.0, 0.25),
                     lifetime: num(w, "lifetime", 1.0, 60.0, 12.0),
                     home: w.get("center").and_then(Value::as_array).filter(|a| a.len() >= 3).map(|_| (vec3(w.get("center"), [0.0; 3]), num(w, "spread", 0.05, 2.0, 0.4))),
+                    figure: w.get("form").and_then(Value::as_str) == Some("figure"),
                 }
             },
             embers: {
@@ -462,6 +472,7 @@ impl Settings {
                     gravity: num(w, "rise", 0.0, 1.0, 0.18),
                     lifetime: num(w, "lifetime", 0.5, 20.0, 3.5),
                     home: None,
+                    figure: false,
                 }
             },
             goo: v.get("goo").filter(|g| g.get("count").and_then(Value::as_f64).unwrap_or(0.0) > 0.0).cloned(),
@@ -617,14 +628,16 @@ impl Settings {
         // light; the catchers skip it), so the projector throws no key or
         // rim onto the real wall. Firelight and beams below do reach them.
         if catcher {
-            for light in lights.iter_mut() { light.softness = -light.softness.abs(); }
+            // Their shadows would only fall on the effects themselves: no shadow maps for them
+            // (the wall light below throws the shadows that matter, onto the objects).
+            for light in lights.iter_mut() { light.softness = -light.softness.abs(); light.casts_shadow = false; }
             // The wall light: a soft, even throw over the objects (an effect
             // light, so the catchers take it), the floating things' shadows
             // cut out of it. First in the list, so it always has a shadow map.
             if let Some(w) = &self.shadows {
                 let (az, el) = (w.dir.0.to_radians(), w.dir.1.to_radians());
                 let from = at(az.sin() * el.cos() * 2.6, az.cos() * el.cos() * 2.6 * 0.6 + el.sin() * 0.8, 2.6);
-                let mut wall = spot(from, at(0.0, -0.05, 0.0), w.color, 1.0 * w.light, 0.95, 0.0, 1.0);
+                let mut wall = spot(from, at(0.0, -0.05, 0.0), w.color, 1.5 * w.light, 0.95, 0.0, 1.0);
                 wall.softness = 0.8 + 4.0 * w.soft;
                 lights.insert(0, wall);
             }
@@ -1042,23 +1055,28 @@ fn relief_backdrop(s: &Settings) -> Vec<Face> {
 }
 
 /// A unit sphere (positions = normals) and a thin ring about its equator.
-fn templates() -> (Vec<[f32; 4]>, Vec<u32>, Vec<[f32; 4]>, Vec<u32>) {
+fn sphere(rings: u32, segments: u32) -> (Vec<[f32; 4]>, Vec<u32>) {
     let mut shell = Vec::new();
-    for r in 0..=RINGS {
-        let th = std::f32::consts::PI * r as f32 / RINGS as f32;
-        for s in 0..=SEGMENTS {
-            let ph = std::f32::consts::TAU * s as f32 / SEGMENTS as f32;
+    for r in 0..=rings {
+        let th = std::f32::consts::PI * r as f32 / rings as f32;
+        for s in 0..=segments {
+            let ph = std::f32::consts::TAU * s as f32 / segments as f32;
             shell.push([th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin(), 0.0]);
         }
     }
     let mut shell_idx = Vec::new();
-    for r in 0..RINGS {
-        for s in 0..SEGMENTS {
-            let a = r * (SEGMENTS + 1) + s;
-            let b = a + SEGMENTS + 1;
+    for r in 0..rings {
+        for s in 0..segments {
+            let a = r * (segments + 1) + s;
+            let b = a + segments + 1;
             shell_idx.extend([a, b, a + 1, a + 1, b, b + 1]);
         }
     }
+    (shell, shell_idx)
+}
+
+fn templates() -> (Vec<[f32; 4]>, Vec<u32>, Vec<[f32; 4]>, Vec<u32>) {
+    let (shell, shell_idx) = sphere(RINGS, SEGMENTS);
     let mut band = Vec::new();
     let (major, minor) = (1.012f32, 0.032f32);
     for s in 0..=BAND_SEGMENTS {
@@ -1123,6 +1141,8 @@ pub(crate) const MAX_PLEXUS: u32 = 160;
 
 struct OrbBuffers {
     count: u32,
+    /// The light shell (small orbs).
+    small: bool,
     balls: wgpu::Buffer,
     prev: wgpu::Buffer,
     step: wgpu::BindGroup,
@@ -1150,6 +1170,9 @@ pub(crate) struct Engine {
     shell_idx: Vec<u32>,
     band_idx: Vec<u32>,
     shell_verts: u32,
+    shell_t_lo: wgpu::Buffer,
+    shell_idx_lo: Vec<u32>,
+    shell_verts_lo: u32,
     band_verts: u32,
     blocks: wgpu::Buffer,
     /// What the orbs collide with (faces, wall, floor, plane, aspect): a
@@ -1176,6 +1199,8 @@ pub(crate) struct Engine {
     /// This frame's glass: lift, and whether the blocks and the orbs are crystal.
     glass_frame: Option<(f32, bool, bool)>,
     last_time: Option<f32>,
+    /// Snow melting away: 0 settled, rising to 1 (gone), then it falls afresh.
+    melt: f32,
     pub(crate) stepped: u32,
 }
 
@@ -1226,6 +1251,9 @@ impl Engine {
             shell_t: storage("Interactive Orb Shell", &shell),
             band_t: storage("Interactive Orb Band", &band),
             shell_verts: shell.len() as u32,
+            shell_t_lo: storage("Interactive Orb Shell (small)", &sphere(RINGS_LO, SEGMENTS_LO).0),
+            shell_idx_lo: sphere(RINGS_LO, SEGMENTS_LO).1,
+            shell_verts_lo: sphere(RINGS_LO, SEGMENTS_LO).0.len() as u32,
             band_verts: (band.len() / 2) as u32,
             shell_idx,
             band_idx,
@@ -1245,6 +1273,7 @@ impl Engine {
             glass: std::cell::RefCell::new(None),
             glass_frame: None,
             last_time: None,
+            melt: 0.0,
             stepped: 0,
         }
     }
@@ -1280,7 +1309,7 @@ impl Engine {
         self.world = groups.into_iter().filter(|g| !g.3.is_empty()).map(|(surface, backdrop, v, i)| (GpuMesh::new(device, &v, &i), surface, backdrop)).collect();
     }
 
-    fn rebuild_orbs(&mut self, device: &wgpu::Device, count: u32) {
+    fn rebuild_orbs(&mut self, device: &wgpu::Device, count: u32, small: bool) {
         let ball_bytes = 64u64;
         let mut init = vec![[0.0f32; 16]; count.max(1) as usize];
         // Born staggered, so they rain in rather than pop in together.
@@ -1308,7 +1337,8 @@ impl Engine {
                 generation: 0,
             }
         };
-        let shell = mesh("Interactive Orb Shells", self.shell_verts, &self.shell_idx);
+        let (shell_t, shell_idx, shell_verts) = if small { (&self.shell_t_lo, &self.shell_idx_lo, self.shell_verts_lo) } else { (&self.shell_t, &self.shell_idx, self.shell_verts) };
+        let shell = mesh("Interactive Orb Shells", shell_verts, shell_idx);
         let ring = mesh("Interactive Orb Bands", self.band_verts, &self.band_idx);
         let group = |pipeline: &wgpu::ComputePipeline, entries: &[(u32, &wgpu::Buffer)]| device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None, layout: &pipeline.get_bind_group_layout(0),
@@ -1316,9 +1346,9 @@ impl Engine {
         });
         let step = group(&self.step, &[(0, &self.params), (1, &balls), (2, &prev), (3, &self.blocks), (8, &self.stamps), (9, &self.stamp_head)]);
         let trail = group(&self.skin_trail, &[(0, &self.params), (8, &self.stamps), (10, &self.trails.vertices)]);
-        let skin = group(&self.skin_shell, &[(0, &self.params), (1, &balls), (4, &self.shell_t), (6, &shell.vertices)]);
+        let skin = group(&self.skin_shell, &[(0, &self.params), (1, &balls), (4, shell_t), (6, &shell.vertices)]);
         let band = group(&self.skin_band, &[(0, &self.params), (1, &balls), (5, &self.band_t), (7, &ring.vertices)]);
-        self.orbs = Some(OrbBuffers { count, balls, prev, step, skin, band, shell, ring, trail });
+        self.orbs = Some(OrbBuffers { count, small, balls, prev, step, skin, band, shell, ring, trail });
         self.buffers_gen += 1;
     }
 
@@ -1335,8 +1365,9 @@ impl Engine {
             self.mesh_key = Some(mesh);
         }
         let count = s.orbs.count.min(MAX_ORBS);
-        if self.orbs.as_ref().map(|o| o.count) != Some(count) {
-            self.rebuild_orbs(device, count);
+        let small = s.orbs.finish == OrbFinish::Snow || s.orbs.radius < SMALL_ORB;
+        if self.orbs.as_ref().map(|o| (o.count, o.small)) != Some((count, small)) {
+            self.rebuild_orbs(device, count, small);
         }
         self.glass_frame = Some((s.lift(), s.surface == Surface::CrystalGlass || s.faces.iter().any(|f| f.surface == Some(Surface::CrystalGlass)), s.orbs.finish == OrbFinish::Crystal));
         let dt = self.last_time.map_or(1.0 / 60.0, |t| time - t);
@@ -1345,6 +1376,20 @@ impl Engine {
         let h = dt / SUBSTEPS as f32;
         let (w, hgt) = (WALL_HEIGHT * s.aspect, WALL_HEIGHT);
         let pulse = if s.motion.active { s.motion.pulse } else { 0.0 };
+        // Snow melts away on a strong beat or a touch (as set), over a second
+        // and a half, then falls afresh and builds up again.
+        let flakes = s.orbs.finish == OrbFinish::Snow;
+        if flakes {
+            let beat = s.orbs.melt & 1 != 0 && pulse > 0.75;
+            let touched = s.orbs.melt & 2 != 0 && !s.touches.is_empty();
+            if self.melt > 0.0 || beat || touched { self.melt += dt / 1.5; }
+            if self.melt >= 1.0 {
+                self.melt = 0.0;
+                self.rebuild_orbs(device, count, true);
+            }
+        } else {
+            self.melt = 0.0;
+        }
         let (plane_n, plane_o) = s.plane.map_or(([0.0; 3], 0.0), |p| p);
         let (floor_top, floor_depth) = s.floor.unwrap_or((-1e4, -1e4));
         let o = &s.orbs;
@@ -1357,7 +1402,7 @@ impl Engine {
             middle: [s.center[0], s.center[1], s.center[2], s.radius],
             spawn_c: [o.spawn.0[0], o.spawn.0[1], o.spawn.0[2], o.bounce],
             spawn_e: [o.spawn.1[0], o.spawn.1[1], o.spawn.1[2], o.friction],
-            look: [s.lift(), self.shell_verts as f32, self.band_verts as f32, o.radius],
+            look: [s.lift(), if self.orbs.as_ref().is_some_and(|b| b.small) { self.shell_verts_lo } else { self.shell_verts } as f32, self.band_verts as f32, o.radius],
             drive: [pulse * 14.0, o.variety, 0.35, o.lifetime],
             input: [s.touches.len().min(MAX_TOUCHES) as f32, s.wet, STAMP_VERTS as f32, if s.wet > 0.0 { STAMPS as f32 } else { 0.0 }],
             touch: {
@@ -1369,7 +1414,8 @@ impl Engine {
                 }
                 t
             },
-            flags: [0.0; 4],
+            // w: snow flakes (1 + how far melted).
+            flags: [0.0, 0.0, 0.0, if flakes { 1.0 + self.melt.min(0.999) } else { 0.0 }],
         };
         self.update_swarm(device, queue, encoder, s, &params, h, 0);
         self.update_swarm(device, queue, encoder, s, &params, h, 1);
@@ -1403,7 +1449,7 @@ impl Engine {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Interactive Orbs Skin"), timestamp_writes: None });
         pass.set_pipeline(&self.skin_shell);
         pass.set_bind_group(0, &orbs.skin, &[]);
-        pass.dispatch_workgroups((count * self.shell_verts).div_ceil(64), 1, 1);
+        pass.dispatch_workgroups((count * if orbs.small { self.shell_verts_lo } else { self.shell_verts }).div_ceil(64), 1, 1);
         if o.finish.materials(o.glow).1.is_some() {
             pass.set_pipeline(&self.skin_band);
             pass.set_bind_group(0, &orbs.band, &[]);
@@ -1511,7 +1557,7 @@ impl Engine {
         p.look = [s.lift(), GRAIN.len() as f32, 0.0, w.size];
         p.drive = [base.drive[0] * 0.6, 0.6, if plexus { s.links } else { 0.0 }, w.lifetime];
         p.input[3] = 0.0;
-        p.flags = [1.0, w.drift, 0.4, 0.0];
+        p.flags = [1.0, w.drift, 0.4, if w.figure && w.home.is_some() { -1.0 } else { 0.0 }];
         queue.write_buffer(&self.swarm_params[which], 0, bytemuck::bytes_of(&p));
         if h > 0.0 {
             for _ in 0..SUBSTEPS {
