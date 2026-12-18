@@ -541,6 +541,14 @@ struct RenderState {
     native_recorder: Option<mac_video_recorder::MacVideoRecorder>,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     native_recorder_error: Option<String>,
+    /// A take being stopped: draining its last captures and finalizing the
+    /// file while the render loop keeps going (outputs/record_stop.rs).
+    #[cfg(target_os = "windows")]
+    native_recording_stop: Option<outputs::RecordingStopJob<windows_video_encoder::WindowsVideoEncoder>>,
+    #[cfg(target_os = "macos")]
+    native_recording_stop: Option<outputs::RecordingStopJob<mac_video_recorder::MacVideoRecorder>>,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    native_recording_stop_seq: u64,
     /// Syphon / Spout sender published by the core itself (texture_share.rs).
     texture_share: texture_share::TextureShare,
     /// Program picture for the core's own pixel-map output (pixelmap_out).

@@ -529,7 +529,7 @@ impl App {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             "native_recording_state" => Ok(self
                 .renderer
-                .as_ref()
+                .as_mut()
                 .map(RenderState::native_recording_state)
                 .unwrap_or_else(|| json!({ "available": false, "active": false }))),
             "set_output_window" => {
