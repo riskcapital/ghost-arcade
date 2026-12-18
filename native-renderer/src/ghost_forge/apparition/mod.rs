@@ -310,7 +310,7 @@ impl Kernel {
         Ok(Self { spec: spec.clone(), mesh: GpuMesh { vertices, indices, index_count: 0, generation: 0 }, pipeline, group, uniforms })
     }
 
-    pub(crate) fn dispatch(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, words: &[u32; UNIFORM_WORDS], count: u32) {
+    pub(crate) fn dispatch(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, words: &[u32; UNIFORM_WORDS], count: u32, timing: &str) {
         let count = count.min(self.spec.capacity);
         let next_count = match self.spec.kind {
             MeshKind::Strip => count * self.spec.steps * (self.spec.lanes - 1) * 6,
@@ -325,7 +325,9 @@ impl Kernel {
             return;
         }
         queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(words));
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Apparition kernel"), ..Default::default() });
+        // Timed per mesh (`apparition-mesh-<i>`), so the Studio can show each block's GPU cost.
+        let slot = crate::pass_timing::slot(timing);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Apparition kernel"), timestamp_writes: crate::pass_timing::compute_writes(&slot) });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
         match self.spec.kind {
@@ -357,6 +359,8 @@ pub(crate) fn uniforms(spec: &Spec, motion: [f32; 4], time: f32, dt: f32, core: 
     }
     w
 }
+
+const MESH_TIMING: [&str; 8] = ["apparition-mesh-0", "apparition-mesh-1", "apparition-mesh-2", "apparition-mesh-3", "apparition-mesh-4", "apparition-mesh-5", "apparition-mesh-6", "apparition-mesh-7"];
 
 /// One layer's live bundle.
 #[derive(Default)]
@@ -405,7 +409,7 @@ impl Runtime {
             let words = uniforms(spec, motion, time, dt, core, i as u32, &shape, frame);
             kernel.spec.material = shape.material;
             kernel.spec.shadow = shape.shadow;
-            kernel.dispatch(queue, encoder, &words, shape.count);
+            kernel.dispatch(queue, encoder, &words, shape.count, MESH_TIMING.get(i).copied().unwrap_or("apparition-mesh"));
         }
     }
 

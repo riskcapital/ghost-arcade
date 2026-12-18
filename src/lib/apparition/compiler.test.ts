@@ -82,6 +82,17 @@ const soundKit = buildGraph('sound-kit-1', 'Sound Kit 1', [
   ['st', 'spot.intensity'], ['li', 'cam.orbit'],
 ]);
 
+/** Picture effects (feedback, warp, custom 2D over the spectrum) and a custom SDF drawn as a lit surface with custom shading. */
+const pictureKit = buildGraph('picture-kit-1', 'Picture Kit 1', [
+  ['shape', 'customMagic', { mode: 'sdf' }], ['skin', 'customMagic', { mode: 'surface' }], ['surf', 'sdfSurface'],
+  ['fb', 'feedback'], ['wp', 'warp', { mode: '1' }], ['rd', 'customMagic'], ['fft', 'spectrumPicture'], ['live', 'livePicture', { layer: 'Camera' }],
+  ['bs', 'beatStems'], ['key', 'spotlight'], ['out', 'output'],
+], [
+  ['shape.field', 'surf.field'], ['surf', 'out.meshA'], ['skin.material', 'out.materialA'], ['key', 'out.lights'],
+  ['rd', 'fb.in'], ['fb', 'wp.in'], ['wp', 'out.picture'], ['fft', 'rd.picture'],
+  ['bs.kick', 'rd.d'], ['bs.bass', 'fb.zoom'], ['bs.vocal', 'shape.b'],
+]);
+
 describe('the Apparition Studio compiler', () => {
   it('writes literals WGSL accepts', () => {
     expect([lit(1), lit(-2), lit(0.25), lit(1e-7), lit(NaN)]).toEqual(['1.0', '-2.0', '0.25', '0.0', '0.0']);
@@ -94,7 +105,7 @@ describe('the Apparition Studio compiler', () => {
   });
 
   it('compiles every template and graphs that use every node, fast', () => {
-    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit];
+    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
     expect(NODE_DEFS.filter((d) => !used.has(d.type)).map((d) => d.type)).toEqual([]);
     mkdirSync(FIXTURES, { recursive: true });

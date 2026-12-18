@@ -12,6 +12,8 @@ export type PortType =
   // The particle field: the system, and what feeds it.
   | 'ink' | 'inkShadow' | 'inkFigure' | 'inkLighting' | 'inkCamera' | 'inkTerrain' | 'inkArchitecture' | 'inkTraffic' | 'inkSky' | 'inkWeather' | 'inkPrint' | 'inkMusic'
   | 'pfield' | 'pemit' | 'pforce' | 'prender' | 'pfinish' | 'pquality'
+  // A picture (2D effects).
+  | 'texture'
   // A reroute dot: whatever runs through it.
   | 'any';
 export type Family = 'ink' | 'world' | 'particle' | 'form' | 'deform' | 'look' | 'signal' | 'fx' | 'custom' | 'output';
@@ -47,6 +49,7 @@ const PORT_CATEGORY: Record<PortType, Category> = {
   fluid: 'look', palette: 'look', coating: 'look', prender: 'look', pfinish: 'look', pquality: 'look',
   inkLighting: 'look', inkCamera: 'look', inkPrint: 'look',
   any: 'forms',
+  texture: 'atmosphere',
 };
 
 /** A port type's kind of block. */

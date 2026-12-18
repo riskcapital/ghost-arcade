@@ -22,6 +22,7 @@ import { GOO_BACKGROUND_OPTIONS, GOO_CENTRE_FINISH_OPTIONS, GOO_CENTRE_OPTIONS }
 import type { Family, ParamValue, PortType } from './graph';
 import type { SigArg, SignalSlot } from '../signals';
 import { SOUND_NODES } from './soundNodes';
+import { FX_NODES } from './fxNodes';
 
 export interface ParamDef {
   key: string;
@@ -77,7 +78,9 @@ export interface EmitContext {
 }
 
 export interface MeshShape {
-  kind: 'strip' | 'blocks';
+  kind: 'strip' | 'blocks' | 'sdf';
+  /** SDF surfaces: the grid's half extent, metres. */
+  extent?: number;
   maxStrips: number;
   steps: number;
   lanes: number;
@@ -124,6 +127,12 @@ export interface NodeDef {
   surface?(c: EmitContext): SurfaceDecl;
   particles?(c: EmitContext): ParticlesDecl;
   goo?(c: EmitContext): GooDecl;
+  /** A 2D pass over the finished picture (fxNodes.ts). */
+  fx?(c: EmitContext): { kind: 'feedback' | 'warp' | 'custom'; params: number[]; mix: number; code?: string };
+  /** A 2D picture source: 'fft' or 'layer:<name or id>'. */
+  picture?(c: EmitContext): string;
+  /** A material's own per-vertex shading: a WGSL body using p, n, uv and glow, returning vec3f. */
+  surfaceCode?(c: EmitContext): string;
   /** Particle field nodes: their part of the field's description (particleNodes.ts). */
   fieldPart?(c: EmitContext): Record<string, unknown>;
   environment?(c: EmitContext): { environment: EnvironmentDecl; optics?: StageDecl['optics'] };
@@ -1324,6 +1333,7 @@ const output: NodeDef = {
     { key: 'pelagic', label: 'Life', type: 'pelagic' }, { key: 'school', label: 'School', type: 'school' },
     { key: 'plankton', label: 'Particles', type: 'plankton' }, { key: 'thermocline', label: 'Splats', type: 'thermocline' },
     { key: 'camera', label: 'Camera', type: 'camera' }, { key: 'smoke', label: 'Haze', type: 'smoke' }, { key:'fluid',label:'Fluid',type:'fluid' },
+    { key: 'picture', label: 'Picture effects', type: 'texture' },
   ],
   outputs: [], params: [],
 };
@@ -1597,7 +1607,7 @@ const worlds: NodeDef[] = [
     worldSettings('audioDrive', 'impact', 'bassForce', 'spark', 'release')),
 ];
 
-export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, output, reroute];
+export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, output, reroute];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 /** Nodes that become a parameter slot (an inspector control). */
 export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc']);

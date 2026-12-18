@@ -77,6 +77,12 @@ export async function exportBundle(id: string): Promise<string | null> {
  * also runs them on its GPU and reads the geometry back. Null when the
  * core is not running.
  */
+/** A Custom Magic block's 2D effect code, checked by the core the way the effects chain compiles it. */
+export async function checkFxInCore(code: string): Promise<CoreValidation | null> {
+  const result = await invoke<CoreValidation | null>('native_renderer_apparition_validate', { fxCheck: code }).catch(() => null);
+  return result && typeof result === 'object' && Array.isArray(result.diagnostics) ? result : null;
+}
+
 export async function validateInCore(producer: Record<string, unknown>, test = false): Promise<CoreValidation | null> {
   const result = await invoke<CoreValidation | null>('native_renderer_apparition_validate', { ...producer, test });
   return result && typeof result === 'object' && Array.isArray(result.diagnostics) ? result : null;

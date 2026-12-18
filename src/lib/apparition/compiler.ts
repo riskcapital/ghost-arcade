@@ -412,7 +412,7 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
   };
 
   // Meshes: walk each output mesh back to its emitter.
-  type Mesh = { shape: MeshShape; chain: GraphNode[]; material: MeshMaterial; name: string };
+  type Mesh = { shape: MeshShape; chain: GraphNode[]; material: MeshMaterial; name: string; surfaceCode?: string };
   const meshes: Mesh[] = [];
   for (const [port, matPort] of [['meshA', 'materialA'], ['meshB', 'materialB']] as const) {
     let from = source(out.id, port);
@@ -433,12 +433,15 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     const kind = shape.kind;
     for (const node of chain) {
       const def = defs.get(node.id)!;
-      if (!(kind === 'strip' ? def.strand : def.block)) issues.push({ node: node.id, message: `${def.label} does not work on ${kind === 'strip' ? 'strands' : 'blocks'}` });
+      if (kind === 'sdf') {
+        if (node !== head) issues.push({ node: node.id, message: `${def.label} cannot reshape an SDF surface: change its field instead` });
+      } else if (!(kind === 'strip' ? def.strand : def.block)) issues.push({ node: node.id, message: `${def.label} does not work on ${kind === 'strip' ? 'strands' : 'blocks'}` });
       collectSignalFields(node.id);
     }
     const matFrom = source(out.id, matPort);
     const material: MeshMaterial = matFrom ? (defs.get(matFrom.node)?.material?.(ctx(nodes.get(matFrom.node)!)) ?? {}) : {};
-    meshes.push({ shape, chain, material, name: headDef.label });
+    const surfaceCode = matFrom ? defs.get(matFrom.node)?.surfaceCode?.(ctx(nodes.get(matFrom.node)!)) : undefined;
+    meshes.push({ shape, chain, material, name: headDef.label, surfaceCode });
   }
   const hasSubsystem = !!(source(out.id, 'pelagic') || source(out.id, 'matter') || source(out.id, 'glass') ||
     (into.get(`${out.id}:cloth`)?.length) || (into.get(`${out.id}:surfaces`)?.length) || source(out.id, 'particles') || source(out.id, 'goo') || source(out.id, 'field') || source(out.id, 'ink'));
@@ -457,7 +460,7 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     const code = (kind === 'strip' ? def.strand : def.block)?.(ctx(node, geoPos)) ?? '';
     return `    // ${def.label} (${node.id})\n    {\n    ${code}\n    }\n`;
   };
-  const chainFns = meshes.map((m, i) => m.shape.kind === 'strip'
+  const chainFns = meshes.map((m, i) => m.shape.kind === 'sdf' ? '' : m.shape.kind === 'strip'
     ? `fn mesh${i}(strip: u32, t: f32) -> StrandState {\n    var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(0.0), 0.0);\n${m.chain.map((n) => step(n, 'strip')).join('')}    return s;\n}\n`
     : `fn mesh${i}(index: u32) -> BlockState {\n    let strip = index;\n    let t = 0.0;\n    var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));\n${m.chain.map((n) => step(n, 'blocks')).join('')}    return b;\n}\n`);
   const strips = meshes.map((m, i) => ({ m, i })).filter((x) => x.m.shape.kind === 'strip');
@@ -477,12 +480,18 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
   const builtIn = source(out.id, 'ink')
     ? '// Ink Worlds use the native illustration renderer. Edit the scene through its graph.\n'
     : '// Mercurial uses built-in GPU kernels. Connect a mesh to generate custom WGSL.\n';
+  // A material's own shading: every vertex of its mesh (and its uvs).
+  const shaded = meshes.map((m, i) => ({ m, i })).filter((x) => x.m.surfaceCode);
+  const surfaceFn = shaded.length
+    ? shaded.map(({ m, i }) => `fn surface${i}(p: vec3f, n: vec3f, uv: vec2f, glow: vec3f) -> vec3f {\n    ${m.surfaceCode}\n}\n`).join('')
+      + `fn surface(p: vec3f, n: vec3f, uv: vec2f, glow: vec3f) -> vec3f {\n${shaded.map(({ i }) => `    if (u.meshIndex == ${i}u) { return surface${i}(p, n, uv, glow); }\n`).join('')}    return glow;\n}\n`
+    : '';
   const mesh = !meshes.length ? header + builtIn : `${header}
 struct StrandState { p: vec3f, root: vec3f, dir: vec3f, radius: f32, glow: vec3f, flat: f32 };
 struct BlockState { center: vec3f, size: vec3f, rotation: vec3f, glow: vec3f, root: vec3f };
 
 ${chainFns.join('\n')}
-${entries}`;
+${entries}${surfaceFn}`;
 
   // field.wgsl: one or more SDF fields. Single glassCore keeps default empty field.wgsl.
   let field = '';
@@ -662,6 +671,37 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
     }
     pfield.modes = modes;
   }
+  // Picture effects: from the Output's Picture effects input back to the first block (which reads the scene).
+  let post: { passes: unknown[]; picture?: string } | undefined;
+  {
+    let from = source(out.id, 'picture');
+    const passes: unknown[] = [];
+    const pictures = new Set<string>();
+    const seen = new Set<string>();
+    while (from && !seen.has(from.node)) {
+      seen.add(from.node);
+      const node = nodes.get(from.node)!;
+      const def = defs.get(from.node)!;
+      stageNodes.add(node.id);
+      const c = ctx(node);
+      if (def.fx) {
+        if (node.type === 'customMagic' && String(node.values.mode ?? 'fx') !== 'fx') issues.push({ node: node.id, message: 'Custom Magic: set Mode to 2D effect to use it as a picture effect' });
+        passes.unshift(def.fx(c));
+        const pic = source(node.id, 'picture');
+        const pdef = pic && defs.get(pic.node);
+        if (pic && pdef?.picture) {
+          pictures.add(pdef.picture(ctx(nodes.get(pic.node)!)));
+          stageNodes.add(pic.node);
+        }
+      } else if (def.picture) {
+        issues.push({ node: node.id, message: `${def.label} is a second picture: wire it into an effect's Second picture input` });
+      }
+      from = source(node.id, 'in');
+    }
+    if (pictures.size > 1) issues.push({ node: out.id, message: 'Picture effects can share one second picture; use the same Live picture for all of them' });
+    if (passes.length > 6) issues.push({ node: out.id, message: `${passes.length} picture effects; a system can run 6` });
+    if (passes.length) post = { passes: passes.slice(0, 6), ...(pictures.size ? { picture: [...pictures][0] } : {}) };
+  }
   const motion = memoryNode ? NODE_BY_TYPE.get('memory')!.motion!(ctx(memoryNode)) : { speed: 1, pressure: 0.3, fracture: 0.3, memory: 0.5, regrowth: 0.5 };
   const capabilities: ApparitionCapability[] = [];
   if (fluid) capabilities.push('fluid');
@@ -677,6 +717,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
     tags: ['studio'],
     meshes: meshes.map((m) => ({
       name: m.name, kind: m.shape.kind, maxStrips: m.shape.maxStrips, steps: m.shape.steps, lanes: m.shape.lanes,
+      ...(m.shape.kind === 'sdf' ? { extent: m.shape.extent ?? 1.25 } : {}),
       count: binding(m.chain[0], 'count')?.control.key ?? m.shape.maxStrips, castsShadow: true, material: m.material,
     })),
     ...(glassNode?.def.glass ? { glass: glassNode.def.glass(ctx(glassNode.node)) } : {}),
@@ -706,6 +747,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       ...(goo ? { goo } : {}),
       ...(inkPlate ? { inkPlate } : {}),
       ...(pfield ? { field: pfield } : {}),
+      ...(post ? { post } : {}),
       fog: { density: smokeNode?.def.smoke?.(ctx(smokeNode.node)) ?? (world ? 0.004 : 0.008) },
       optics: {
         bloom: cam?.bloom ?? flight?.bloom ?? (world ? 0.095 : 0.04),
