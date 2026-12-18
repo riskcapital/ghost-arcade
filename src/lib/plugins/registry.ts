@@ -15,6 +15,7 @@
  */
 
 import type { IntegratedEffectType } from '../types';
+import { DANCER_LIBRARY, DEFAULT_DANCER } from '$lib/dancer/catalog';
 import { STUDIO_PLUGIN_ID, defaultStudioSource } from '../music/studioPlugin';
 import type { AddonProductId } from '../addons/addonAccess';
 import { VIDEOSYNTH_DEFAULTS, VIDEOSYNTH_PARAMS } from '../videosynth/patch';
@@ -698,7 +699,7 @@ registerPlugin({
   description: 'Perform with your hands, your whole body or your face. Half a million particles follow every move: a body made of sparks, a fluid you stir, a face that shatters. Rehearse without a camera.',
   category: 'Generators',
   version: '0.5.0',
-  author: 'Ghost Arcade (original) · MediaPipe by Google (Apache-2.0)',
+  author: 'Ghost Arcade (original) · MediaPipe by Google (Apache-2.0) · Dancer loops: AIST++ (CC BY 4.0), CMU Graphics Lab Motion Capture Database',
   tier: 'free',
   icon: '✋',
   previewCSS: 'radial-gradient(circle at 30% 50%, #FF6B6B 0%, transparent 30%), radial-gradient(circle at 70% 50%, #ff80c0 0%, transparent 30%), #0a0a10',
@@ -730,10 +731,39 @@ registerPlugin({
         { value: 'singularity', label: 'Singularity', engine: 'apparition' },
         { value: 'smoke', label: 'Ink smoke', engine: 'apparition' },
         { value: 'phantombody', label: 'Body: Phantom', engine: 'apparition' },
+        { value: 'bodywaves', label: 'Body: Wave shedding', engine: 'apparition' },
+        { value: 'bodyribbons', label: 'Body: Light ribbons', engine: 'apparition' },
+        { value: 'bodyecho', label: 'Body: Time echo', engine: 'apparition' },
+        { value: 'bodydust', label: 'Body: Dust dancer', engine: 'apparition' },
       ]},
     { name: 'Input', param: 'handfxInput', type: 'select', default: 'live', options: [
       { value: 'live', label: 'Live camera' }, { value: 'demo', label: 'Rehearsal · no camera' },
+      { value: 'dancer', label: 'Dancer loop' },
     ]},
+    // ── Dancer loop (dancer/dancerSource.ts) ──
+    { name: 'Dancer', param: 'handfxDancer', type: 'select', default: DEFAULT_DANCER, options: [
+      ...DANCER_LIBRARY.map((d) => ({ value: d.id, label: d.name })),
+      { value: 'imported', label: 'Imported motion' },
+    ], showWhen: { param: 'handfxInput', values: ['dancer'] } },
+    { name: 'Tempo', param: 'handfxDancerTempo', type: 'select', default: 'beat', options: [
+      { value: 'beat', label: 'Lock to the beat' }, { value: 'free', label: 'Own speed' },
+    ], showWhen: { param: 'handfxInput', values: ['dancer'] } },
+    { name: 'Bars', param: 'handfxDancerBars', type: 'select', default: 'auto', options: [
+      { value: 'auto', label: 'Nearest' }, { value: '1', label: '1 bar' }, { value: '2', label: '2 bars' },
+      { value: '4', label: '4 bars' }, { value: '8', label: '8 bars' },
+    ], showWhen: { param: 'handfxInput', values: ['dancer'] } },
+    { name: 'Speed', param: 'handfxDancerSpeed', type: 'slider', min: 0.25, max: 2, step: 0.01, default: 1,
+      showWhen: { param: 'handfxInput', values: ['dancer'] } },
+    { name: 'Position X', param: 'handfxDancerX', type: 'slider', min: -1, max: 1, step: 0.01, default: 0,
+      showWhen: { param: 'handfxInput', values: ['dancer'] } },
+    { name: 'Position Y', param: 'handfxDancerY', type: 'slider', min: -1, max: 1, step: 0.01, default: 0,
+      showWhen: { param: 'handfxInput', values: ['dancer'] } },
+    { name: 'Size', param: 'handfxDancerSize', type: 'slider', min: 0.2, max: 1.6, step: 0.01, default: 0.75,
+      showWhen: { param: 'handfxInput', values: ['dancer'] } },
+    { name: 'Facing', param: 'handfxDancerFacing', type: 'slider', min: -180, max: 180, step: 1, default: 0,
+      showWhen: { param: 'handfxInput', values: ['dancer'] } },
+    { name: 'Mirror', param: 'handfxDancerMirror', type: 'toggle', default: false,
+      showWhen: { param: 'handfxInput', values: ['dancer'] } },
     { name: 'Palette', param: 'handfxPalette', type: 'select', default: 'ocean', options: [
       { value: 'ocean', label: 'Deep Ocean' }, { value: 'ember', label: 'Ember Gold' },
       { value: 'orchid', label: 'Ultraviolet' }, { value: 'acid', label: 'Acid Green' },
@@ -744,16 +774,16 @@ registerPlugin({
     { name: 'Brightness', param: 'handfxBrightness', type: 'slider', min: 0, max: 2, step: 0.01, default: 1 },
     { name: 'Audio response', param: 'handfxAudioResponse', type: 'slider', min: 0, max: 2, step: 0.01, default: 0.65 },
     { name: 'Field size', param: 'handfxScale', type: 'slider', min: 0.3, max: 3, step: 0.01, default: 1,
-      showWhen: { param: 'handfxMode', values: ['bridge','orbit','lasers','portal','web','silk','bodyswarm','bodyflow','bodyaura', 'phantom', 'phantombody', 'searchlights', 'singularity', 'smoke'] } },
+      showWhen: { param: 'handfxMode', values: ['bridge','orbit','lasers','portal','web','silk','bodyswarm','bodyflow','bodyaura', 'phantom', 'phantombody', 'searchlights', 'singularity', 'smoke', 'bodywaves', 'bodyecho', 'bodydust'] } },
     // ── Body and face modes ──
     { name: 'Particles', param: 'handfxQuality', type: 'select', default: 'high', options: [
       { value: 'low', label: '130 thousand' }, { value: 'medium', label: '260 thousand' },
       { value: 'high', label: '520 thousand' }, { value: 'ultra', label: '1 million' }, { value: 'max', label: '2 million' },
-    ], showWhen: { param: 'handfxMode', values: ['bodyswarm', 'bodyflow', 'bodyaura', 'facemask', 'facestream', 'phantom', 'phantombody', 'singularity'] } },
+    ], showWhen: { param: 'handfxMode', values: ['bodyswarm', 'bodyflow', 'bodyaura', 'facemask', 'facestream', 'phantom', 'phantombody', 'singularity', 'bodywaves', 'bodyecho', 'bodydust'] } },
     { name: 'Trails', param: 'handfxTrails', type: 'slider', min: 0, max: 1, step: 0.01, default: 0.5,
-      showWhen: { param: 'handfxMode', values: ['bodyswarm', 'bodyflow', 'bodyaura', 'facemask', 'facestream', 'phantom', 'phantombody', 'smoke'] } },
+      showWhen: { param: 'handfxMode', values: ['bodyswarm', 'bodyflow', 'bodyaura', 'facemask', 'facestream', 'phantom', 'phantombody', 'smoke', 'bodywaves', 'bodyecho', 'bodydust'] } },
     { name: 'Swirl', param: 'handfxSwirl', type: 'slider', min: 0, max: 1, step: 0.01, default: 0.5,
-      showWhen: { param: 'handfxMode', values: ['bodyswarm', 'bodyflow', 'bodyaura', 'facemask', 'facestream', 'phantom', 'phantombody', 'singularity', 'smoke'] } },
+      showWhen: { param: 'handfxMode', values: ['bodyswarm', 'bodyflow', 'bodyaura', 'facemask', 'facestream', 'phantom', 'phantombody', 'singularity', 'smoke', 'bodywaves', 'bodyecho', 'bodydust'] } },
     { name: 'Strands / rings', param: 'handfxDetail', type: 'slider', min: 1, max: 8, step: 1, default: 5,
       showWhen: { param: 'handfxMode', values: ['bridge','orbit','portal','silk'] } },
     { name: 'Show camera', param: 'handfxCameraOn', type: 'toggle', default: true },
@@ -779,9 +809,9 @@ registerPlugin({
       ],
       showWhen: { param: 'handfxMode', values: ['trails'] } },
     { name: 'Linger', param: 'handfxTrailFade', type: 'slider', min: 0.9, max: 0.999, step: 0.001, default: 0.985,
-      showWhen: { param: 'handfxMode', values: ['trails', 'comet'] } },
+      showWhen: { param: 'handfxMode', values: ['trails', 'comet', 'bodyribbons'] } },
     { name: 'Stroke width', param: 'handfxTrailThickness', type: 'slider', min: 1, max: 8, step: 0.5, default: 3,
-      showWhen: { param: 'handfxMode', values: ['trails', 'bridge', 'orbit', 'lasers', 'web', 'silk', 'arcs', 'comet'] } },
+      showWhen: { param: 'handfxMode', values: ['trails', 'bridge', 'orbit', 'lasers', 'web', 'silk', 'arcs', 'comet', 'bodyribbons'] } },
     { name: 'Velocity → width', param: 'handfxTrailVelocityScale', type: 'slider', min: 0, max: 3, step: 0.05, default: 1.5,
       showWhen: { param: 'handfxMode', values: ['trails'] } },
     { name: 'Spark density', param: 'handfxTrailSparkDensity', type: 'slider', min: 0, max: 2, step: 0.05, default: 0.5,
@@ -826,6 +856,15 @@ registerPlugin({
   defaultSourceParams: {
     handfxMode: 'bridge',
     handfxInput: 'live',
+    handfxDancer: DEFAULT_DANCER,
+    handfxDancerTempo: 'beat',
+    handfxDancerBars: 'auto',
+    handfxDancerSpeed: 1,
+    handfxDancerX: 0,
+    handfxDancerY: 0,
+    handfxDancerSize: 0.75,
+    handfxDancerFacing: 0,
+    handfxDancerMirror: false,
     handfxPalette: 'ocean',
     handfxBrightness: 1,
     handfxScale: 1,

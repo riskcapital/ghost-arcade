@@ -236,3 +236,14 @@ describe('Bundled library', () => {
     expect(total).toBeLessThan(400 * 1024);
   });
 });
+
+describe('Import motion (BVH)', () => {
+  it('turns a user\'s file into a loop of whole movement repeats', async () => {
+    const { motionFromBvhText } = await import('./importMotion');
+    const motion = motionFromBvhText(testBvh(600, 60, 100), 'My move');
+    expect(motion.name).toBe('My move');
+    // One wave a second: a whole number of seconds.
+    expect(Math.abs(motion.seconds - Math.round(motion.seconds))).toBeLessThan(0.05);
+    expect(decodeClip(motion)!.frames).toBe(Math.round(motion.seconds * 30));
+  });
+});

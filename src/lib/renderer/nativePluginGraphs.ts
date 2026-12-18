@@ -1,4 +1,5 @@
 import { arrayBufferToBase64 } from '../utils/bytesBase64';
+import { dancerSignals, usesDancer } from '$lib/dancer/dancerSource';
 import { scene3dPrecompileCommands } from './scene3dShaders';
 import { scene3dWorldPrecompileCommands } from './scene3dWorldShaders';
 import { videosynthPrecompileCommands } from '../videosynth/shaders';
@@ -1498,7 +1499,8 @@ function handGraphInputs(options: NativePluginGraphOptions): HandGraphInputs {
   const state = pluginState(options, 'handfx');
   const prefix = `handfx:${safeId(options.sourceId)}`;
   const id = (name: string) => `${prefix}:${name}`;
-  const hands = [...(params.handfxInput === 'demo' ? handFxDemoHands(options.time) : options.handFrame?.hands?.slice(0, 2) ?? [])]
+  const dancerHands = usesDancer(params) ? dancerSignals(params, options.time, Math.max(1, options.width) / Math.max(1, options.height))?.hands ?? [] : null;
+  const hands = [...(dancerHands ?? (params.handfxInput === 'demo' ? handFxDemoHands(options.time) : options.handFrame?.hands?.slice(0, 2) ?? []))]
     .sort((left, right) => (left.handedness === 'Left' ? 0 : 1) - (right.handedness === 'Left' ? 0 : 1));
   const landmarks = new Float32Array(42 * 4);
   const nextHandPoints = new Array<number>(42 * 4).fill(0);

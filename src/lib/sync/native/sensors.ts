@@ -2,6 +2,7 @@
 // Split out of nativeRendererSync.ts, which re-exports what it always exported.
 
 import { type InteractiveLiveInput } from '../../renderer/nativeInteractiveGraph';
+import { handFxNeedsCamera } from '$lib/dancer/dancerSource';
 import type { Layer } from '$lib/types';
 import { project } from '$lib/stores/layers';
 import { mediaPipeSource } from '$lib/mediapipe/mediaPipeSource';
@@ -34,7 +35,7 @@ const handFxTracking = { ownsBody: false, ownsFace: false, bodyNeededAt: 0, face
  * renews it, the hold lapses and the camera stops.
  */
 export function ensureHandFxTracking(params: Record<string, any> | null | undefined): void {
-  if (!params || params.handfxInput === 'demo') return;
+  if (!params || !handFxNeedsCamera(params)) return;
   ensureCameraTracking('handfx-layers', handFxTrackingNeeds(params));
 }
 
