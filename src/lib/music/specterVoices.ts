@@ -17,6 +17,7 @@
  * ISF-style header (`specterVoiceCode`) so the rack's knobs, clip stacks,
  * MIDI learn and drift read them like any shader's.
  */
+import { inkDefs } from '../forge/ink';
 import { reelDefs } from '../forge/particleReel';
 import { layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
 import { getShaderDef } from '../renderer/gpuShaderCatalog';
@@ -48,7 +49,7 @@ export const SPECTER_VOICES: readonly SpecterVoice[] = [
   { id: 'forge-matter', name: 'Glass & Liquid', blurb: 'Glass that morphs as the part swells; each hit kicks it and splashes the pool', colorKey: 'tint' },
   { id: 'fluid-riders', name: 'Fluid Riders', blurb: 'Liquid jets that swell with the music and surge on hits, never strobing', colorKey: 'colorB', inkKey: 'colorA' },
   { id: 'smoke-riders', name: 'Smoke Riders', blurb: 'Twin smoke plumes that rise with the swell and roll on each hit', colorKey: 'colorB', inkKey: 'colorA' },
-  ...reelDefs.map(({ id, label, description }) => ({ id, name: label, blurb: description, colorKey: 'accent', inkKey: 'ink' })),
+  ...[...reelDefs, ...inkDefs].map(({ id, label, description }) => ({ id, name: label, blurb: description, colorKey: 'accent', inkKey: 'ink' })),
 ];
 
 const BY_ID = new Map(SPECTER_VOICES.map((s) => [s.id, s]));
