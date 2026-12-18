@@ -63,7 +63,8 @@ impl Plate<'_> {
                 let k = n + if side < 0. { 101 } else { 13 } + s.seed;
                 let offset = if side < 0. { 0.21 } else { 2.73 };
                 let z = (offset + n as f32 * 1.79 + self.t * (0.35 + s.glide * 1.03) * side - road)
-                    .rem_euclid(19.8);
+                    .rem_euclid(17.8)
+                    + 2.;
                 let fly = 0.06
                     + 0.42
                         * (0.26 + s.altitude * 0.82 + 0.22 * h(k, 47)
