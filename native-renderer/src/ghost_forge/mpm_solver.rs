@@ -1081,14 +1081,19 @@ impl MpmSolver {
         let scales = |src: String| src.replace("MASS_SCALE_V", &format!("{MASS_SCALE:.1}")).replace("MOMENTUM_SCALE_V", &format!("{MOMENTUM_SCALE:.1}"));
         let src = scales(format!("{SIM_STRUCT}{VOLUME_STRUCT}{SIM_SHADER}"));
         let grid_src = scales(format!("{SIM_STRUCT}{VOLUME_STRUCT}{GRID_SHADER}"));
+        #[cfg(test)]
+        {
+            crate::hlsl_dump::dump("Forge MPM", &src, false);
+            crate::hlsl_dump::dump("Forge MPM Grid", &grid_src, true);
+        }
         // The sim's loops are fixed-trip and every index is in range by
         // construction (positions are clamped two cells inside the grid, the
         // sort writes a permutation), so skip the injected loop counters and
         // division guards, which cost the solver about a third of its time.
         let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, int_div_checks: false, ..wgpu::ShaderRuntimeChecks::checked() };
         // SAFETY: see above; bounds checks stay on.
-        let module = unsafe {
-            device.create_shader_module_trusted(wgpu::ShaderModuleDescriptor { label: Some("Forge MPM"), source: wgpu::ShaderSource::Wgsl(src.into()) }, checks)
+        let fast_module = unsafe {
+            device.create_shader_module_trusted(wgpu::ShaderModuleDescriptor { label: Some("Forge MPM"), source: wgpu::ShaderSource::Wgsl(src.clone().into()) }, checks)
         };
         let grid_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("Forge MPM Grid"), source: wgpu::ShaderSource::Wgsl(grid_src.into()) });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1106,7 +1111,22 @@ impl MpmSolver {
                 cache: None,
             })
         };
-        let pipeline = |entry: &str| pipeline_in(&module, entry);
+        // The sim's pipelines. Without the loop counters D3D12's fallback
+        // compiler (FXC, used only when DXC is not loaded) cannot prove the
+        // loops end and refuses them (X3511); then they are built again
+        // with the counters, so that fallback still runs the sim, slower.
+        // DXC, Metal and Vulkan keep the fast build.
+        const SIM_ENTRIES: [&str; 7] = ["p2g", "g2p", "emit", "sort_reset", "sort_count", "sort_scan", "sort_scatter"];
+        let build = |module: &wgpu::ShaderModule| SIM_ENTRIES.map(|entry| pipeline_in(module, entry));
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut sim = build(&fast_module);
+        let refused = pollster::block_on(validation.pop()).is_some() | pollster::block_on(internal.pop()).is_some();
+        if refused || std::env::var("GA_MPM_LOOP_BOUNDS").as_deref() == Ok("1") {
+            let bounded = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("Forge MPM (bounded loops)"), source: wgpu::ShaderSource::Wgsl(src.into()) });
+            sim = build(&bounded);
+        }
+        let [p2g, g2p, emit, sort_reset, sort_count, sort_scan, sort_scatter] = sim;
         let sim_group = |k: usize| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Forge MPM Sim"),
@@ -1168,14 +1188,14 @@ impl MpmSolver {
             collider_layout,
             no_collider,
             collider_group: None,
-            p2g: pipeline("p2g"),
+            p2g,
             grid_update: pipeline_in(&grid_module, "grid_update"),
-            g2p: pipeline("g2p"),
-            emit: pipeline("emit"),
-            sort_reset: pipeline("sort_reset"),
-            sort_count: pipeline("sort_count"),
-            sort_scan: pipeline("sort_scan"),
-            sort_scatter: pipeline("sort_scatter"),
+            g2p,
+            emit,
+            sort_reset,
+            sort_count,
+            sort_scan,
+            sort_scatter,
             fields: Vec::new(),
             emitter: None,
             auxiliaries: [None; 2],

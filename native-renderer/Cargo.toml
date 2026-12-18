@@ -48,6 +48,8 @@ windows = { version = "0.62", default-features = false, features = ["Win32_Devic
 [dev-dependencies]
 # Tests count live GPU objects (bind groups, buffers) to prove a frame makes none.
 wgpu = { version = "30.0.0", features = ["glsl", "counters"] }
+# Shader checks: every core shader written out as D3D12 HLSL (hlsl_dump.rs).
+naga = { version = "30.0.0", features = ["wgsl-in", "glsl-in", "wgsl-out", "hlsl-out"] }
 
 [profile.release]
 codegen-units = 1

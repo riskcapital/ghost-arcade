@@ -1969,6 +1969,9 @@ fn digit_bits(d: i32) -> u32 {
     case 8 { return 0x7BEFu; }
     default { return 0x7BCFu; }
   }
+  // Unreachable (the switch returns on every path), for D3D12's FXC,
+  // which wants a return after it (X3507).
+  return 0u;
 }
 
 /// Coverage of `value` (0-999, no leading zeros) in a box 11 units wide and

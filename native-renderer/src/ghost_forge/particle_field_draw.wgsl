@@ -439,6 +439,9 @@ fn shape_edge(shape: u32, e: u32) -> array<vec3f, 2> {
         case 3u: { let k = TET_E[e % 6u]; return array<vec3f, 2>(TET_V[k.x], TET_V[k.y]); }
         default: { let k = CUBE_E[e % 12u]; return array<vec3f, 2>(CUBE_V[k.x], CUBE_V[k.y]); }
     }
+    // Unreachable (the switch returns on every path), for D3D12's FXC,
+    // which wants a return after it (X3507).
+    return array<vec3f, 2>(vec3f(0.0), vec3f(0.0));
 }
 
 struct LineOut {
