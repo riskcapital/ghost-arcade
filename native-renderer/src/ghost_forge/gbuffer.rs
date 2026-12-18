@@ -1084,10 +1084,65 @@ fn mesh_shader_body() -> String {
     format!("{}{}{}{}{}{}{MESH_SHADER}", include_str!("pelagic.wgsl"), super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::lighting::LIGHTING_WGSL, super::gtao::GTAO_WGSL, super::finish::FINISH_WGSL)
 }
 
+/// The look a draw takes the lean mesh pipeline for: plain materials (no
+/// model look) and the Map Blocks surface.
+pub(crate) fn lean_look(look: Option<&ModelLook>) -> bool {
+    look.is_none_or(|l| l.mode == super::blocks::LOOK_MODE)
+}
+
+/// The mesh pass for plain materials and Map Blocks only: every other
+/// model look's branch is compiled out (`mode == N` reads `false`), so the
+/// shader the GPU runs for the common surfaces needs far fewer registers
+/// than the whole look library and keeps more pixels in flight. Same
+/// picture: those branches never run for these draws.
+fn lean_mesh_body(full: &str) -> String {
+    let keep = super::blocks::LOOK_MODE as i64;
+    let bytes = full.as_bytes();
+    let mut out = String::with_capacity(full.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let ident_before = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_' || bytes[i - 1] == b'.');
+        if !ident_before && full[i..].starts_with("mode") {
+            let rest = &full[i + 4..];
+            let trimmed = rest.trim_start();
+            let ops = ["==", "<=", ">=", "<", ">"];
+            if let Some(op) = ops.iter().find(|op| trimmed.starts_with(**op)) {
+                let after = trimmed[op.len()..].trim_start();
+                let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+                let next = after[digits.len()..].chars().next();
+                if !digits.is_empty() && !next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
+                    let n: i64 = digits.parse().unwrap();
+                    let consumed = 4 + (rest.len() - after.len()) + digits.len();
+                    // Over the values a lean draw can take (-1 or `keep`).
+                    let holds = |m: i64| match *op { "==" => m == n, "<=" => m <= n, ">=" => m >= n, "<" => m < n, _ => m > n };
+                    let text = match (holds(-1), holds(keep)) {
+                        (true, true) => "true".to_string(),
+                        (false, false) => "false".to_string(),
+                        (true, false) => format!("(mode != {keep})"),
+                        (false, true) => format!("(mode == {keep})"),
+                    };
+                    out.push_str(&text);
+                    i += consumed;
+                    continue;
+                }
+            }
+        }
+        let ch = full[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 /// The whole mesh pass as compiled, for validation tests.
 #[cfg(test)]
 pub(crate) fn mesh_shader_source() -> String {
     format!("{FRAME_PRELUDE}{LIGHT_FNS}{DRAW_STRUCT}{}", mesh_shader_body())
+}
+
+#[cfg(test)]
+pub(crate) fn lean_mesh_shader_source() -> String {
+    format!("{FRAME_PRELUDE}{LIGHT_FNS}{DRAW_STRUCT}{}", lean_mesh_body(&mesh_shader_body()))
 }
 
 const SHADOW_SHADER: &str = r#"
@@ -1450,6 +1505,8 @@ pub(crate) struct GeometryPasses {
     dry: wgpu::Buffer,
     poses: Vec<Pose>,
     mesh: wgpu::RenderPipeline,
+    /// Plain materials and Map Blocks (`lean_mesh_body`).
+    mesh_lean: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     particles: wgpu::RenderPipeline,
     sculpt_marks: wgpu::RenderPipeline,
@@ -1598,11 +1655,11 @@ impl GeometryPasses {
         });
         // Alpha over: every surface writes 1 but a fading floor's rim.
         let opaque = gbuffer_targets(Some(wgpu::BlendState::ALPHA_BLENDING), true);
-        let mesh = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Forge Mesh"),
+        let mesh_pipeline = |label: &str, module: &wgpu::ShaderModule| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
             layout: Some(&mesh_layout),
             vertex: wgpu::VertexState {
-                module: &mesh_module,
+                module,
                 entry_point: Some("vs_mesh"),
                 compilation_options: Default::default(),
                 buffers: &[Some(VERTEX_LAYOUT), Some(wgpu::VertexBufferLayout {
@@ -1617,7 +1674,7 @@ impl GeometryPasses {
             depth_stencil: depth(true, wgpu::CompareFunction::Less),
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &mesh_module,
+                module,
                 entry_point: Some("fs_mesh"),
                 compilation_options: Default::default(),
                 targets: &opaque,
@@ -1625,6 +1682,9 @@ impl GeometryPasses {
             multiview_mask: None,
             cache: None,
         });
+        let mesh = mesh_pipeline("Forge Mesh", &mesh_module);
+        let lean_module = module("Forge Mesh Lean", &lean_mesh_body(&mesh_shader_body()));
+        let mesh_lean = mesh_pipeline("Forge Mesh Lean", &lean_module);
 
         let shadow_module = module("Forge Shadow", SHADOW_SHADER);
         let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1729,7 +1789,7 @@ impl GeometryPasses {
         let dry = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Dry surface"), size: 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false,
         });
-        Self { film: None, dry, facade: None, poses: Vec::new(), mesh, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None, draw_uniforms: Default::default() }
+        Self { film: None, dry, facade: None, poses: Vec::new(), mesh, mesh_lean, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None, draw_uniforms: Default::default() }
     }
 
     /// What this frame's reflections read: last frame's picture and depth
@@ -1880,8 +1940,13 @@ impl GeometryPasses {
     /// The opaque meshes into an open G-buffer pass.
     pub(crate) fn draw_meshes(&self, pass: &mut wgpu::RenderPass, frame_group: &wgpu::BindGroup, draws: &[(&MeshDraw, wgpu::BindGroup)], copies: u32) {
         pass.set_bind_group(0, frame_group, &[]);
-        pass.set_pipeline(&self.mesh);
+        let mut lean = None;
         for (draw, group) in draws {
+            let want = lean_look(draw.look.as_ref());
+            if lean != Some(want) {
+                pass.set_pipeline(if want { &self.mesh_lean } else { &self.mesh });
+                lean = Some(want);
+            }
             pass.set_bind_group(1, group, &[]);
             let previous = self.poses.iter().find(|p| p.matches(draw)).map_or(&draw.mesh.vertices, |p| &p.previous);
             pass.set_vertex_buffer(1, previous.slice(..));
