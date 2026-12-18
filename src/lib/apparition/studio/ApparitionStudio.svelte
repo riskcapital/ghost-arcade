@@ -9,6 +9,8 @@
 -->
 <script lang="ts">
   import { get } from 'svelte/store';
+  import { invoke, isElectron } from '$lib/bridge';
+  import { keepInside } from './keepInside';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { POUR_SETTINGS, pourGroup } from '../schema';
   import { completeWithAI } from '$lib/api/ai-client';
@@ -125,7 +127,26 @@
   let inspect = $state<'graph' | 'mesh' | 'field' | 'manifest'>('graph');
   let status = $state('');
   let busy = $state(false);
-  let rightWidth = $state(400);
+  // The inspector takes about a quarter of the window, within reason.
+  let rightWidth = $state(Math.round(Math.min(560, Math.max(360, (typeof innerWidth === 'number' ? innerWidth : 1600) * 0.25))));
+  // The Studio fills the app window; Full screen takes the whole display too.
+  let fullScreen = $state(typeof document !== 'undefined' && !!document.fullscreenElement);
+  function toggleFullScreen() {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void document.documentElement.requestFullscreen().catch(() => {});
+  }
+  onMount(() => {
+    const sync = () => (fullScreen = !!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', sync);
+    // Edge to edge: the window's own buttons would sit on the Studio's bar.
+    if (isElectron) void invoke('window_buttons_visible', { visible: false }).catch(() => {});
+    return () => {
+      document.removeEventListener('fullscreenchange', sync);
+      if (isElectron) void invoke('window_buttons_visible', { visible: true }).catch(() => {});
+      // Leaving the Studio leaves its full screen too.
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    };
+  });
   let libOpen = $state(true);
   let pointer = { x: 200, y: 200 };
 
@@ -817,7 +838,7 @@
 
   function move(e: PointerEvent) {
     if (divider) {
-      rightWidth = Math.min(640, Math.max(300, divider.w - (e.clientX - divider.sx)));
+      rightWidth = Math.min(Math.max(640, Math.round(innerWidth * 0.4)), Math.max(300, divider.w - (e.clientX - divider.sx)));
       return;
     }
     if (canvas) pointer = toGraph(e);
@@ -1237,6 +1258,11 @@
       if (choosing) return void (choosing = false);
       return close();
     }
+    // ⌃⌘F: the Studio full screen (the whole display), and back.
+    if (e.ctrlKey && e.metaKey && e.code === 'KeyF') {
+      e.preventDefault();
+      return toggleFullScreen();
+    }
     if (typing) return;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 'z') {
@@ -1630,42 +1656,36 @@
         <button class:on={randomOpen} onclick={() => (randomOpen ? leaveRandom(false) : (randomOpen = true))}>✦ Random</button>
         {#if randomOpen}
           <div class="pop random" role="dialog" aria-label="Random">
-            <div class="seg">
+            <div class="seg rmode">
               {#each [['surprise', 'Surprise me'], ['mutate', 'Mutate selection'], ['similar', 'More like this']] as [id, label]}
                 <button class:on={rMode === id} onclick={() => (rMode = id as RandomMode)}>{label}</button>
               {/each}
             </div>
-            {#if rMode === 'surprise'}
-              <div class="row">
+            <div class="rform">
+              {#if rMode === 'surprise'}
                 <span class="lbl">From</span>
                 <select aria-label="Recipes" value={rSet} onchange={(e) => (rSet = e.currentTarget.value as RecipeSet)}>
                   {#each RECIPE_SETS as [id, label]}<option value={id}>{label}</option>{/each}
                 </select>
-              </div>
-            {/if}
-            <div class="row">
+              {/if}
               <span class="lbl">Intensity</span>
               <div class="seg">
                 {#each ['low', 'medium', 'wild'] as id}
                   <button class:on={rIntensity === id} onclick={() => (rIntensity = id as Intensity)}>{id[0].toUpperCase() + id.slice(1)}</button>
                 {/each}
               </div>
-            </div>
-            <div class="row">
-              <span class="lbl">Lock</span>
+              <span class="lbl lbl-top">Lock</span>
               <div class="chips">
                 {#each LOCKS as lock}
                   <button
                     class="chip"
                     class:on={rLocks.includes(lock)}
+                    aria-pressed={rLocks.includes(lock)}
                     onclick={() => (rLocks = rLocks.includes(lock) ? rLocks.filter((l) => l !== lock) : [...rLocks, lock])}
                     >{lock[0].toUpperCase() + lock.slice(1)}</button
                   >
                 {/each}
               </div>
-            </div>
-            {#if rMode === 'mutate' && !selected}<small>No node selected: the whole draft may change.</small>{/if}
-            <div class="row">
               <span class="lbl">Seed</span>
               <div class="seed-ctl">
                 <input
@@ -1675,14 +1695,15 @@
                   onchange={(e) => roll(e.currentTarget.valueAsNumber >>> 0)}
                   aria-label="Seed"
                 />
-                <button class="icon" disabled={rAt <= 0} onclick={() => step(-1)} aria-label="Previous">‹</button>
-                <button class="icon" disabled={rAt >= rTrail.length - 1} onclick={() => step(1)} aria-label="Next">›</button>
-                <button class="primary-soft" disabled={!!judging} onclick={() => roll()}>Roll</button>
+                <button class="icon" disabled={rAt <= 0} onclick={() => step(-1)} aria-label="Previous" title="Previous draw">‹</button>
+                <button class="icon" disabled={rAt >= rTrail.length - 1} onclick={() => step(1)} aria-label="Next" title="Next draw">›</button>
+                <button class="primary-soft roll" disabled={!!judging} onclick={() => roll()}>Roll</button>
               </div>
+              {#if rMode === 'mutate' && !selected}<small class="note">No node selected: the whole draft may change.</small>{/if}
+              {#if judging}<small class="note hint" role="status">{judging}…</small>
+              {:else if rWhy}<small class="note warn">{rWhy}{rAt < 0 ? '. The draft is unchanged.' : '.'}</small>{/if}
             </div>
-            {#if judging}<small class="hint" role="status">{judging}…</small>
-            {:else if rWhy}<small class="warn">{rWhy}{rAt < 0 ? '. The draft is unchanged.' : '.'}</small>{/if}
-            <div class="row end">
+            <div class="rfoot">
               <button onclick={() => leaveRandom(false)}>Discard</button>
               <button class="primary" disabled={rAt < 0} onclick={() => leaveRandom(true)}>Keep</button>
             </div>
@@ -1707,7 +1728,16 @@
           </select>
         </span>
       {/if}
-      <button class="icon close" onclick={close} aria-label="Close">✕</button>
+      <span class="bar-sep" aria-hidden="true"></span>
+      <button
+        class="icon"
+        class:on={fullScreen}
+        onclick={toggleFullScreen}
+        aria-pressed={fullScreen}
+        aria-label={fullScreen ? 'Exit full screen' : 'Full screen'}
+        title={fullScreen ? 'Exit full screen (⌃⌘F)' : 'Full screen (⌃⌘F)'}>{fullScreen ? '⤡' : '⤢'}</button
+      >
+      <button class="icon close" onclick={close} aria-label="Close Studio" title="Close Studio (Esc)">✕</button>
     </header>
 
     <div class="main" class:nolib={!libOpen}>
@@ -1963,7 +1993,7 @@
               {@const tm = targetMenu}
               {@const fromType = defOf(nodeById.get(tm.from.node)!)?.outputs.find((p) => p.key === tm.from.port)?.type ?? 'scalar'}
               {@const fits = settingTargets(tm.node, fromType).filter((p) => !tm.query || p.label.toLowerCase().includes(tm.query.toLowerCase()))}
-              <div class="pop tray tmenu" style="left: {tm.x}px; top: {tm.y}px" onpointerdown={(e) => e.stopPropagation()} role="menu" tabindex="-1">
+              <div class="pop tray tmenu" use:keepInside style="left: {tm.x}px; top: {tm.y}px" onpointerdown={(e) => e.stopPropagation()} role="menu" tabindex="-1">
                 <div class="h">Drive a setting of {defOf(nodeById.get(tm.node)!)?.label}</div>
                 <!-- svelte-ignore a11y_autofocus -->
                 <input class="search" placeholder="Search settings" autofocus value={tm.query} oninput={(e) => (targetMenu = { ...tm, query: e.currentTarget.value })}
@@ -1977,7 +2007,7 @@
             {/if}
             {#if pinMenu}
               {@const pm = pinMenu}
-              <div class="pop tray" style="left: {pm.x}px; top: {pm.y}px" onpointerdown={(e) => e.stopPropagation()} role="menu" tabindex="-1">
+              <div class="pop tray" use:keepInside style="left: {pm.x}px; top: {pm.y}px" onpointerdown={(e) => e.stopPropagation()} role="menu" tabindex="-1">
                 <div class="h">Pick a cable to move</div>
                 {#each graph.wires.filter((w) => w.to.node === pm.node && w.to.port === pm.port) as w (w.id)}
                   <button class="v" onclick={() => ((selectedWire = w.id!), (pinMenu = null))}>
@@ -2256,7 +2286,7 @@
     backdrop-filter: blur(8px);
     display: grid;
     place-items: center;
-    padding: 12px;
+    padding: 0;
   }
   .studio {
     --bg: var(--ga-panel);
@@ -2267,15 +2297,16 @@
     --text: var(--ga-ink-0);
     --mute: var(--ga-ink-2);
     --accent: var(--ga-selection-line);
-    width: min(1680px, 98vw);
-    height: min(980px, 96vh);
+    /* Edge to edge in the app window. */
+    width: 100vw;
+    height: 100vh;
     display: grid;
     grid-template-rows: var(--ga-bar-h) 1fr 26px;
     background: var(--ga-faceplate-bg, var(--ga-panel));
     color: var(--ga-ink-1);
-    border: 1px solid var(--ga-line-2);
-    border-radius: var(--ga-r-hard);
-    box-shadow: inset 0 1px 0 var(--ga-metal-hi, rgba(255, 255, 255, 0.08)), 0 24px 80px rgba(0, 0, 0, 0.58);
+    border: 0;
+    border-radius: 0;
+    box-shadow: inset 0 1px 0 var(--ga-metal-hi, rgba(255, 255, 255, 0.08));
     overflow: hidden;
     font-size: var(--ga-text-body);
   }
@@ -2372,6 +2403,12 @@
     border-bottom: 1px solid var(--line);
     background: var(--ga-faceplate-bg, var(--ga-panel));
   }
+  .bar-sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 2px;
+    background: var(--ga-line-2);
+  }
   .crumb {
     color: var(--mute);
     white-space: nowrap;
@@ -2439,9 +2476,12 @@
   .random {
     top: 34px;
     right: 0;
-    width: 330px;
+    width: 360px;
+    max-width: calc(100vw - 32px);
+    box-sizing: border-box;
     display: grid;
-    gap: 8px;
+    gap: 12px;
+    padding: 12px;
   }
   .seg {
     display: flex;
@@ -2473,30 +2513,40 @@
     color: var(--ga-selection-ink);
     box-shadow: inset 0 0 0 1px var(--ga-selection-line);
   }
-  /* Random's rows share one grid: labels in a fixed column, every
-     control filling the column beside them to the same right edge. */
-  .random > .row {
+  .random .rmode button {
+    padding: 0 8px;
+  }
+  /* Random's form: one label column, every control filling the column
+     beside it to the same right edge. Its own classes, so the node
+     cards' compact rows never leak in. */
+  .rform {
     display: grid;
-    grid-template-columns: 56px minmax(0, 1fr);
-    column-gap: 8px;
+    grid-template-columns: 64px minmax(0, 1fr);
+    column-gap: 10px;
+    row-gap: 10px;
     align-items: center;
   }
-  .random > .row:has(> .chips) {
-    align-items: start;
+  .rform > select {
+    width: 100%;
+    min-width: 0;
   }
-  .random > .row:has(> .chips) > .lbl {
+  .rform .lbl-top {
+    align-self: start;
     line-height: var(--ga-control-h-sm);
   }
-  .random > .row > select {
-    width: 100%;
+  .rform > .note {
+    grid-column: 2;
+    line-height: 1.35;
   }
-  .random > .row.end {
+  .rfoot {
     display: flex;
-    gap: 6px;
+    gap: 8px;
     justify-content: flex-end;
+    padding-top: 12px;
+    border-top: 1px solid var(--ga-line-1);
   }
-  .random > small {
-    padding-left: 64px;
+  .rfoot button {
+    min-width: 72px;
   }
   .lbl {
     color: var(--mute);
@@ -2504,7 +2554,7 @@
   .chips {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 4px;
+    gap: 6px;
   }
   .chip {
     padding: 0 6px;
@@ -2514,13 +2564,22 @@
     white-space: nowrap;
   }
   .seed-ctl {
-    display: flex;
-    gap: 4px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--ga-control-h-sm) var(--ga-control-h-sm) auto;
+    gap: 6px;
     align-items: center;
     min-width: 0;
   }
   .seed-ctl .seed {
-    flex: 1;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+  .seed-ctl .icon {
+    padding: 0;
+  }
+  .seed-ctl .roll {
+    min-width: 56px;
   }
   .chip.on {
     background: var(--ga-selection-bg);
@@ -2536,11 +2595,12 @@
   }
   .main {
     display: grid;
-    grid-template-columns: 200px 1fr 6px var(--right);
+    /* The inspector never takes more than about a third of the window. */
+    grid-template-columns: 200px minmax(0, 1fr) 6px min(var(--right), 34vw);
     min-height: 0;
   }
   .main.nolib {
-    grid-template-columns: 1fr 6px var(--right);
+    grid-template-columns: minmax(0, 1fr) 6px min(var(--right), 34vw);
   }
   .lib {
     border-right: 1px solid var(--line);
