@@ -69,6 +69,24 @@ describe('Music motion on an Apparition particle field', () => {
     }
   });
 
+  it('routes ink scenes from both layer types with and without a driven voice', async () => {
+    const { INK_IDS } = await import('../forge/inkIds');
+    const { nativeGraphParamsForLayer } = await import('$lib/sync/native/graphs');
+    const { createLayer, createDefaultGPULayerContent } = await import('../types');
+    const { audioMotionFromDriven } = await import('../audio/audioMotion');
+    for (const [scene, shaderId] of INK_IDS.entries()) {
+      for (const type of ['gpu', 'apparition'] as const) {
+        const layer = createLayer('l1', 'Ink', type);
+        layer.gpuLayerContent = { ...createDefaultGPULayerContent(), shaderId, params: { cameraRoll: 90 }, musicMotion: { on: false, amount: 1 } };
+        const plate = () => nativeGraphParamsForLayer(layer, 'forge').forge.inkPlate;
+        expect(plate()).toMatchObject({ scene, cameraRoll: 90, energy: 0, hit: 0, tint: 0 });
+        layer.gpuLayerContent.audioMotion = audioMotionFromDriven({ vxSwell: 0.9, vxPulse: 1 });
+        expect(plate().energy).toBeGreaterThan(0);
+        expect(plate().hit).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it('reaches the particle field producer end to end', async () => {
     const { refreshApparitionSystems, apparitionShaderId } = await import('./registry');
     const { isAudioMotionSpecter } = await import('$lib/audio/audioMotion');
