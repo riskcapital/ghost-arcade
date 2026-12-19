@@ -2389,7 +2389,7 @@
         // Support both v1 (flat array) and v2 (objects with metadata) manifest formats
         const entries: Array<{ file: string; defaults?: Record<string, any> }> =
           manifest.version === 2
-            ? manifest.shaders.filter((s: any) => s.enabled !== false)
+            ? manifest.shaders.filter((s: any) => s.enabled !== false && s.retired !== true)
             : manifest.shaders.map((f: string) => ({ file: f }));
         // Audio Lab's voices, with a paid licence (not the trial).
         if (addonPaid('addon.audio-lab')) {

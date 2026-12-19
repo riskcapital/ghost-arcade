@@ -40,7 +40,6 @@ export const VOICE_SHADERS: readonly VoiceShader[] = [
   { file: 'VX-Scope.fs', name: 'Scope', family: 'dub', blurb: 'The notes drawn as oscilloscope figures' },
   { file: 'VX-Nebula.fs', name: 'Nebula', family: 'bath', blurb: 'Deep veils of light that open as pads swell' },
   { file: 'VX-Cymatics.fs', name: 'Cymatics', family: 'bath', blurb: 'Sand settling into the figure of each note' },
-  { file: 'VX-Aurora.fs', name: 'Aurora', family: 'bath', blurb: 'A curtain of light for every note of the chord' },
   { file: 'VX-VideoSynth.fs', name: 'Video Synth', family: 'analog', blurb: 'Oscillators in the raster, tuned to the notes' },
   { file: 'VX-Wobbulator.fs', name: 'Wobbulator', family: 'analog', blurb: 'Scan lines bent by the sound itself' },
   { file: 'VX-ScanField.fs', name: 'Scan Field', family: 'analog', blurb: 'A scan-processor landscape that ripples on each hit' },
@@ -291,7 +290,7 @@ export const VISUAL_SCENES: readonly VisualScene[] = [
   ] },
   { id: 'bath-night', name: 'Night sky', set: 'bath', voices: [
     { file: 'VX-Nebula.fs', source: 'pad', level: 0.65, auto: false },
-    { file: 'VX-Aurora.fs', source: 'chords' },
+    { file: 'VX-Riverlight.fs', source: 'chords' },
     // Bowls and drone count as pads.
     { file: 'VX-Cymatics.fs', source: 'pad' },
     { file: 'VX-Scope.fs', source: 'lead', level: 0.7 },

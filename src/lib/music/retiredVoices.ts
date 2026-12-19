@@ -5,8 +5,9 @@
  * are read through it.
  */
 const RETIRED: Record<string, string> = {
-  'VX-Northlight.fs': 'VX-Aurora.fs',
-  'VX-AuroraWater.fs': 'VX-Aurora.fs',
+  'VX-Aurora.fs': 'VX-Riverlight.fs',
+  'VX-Northlight.fs': 'VX-Riverlight.fs',
+  'VX-AuroraWater.fs': 'VX-Riverlight.fs',
   'VX-BeamOrgan.fs': 'VX-HazeBeams.fs',
   'VX-Lighthouse.fs': 'VX-HazeBeams.fs',
   'VX-Aperture.fs': 'VX-Breath.fs',

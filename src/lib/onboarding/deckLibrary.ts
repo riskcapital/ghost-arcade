@@ -14,7 +14,7 @@ export const STYLE_SETS: Record<string, string[]> = {
   ],
   washes: [
     'STAGE-ColourWash', 'STAGE-LiquidSky', 'STAGE-LightCurtain', 'cube shaders/ROOM_02_SmokeLayers', 'cube shaders/ROOM_15_FogCathedral',
-    'SM-SmokeChamber', 'SM-AuroraCurtain', 'AuroraWaves', 'CloudFlow', 'DM-AuroraBorealis', 'DM-SmokeWisp', 'SM-Fireflies',
+    'SM-SmokeChamber', 'SM-AuroraCurtain', 'CloudFlow', 'DM-SmokeWisp', 'SM-Fireflies',
     'cube shaders/ROOM_07_AuroraCurtains', 'cube shaders/ROOM_04_FireflyGarden', 'DM-ColorBreath', 'DM-GradientWave', 'ColorCycle',
     'EmberCloud', 'cube shaders/ROOM_01_EmberDrift', 'FireEmber', 'DM-FireParticles', 'StarDrift', 'DM-Starfield', 'SM-BubbleRise',
   ],
@@ -68,7 +68,7 @@ export const STYLE_SETS: Record<string, string[]> = {
     'StarDrift', 'StellarNursery', '18_SpiralGalaxy', '43_CosmicWeb', '36_ConstellationMap', '23_StarCluster',
     'cube shaders/ROOM_19_CosmicNebula', 'cube shaders/3D_14_NebulaCloud', 'DM-Starfield', 'AstralJellyfish', 'PrismaticVoid', 'DimensionalRift',
     'AbyssalHelix', 'CosmicVoronoiTunnel', 'VoronoiWarpDrive', '61_SingularityCollapse', '67_ParticleSupernova', 'ThreeBody',
-    '31_QuantumField', 'QuantumLattice', 'NeuralVoronoiMatrix', 'MyceliumNetwork', 'DM-ParticleVortex', 'DM-AuroraBorealis',
+    '31_QuantumField', 'QuantumLattice', 'NeuralVoronoiMatrix', 'MyceliumNetwork', 'DM-ParticleVortex',
   ],
 };
 
