@@ -157,6 +157,26 @@ function geminiDeprecationRows(md) {
       if (id) rows.push({ id, heading, release: cells[1] ?? '', shutdown: cells[2] ?? '', replacement: cells[3] ?? '' });
     }
   }
+  return rows.length ? rows : geminiHtmlTableRows(md);
+}
+
+/** The same rows when the page writes its tables as HTML (<table><tr><th|td>), as it has since December 2026. */
+function geminiHtmlTableRows(md) {
+  const rows = [];
+  const text = (cell) => cell.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const re = /(^#{2,3}\s+(.*?)(?:\s*\{#.*)?$)|(<table>[\s\S]*?<\/table>)/gm;
+  let heading = '';
+  for (let m; (m = re.exec(md)); ) {
+    if (m[1]) { heading = m[2]; continue; }
+    const body = /<tbody>([\s\S]*?)<\/tbody>/.exec(m[3])?.[1] ?? m[3];
+    for (const tr of body.split(/<tr>/).slice(1)) {
+      const cells = [...tr.matchAll(/<t[hd]>([\s\S]*?)<\/t[hd]>/g)].map((c) => c[1]);
+      const id = /`([^`]+)`/.exec(cells[0] ?? '')?.[1];
+      if (!id) continue;
+      const replacement = /`([^`]+)`/.exec(cells[3] ?? '')?.[1] ?? text(cells[3] ?? '');
+      rows.push({ id, heading, release: text(cells[1] ?? ''), shutdown: text(cells[2] ?? ''), replacement });
+    }
+  }
   return rows;
 }
 
