@@ -2568,6 +2568,7 @@
     },
     {
       "file": "DM-AuroraBorealis.fs",
+      "retired": true,
       "tier": "demo",
       "category": "Visual",
       "tags": [],
@@ -2808,6 +2809,7 @@
     },
     {
       "file": "AuroraWaves.fs",
+      "retired": true,
       "tier": "demo",
       "category": "Generator",
       "tags": [],

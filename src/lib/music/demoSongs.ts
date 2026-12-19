@@ -210,7 +210,7 @@ const DEMOS: DemoDef[] = [
 
     looks: {
       calm: { layers: [{ v: 'Ridgelines', drift: 0.3 }], fx: [['godRays']] },
-      rest: { layers: [{ v: 'Aurora', drift: 0.3 }, { v: 'Starfield', follow: 'hats', blend: 'add', opacity: 0.6 }] },
+      rest: { layers: [{ v: 'SoapFilm', drift: 0.3 }, { v: 'Starfield', follow: 'hats', blend: 'add', opacity: 0.6 }] },
       groove: { layers: [{ v: 'Louvers' }] },
       bass: { layers: [{ v: 'RoseCurves' }] },
       lift: { layers: [{ v: 'KineticLights', follow: 'all' }], fx: [['zoomBlur', { amount: 0.3 }]] },

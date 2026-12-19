@@ -221,7 +221,7 @@
       const response = await fetch('./ISF/manifest.json');
       const manifest = await response.json();
       manifestShaders = manifest.version === 2
-        ? manifest.shaders
+        ? manifest.shaders.filter((s: any) => s.retired !== true)
         : manifest.shaders.map((f: string) => ({ file: f }));
       manifestLoading = false;
     } catch (err) {

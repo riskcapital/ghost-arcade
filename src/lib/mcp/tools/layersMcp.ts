@@ -352,7 +352,7 @@ export async function isfManifest(): Promise<Array<{ file: string; category?: st
   if (shaderManifest) return shaderManifest;
   try {
     const json = await (await fetch('./ISF/manifest.json')).json();
-    shaderManifest = (json?.shaders ?? []).filter((s: any) => s?.enabled !== false && typeof s?.file === 'string')
+    shaderManifest = (json?.shaders ?? []).filter((s: any) => s?.enabled !== false && s?.retired !== true && typeof s?.file === 'string')
       .map((s: any) => ({ file: s.file, category: s.category, tags: s.tags }));
   } catch {
     shaderManifest = [];

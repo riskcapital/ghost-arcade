@@ -153,7 +153,7 @@ export async function populateShaderListForSync(): Promise<void> {
     const manifest = await manifestResp.json();
     const entries: Array<{ file: string }> =
       manifest.version === 2
-        ? manifest.shaders.filter((s: any) => s.enabled !== false)
+        ? manifest.shaders.filter((s: any) => s.enabled !== false && s.retired !== true)
         : manifest.shaders.map((f: string) => ({ file: f }));
 
     let thumbMap: Record<string, string> = {};
