@@ -16,7 +16,7 @@ export function keepDrawingsOnSurfaces(project: Project): Project {
     if (!over || over.id === l.id || DRAW_OVER_KEYS.every((k) => l[k] === over[k])) return l;
     changed = true;
     const next = { ...l } as Layer;
-    for (const k of DRAW_OVER_KEYS) (next as Record<string, unknown>)[k] = over[k];
+    for (const k of DRAW_OVER_KEYS) (next as unknown as Record<string, unknown>)[k] = over[k];
     return next;
   });
   return changed ? { ...project, layers } : project;
