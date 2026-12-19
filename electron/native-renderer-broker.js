@@ -342,6 +342,9 @@ const RENDERER_COMMANDS = [
   'native_renderer_get_deck_monitor_state',
   'native_renderer_set_deck_monitor_width',
   'native_renderer_get_dome_view_texture',
+  // The Interactive Studio's zero-copy view of its own layer (main process sets it).
+  'native_renderer_set_layer_view',
+  'native_renderer_get_layer_view_texture',
   // Recording one layer / VJ row / transparent composition (main process sets it).
   'native_renderer_set_record_target',
   'native_renderer_get_slice_output_state',
@@ -822,6 +825,10 @@ class NativeRendererBroker {
         return this.sendIfRunning('get_deck_monitor_state', args, { fallback: { available: false }, timeoutMs: 2500 });
       case 'native_renderer_get_dome_view_texture':
         return this.sendIfRunning('get_dome_view_texture', args, { fallback: { available: false }, timeoutMs: 2500 });
+      case 'native_renderer_set_layer_view':
+        return this.sendIfRunning('set_layer_view', args, { fallback: null, timeoutMs: 2500 });
+      case 'native_renderer_get_layer_view_texture':
+        return this.sendIfRunning('get_layer_view_texture', args, { fallback: { available: false }, timeoutMs: 2500 });
       case 'native_renderer_set_deck_monitor_width':
         return this.sendIfRunning('set_deck_monitor_width', args, { fallback: null, timeoutMs: 2500 });
       case 'native_renderer_set_stage3d_scene':

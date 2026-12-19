@@ -600,6 +600,10 @@ struct RenderState {
     /// created while a recording of such a source runs.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     record_target: Option<RecordOutputTarget>,
+    /// The Interactive Studio's view of its layer (outputs/layer_view.rs),
+    /// while the editor shows it.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    layer_view: Option<LayerViewTarget>,
     /// Map Sim projector-view renderer, created on first use.
     projector_view: Option<projector_view::ProjectorViewRenderer>,
     /// Apparition Map Sim / Stage Sim views (apparition_sim.rs), by kind.
@@ -751,6 +755,8 @@ struct App {
     deck_monitor_width: u32,
     /// The editor's Inside view camera (`OutputStage::dview`, `dview1`), while it is on.
     dome_view: Option<[[f32; 4]; 2]>,
+    /// The layer whose source the editor watches through the layer view.
+    layer_view: Option<String>,
     /// Mirror dome warp meshes by content id (`set_mirror_mesh`).
     mirror_meshes: HashMap<String, Arc<MirrorMesh>>,
     output_window_attached: bool,
@@ -1071,6 +1077,7 @@ impl App {
             deck_monitors_lit: false,
             deck_monitor_width: 480,
             dome_view: None,
+            layer_view: None,
             mirror_meshes: HashMap::new(),
             output_window_attached: false,
             output_size_configured: false,
