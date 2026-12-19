@@ -284,6 +284,7 @@ function cleanLinkInfo(v) {
     outputs,
     permissions: { geometry: p.geometry === true, performance: p.performance === true, patterns: p.patterns === true },
     history: { canUndo: v.history?.canUndo === true, canRedo: v.history?.canRedo === true },
+    project: { name: linkText(v.project?.name, 120) ?? '', dirty: v.project?.dirty === true, saved: v.project?.saved === true },
     app: { version: linkText(v.app?.version, 32) ?? '', protocol: Number.isSafeInteger(v.app?.protocol) && v.app.protocol >= 0 && v.app.protocol < 1000 ? v.app.protocol : 0 },
   };
 }
@@ -1173,6 +1174,9 @@ function handleMessage(sender, msg) {
     case 'ink_committed':
     case 'ink_layer_created':
     case 'link_pong':
+    case 'desktop_saved':
+    case 'desktop_catalog':
+    case 'lines_added':
       broadcast(sender, msg);
       break;
     // Desktop Link ink (protocol 2): to the desktop only, bounded. A stream's samples arrive once per iPad frame.
@@ -1186,6 +1190,15 @@ function handleMessage(sender, msg) {
       break;
     case 'ink_layer_new':
     case 'link_ping':
+    case 'desktop_save':
+    case 'desktop_catalog_request':
+    case 'lines_style':
+    case 'lightpainting_stroke_style':
+      sendDesktop(msg);
+      break;
+    case 'lines_add':
+    case 'lines_trace':
+      if (msg.points !== undefined && (!Array.isArray(msg.points) || msg.points.length > 4096)) break;
       sendDesktop(msg);
       break;
     // Ghost Arcade Pro's Touch Stage: the Pencil, up to eight fingers and the
