@@ -1177,6 +1177,7 @@ function handleMessage(sender, msg) {
     case 'desktop_saved':
     case 'desktop_catalog':
     case 'lines_added':
+    case 'layer_content_done':
       broadcast(sender, msg);
       break;
     // Desktop Link ink (protocol 2): to the desktop only, bounded. A stream's samples arrive once per iPad frame.
@@ -1191,6 +1192,7 @@ function handleMessage(sender, msg) {
     case 'ink_layer_new':
     case 'link_ping':
     case 'desktop_save':
+    case 'layer_content_set':
     case 'desktop_catalog_request':
     case 'lines_style':
     case 'lightpainting_stroke_style':
