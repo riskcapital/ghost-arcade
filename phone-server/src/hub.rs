@@ -1064,7 +1064,7 @@ impl Hub {
             | "update_vj_comp_effect_params" | "add_vj_clip_effect" | "remove_vj_clip_effect" | "toggle_vj_clip_effect"
             | "update_vj_clip_effect_params" | "lightpainting_hover" | "lightpainting_stroke_start" | "lightpainting_stroke_point"
             | "lightpainting_stroke_end" | "lightpainting_undo" | "lightpainting_clear" | "lightpainting_bounce" | "lightpainting_stroke_add"
-            | "lightpainting_stroke_remove" | "lightpainting_strokes_add" | "lightpainting_strokes_added" | "output_preview_frame"
+            | "lightpainting_stroke_remove" | "lightpainting_strokes_add" | "instrument_param" | "lightpainting_strokes_added" | "output_preview_frame"
             | "studio_capabilities"
             | "set_vj_crossfader_enabled" | "set_vj_crossfader_value" | "set_vj_crossfader_transition" | "set_vj_crossfader_curve"
             | "set_vj_crossfader_blend_mode" | "vj_cut_to_a" | "vj_cut_to_b" | "set_vj_quantization" | "clear_vj_pending_triggers"
@@ -1467,6 +1467,7 @@ mod tests {
             json!({ "type": "select_layer", "layerId": "L" }),
             json!({ "type": "warp_mode", "layerId": "L", "mode": "mesh" }),
             json!({ "type": "parameter", "layerId": "L", "param": "opacity", "value": 0.5 }),
+            json!({ "type": "instrument_param", "layerId": "L", "key": "speed", "value": 0.5 }),
         ];
         for m in &sent {
             send(&mut h, 2, m.clone());

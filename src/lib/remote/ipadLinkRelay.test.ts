@@ -117,6 +117,7 @@ describe('Desktop Link through the remote server', () => {
         { type: 'warp_mode', layerId: 'L', mode: 'mesh' },
         { type: 'mesh_resize', layerId: 'L', rows: 3, cols: 3 },
         { type: 'parameter', layerId: 'L', param: 'opacity', value: 0.4 },
+        { type: 'instrument_param', layerId: 'L', key: 'speed', value: 0.5 },
         { type: 'control_point', layerId: 'L', corner: 'topLeft', position: { x: 0.1, y: 0.1 } },
         { type: 'mesh_point', layerId: 'L', row: 0, col: 0, position: { x: 0.1, y: 0.1 } },
         { type: 'output_preview_request', on: true, width: 480 },
