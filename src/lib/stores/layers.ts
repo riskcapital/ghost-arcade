@@ -2504,6 +2504,13 @@ void main() {
       if (changed) recordDiscreteAction();
     },
 
+    /** Take one stroke away (a linked iPad's Undo of the stroke it sent). */
+    removePaintMaskStroke(layerId: string, strokeId: string) {
+      const changed = this._updatePaintMask(layerId, (mask) =>
+        mask.strokes.some((s) => s.id === strokeId) ? { ...mask, strokes: mask.strokes.filter((s) => s.id !== strokeId) } : mask);
+      if (changed) recordDiscreteAction();
+    },
+
     clearPaintMask(layerId: string) {
       const changed = this._updatePaintMask(layerId, (mask) =>
         mask.strokes.length === 0 ? mask : { ...mask, strokes: [] });
