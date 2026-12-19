@@ -96,12 +96,6 @@ export function warmupStage(elapsedMs: number): WarmupStage {
   return 'light';
 }
 
-export const WARMUP_STAGE_LABELS: Record<WarmupStage, string> = {
-  compile: 'Compiling shaders',
-  warm: 'Warming up',
-  light: 'Lighting the room',
-};
-
 /** The progress line: eases toward (never reaches) the end until the frame arrives. */
 export function warmupProgress(elapsedMs: number, ready = false): number {
   if (ready) return 1;
