@@ -104,7 +104,7 @@ async function listContent(input: Record<string, unknown>): Promise<McpToolResul
     try {
       const res = await fetch('./ISF/manifest.json');
       const json = await res.json();
-      manifestMemo = (json?.shaders ?? []).filter((s: any) => s?.enabled !== false && agentMayCast(s?.file))
+      manifestMemo = (json?.shaders ?? []).filter((s: any) => s?.enabled !== false && s?.retired !== true && agentMayCast(s?.file))
         .map((s: any) => ({ file: s.file, category: s.category, tags: s.tags, featured: !!s.featured }));
     } catch {
       manifestMemo = [];

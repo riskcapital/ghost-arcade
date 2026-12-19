@@ -1830,7 +1830,7 @@
         // Support both v1 (flat array) and v2 (objects with metadata) manifest formats
         const entries: Array<{ file: string; tier?: string; category?: string; tags?: string[]; defaults?: Record<string, any>; featured?: boolean; enabled?: boolean; defaultLoad?: boolean }> =
           manifest.version === 2
-            ? manifest.shaders.filter((s: any) => s.enabled !== false && s.defaultLoad === true && !hiddenShaders.has(`isf:${s.file}`))
+            ? manifest.shaders.filter((s: any) => s.enabled !== false && s.retired !== true && s.defaultLoad === true && !hiddenShaders.has(`isf:${s.file}`))
             : manifest.shaders.map((f: string) => ({ file: f }));
 
         const loadedShaders: ShaderItem[] = [];
