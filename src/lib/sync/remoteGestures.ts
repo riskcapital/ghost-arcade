@@ -46,7 +46,8 @@ export class RemoteGestures {
    * (older iPads, phones) always may.
    */
   accepts(msg: { gestureId?: unknown }): boolean {
-    return typeof msg.gestureId !== 'string' || !this.refused.has(msg.gestureId);
+    // A tagged edit needs its gesture open here: refused, already committed, timed out or never begun are all dropped.
+    return typeof msg.gestureId !== 'string' || this.open.has(msg.gestureId);
   }
 
   commit(msg: { gestureId?: unknown }) {

@@ -254,6 +254,16 @@ function syncMessage() {
 }
 const linkText = (v, max) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : null);
 /** The desktop's identity, project, outputs and permissions, bounded; null when it sends none (an older desktop). */
+/**
+ * A gesture-tagged edit from a linked iPad (`gestureId`): it goes to the desktop only and never
+ * into the cached project, because the desktop may refuse it as a conflict. The desktop's next
+ * sync is what other phones (and ones that connect later) see. Untagged edits from older phones
+ * keep the old behaviour. Returns true when the message was handled here.
+ */
+function tagged(msg) {
+  return typeof msg.gestureId === 'string' && msg.gestureId.length > 0 && msg.gestureId.length <= 64;
+}
+
 function cleanLinkInfo(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const desktopId = linkText(v.desktopId, 64), projectId = linkText(v.projectId, 128);
@@ -274,6 +284,7 @@ function cleanLinkInfo(v) {
     outputs,
     permissions: { geometry: p.geometry === true, performance: p.performance === true, patterns: p.patterns === true },
     history: { canUndo: v.history?.canUndo === true, canRedo: v.history?.canRedo === true },
+    app: { version: linkText(v.app?.version, 32) ?? '', protocol: Number.isSafeInteger(v.app?.protocol) && v.app.protocol >= 0 && v.app.protocol < 1000 ? v.app.protocol : 0 },
   };
 }
 function cleanCapabilities(v) {
@@ -644,6 +655,7 @@ function handleMessage(sender, msg) {
       if (!ALLOWED_CORNERS.has(msg.corner)) break;
       if (!msg.position || typeof msg.position.x !== 'number' || typeof msg.position.y !== 'number') break;
       if (!Number.isFinite(msg.position.x) || !Number.isFinite(msg.position.y)) break;
+      if (tagged(msg)) { sendDesktop({ type: 'control_point', layerId: msg.layerId, corner: msg.corner, position: { x: msg.position.x, y: msg.position.y }, gestureId: msg.gestureId }); break; }
       const layer = projectState.layers.find(l => l.id === msg.layerId);
       if (layer && layer.corners) {
         layer.corners[msg.corner] = { x: msg.position.x, y: msg.position.y };
@@ -661,6 +673,7 @@ function handleMessage(sender, msg) {
       if (msg.row < 0 || msg.col < 0) break;
       if (!msg.position || typeof msg.position.x !== 'number' || typeof msg.position.y !== 'number') break;
       if (!Number.isFinite(msg.position.x) || !Number.isFinite(msg.position.y)) break;
+      if (tagged(msg)) { sendDesktop({ type: 'mesh_point', layerId: msg.layerId, row: msg.row, col: msg.col, position: { x: msg.position.x, y: msg.position.y }, gestureId: msg.gestureId }); break; }
       const meshLayer = projectState.layers.find(l => l.id === msg.layerId);
       if (meshLayer && meshLayer.meshGrid && Array.isArray(meshLayer.meshGrid.points)) {
         const row = meshLayer.meshGrid.points[msg.row];
@@ -679,6 +692,7 @@ function handleMessage(sender, msg) {
     case 'mesh_bezier': {
       if (typeof msg.layerId !== 'string') break;
       const bezier = msg.bezier === true;
+      if (tagged(msg)) { sendDesktop({ type: 'mesh_bezier', layerId: msg.layerId, bezier, gestureId: msg.gestureId }); break; }
       const l = projectState.layers.find(x => x.id === msg.layerId);
       if (l && l.meshGrid) l.meshGrid.bezier = bezier;
       broadcast(sender, { type: 'mesh_bezier', layerId: msg.layerId, bezier });
@@ -690,6 +704,7 @@ function handleMessage(sender, msg) {
       if (msg.row < 0 || msg.col < 0 || msg.row >= 32 || msg.col >= 32) break;
       const tangents = cleanTangents(msg.tangents);
       if (tangents === undefined) break;
+      if (tagged(msg)) { sendDesktop({ type: 'mesh_tangents', layerId: msg.layerId, row: msg.row, col: msg.col, tangents, gestureId: msg.gestureId }); break; }
       const l = projectState.layers.find(x => x.id === msg.layerId);
       const g = l && l.meshGrid;
       if (g && msg.row < g.rows && msg.col < g.cols) {
@@ -704,6 +719,7 @@ function handleMessage(sender, msg) {
       if (typeof msg.layerId !== 'string') break;
       const mask = cleanMask(msg.mask);
       if (mask === undefined) break;
+      if (tagged(msg)) { sendDesktop({ type: 'layer_mask', layerId: msg.layerId, mask, gestureId: msg.gestureId }); break; }
       const l = projectState.layers.find(x => x.id === msg.layerId);
       if (l) l.mask = mask;
       broadcast(sender, { type: 'layer_mask', layerId: msg.layerId, mask });
@@ -744,6 +760,7 @@ function handleMessage(sender, msg) {
 
     case 'warp_mode':
       // Mobile changes warp mode (corners/mesh)
+      if (tagged(msg)) { if (msg.mode === 'corners' || msg.mode === 'mesh') sendDesktop({ type: 'warp_mode', layerId: msg.layerId, mode: msg.mode, gestureId: msg.gestureId }); break; }
       const warpLayer = projectState.layers.find(l => l.id === msg.layerId);
       if (warpLayer) {
         warpLayer.warpMode = msg.mode;
@@ -762,6 +779,7 @@ function handleMessage(sender, msg) {
       // MobileApp's mesh UI (2..16 on each axis) with slack.
       if (!Number.isInteger(msg.rows) || !Number.isInteger(msg.cols)) break;
       if (msg.rows < 2 || msg.rows > 32 || msg.cols < 2 || msg.cols > 32) break;
+      if (tagged(msg)) { sendDesktop({ type: 'mesh_resize', layerId: msg.layerId, rows: msg.rows, cols: msg.cols, gestureId: msg.gestureId }); break; }
       const resizeLayer = projectState.layers.find(l => l.id === msg.layerId);
       if (resizeLayer) {
         resizeLayer.meshGrid = createMeshGrid(msg.rows, msg.cols);
@@ -1151,7 +1169,24 @@ function handleMessage(sender, msg) {
     // The desktop's answer to a gesture: accepted (with the new revision) or in conflict.
     case 'mapping_edit_ack':
     case 'mapping_edit_conflict':
+    // Desktop Link ink answers and the Test panel's round trip (host only, see remote-access.cjs).
+    case 'ink_committed':
+    case 'ink_layer_created':
+    case 'link_pong':
       broadcast(sender, msg);
+      break;
+    // Desktop Link ink (protocol 2): to the desktop only, bounded. A stream's samples arrive once per iPad frame.
+    case 'ink_begin':
+    case 'ink_samples':
+    case 'ink_end':
+    case 'ink_cancel':
+      if (typeof msg.streamId !== 'string' || msg.streamId.length > 100) break;
+      if (msg.points !== undefined && (!Array.isArray(msg.points) || msg.points.length > 4096)) break;
+      sendDesktop(msg);
+      break;
+    case 'ink_layer_new':
+    case 'link_ping':
+      sendDesktop(msg);
       break;
     // Ghost Arcade Pro's Touch Stage: the Pencil, up to eight fingers and the
     // iPad's tilt, about 60 times a second. Desktop only, never logged.

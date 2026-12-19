@@ -39,7 +39,8 @@ describe('iPad mapping gestures on the desktop (sidecar M0)', () => {
     expect(r.sent.at(-1)).toMatchObject({ type: 'mapping_edit_conflict', gestureId: 'g', layerId: 'L', base: mapGeometrySignature(layer()) });
     // Its points, already on their way, are not applied; other gestures' and plain edits are.
     expect(r.g.accepts({ gestureId: 'g' })).toBe(false);
-    expect(r.g.accepts({ gestureId: 'other' })).toBe(true);
+    // A tagged edit for a gesture never begun here is dropped too (M0); untagged legacy edits pass.
+    expect(r.g.accepts({ gestureId: 'other' })).toBe(false);
     expect(r.g.accepts({})).toBe(true);
   });
 

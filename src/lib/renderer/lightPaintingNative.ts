@@ -214,7 +214,59 @@ export interface LightPaintingNativeGraphOptions {
 
 type PackableStroke = Pick<LightPaintingStroke, 'points' | 'brush'> & { id?: string; visible?: boolean; duration?: number };
 
+/** Most passes one Light Painting layer draws in (16 strokes each): 512 strokes, measured in lightPaintingScale.test.ts. */
+export const LIGHT_PAINTING_MAX_PASSES = 32;
+
+/**
+ * The layer's render graph. Up to 16 strokes draw in one pass, exactly as before; more are drawn
+ * in further passes of 16 (oldest first), each over the last with premultiplied alpha, so the first
+ * stroke stays visible after the 17th. Draw-on timing runs per pass. Past LIGHT_PAINTING_MAX_PASSES
+ * the oldest are left out, and `dropped` says how many.
+ */
 export function buildLightPaintingNativeComputeGraph(options: LightPaintingNativeGraphOptions) {
+  const content = options.content;
+  const settled = (content.strokes ?? []).filter((stroke) => stroke.visible !== false && (stroke.points?.length ?? 0) >= 2);
+  const live = content.livePreviewStroke;
+  const liveIn = !!(live && (live.points?.length ?? 0) >= 2 && live.brush);
+  const total = settled.length + (liveIn ? 1 : 0);
+  if (total <= LIGHT_PAINTING_MAX_STROKES) return { ...buildLightPaintingPass(options, 0), dropped: 0 };
+  const passes = Math.min(LIGHT_PAINTING_MAX_PASSES, Math.ceil(total / LIGHT_PAINTING_MAX_STROKES));
+  const keep = passes * LIGHT_PAINTING_MAX_STROKES - (liveIn ? 1 : 0);
+  const kept = settled.slice(-keep);
+  const dropped = settled.length - kept.length;
+  // Groups of 16 from the newest end, so the last pass holds the newest strokes and the live one.
+  const groups: LightPaintingStroke[][] = [];
+  let end = kept.length;
+  const lastSize = LIGHT_PAINTING_MAX_STROKES - (liveIn ? 1 : 0);
+  groups.unshift(kept.slice(Math.max(0, end - lastSize), end));
+  end -= lastSize;
+  while (end > 0) { groups.unshift(kept.slice(Math.max(0, end - LIGHT_PAINTING_MAX_STROKES), end)); end -= LIGHT_PAINTING_MAX_STROKES; }
+  const built = groups.map((group, i) => buildLightPaintingPass({
+    ...options,
+    content: {
+      ...content,
+      strokes: group,
+      livePreviewStroke: i === groups.length - 1 ? content.livePreviewStroke : null,
+      backgroundColor: i === 0 ? content.backgroundColor : [0, 0, 0, 0],
+    } as LightPaintingContent,
+    includeSnapshot: i === groups.length - 1 ? options.includeSnapshot : false,
+  }, i));
+  const first = built[0];
+  return {
+    state: null as null,
+    config: {
+      buffers: built.flatMap((b) => b.config.buffers),
+      passes: [],
+      readbacks: [],
+      render_passes: built.map((b, i) => ({ ...b.config.render_passes[0], name: `light-painting-render-${i}`, clear: i === 0, blend: i === 0 ? 'replace' : 'alpha' })),
+    },
+    sourceId: first.sourceId,
+    passCount: built.length,
+    dropped,
+  };
+}
+
+function buildLightPaintingPass(options: LightPaintingNativeGraphOptions, part: number) {
   const width = Math.max(2, Math.round(options.width || 1920));
   const height = Math.max(2, Math.round(options.height || 1080));
   const time = Math.max(0, finite(options.time, 0));
@@ -514,7 +566,7 @@ export function buildLightPaintingNativeComputeGraph(options: LightPaintingNativ
   data[37] = clamp(finite(content.headFeather, 0), 0, 1);
 
   const sourceId = String(options.sourceId || 'light-painting-native-source');
-  const uniformId = `light-painting:${sourceId.replace(/[^a-zA-Z0-9:_-]+/g, '_')}:uniform`;
+  const uniformId = `light-painting:${sourceId.replace(/[^a-zA-Z0-9:_-]+/g, '_')}:uniform${part ? `:p${part}` : ''}`;
   return {
     state: null as null,
     config: {

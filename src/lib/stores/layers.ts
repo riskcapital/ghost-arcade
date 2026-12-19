@@ -73,6 +73,8 @@ import { musicStudio } from '../music/musicStudioStore';
 import { surfaceStore } from './surface';
 import { migrateStageLayerCorners } from '../utils/stageTextureOrientation';
 import { createPaintMask, migratePaintMask, PAINT_MASK_MAX_STROKES } from '../utils/paintMask';
+import { keepDrawingsOnSurfaces } from './drawOverSurface';
+export { keepDrawingsOnSurfaces };
 import type { PaintMaskConfig, PaintMaskStroke } from '../types';
 import { normalizeSignalRoutes, type SignalRoute } from '../control/signalBus';
 import { applySurfaceLink, type SurfaceLinkRequest, type SurfaceLinkResult } from './mapSurfaceLinks';
@@ -588,7 +590,7 @@ function createProjectStore() {
   const projectWritable = writable<Project>(createProject('Untitled Project'));
   const { subscribe, set } = projectWritable;
   const update = (updater: (project: Project) => Project) =>
-    projectWritable.update((project) => keepFittedMeshesOnShapes(project, updater(project)));
+    projectWritable.update((project) => keepDrawingsOnSurfaces(keepFittedMeshesOnShapes(project, updater(project))));
 
   // Built-in inline shaders for default layer source
   const BUILTIN_SHADERS: Record<string, { name: string; code: string }> = {
@@ -6078,6 +6080,7 @@ void main() {
         surfaceId: layer.surfaceId,
         surfaceLinkFor: layer.surfaceLinkFor,
         surfaceDetached: layer.surfaceDetached,
+        ...(layer.drawOverLayerId ? { drawOverLayerId: layer.drawOverLayerId } : {}),
         contentFit: layer.contentFit,
         renderQuality: layer.renderQuality,
         domePlacement: layer.domePlacement ?? null,
@@ -6827,6 +6830,7 @@ void main() {
         ...(typeof layer.surfaceId === 'string' && layer.surfaceId ? { surfaceId: layer.surfaceId } : {}),
         ...(typeof layer.surfaceLinkFor === 'string' && layer.surfaceLinkFor ? { surfaceLinkFor: layer.surfaceLinkFor } : {}),
         ...(layer.surfaceDetached === true ? { surfaceDetached: true } : {}),
+        ...(typeof layer.drawOverLayerId === 'string' && layer.drawOverLayerId ? { drawOverLayerId: layer.drawOverLayerId } : {}),
         contentFit: layer.contentFit,
         renderQuality: layer.renderQuality,
         domePlacement: importDomePlacement(layer.domePlacement),
