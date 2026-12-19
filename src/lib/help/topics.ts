@@ -16,6 +16,7 @@ export const helpTopics: Record<string, { title: string; description: string }> 
   synthvision: { title: 'Performer mode', description: 'Play visuals from a focused performance surface.' },
   'gpu-instruments': { title: 'GPU instruments', description: 'Shape a live generated visual using its instrument parameters.' },
   riders: { title: 'Smoke and Fluid Riders', description: 'Shape fluid motion and the particles moving through it.' },
+  apparition: { title: 'Apparition', description: 'Use lit 3D looks, Specters, Apparition Studio and Map Blocks, and tune their lighting and quality.' },
   'point-clouds': { title: 'Point clouds and splats', description: 'Position and style scanned three-dimensional content.' },
   effects: { title: 'Effects', description: 'Adjust an effect or its parameters. Effect order changes the resulting image.' },
   'edge-effects': { title: 'Edge Effects and Looks', description: 'Outline and animate the edges of a shape, or apply a ready-made look to it.' },

@@ -7,6 +7,6 @@
   import GPULayerPanel from '../components/GPULayerPanel.svelte';
 </script>
 
-<div data-help-page="apparition-3d">
+<div data-help-page="apparition">
   <GPULayerPanel kind="apparition" />
 </div>
