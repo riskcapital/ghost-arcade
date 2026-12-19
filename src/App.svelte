@@ -123,7 +123,7 @@
   import {createNativeLayerView} from './lib/sync/nativeLayerView';
   import {beginGesture,endGesture,recordDiscreteAction,runAsOneStep,scheduleHistorySnapshot} from './lib/stores/historyHooks';
   import { RemoteGestures } from './lib/sync/remoteGestures';
-  import { layerInstrument } from './lib/sync/layerInstrument';
+  import { layerInstrument, readInstrumentParam } from './lib/sync/layerInstrument';
   import { getShaderDef } from './lib/renderer/gpuShaderCatalog';
 
   // ── Interactive Studio (desktop editor) ───────────────────────────────
@@ -5794,6 +5794,14 @@
         break;
       }
       // Ghost Arcade Pro's Touch Stage: Light Bounce for the light painting it draws on.
+      case 'instrument_param': {
+        // A linked iPad's Touch Stage moving one of the controls this layer advertises (layerInstrument.ts).
+        const { layerId, key, value } = msg as any;
+        const layer = get(project).layers.find((l) => l.id === layerId);
+        const ok = readInstrumentParam(layer, (id) => getShaderDef(id)?.paramSchema, key, value);
+        if (ok && layer) project.updateGPULayerParams(layer.id, { [ok.key]: ok.value });
+        break;
+      }
       case 'lightpainting_bounce': {
         const { layerId, continuous } = msg as any;
         const ask = readRemoteBounce((msg as any).bounce);

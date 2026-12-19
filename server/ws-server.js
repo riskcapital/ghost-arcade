@@ -1053,6 +1053,8 @@ function handleMessage(sender, msg) {
     case 'lightpainting_stroke_add':
     case 'lightpainting_stroke_remove':
     case 'lightpainting_strokes_add':
+    // A Touch Stage control the layer advertises (the desktop checks key and range).
+    case 'instrument_param':
       broadcast(sender, msg);
       break;
     // The desktop's answer to lightpainting_strokes_add (host only).

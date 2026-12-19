@@ -38,3 +38,15 @@ export function layerInstrument(layer: Layer, schemaOf: (shaderId: string) => Pa
   }
   return { version: 1, kind, params };
 }
+
+/**
+ * A linked iPad moving one of a layer's advertised controls (`instrument_param`): the key must be one
+ * the layer's instrument lists, the value is clamped to its range. Null when the layer or key is not.
+ */
+export function readInstrumentParam(layer: Layer | undefined, schemaOf: (shaderId: string) => ParamControl[] | undefined, key: unknown, value: unknown): { key: string; value: number } | null {
+  if (!layer || typeof key !== 'string' || typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const p = layerInstrument(layer, schemaOf).params.find((x) => x.key === key);
+  if (!p) return null;
+  const lo = Math.min(p.min, p.max), hi = Math.max(p.min, p.max);
+  return { key, value: Math.min(hi, Math.max(lo, value)) };
+}
