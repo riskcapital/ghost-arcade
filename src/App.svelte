@@ -127,6 +127,8 @@
   import { readPaintStroke, PAINT_STROKE_MAX_CHARS } from './lib/sync/paintMaskShared';
   import { DESKTOP_LINK_PROTOCOL } from './lib/sync/remoteLightPainting';
   import { LIGHT_PAINTING_BRUSH_TYPES } from './lib/lightpainting/brushTypes';
+  import { MAP_BLOCKS_LOOKS, applyMapBlocksLook } from './lib/forge/mapBlocks';
+  import { mapGeometrySignature } from './lib/sync/mapGeometrySignature';
   import { canvasToLinesLayer, traceLayers } from './lib/lines/linkedLines';
   import { createDefaultPointClickLine, createLineElement } from './lib/lines/types';
   import { getShaderDef } from './lib/renderer/gpuShaderCatalog';
@@ -5807,7 +5809,7 @@
       }
       // What the iPad's drawing tools offer: this desktop's Light Paint brushes and line styles.
       case 'desktop_catalog_request':
-        sendPhoneVisionSignal({ type: 'desktop_catalog', brushes: LIGHT_PAINTING_BRUSH_TYPES, lineStyles: IPAD_LINE_STYLES });
+        sendPhoneVisionSignal({ type: 'desktop_catalog', brushes: LIGHT_PAINTING_BRUSH_TYPES, lineStyles: IPAD_LINE_STYLES, mapBlocks: MAP_BLOCKS_LOOKS.map((l) => ({ id: l.id, label: l.label, category: l.category ?? null })) });
         break;
       // Lines from a linked iPad: a real Lines layer and LineElements, editable here (one undo step each).
       case 'lines_add': {
@@ -5883,6 +5885,48 @@
         if (Array.isArray(b.color) && b.color.length === 3 && b.color.every((v: unknown) => Number.isFinite(v))) nb.color = b.color.map((v: number) => Math.max(0, Math.min(255, Math.round(v))));
         for (const [k, lo, hi] of [['size', 1, 200], ['glow', 0, 3], ['opacity', 0, 1], ['speed', 0.05, 10]] as const) if (Number.isFinite(b[k])) nb[k] = Math.max(lo, Math.min(hi, b[k]));
         project.updateLightPaintingStrokeBrush(layer.id, st.id, nb);
+        break;
+      }
+      // Set a desktop layer's content from a linked iPad: a Map Blocks look, a shader or a Specter (one undo step).
+      // On a layer that plays that kind it changes in place; on any other surface a new layer is made over it and
+      // follows its warp. The content id is checked here; a layer changed since the iPad last saw it is a conflict.
+      case 'layer_content_set': {
+        const m = msg as any;
+        const requestId = typeof m.requestId === 'string' ? m.requestId.slice(0, 100) : null;
+        const reply = (body: Record<string, unknown>) => sendPhoneVisionSignal({ type: 'layer_content_done', requestId, ...body });
+        const layer = get(project).layers.find((l) => l.id === m.layerId);
+        const c = m.content && typeof m.content === 'object' ? m.content : {};
+        if (!layer) { reply({ ok: false, error: 'That layer is not on the desktop.' }); break; }
+        if (layer.locked) { reply({ ok: false, error: `${layer.name} is locked on the desktop.` }); break; }
+        if (typeof m.base === 'string' && m.base && m.base !== mapGeometrySignature(layer as any)) { reply({ ok: false, conflict: true, layerId: layer.id, error: `${layer.name} changed on the desktop. Look again, then choose.` }); break; }
+        let target: string | null = null, error = '';
+        if (c.kind === 'map-blocks') {
+          const look = MAP_BLOCKS_LOOKS.find((l) => l.id === c.look);
+          if (!look) { reply({ ok: false, error: 'That Map Blocks look is not on this desktop.' }); break; }
+          runAsOneStep(() => {
+            if (layer.type === 'map-blocks' && layer.mapBlocksContent) { project.updateLayer(layer.id, { mapBlocksContent: applyMapBlocksLook(layer.mapBlocksContent, look.id) } as any); target = layer.id; return; }
+            project.selectLayer(layer.id);
+            const before = new Set(get(project).layers.map((l) => l.id));
+            project.addMapBlocksLayer(`${look.label} on ${layer.name}`.slice(0, 60));
+            const made = get(project).layers.find((l) => !before.has(l.id));
+            if (!made?.mapBlocksContent) { error = 'The desktop could not make the Map Blocks layer.'; return; }
+            project.updateLayer(made.id, { mapBlocksContent: applyMapBlocksLook(made.mapBlocksContent, look.id), drawOverLayerId: layer.id } as any);
+            target = made.id;
+          });
+        } else if (c.kind === 'shader' || c.kind === 'specter') {
+          const def = typeof c.shaderId === 'string' ? getShaderDef(c.shaderId) : undefined;
+          if (!def) { reply({ ok: false, error: 'That visual is not on this desktop.' }); break; }
+          runAsOneStep(() => {
+            if (layer.gpuLayerContent) { project.updateLayer(layer.id, { gpuLayerContent: { ...layer.gpuLayerContent, shaderId: def.id, params: {} } } as any); target = layer.id; return; }
+            project.selectLayer(layer.id);
+            const id = c.kind === 'specter' ? project.addApparitionLayer(`${def.label ?? def.id} on ${layer.name}`.slice(0, 60), def.id) : project.addGPULayer(`${def.label ?? def.id} on ${layer.name}`.slice(0, 60), def.id);
+            if (!id) { error = 'The desktop could not make the layer.'; return; }
+            project.updateLayer(id, { drawOverLayerId: layer.id } as any);
+            target = id;
+          });
+        } else { reply({ ok: false, error: 'That kind of content cannot be set from the iPad yet.' }); break; }
+        if (target) { project.selectLayer(layer.id); recordDiscreteAction(); syncState(); }
+        reply(target ? { ok: true, layerId: target, surfaceId: layer.id } : { ok: false, error: error || 'Nothing changed.' });
         break;
       }
       // Round trip for the link's Test panel.

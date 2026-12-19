@@ -128,6 +128,7 @@ describe('Desktop Link through the remote server', () => {
         { type: 'ink_layer_new', requestId: 'r', kind: 'lightpainting' },
         { type: 'link_ping', id: 1 },
         { type: 'desktop_save', requestId: 's' },
+        { type: 'layer_content_set', requestId: 'c', layerId: 'L', content: { kind: 'map-blocks', look: 'hex-iris' } },
         { type: 'lines_add', requestId: 'l', layerId: 'new', points: [{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.2 }] },
         { type: 'lines_trace', requestId: 't', overLayerId: 'L', mode: 'outline' },
         { type: 'control_point', layerId: 'L', corner: 'topLeft', position: { x: 0.1, y: 0.1 } },

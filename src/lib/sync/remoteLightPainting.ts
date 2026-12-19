@@ -50,6 +50,8 @@ export const DESKTOP_LINK_CAPABILITIES = [
   // desktop_save, desktop_catalog_request, lines_add / lines_trace / lines_style, lightpainting_stroke_style.
   'desktop-save',
   'ipad-lines',
+  // layer_content_set: a Map Blocks look, shader or Specter onto a desktop surface (layer_content_done).
+  'layer-content',
 ] as const;
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
