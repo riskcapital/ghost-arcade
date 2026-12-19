@@ -121,6 +121,7 @@ describe('Desktop Link through the remote server', () => {
         { type: 'paint_mask_stroke', layerId: 'L', gestureId: 'g1', stroke: { id: 's1', mode: 'erase', rx: 0.05, ry: 0.05, softness: 0.5, opacity: 1, points: 'AAAAAA==' } },
         { type: 'paint_mask_stroke_remove', layerId: 'L', strokeId: 's1' },
         { type: 'paint_mask_set', layerId: 'L', op: 'invert' },
+        { type: 'desktop_history', op: 'undo' },
         { type: 'control_point', layerId: 'L', corner: 'topLeft', position: { x: 0.1, y: 0.1 } },
         { type: 'mesh_point', layerId: 'L', row: 0, col: 0, position: { x: 0.1, y: 0.1 } },
         { type: 'output_preview_request', on: true, width: 480 },
@@ -189,7 +190,7 @@ describe('Desktop Link through the remote server', () => {
 });
 
 describe('Desktop Link session truth through the remote server (sidecar M0)', () => {
-  const LINK = { desktopId: 'desk-1', name: 'Studio Mac', projectId: 'proj-9', revision: 4, outputs: [{ id: 'screen-1', name: 'Projector', width: 1920, height: 1080 }, { id: 'bad', width: -1, height: 2 }], permissions: { geometry: true, performance: true, patterns: false, extra: 1 } };
+  const LINK = { desktopId: 'desk-1', name: 'Studio Mac', projectId: 'proj-9', revision: 4, outputs: [{ id: 'screen-1', name: 'Projector', width: 1920, height: 1080 }, { id: 'bad', width: -1, height: 2 }], permissions: { geometry: true, performance: true, patterns: false, extra: 1 }, history: { canUndo: true, canRedo: 'yes' } };
 
   it('passes on who the desktop is, its project, outputs and permissions, and whether it is still there', async () => {
     const { host, ipad, close } = await linked();
@@ -197,7 +198,7 @@ describe('Desktop Link session truth through the remote server (sidecar M0)', ()
       const n = ipad.got.length;
       host.ws.send(JSON.stringify({ type: 'sync', project: PROJECT, capabilities: ['ipad-link'], link: LINK }));
       const sync = await until(() => ipad.got.slice(n).find((m) => m.type === 'sync' && m.link));
-      expect(sync.link).toEqual({ version: 1, desktopId: 'desk-1', name: 'Studio Mac', projectId: 'proj-9', revision: 4, outputs: [{ id: 'screen-1', name: 'Projector', width: 1920, height: 1080 }], permissions: { geometry: true, performance: true, patterns: false } });
+      expect(sync.link).toEqual({ version: 1, desktopId: 'desk-1', name: 'Studio Mac', projectId: 'proj-9', revision: 4, outputs: [{ id: 'screen-1', name: 'Projector', width: 1920, height: 1080 }], permissions: { geometry: true, performance: true, patterns: false }, history: { canUndo: true, canRedo: false } });
       expect(sync.desktopOnline).toBe(true);
       const m = ipad.got.length;
       host.ws.close();

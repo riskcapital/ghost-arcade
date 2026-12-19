@@ -5796,6 +5796,11 @@
       }
       // Ghost Arcade Pro's Touch Stage: Light Bounce for the light painting it draws on.
       // A linked iPad's paint-mask brush: one finished stroke per gesture (one undo step), its Undo, Clear and Invert.
+      // A linked iPad's Undo / Redo: this desktop's own history, as Cmd+Z here.
+      case 'desktop_history':
+        if ((msg as any).op === 'undo') handleUndo();
+        else if ((msg as any).op === 'redo') handleRedo();
+        break;
       case 'paint_mask_stroke': {
         const { layerId } = msg as any;
         const stroke = readPaintStroke((msg as any).stroke, PAINT_STROKE_MAX_CHARS);
@@ -5912,7 +5917,7 @@
       : [{ id: 'output', name: 'Output', width: p.width || 1920, height: p.height || 1080 }];
     // A new revision for a changed project only, so an identical re-sent sync stays identical (and is not sent again).
     if (p !== linkRevisionOf) { linkRevisionOf = p; linkRevision++; }
-    return { desktopId: desktopLinkId, name: 'Ghost Arcade', projectId: String(p.id ?? 'project'), revision: linkRevision, outputs, permissions: { geometry: true, performance: true, patterns: open.length > 0 } };
+    return { desktopId: desktopLinkId, name: 'Ghost Arcade', projectId: String(p.id ?? 'project'), revision: linkRevision, outputs, permissions: { geometry: true, performance: true, patterns: open.length > 0 }, history: { canUndo: get(canUndo), canRedo: get(canRedo) } };
   }
 
   /** The project with each layer's Touch Stage instrument; the same object for the same project, so re-sends stay identical. */
@@ -6026,6 +6031,8 @@
     }, PHONE_PROJECT_SYNC_MS);
   }
   $: phoneLinked = wsServerReady && mobileConnected;
+  // A linked iPad shows whether Undo / Redo are available here: say so when that changes.
+  $: if (phoneLinked) { void $canUndo; void $canRedo; schedulePhoneProjectSync(); }
   $: phoneLinkedStore.set(phoneLinked);
 
   $: if (phoneLinked && $project) {

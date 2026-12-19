@@ -1122,6 +1122,12 @@ impl Hub {
             }
             "studio_flux" => self.send_desktop(&whole),
             // The iPad's paint-mask brush: one finished stroke (base64 points, bounded), its removal, Clear and Invert.
+            // Undo / redo on the desktop from a linked iPad (its own history, as Cmd+Z there).
+            "desktop_history" => {
+                if matches!(msg.get("op").and_then(Value::as_str), Some("undo" | "redo")) {
+                    self.send_desktop(&json!({ "type": "desktop_history", "op": msg["op"] }));
+                }
+            }
             "paint_mask_stroke" | "paint_mask_stroke_remove" | "paint_mask_set" => {
                 let layer_ok = msg.get("layerId").and_then(Value::as_str).is_some_and(|s| js::len16(s) <= 128);
                 let stroke_ok = kind != "paint_mask_stroke"
@@ -1264,11 +1270,14 @@ fn clean_link(v: Option<&Value>) -> Option<Value> {
     }).collect()).unwrap_or_default();
     let p = l.get("permissions").and_then(Value::as_object);
     let allowed = |k: &str| p.and_then(|p| p.get(k)) == Some(&Value::Bool(true));
+    let hs = l.get("history").and_then(Value::as_object);
+    let hist = |k: &str| hs.and_then(|h| h.get(k)) == Some(&Value::Bool(true));
     let revision = l.get("revision").and_then(Value::as_f64).filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n <= 9007199254740991.0).unwrap_or(0.0) as u64;
     Some(json!({
         "version": 1, "desktopId": desktop_id, "name": link_text(l.get("name"), 80).unwrap_or_else(|| "Ghost Arcade".into()),
         "projectId": project_id, "revision": revision, "outputs": outputs,
         "permissions": { "geometry": allowed("geometry"), "performance": allowed("performance"), "patterns": allowed("patterns") },
+        "history": { "canUndo": hist("canUndo"), "canRedo": hist("canRedo") },
     }))
 }
 
@@ -1480,6 +1489,7 @@ mod tests {
             json!({ "type": "paint_mask_stroke", "layerId": "L", "gestureId": "g1", "stroke": { "id": "s1", "points": "AAAAAA==" } }),
             json!({ "type": "paint_mask_stroke_remove", "layerId": "L", "strokeId": "s1" }),
             json!({ "type": "paint_mask_set", "layerId": "L", "op": "invert" }),
+            json!({ "type": "desktop_history", "op": "undo" }),
         ];
         for m in &sent {
             send(&mut h, 2, m.clone());

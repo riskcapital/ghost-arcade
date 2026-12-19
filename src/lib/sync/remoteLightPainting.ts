@@ -40,6 +40,8 @@ export const DESKTOP_LINK_CAPABILITIES = [
   'instrument-params',
   // paint_mask_stroke / _remove / _set: the iPad's paint-mask brush, one stroke per gesture (layer.paintMask).
   'paint-mask',
+  // desktop_history: Undo / Redo on this desktop; the sync's link block says what is available.
+  'desktop-history',
 ] as const;
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
