@@ -6107,6 +6107,13 @@
   })();
   let linkRevision = 0, linkRevisionOf: unknown = null;
   /** Who this desktop is, its project, outputs and what a linked iPad may do (relayed checked). */
+  /** Unsaved changes for a linked iPad's top bar, worked out at most once a second (it snapshots the project). */
+  let linkDirtyAt = 0;
+  function linkDirty(): boolean {
+    const now = Date.now();
+    if (now - linkDirtyAt > 1000) { linkDirtyAt = now; try { refreshUnsavedChanges(); } catch { /* keep the last answer */ } }
+    return hasUnsavedChanges;
+  }
   function linkInfo(p: typeof $project) {
     const open = get(openScreenOutputList);
     const outputs = open.length
@@ -6114,7 +6121,7 @@
       : [{ id: 'output', name: 'Output', width: p.width || 1920, height: p.height || 1080 }];
     // A new revision for a changed project only, so an identical re-sent sync stays identical (and is not sent again).
     if (p !== linkRevisionOf) { linkRevisionOf = p; linkRevision++; }
-    return { desktopId: desktopLinkId, name: 'Ghost Arcade', projectId: String(p.id ?? 'project'), revision: linkRevision, outputs, permissions: { geometry: true, performance: true, patterns: open.length > 0 }, history: { canUndo: get(canUndo), canRedo: get(canRedo) }, project: { name: String(p.name ?? 'Untitled'), dirty: hasUnsavedChanges, saved: !!currentProjectPath }, app: { version: String(typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0'), protocol: DESKTOP_LINK_PROTOCOL } };
+    return { desktopId: desktopLinkId, name: 'Ghost Arcade', projectId: String(p.id ?? 'project'), revision: linkRevision, outputs, permissions: { geometry: true, performance: true, patterns: open.length > 0 }, history: { canUndo: get(canUndo), canRedo: get(canRedo) }, project: { name: String(p.name ?? 'Untitled'), dirty: linkDirty(), saved: !!currentProjectPath }, app: { version: String(typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0'), protocol: DESKTOP_LINK_PROTOCOL } };
   }
 
   /** The project with each layer's Touch Stage instrument; the same object for the same project, so re-sends stay identical. */
