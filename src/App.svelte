@@ -5917,7 +5917,7 @@
           const def = typeof c.shaderId === 'string' ? getShaderDef(c.shaderId) : undefined;
           if (!def) { reply({ ok: false, error: 'That visual is not on this desktop.' }); break; }
           runAsOneStep(() => {
-            if (layer.gpuLayerContent) { project.updateLayer(layer.id, { gpuLayerContent: { ...layer.gpuLayerContent, shaderId: def.id, params: {} } } as any); target = layer.id; return; }
+            if (layer.gpuLayerContent && layer.type === (c.kind === 'specter' ? 'apparition' : 'gpu')) { project.updateLayer(layer.id, { gpuLayerContent: { ...layer.gpuLayerContent, shaderId: def.id, params: {} } } as any); target = layer.id; return; }
             project.selectLayer(layer.id);
             const id = c.kind === 'specter' ? project.addApparitionLayer(`${def.label ?? def.id} on ${layer.name}`.slice(0, 60), def.id) : project.addGPULayer(`${def.label ?? def.id} on ${layer.name}`.slice(0, 60), def.id);
             if (!id) { error = 'The desktop could not make the layer.'; return; }
