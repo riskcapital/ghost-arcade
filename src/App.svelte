@@ -5829,6 +5829,7 @@
           el.zIndex = nextLineZ(layer);
           project.addLineElementDirect(layer.id, el);
           elementId = el.id;
+          if (typeof m.overLayerId === 'string' && get(project).layers.some((l) => l.id === m.overLayerId)) project.selectLayer(m.overLayerId);
         });
         sendPhoneVisionSignal({ type: 'lines_added', requestId, layerId, elementIds: elementId ? [elementId] : [], ...(error ? { error } : {}) });
         if (layerId) syncState();
@@ -5851,6 +5852,8 @@
           let z = nextLineZ(layer);
           for (const el of traced) { applyIpadLineStyle(el, m.style); el.zIndex = z++; if (m.chase !== false) el.drawAnimation = { ...el.drawAnimation, enabled: true, motion: 'chase', chaseCount: 3, segment: 0.18, drawSpeed: 1, loopMode: 'loop' }; if (m.reverse === true) el.drawAnimation = { ...el.drawAnimation, reverse: true }; project.addLineElementDirect(layer.id, el); }
           ids = traced.map((el) => el.id);
+          // The iPad keeps drawing on the surface it traced: the selection stays there.
+          project.selectLayer(over.id);
         });
         sendPhoneVisionSignal({ type: 'lines_added', requestId, layerId, elementIds: ids, ...(error ? { error } : {}) });
         if (layerId) syncState();
