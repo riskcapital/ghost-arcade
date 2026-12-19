@@ -12,7 +12,7 @@ pub const HOST_MESSAGES: &[&str] = &[
     "phone_vision_status", "show_state", "deck_state",
     "output_preview_frame", "lightpainting_strokes_added",
     "mapping_edit_ack", "mapping_edit_conflict",
-    "ink_committed", "ink_layer_created", "link_pong",
+    "ink_committed", "ink_layer_created", "link_pong", "desktop_saved", "desktop_catalog", "lines_added",
 ];
 
 pub fn is_host_message(kind: &str) -> bool {

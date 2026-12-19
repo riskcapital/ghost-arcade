@@ -47,6 +47,9 @@ export const DESKTOP_LINK_CAPABILITIES = [
   'desktop-history',
   // ink_begin / ink_samples / ink_end / ink_cancel, ink_layer_new, link_ping (protocol 2).
   'ink-streams',
+  // desktop_save, desktop_catalog_request, lines_add / lines_trace / lines_style, lightpainting_stroke_style.
+  'desktop-save',
+  'ipad-lines',
 ] as const;
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
