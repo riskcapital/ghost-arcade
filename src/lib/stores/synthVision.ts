@@ -77,6 +77,14 @@ export const defaultShaderParams = (shaderIdx: number): ShaderParams => {
 export const SV_STYLES = ['NEON','MONO','OUTLINE','LOWPOLY','CHROME','VOID','HOLO','EMBER'];
 export const SV_SPACES = ['ORBIT','FLY','LANDSCAPE','TUNNEL','ZERO-G','FALL'];
 export const SV_WORLDS = ['PARTICLES','CUBES','FRACTAL','TERRAIN','NODES','FLUID','CRYSTAL','VORTEX','STARFIELD','ORGANISM','AURORA','DNA','SWARM','RINGS'];
+/** Built-in looks kept for saved sets but no longer offered (picker, cycling, Random). */
+export const SV_RETIRED_SHADERS: ReadonlySet<number> = new Set([SV_SHADERS.indexOf('AURORA')].filter((i) => i >= 0));
+export const SV_RETIRED_WORLDS: ReadonlySet<number> = new Set([SV_WORLDS.indexOf('AURORA')].filter((i) => i >= 0));
+/** A random index in 0..count-1 that is not retired. */
+export const svRandomIndex = (count: number, retired: ReadonlySet<number>): number => {
+  const open = Array.from({ length: count }, (_, i) => i).filter((i) => !retired.has(i));
+  return open[Math.floor(Math.random() * open.length)] ?? 0;
+};
 export const SV_BLEND_NAMES = ['ADD','SUB','MULT','NORM'];
 
 // 3D World parameters - 6 params for each world type
@@ -528,10 +536,10 @@ function createSynthVisionStore() {
     doRandom: () => update(s => {
       const newLayers = { ...s.layers };
       const l = { ...newLayers[s.focus], p: { ...newLayers[s.focus].p } };
-      if (s.rndLocks.shader) l.sh = Math.floor(Math.random() * 36);
+      if (s.rndLocks.shader) l.sh = svRandomIndex(36, SV_RETIRED_SHADERS);
       if (s.rndLocks.style) l.style = Math.floor(Math.random() * SV_STYLES.length);
       if (s.rndLocks.space) l.space = Math.floor(Math.random() * SV_SPACES.length);
-      if (s.rndLocks.world) l.world = Math.floor(Math.random() * SV_WORLDS.length);
+      if (s.rndLocks.world) l.world = svRandomIndex(SV_WORLDS.length, SV_RETIRED_WORLDS);
       if (s.rndLocks.params) for (const p of SV_PARAMS) (l.p as any)[p.k] = Math.random();
       newLayers[s.focus] = l;
       return { ...s, layers: newLayers };
@@ -662,9 +670,9 @@ function createSynthVisionStore() {
       const l = { ...newLayers[s.focus], p: { ...newLayers[s.focus].p } };
 
       // Random shader (0-35)
-      l.sh = Math.floor(Math.random() * 36);
+      l.sh = svRandomIndex(36, SV_RETIRED_SHADERS);
       // Random world
-      l.world = Math.floor(Math.random() * SV_WORLDS.length);
+      l.world = svRandomIndex(SV_WORLDS.length, SV_RETIRED_WORLDS);
       // Random style
       l.style = Math.floor(Math.random() * SV_STYLES.length);
       // Random space

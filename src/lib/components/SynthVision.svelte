@@ -10,7 +10,7 @@
     SV_SHADERS, SV_STYLES, SV_SPACES, SV_WORLDS,
     SV_CLIP_ROW1, SV_CLIP_ROW2, SV_CLIP_ROW3, SV_CLIP_ROW4,
     SV_PARAMS, SV_SPACE_FX, SV_CAM_MODES, SV_CAM_BLENDS,
-    SV_SHADER_DEFS, SV_WORLD_DEFS,
+    SV_SHADER_DEFS, SV_WORLD_DEFS, SV_RETIRED_WORLDS,
     SV_REACTIVITY_MODES,
     isPerformerClip,
     stampPerformerEffects,
@@ -3971,7 +3971,9 @@ void main() {
 
   function cycleNativeWorld(delta: number) {
     const current = state.layers[state.focus].world;
-    const next = ((current + delta) % SV_WORLDS.length + SV_WORLDS.length) % SV_WORLDS.length;
+    const n = SV_WORLDS.length;
+    let next = current;
+    do next = ((next + delta) % n + n) % n; while (SV_RETIRED_WORLDS.has(next) && next !== current);
     activateNativeWorld(next);
   }
 
@@ -5308,11 +5310,13 @@ void main() {
           <div class="sv-section-title">3D WORLDS</div>
           <div class="sv-world-grid-vert">
             {#each SV_WORLDS as world, i}
+              {#if !SV_RETIRED_WORLDS.has(i)}
               <button class="sv-world-btn" class:on={worldsEnabled && focusedLayer && focusedLayer.world === i}
                 class:worlds-off={!worldsEnabled}
                 on:click={() => { if (worldsEnabled) void activateNativeWorld(i); }}>
                 {svName(world)}
               </button>
+              {/if}
             {/each}
           </div>
           <button class="sv-worlds-toggle" class:on={worldsEnabled}
