@@ -1174,7 +1174,7 @@ impl Hub {
                 }
             }
             // The desktop's answer to a gesture: accepted (with the new revision) or in conflict.
-            "mapping_edit_ack" | "mapping_edit_conflict" | "ink_committed" | "ink_layer_created" | "link_pong" | "desktop_saved" | "desktop_catalog" | "lines_added" => self.broadcast(sender, &whole),
+            "mapping_edit_ack" | "mapping_edit_conflict" | "ink_committed" | "ink_layer_created" | "link_pong" | "desktop_saved" | "desktop_catalog" | "lines_added" | "layer_content_done" => self.broadcast(sender, &whole),
             // Desktop Link ink (protocol 2): to the desktop only, bounded (same rules as ws-server.js).
             "ink_begin" | "ink_samples" | "ink_end" | "ink_cancel" => {
                 let stream_ok = msg.get("streamId").and_then(Value::as_str).is_some_and(|s| js::len16(s) <= 100);
@@ -1187,7 +1187,7 @@ impl Hub {
                     self.send_desktop(&whole);
                 }
             }
-            "ink_layer_new" | "link_ping" | "desktop_save" | "desktop_catalog_request" | "lines_style" | "lightpainting_stroke_style" => self.send_desktop(&whole),
+            "ink_layer_new" | "link_ping" | "desktop_save" | "layer_content_set" | "desktop_catalog_request" | "lines_style" | "lightpainting_stroke_style" => self.send_desktop(&whole),
             "lines_add" | "lines_trace" => {
                 if !matches!(msg.get("points"), Some(Value::Array(a)) if a.len() > 4096) && !matches!(msg.get("points"), Some(v) if !v.is_array()) {
                     self.send_desktop(&whole);
@@ -1559,6 +1559,7 @@ mod tests {
             json!({ "type": "ink_layer_new", "requestId": "r", "kind": "lightpainting" }),
             json!({ "type": "link_ping", "id": 1 }),
             json!({ "type": "desktop_save", "requestId": "s" }),
+            json!({ "type": "layer_content_set", "requestId": "c", "layerId": "L", "content": { "kind": "map-blocks", "look": "hex-iris" } }),
             json!({ "type": "lines_add", "requestId": "l", "layerId": "new", "points": [{ "x": 0.1, "y": 0.1 }, { "x": 0.2, "y": 0.2 }] }),
             json!({ "type": "lines_trace", "requestId": "t", "overLayerId": "L", "mode": "outline" }),
         ];

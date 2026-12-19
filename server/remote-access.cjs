@@ -9,7 +9,7 @@ const HOST_MESSAGES = new Set([
   'phone_vision_status', 'show_state', 'deck_state',
   'output_preview_frame', 'lightpainting_strokes_added',
   'mapping_edit_ack', 'mapping_edit_conflict',
-  'ink_committed', 'ink_layer_created', 'link_pong', 'desktop_saved', 'desktop_catalog', 'lines_added',
+  'ink_committed', 'ink_layer_created', 'link_pong', 'desktop_saved', 'desktop_catalog', 'lines_added', 'layer_content_done',
 ]);
 // What a phone may ask of a presentation being given (Stage Presenter).
 const DECK_COMMANDS = new Set(['next', 'back', 'overview', 'pause', 'first', 'last']);
