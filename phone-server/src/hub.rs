@@ -1174,7 +1174,7 @@ impl Hub {
                 }
             }
             // The desktop's answer to a gesture: accepted (with the new revision) or in conflict.
-            "mapping_edit_ack" | "mapping_edit_conflict" | "ink_committed" | "ink_layer_created" | "link_pong" => self.broadcast(sender, &whole),
+            "mapping_edit_ack" | "mapping_edit_conflict" | "ink_committed" | "ink_layer_created" | "link_pong" | "desktop_saved" | "desktop_catalog" | "lines_added" => self.broadcast(sender, &whole),
             // Desktop Link ink (protocol 2): to the desktop only, bounded (same rules as ws-server.js).
             "ink_begin" | "ink_samples" | "ink_end" | "ink_cancel" => {
                 let stream_ok = msg.get("streamId").and_then(Value::as_str).is_some_and(|s| js::len16(s) <= 100);
@@ -1187,7 +1187,12 @@ impl Hub {
                     self.send_desktop(&whole);
                 }
             }
-            "ink_layer_new" | "link_ping" => self.send_desktop(&whole),
+            "ink_layer_new" | "link_ping" | "desktop_save" | "desktop_catalog_request" | "lines_style" | "lightpainting_stroke_style" => self.send_desktop(&whole),
+            "lines_add" | "lines_trace" => {
+                if !matches!(msg.get("points"), Some(Value::Array(a)) if a.len() > 4096) && !matches!(msg.get("points"), Some(v) if !v.is_array()) {
+                    self.send_desktop(&whole);
+                }
+            }
             // Ghost Arcade Pro's Touch Stage: Pencil, up to eight fingers and tilt, ~60 Hz. Desktop only, never logged.
             "studio_live_input" => {
                 if msg.get("touches").and_then(Value::as_array).is_none_or(|t| t.len() <= 8) {
@@ -1321,6 +1326,11 @@ fn clean_link(v: Option<&Value>) -> Option<Value> {
         "projectId": project_id, "revision": revision, "outputs": outputs,
         "permissions": { "geometry": allowed("geometry"), "performance": allowed("performance"), "patterns": allowed("patterns") },
         "history": { "canUndo": hist("canUndo"), "canRedo": hist("canRedo") },
+        "project": {
+            "name": link_text(l.get("project").and_then(|p| p.get("name")), 120).unwrap_or_default(),
+            "dirty": l.get("project").and_then(|p| p.get("dirty")) == Some(&Value::Bool(true)),
+            "saved": l.get("project").and_then(|p| p.get("saved")) == Some(&Value::Bool(true)),
+        },
         "app": {
             "version": link_text(l.get("app").and_then(|a| a.get("version")), 32).unwrap_or_default(),
             "protocol": l.get("app").and_then(|a| a.get("protocol")).and_then(Value::as_f64).filter(|n| n.fract() == 0.0 && (0.0..1000.0).contains(n)).map_or(0, |n| n as u64),
@@ -1548,6 +1558,9 @@ mod tests {
             json!({ "type": "ink_end", "streamId": "k1" }),
             json!({ "type": "ink_layer_new", "requestId": "r", "kind": "lightpainting" }),
             json!({ "type": "link_ping", "id": 1 }),
+            json!({ "type": "desktop_save", "requestId": "s" }),
+            json!({ "type": "lines_add", "requestId": "l", "layerId": "new", "points": [{ "x": 0.1, "y": 0.1 }, { "x": 0.2, "y": 0.2 }] }),
+            json!({ "type": "lines_trace", "requestId": "t", "overLayerId": "L", "mode": "outline" }),
         ];
         for m in &sent {
             send(&mut h, 2, m.clone());

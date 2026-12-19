@@ -127,6 +127,9 @@ describe('Desktop Link through the remote server', () => {
         { type: 'ink_end', streamId: 'k1' },
         { type: 'ink_layer_new', requestId: 'r', kind: 'lightpainting' },
         { type: 'link_ping', id: 1 },
+        { type: 'desktop_save', requestId: 's' },
+        { type: 'lines_add', requestId: 'l', layerId: 'new', points: [{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.2 }] },
+        { type: 'lines_trace', requestId: 't', overLayerId: 'L', mode: 'outline' },
         { type: 'control_point', layerId: 'L', corner: 'topLeft', position: { x: 0.1, y: 0.1 } },
         { type: 'mesh_point', layerId: 'L', row: 0, col: 0, position: { x: 0.1, y: 0.1 } },
         { type: 'output_preview_request', on: true, width: 480 },
@@ -203,7 +206,7 @@ describe('Desktop Link session truth through the remote server (sidecar M0)', ()
       const n = ipad.got.length;
       host.ws.send(JSON.stringify({ type: 'sync', project: PROJECT, capabilities: ['ipad-link'], link: LINK }));
       const sync = await until(() => ipad.got.slice(n).find((m) => m.type === 'sync' && m.link));
-      expect(sync.link).toEqual({ version: 1, desktopId: 'desk-1', name: 'Studio Mac', projectId: 'proj-9', revision: 4, outputs: [{ id: 'screen-1', name: 'Projector', width: 1920, height: 1080 }], permissions: { geometry: true, performance: true, patterns: false }, history: { canUndo: true, canRedo: false }, app: { version: '', protocol: 0 } });
+      expect(sync.link).toEqual({ version: 1, desktopId: 'desk-1', name: 'Studio Mac', projectId: 'proj-9', revision: 4, outputs: [{ id: 'screen-1', name: 'Projector', width: 1920, height: 1080 }], permissions: { geometry: true, performance: true, patterns: false }, history: { canUndo: true, canRedo: false }, project: { name: '', dirty: false, saved: false }, app: { version: '', protocol: 0 } });
       expect(sync.desktopOnline).toBe(true);
       const m = ipad.got.length;
       host.ws.close();

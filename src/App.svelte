@@ -126,6 +126,9 @@
   import { layerInstrument, readInstrumentParam } from './lib/sync/layerInstrument';
   import { readPaintStroke, PAINT_STROKE_MAX_CHARS } from './lib/sync/paintMaskShared';
   import { DESKTOP_LINK_PROTOCOL } from './lib/sync/remoteLightPainting';
+  import { LIGHT_PAINTING_BRUSH_TYPES } from './lib/lightpainting/brushTypes';
+  import { canvasToLinesLayer, traceLayers } from './lib/lines/linkedLines';
+  import { createDefaultPointClickLine, createLineElement } from './lib/lines/types';
   import { getShaderDef } from './lib/renderer/gpuShaderCatalog';
 
   // ── Interactive Studio (desktop editor) ───────────────────────────────
@@ -4090,6 +4093,28 @@
     });
   }
 
+  /** Line looks an iPad may pick (stroke types the desktop draws natively). */
+  const IPAD_LINE_STYLES = [
+    { type: 'neon', label: 'Neon' }, { type: 'glow', label: 'Glow' }, { type: 'laser', label: 'Laser' }, { type: 'electric', label: 'Electric' },
+    { type: 'comet', label: 'Comet' }, { type: 'neonTube', label: 'Neon tube' }, { type: 'fiber', label: 'Fiber' }, { type: 'scanner', label: 'Scanner' },
+  ];
+  /** The Lines layer an iPad draws into: the one it names, or a new full-frame one above `overLayerId` (its id, never a guess). */
+  function ensureLinesLayer(layerId: unknown, overLayerId: unknown, name?: string): string | null {
+    const have = typeof layerId === 'string' && layerId !== 'new' ? get(project).layers.find((l) => l.id === layerId && l.type === 'lines') : null;
+    if (have) return have.id;
+    if (typeof overLayerId === 'string' && get(project).layers.some((l) => l.id === overLayerId)) project.selectLayer(overLayerId);
+    const before = new Set(get(project).layers.map((l) => l.id));
+    project.addLinesLayer(name);
+    return get(project).layers.find((l) => !before.has(l.id) && l.type === 'lines')?.id ?? null;
+  }
+  const nextLineZ = (layer: any) => Math.max(-1, ...(layer.linesContent?.elements ?? []).map((e: any) => e.zIndex ?? 0)) + 1;
+  /** An iPad's line look onto a line: the style type, colour (0..1 rgb), width and glow, checked. */
+  function applyIpadLineStyle(el: any, style: any) {
+    if (!style || typeof style !== 'object') return;
+    const type = IPAD_LINE_STYLES.some((t) => t.type === style.type) ? style.type : el.stroke.type;
+    const color = Array.isArray(style.color) && style.color.length >= 3 && style.color.every((v: unknown) => Number.isFinite(v)) ? [...style.color.slice(0, 3).map((v: number) => Math.max(0, Math.min(1, v))), 1] : el.stroke.color;
+    el.stroke = { ...el.stroke, type, color, ...(Number.isFinite(style.width) ? { width: Math.max(0.5, Math.min(60, style.width)) } : {}), ...(Number.isFinite(style.glow) ? { glowSize: Math.max(0, Math.min(80, style.glow)) } : {}) };
+  }
   /** Desktop Link ink streams, by the iPad's stream id (several at once, each owned). */
   const inkStreams = new Map<string, any>();
   function scheduleMobileLightPaintingPreview(state: any) {
@@ -5753,7 +5778,9 @@
         const requestId = typeof m.requestId === 'string' && m.requestId.length <= 100 ? m.requestId : null;
         const over = get(project).layers.find((l) => l.id === m.overLayerId);
         let layerId: string | null = null;
-        if (m.kind === 'lightpainting') {
+        if (m.kind === 'lines') {
+          runAsOneStep(() => { layerId = ensureLinesLayer('new', over?.id ?? null, typeof m.name === 'string' && m.name.trim() ? m.name.trim().slice(0, 60) : undefined); });
+        } else if (m.kind === 'lightpainting') {
           runAsOneStep(() => {
             if (over) project.selectLayer(over.id);
             project.addLightPaintingLayer(typeof m.name === 'string' && m.name.trim() ? m.name.trim().slice(0, 60) : undefined);
@@ -5766,6 +5793,93 @@
         }
         sendPhoneVisionSignal({ type: 'ink_layer_created', requestId, layerId, overLayerId: over?.id ?? null, kind: m.kind, ...(layerId ? {} : { error: m.kind === 'lightpainting' ? 'The desktop could not make the layer.' : 'That kind of drawing layer is not supported yet.' }) });
         if (layerId) syncState();
+        break;
+      }
+      // Save from a linked iPad: the desktop's own Save (Cmd+S), and what happened.
+      case 'desktop_save': {
+        const requestId = typeof (msg as any).requestId === 'string' ? (msg as any).requestId.slice(0, 100) : null;
+        const hadPath = !!currentProjectPath;
+        void saveComposition().then((ok) => {
+          sendPhoneVisionSignal({ type: 'desktop_saved', requestId, ok, name: String(get(project).name ?? ''), ...(ok ? {} : { error: hadPath ? 'The desktop could not save the project.' : 'The project has no file yet: finish Save As on the desktop.' }) });
+          syncState();
+        }).catch((e) => sendPhoneVisionSignal({ type: 'desktop_saved', requestId, ok: false, error: e instanceof Error ? e.message : 'Save failed.' }));
+        break;
+      }
+      // What the iPad's drawing tools offer: this desktop's Light Paint brushes and line styles.
+      case 'desktop_catalog_request':
+        sendPhoneVisionSignal({ type: 'desktop_catalog', brushes: LIGHT_PAINTING_BRUSH_TYPES, lineStyles: IPAD_LINE_STYLES });
+        break;
+      // Lines from a linked iPad: a real Lines layer and LineElements, editable here (one undo step each).
+      case 'lines_add': {
+        const m = msg as any;
+        const requestId = typeof m.requestId === 'string' ? m.requestId.slice(0, 100) : null;
+        const pts = sanitizeRemotePoints(m.points, 4096).map((q) => ({ x: q.x, y: q.y }));
+        let layerId: string | null = null, elementId: string | null = null, error = '';
+        if (pts.length < 2) error = 'A line needs two points.';
+        else runAsOneStep(() => {
+          layerId = ensureLinesLayer(m.layerId, m.overLayerId);
+          const layer = layerId ? get(project).layers.find((l) => l.id === layerId) : null;
+          if (!layer) { error = 'The desktop could not make the Lines layer.'; return; }
+          const mapped = pts.map((q) => canvasToLinesLayer(q, layer.corners));
+          const shape = m.shape === 'pointClick'
+            ? { ...createDefaultPointClickLine(mapped), closed: m.closed === true }
+            : { type: 'freehand' as const, points: mapped, smoothing: 0.5, ...(Array.isArray(m.pressure) ? { pressure: m.pressure.slice(0, 4096).map((v: unknown) => Math.max(0, Math.min(1, Number(v) || 0.5))) } : {}) };
+          const el = createLineElement(shape as any);
+          applyIpadLineStyle(el, m.style);
+          el.zIndex = nextLineZ(layer);
+          project.addLineElementDirect(layer.id, el);
+          elementId = el.id;
+        });
+        sendPhoneVisionSignal({ type: 'lines_added', requestId, layerId, elementIds: elementId ? [elementId] : [], ...(error ? { error } : {}) });
+        if (layerId) syncState();
+        break;
+      }
+      // Trace edge: a line along one side (or the whole outline) of a mapped layer, following it when it is re-pinned.
+      case 'lines_trace': {
+        const m = msg as any;
+        const requestId = typeof m.requestId === 'string' ? m.requestId.slice(0, 100) : null;
+        const over = get(project).layers.find((l) => l.id === m.overLayerId);
+        let layerId: string | null = null, ids: string[] = [], error = '';
+        if (!over) error = 'That layer is not on the desktop.';
+        else runAsOneStep(() => {
+          layerId = ensureLinesLayer(m.layerId, null, `Lines on ${over.name}`);
+          const layer = layerId ? get(project).layers.find((l) => l.id === layerId) : null;
+          if (!layer) { error = 'The desktop could not make the Lines layer.'; return; }
+          let traced = traceLayers([over], m.mode === 'outline' ? 'outline' : 'edges', layer.corners, true);
+          if (m.mode !== 'outline' && Number.isInteger(m.side)) traced = traced.filter((el) => el.link?.edge === m.side);
+          if (!traced.length) { error = 'That layer has no edge to trace.'; return; }
+          let z = nextLineZ(layer);
+          for (const el of traced) { applyIpadLineStyle(el, m.style); el.zIndex = z++; if (m.chase !== false) el.drawAnimation = { ...el.drawAnimation, enabled: true, motion: 'chase', chaseCount: 3, segment: 0.18, drawSpeed: 1, loopMode: 'loop' }; if (m.reverse === true) el.drawAnimation = { ...el.drawAnimation, reverse: true }; project.addLineElementDirect(layer.id, el); }
+          ids = traced.map((el) => el.id);
+        });
+        sendPhoneVisionSignal({ type: 'lines_added', requestId, layerId, elementIds: ids, ...(error ? { error } : {}) });
+        if (layerId) syncState();
+        break;
+      }
+      // A line's look from the iPad (colour, width, glow, style, chase speed).
+      case 'lines_style': {
+        const m = msg as any;
+        const layer = get(project).layers.find((l) => l.id === m.layerId && l.type === 'lines');
+        const el = layer?.linesContent?.elements.find((e) => e.id === m.elementId);
+        if (!layer || !el) break;
+        const next = structuredClone(el);
+        applyIpadLineStyle(next, m.style);
+        if (Number.isFinite(m.style?.speed)) next.drawAnimation = { ...next.drawAnimation, drawSpeed: Math.max(0.1, Math.min(10, m.style.speed)) };
+        project.updateElement(layer.id, el.id, { stroke: next.stroke, drawAnimation: next.drawAnimation });
+        recordDiscreteAction();
+        break;
+      }
+      // A Light Painting stroke's look from the iPad (brush type, colour, size, glow; timing through `speed`).
+      case 'lightpainting_stroke_style': {
+        const m = msg as any;
+        const layer = get(project).layers.find((l) => l.id === m.layerId);
+        const st = layer?.lightPaintingContent?.strokes.find((x) => x.id === m.strokeId);
+        if (!layer || !st || !m.brush || typeof m.brush !== 'object') break;
+        const b = m.brush, nb: any = { ...st.brush };
+        if (typeof b.type === 'string' && LIGHT_PAINTING_BRUSH_TYPES.some((t) => t.type === b.type)) nb.type = b.type;
+        if (Array.isArray(b.color) && b.color.length === 3 && b.color.every((v: unknown) => Number.isFinite(v))) nb.color = b.color.map((v: number) => Math.max(0, Math.min(255, Math.round(v))));
+        for (const [k, lo, hi] of [['size', 1, 200], ['glow', 0, 3], ['opacity', 0, 1], ['speed', 0.05, 10]] as const) if (Number.isFinite(b[k])) nb[k] = Math.max(lo, Math.min(hi, b[k]));
+        project.updateLightPaintingStrokeBrush(layer.id, st.id, nb);
         break;
       }
       // Round trip for the link's Test panel.
@@ -6000,7 +6114,7 @@
       : [{ id: 'output', name: 'Output', width: p.width || 1920, height: p.height || 1080 }];
     // A new revision for a changed project only, so an identical re-sent sync stays identical (and is not sent again).
     if (p !== linkRevisionOf) { linkRevisionOf = p; linkRevision++; }
-    return { desktopId: desktopLinkId, name: 'Ghost Arcade', projectId: String(p.id ?? 'project'), revision: linkRevision, outputs, permissions: { geometry: true, performance: true, patterns: open.length > 0 }, history: { canUndo: get(canUndo), canRedo: get(canRedo) }, app: { version: String(typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0'), protocol: DESKTOP_LINK_PROTOCOL } };
+    return { desktopId: desktopLinkId, name: 'Ghost Arcade', projectId: String(p.id ?? 'project'), revision: linkRevision, outputs, permissions: { geometry: true, performance: true, patterns: open.length > 0 }, history: { canUndo: get(canUndo), canRedo: get(canRedo) }, project: { name: String(p.name ?? 'Untitled'), dirty: hasUnsavedChanges, saved: !!currentProjectPath }, app: { version: String(typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0'), protocol: DESKTOP_LINK_PROTOCOL } };
   }
 
   /** The project with each layer's Touch Stage instrument; the same object for the same project, so re-sends stay identical. */
