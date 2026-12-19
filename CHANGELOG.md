@@ -1,3 +1,7 @@
+# Ghost Arcade Pro 2.4.0 — December 2026
+
+Apparition everywhere with no separate mode: 3D looks for Lines, Light Painting, Text, SVG, Splat, 3D models, Map Blocks and Goo in their usual pickers; Specters with their own tray, new particle and illustrated Specters, a dancer and Signal Rover; Apparition Studio 2.0; Map Blocks as VJ clips; lighting rooms, floor mist and a Render resolution switch; Interactive effects on your real mapped objects; ten Audio Lab arrangements and wider AI control; goo about twice as fast and a long list of reliability fixes. See [release notes](docs/releases/v2.4.0.md).
+
 # Ghost Arcade Pro 2.3.0 — December 2026
 
 Mapping precision with exact, linked and perspective corners and a loupe; Lines traced from mapped edges, with new styles, motion and a step sequencer; SVG layers you can drop in, drawn right and driven by audio and MIDI; Timeline lyric videos and Text driven by control lines; Live key that follows project edits and a glitch pack for Auto show; Link Audio, Calibrate against Live and MIDI out to any output; a Looks tray; Map Sim surface styles and Stage Sim lasers, gobos and reflections; LEDs that fall back to LED FX when the picture goes dark; Analog Synth free; MilkDrop removed. See [release notes](docs/releases/v2.3.0.md).
