@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use crate::*;
 
 /// The shared texture a layer's source is copied into each frame.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) struct LayerViewTarget {
     /// The source's crop, in the source's own format (the copy's landing place).
     raw: wgpu::Texture,
