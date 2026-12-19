@@ -65,7 +65,9 @@ void main(){float z=meters(a);zDepth=z;sampleUV=a;vec3 p=vec3((a.x-intrinsics.z)
 const pointFragment=`precision highp float;varying float zDepth;varying vec2 sampleUV;uniform float shift,dissolve;${color}void main(){if(length(gl_PointCoord-.5)>.5||fract(sin(dot(sampleUV,vec2(12.9898,78.233)))*43758.5453)<dissolve)discard;gl_FragColor=vec4(palette(zDepth),1);}`;
 export class NativeLiveSource{
  private programs:WebGLProgram[]=[];private textures:WebGLTexture[]=[];private buffer:WebGLBuffer;private points:WebGLBuffer;private fbo:WebGLFramebuffer;private depth:WebGLRenderbuffer;
- private sequence=-1;private frame?:LiveFrame;private pointCount=0;private released=false;private w=640;private h=480;private failureReported=false;
+ private sequence=-1;private frame?:LiveFrame;private pointCount=0;private released=false;private w=640;private h=480;private failureReported=false;private drawn='';
+ /** Counts the pictures actually drawn, so a viewer can skip copying an unchanged one. */
+ version=0;
  constructor(private gl:WebGLRenderingContext,readonly kind:LiveKind,private capture:Awaited<ReturnType<typeof acquireNativeFeed>>,private onError:(s:string)=>void){
   this.buffer=gl.createBuffer()!;this.points=gl.createBuffer()!;this.fbo=gl.createFramebuffer()!;this.depth=gl.createRenderbuffer()!;
   try{this.programs.push(this.program(vertex,fragment));this.programs.push(this.program(pointVertex,pointFragment));
@@ -76,7 +78,7 @@ export class NativeLiveSource{
  private program(v:string,f:string){const g=this.gl,p=g.createProgram()!;const shaders:WebGLShader[]=[];try{for(const [type,code] of [[g.VERTEX_SHADER,v],[g.FRAGMENT_SHADER,f]] as const){const s=g.createShader(type)!;shaders.push(s);g.shaderSource(s,code);g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS))throw new Error(g.getShaderInfoLog(s)||'Native source shader failed.');g.attachShader(p,s);}g.bindAttribLocation(p,0,'a');g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw new Error(g.getProgramInfoLog(p)||'Native source link failed.');return p;}catch(e){g.deleteProgram(p);throw e;}finally{shaders.forEach(s=>g.deleteShader(s));}}
  private resize(w:number,h:number){const g=this.gl;this.w=w;this.h=h;g.bindTexture(g.TEXTURE_2D,this.textures[2]);g.texImage2D(g.TEXTURE_2D,0,g.RGBA,w,h,0,g.RGBA,g.UNSIGNED_BYTE,null);g.bindFramebuffer(g.FRAMEBUFFER,this.fbo);g.framebufferTexture2D(g.FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,this.textures[2],0);g.bindRenderbuffer(g.RENDERBUFFER,this.depth);g.renderbufferStorage(g.RENDERBUFFER,g.DEPTH_COMPONENT16,w,h);g.framebufferRenderbuffer(g.FRAMEBUFFER,g.DEPTH_ATTACHMENT,g.RENDERBUFFER,this.depth);if(g.checkFramebufferStatus(g.FRAMEBUFFER)!==g.FRAMEBUFFER_COMPLETE)throw new Error('Native camera framebuffer unavailable.');}
  draw(params:Record<string,number|boolean|number[]>){
-  const g=this.gl,feed=this.capture.feed;if(feed.error||feed.closed){g.bindFramebuffer(g.FRAMEBUFFER,this.fbo);g.disable(g.SCISSOR_TEST);g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT);if(feed.error&&!this.failureReported){this.failureReported=true;this.onError(feed.error.message);}return;}this.failureReported=false;if(!feed.frame)return;
+  const g=this.gl,feed=this.capture.feed;if(feed.error||feed.closed){g.bindFramebuffer(g.FRAMEBUFFER,this.fbo);g.disable(g.SCISSOR_TEST);g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT);this.drawn='';if(feed.error&&!this.failureReported){this.failureReported=true;this.onError(feed.error.message);}return;}this.failureReported=false;if(!feed.frame)return;
   if(feed.frame.sequence!==this.sequence && !(this.frame&&params.depthFreeze===true&&this.kind==='depth')){this.frame=feed.frame;this.sequence=this.frame.sequence;const f=this.frame;g.pixelStorei(g.UNPACK_ALIGNMENT,1);g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL,0);
    g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,this.textures[0]);g.texImage2D(g.TEXTURE_2D,0,f.type===1?g.LUMINANCE_ALPHA:g.LUMINANCE,f.width,f.height,0,f.type===1?g.LUMINANCE_ALPHA:g.LUMINANCE,g.UNSIGNED_BYTE,f.type===1?f.planes:f.planes.subarray(0,f.width*f.height));
    if(f.type===0){g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,this.textures[1]);g.texImage2D(g.TEXTURE_2D,0,g.LUMINANCE_ALPHA,f.width/2,f.height/2,0,g.LUMINANCE_ALPHA,g.UNSIGNED_BYTE,f.planes.subarray(f.width*f.height));}
@@ -84,6 +86,10 @@ export class NativeLiveSource{
    if(f.type===1&&this.pointCount!==f.width*f.height){this.pointCount=f.width*f.height;const points=new Float32Array(this.pointCount*2);for(let i=0;i<this.pointCount;i++){points[i*2]=(i%f.width+.5)/f.width;points[i*2+1]=(Math.floor(i/f.width)+.5)/f.height;}g.bindBuffer(g.ARRAY_BUFFER,this.points);g.bufferData(g.ARRAY_BUFFER,points,g.STATIC_DRAW);}
   }
   const f=this.frame!;const val=(key:string,d:number)=>typeof params[key]==='number'?params[key] as number:d;
+  // Depth arrives about 15 times a second but the display asks every frame: draw again only for a new
+  // frame or a changed setting (an orbit that moves still draws every frame).
+  const drawKey=`${this.sequence}|${this.w}x${this.h}|${['depthLook','depthNear','depthFar','depthColor','depthDissolve','depthYaw','depthPitch','depthZoom','depthSize'].map(k=>val(k,NaN)).join(',')}`;
+  if(drawKey===this.drawn)return;this.drawn=drawKey;this.version++;
   const look=f.type===0?-1:val('depthLook',1),isPoints=look>2.5,p=this.programs[isPoints?1:0];g.bindFramebuffer(g.FRAMEBUFFER,this.fbo);g.viewport(0,0,this.w,this.h);g.disable(g.BLEND);g.disable(g.SCISSOR_TEST);g.depthMask(true);g.clearColor(0,0,0,0);g.clearDepth(1);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);isPoints?g.enable(g.DEPTH_TEST):g.disable(g.DEPTH_TEST);g.useProgram(p);
   for(let i=0;i<2;i++){g.activeTexture(g.TEXTURE0+i);g.bindTexture(g.TEXTURE_2D,this.textures[i]);g.uniform1i(g.getUniformLocation(p,`t${i}`),i);}
   const near=val('depthNear',.2),far=Math.max(near+.01,val('depthFar',5));

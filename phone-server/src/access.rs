@@ -11,6 +11,7 @@ pub const HOST_MESSAGES: &[&str] = &[
     "studio_automap_reply",
     "phone_vision_status", "show_state", "deck_state",
     "output_preview_frame", "lightpainting_strokes_added",
+    "mapping_edit_ack", "mapping_edit_conflict",
 ];
 
 pub fn is_host_message(kind: &str) -> bool {

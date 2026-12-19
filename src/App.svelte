@@ -121,7 +121,10 @@
   import { isTextEntryTarget, undoShortcut } from './lib/utils/undoShortcut';
   import {createNativeSourcePreview} from './lib/sync/nativeSourcePreview';
   import {createNativeLayerView} from './lib/sync/nativeLayerView';
-  import {recordDiscreteAction,runAsOneStep,scheduleHistorySnapshot} from './lib/stores/historyHooks';
+  import {beginGesture,endGesture,recordDiscreteAction,runAsOneStep,scheduleHistorySnapshot} from './lib/stores/historyHooks';
+  import { RemoteGestures } from './lib/sync/remoteGestures';
+  import { layerInstrument } from './lib/sync/layerInstrument';
+  import { getShaderDef } from './lib/renderer/gpuShaderCatalog';
 
   // ── Interactive Studio (desktop editor) ───────────────────────────────
   let pendingPhoneCalibration='';
@@ -4908,7 +4911,10 @@
   }
   /** Phone apps already named in the log (a phone asks for capabilities until it is answered). */
   const phoneClientsLogged=new Set<string>();
+  /** Mapping edits a linked iPad sends as part of a gesture (dropped when that gesture was refused). */
+  const GESTURE_EDITS = new Set(['control_point', 'mesh_point', 'mesh_bezier', 'mesh_tangents', 'layer_mask', 'warp_mode', 'mesh_resize']);
   function handleServerMessage(msg: { type: string; [key: string]: unknown }) {
+    if (GESTURE_EDITS.has(msg.type) && !remoteGestures.accepts({ gestureId: msg.gestureId })) return;
     switch (msg.type) {
       case 'client_count':
         clientCount = msg.count as number;
@@ -5082,6 +5088,14 @@
 
       case 'phone_vision_native_frame':
         handlePhoneVisionNativeFrame(msg);
+        break;
+
+      // A linked iPad's mapping gesture: its point edits until commit are one undo step here.
+      case 'mapping_edit_begin':
+        remoteGestures.begin(msg as Record<string, unknown>);
+        break;
+      case 'mapping_edit_commit':
+        remoteGestures.commit(msg as Record<string, unknown>);
         break;
 
       case 'control_point': {
@@ -5845,14 +5859,53 @@
     ws.send(text);
   }
 
+  /** Gestures from a linked iPad (remoteGestures.ts). */
+  const remoteGestures = new RemoteGestures({
+    layer: (id) => (get(project).layers.find((l) => l.id === id) as any) ?? null,
+    begin: beginGesture,
+    end: endGesture,
+    send: (m) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); },
+  });
+  /** This desktop's identity for a linked iPad (kept across launches). */
+  const desktopLinkId = (() => {
+    try {
+      const k = 'ga.desktop.linkId';
+      const v = localStorage.getItem(k) || crypto.randomUUID();
+      localStorage.setItem(k, v);
+      return v;
+    } catch { return crypto.randomUUID(); }
+  })();
+  let linkRevision = 0, linkRevisionOf: unknown = null;
+  /** Who this desktop is, its project, outputs and what a linked iPad may do (relayed checked). */
+  function linkInfo(p: typeof $project) {
+    const open = get(openScreenOutputList);
+    const outputs = open.length
+      ? open.map((s) => ({ id: s.id, name: s.name, width: s.width, height: s.height }))
+      : [{ id: 'output', name: 'Output', width: p.width || 1920, height: p.height || 1080 }];
+    // A new revision for a changed project only, so an identical re-sent sync stays identical (and is not sent again).
+    if (p !== linkRevisionOf) { linkRevisionOf = p; linkRevision++; }
+    return { desktopId: desktopLinkId, name: 'Ghost Arcade', projectId: String(p.id ?? 'project'), revision: linkRevision, outputs, permissions: { geometry: true, performance: true, patterns: open.length > 0 } };
+  }
+
+  /** The project with each layer's Touch Stage instrument; the same object for the same project, so re-sends stay identical. */
+  let instrumentsFor: unknown = null, instrumented: typeof $project | null = null;
+  function withInstruments(p: typeof $project): typeof $project {
+    if (p === instrumentsFor && instrumented) return instrumented;
+    instrumentsFor = p;
+    instrumented = { ...p, layers: p.layers.map((l) => ({ ...l, instrument: layerInstrument(l, (id) => getShaderDef(id)?.paramSchema) })) } as typeof $project;
+    return instrumented;
+  }
+
   function syncState() {
     if (ws && ws.readyState === WebSocket.OPEN) {
       try {
         sendToPhone({
           type: 'sync',
-          project: $project,
+          // Each layer says what a linked iPad's Touch Stage can play on it (layerInstrument.ts).
+          project: withInstruments($project),
           // What this desktop understands, so a linked iPad only sends what arrives (released desktops drop unknown types).
           capabilities: DESKTOP_LINK_CAPABILITIES,
+          link: linkInfo($project),
         }, _sanitizeForSync);
       } catch (err) {
         // Belt-and-suspenders: even with the replacer, an exotic
@@ -5948,6 +6001,10 @@
   $: phoneLinkedStore.set(phoneLinked);
 
   $: if (phoneLinked && $project) {
+    schedulePhoneProjectSync();
+  }
+  // A Screen opening or closing changes the outputs and scan permission a linked iPad is told (linkInfo).
+  $: if (phoneLinked && $openScreenOutputList) {
     schedulePhoneProjectSync();
   }
 

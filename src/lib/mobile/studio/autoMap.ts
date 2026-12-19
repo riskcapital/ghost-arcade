@@ -224,6 +224,18 @@ export async function uprightTurn(): Promise<{ turn: 0 | 90 | 180 | 270; gravity
   });
 }
 
+/**
+ * Opens a camera for a screen that may close while it opens (permission, orientation, the first
+ * frame can all take a while). Returns null, with the late camera already stopped, when `current()`
+ * says this opening is no longer wanted.
+ */
+export async function openLatest<T extends { stop(): void }>(open: () => Promise<T>, current: () => boolean): Promise<T | null> {
+  const camera = await open();
+  if (current()) return camera;
+  camera.stop();
+  return null;
+}
+
 /** The camera open was cancelled (its owner closed) before it finished. */
 export const AUTO_MAP_CAMERA_CANCELLED = 'The camera was closed before it started.';
 
@@ -268,7 +280,9 @@ export async function openAutoMapCamera(preview?: HTMLVideoElement, turn: 0 | 90
     context.drawImage(video, -rawWidth / 2, -rawHeight / 2, rawWidth, rawHeight);
     context.setTransform(1, 0, 0, 1, 0, 0);
   };
+  let stopped = false;
   const nextFrame = async () => {
+    if (stopped) throw new Error('The camera was closed.');
     // The preview leaves the page while the results show (the camera kept for Verify), and a video
     // taken out of the page pauses: play it again, and never wait on a frame for long.
     if (video.paused) await video.play().catch(() => {});
@@ -300,7 +314,7 @@ export async function openAutoMapCamera(preview?: HTMLVideoElement, turn: 0 | 90
       draw();
       return { image: canvas.toDataURL('image/jpeg', 0.9), width, height };
     },
-    stop() { stream.getTracks().forEach(t => t.stop()); if (!preview) video.srcObject = null; },
+    stop() { stopped = true; stream.getTracks().forEach(t => t.stop()); if (!preview) video.srcObject = null; },
   };
 }
 
