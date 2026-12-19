@@ -120,6 +120,7 @@
   import {calibrationEscape,isTypingTarget,studioModalKeyAction} from './lib/utils/studioModalKeys';
   import { isTextEntryTarget, undoShortcut } from './lib/utils/undoShortcut';
   import {createNativeSourcePreview} from './lib/sync/nativeSourcePreview';
+  import {createNativeLayerView} from './lib/sync/nativeLayerView';
   import {recordDiscreteAction,runAsOneStep,scheduleHistorySnapshot} from './lib/stores/historyHooks';
 
   // ── Interactive Studio (desktop editor) ───────────────────────────────
@@ -161,10 +162,15 @@
   function studioOutputLayerId(){
     return studioEditorClip?`vj-layer-${studioEditorClip.row}${get(vjClipLauncher).crossfaderEnabled?'-'+studioEditorClip.deck:''}`:studioEditorLayer;
   }
-  const studioNativeFrame=createNativeSourcePreview({
+  /** The editor shows its layer as the output draws it: nothing for a hidden page, a stopped layer or one that is gone. */
+  const studioPreviewLive=()=>showInteractiveStudio&&studioPage==='interactive'&&!!studioCurrentSource()?.interactiveScene&&studioTargetLive();
+  // Zero copy: the layer's own frame, shared on the GPU (one stage, rendered once).
+  const studioLayerView=createNativeLayerView({layerId:studioOutputLayerId,live:studioPreviewLive});
+  const studioNativeFrame=async(canvas:HTMLCanvasElement)=>{const drawn=studioLayerView.paint(canvas);return drawn===null?studioReadbackFrame(canvas):drawn;};
+  // Where the texture cannot be shared: a small JPEG readback of the same frame.
+  const studioReadbackFrame=createNativeSourcePreview({
     layerId:studioOutputLayerId,
-    // No readback for a hidden page, a stopped layer or one that is gone.
-    live:()=>showInteractiveStudio&&studioPage==='interactive'&&!!studioCurrentSource()?.interactiveScene&&studioTargetLive(),
+    live:studioPreviewLive,
     // A paused or empty scene does not move: read it once per edit, not 30 times a second.
     // A 3D world moves without effects (sun, throws, pours), and Orbit turns
     // even a paused one, so the view is part of the key.
@@ -274,6 +280,8 @@
     if(!showInteractiveStudio)return;
     stepPhoneScan({type:'cancel',message:'Interactive Studio was closed on the desktop.'});
     studioEditor?.flush();showInteractiveStudio=false;recordDiscreteAction();studioUnrecordedEdit=false;
+    // The core stops copying the layer for the editor.
+    studioLayerView.release();
   }
   /** Escape on the calibration page (the editor handles its own): out of a field first, then close. */
   function studioWorkshopKey(event:KeyboardEvent){

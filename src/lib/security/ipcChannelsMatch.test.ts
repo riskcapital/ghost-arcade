@@ -90,6 +90,7 @@ function preloadChannels(): Set<string> {
 const MAIN_ONLY_CORE_COMMANDS = [
   'native_renderer_attach_slice_window', 'native_renderer_detach_slice_window',
   'native_renderer_get_deck_monitor_state', 'native_renderer_get_dome_view_texture',
+  'native_renderer_get_layer_view_texture', 'native_renderer_set_layer_view',
   'native_renderer_live_capture_list_cameras', 'native_renderer_live_capture_start',
   'native_renderer_live_capture_state', 'native_renderer_live_capture_stop',
   'native_renderer_native_recording_state', 'native_renderer_ndi_send_start',

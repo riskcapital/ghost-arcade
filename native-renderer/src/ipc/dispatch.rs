@@ -473,6 +473,13 @@ impl App {
                     .unwrap_or_else(|| json!({ "available": false })),
             )),
             "set_record_target" => self.apply_record_target(&req.params),
+            "set_layer_view" => self.apply_layer_view(&req.params),
+            "layer_view_texture" | "get_layer_view_texture" => Ok(self.tag_presenter_info(
+                self.renderer
+                    .as_ref()
+                    .map(RenderState::layer_view_metadata)
+                    .unwrap_or_else(|| json!({ "available": false })),
+            )),
             "record_target_state" | "get_record_target_state" => Ok(self.record_target_state()),
             // Linux Screens: Electron hands over its Screen window's X11 id and
             // the core presents into a child window inside it.

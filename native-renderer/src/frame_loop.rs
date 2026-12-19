@@ -241,6 +241,8 @@ impl App {
             };
             (self.record_target_layer_data(spec), post, spec.alpha)
         });
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        let (layer_view_source, layer_view_wanted) = (self.layer_view_source(), self.layer_view.is_some());
         let source_preview_pixels = if self.source_preview_dirty {
             Some(self.source_preview_pixel_data())
         } else {
@@ -419,6 +421,16 @@ impl App {
                     overlays: &self.projection_sim_overlays,
                 },
             );
+        }
+        // The Interactive Studio watches its layer: the source just drawn,
+        // copied on the GPU into the layer view's shared texture.
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        if render_result.is_ok() {
+            match layer_view_source {
+                Some((slot, rect)) => { renderer.render_layer_view(slot, rect); }
+                None if !layer_view_wanted => renderer.layer_view = None,
+                None => {}
+            }
         }
         // The editor's Inside view of the dome rides the frame too: one more
         // output-stage pass over the master the program render just made.

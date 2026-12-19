@@ -12,6 +12,8 @@ mod dome;
 pub(crate) use dome::*;
 mod record;
 pub(crate) use record::*;
+mod layer_view;
+pub(crate) use layer_view::*;
 mod record_stop;
 pub(crate) use record_stop::*;
 mod export;

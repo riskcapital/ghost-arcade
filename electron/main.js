@@ -6528,8 +6528,29 @@ async function getNativeEditorPreviewTextureMetadata() {
   return getNativeOutputSharedTextureMetadata();
 }
 
-// Per sim window: the texture last sent to it (key = handle + size).
+// Per sim window and kind: the texture last sent to it (key = handle + size).
 const simSharedTextureSent = new Map();
+// The layer the core copies into its layer view (the Interactive Studio's
+// zero-copy picture of its own layer), or '' while none is watched.
+let simLayerViewId = '';
+
+/** What a window asks to see: the program output, or (`layer`) one layer's
+ *  source through the core's layer view. `layer: null` stops the layer view. */
+async function simSharedTextureSource(args) {
+  if (!Object.prototype.hasOwnProperty.call(args, 'layer')) {
+    return { kind: 'output', texture: await getNativeOutputSharedTextureMetadata() };
+  }
+  const id = typeof args.layer === 'string' ? args.layer : '';
+  if (id !== simLayerViewId) {
+    await nativeRendererBroker.invoke('native_renderer_set_layer_view', { layer_id: id || null });
+    simLayerViewId = id;
+  }
+  if (!id) return { kind: 'layer', stopped: true };
+  const texture = await nativeRendererBroker.invoke('native_renderer_get_layer_view_texture', {});
+  // Not drawn yet (the layer has no source this frame): ask again.
+  if (!isPublishableNativeOutputTexture(texture)) return { kind: 'layer', texture: null };
+  return { kind: 'layer', texture };
+}
 
 function isSimWindowContents(wc) {
   // The editor too: its mapping loupe magnifies the output under a dragged point.
@@ -6564,15 +6585,18 @@ async function attachSimSharedTexture(wc, args = {}) {
   let sharedTexture = null;
   try { ({ sharedTexture } = require('electron')); } catch { /* old Electron */ }
   if (typeof sharedTexture?.importSharedTexture !== 'function') return { ok: false, reason: 'no sharedTexture API' };
-  const texture = await getNativeOutputSharedTextureMetadata();
+  const source = await simSharedTextureSource(args);
+  if (source.stopped) return { ok: true, stopped: true };
+  const { kind, texture } = source;
   const width = Math.round(Number(texture?.width) || 0);
   const height = Math.round(Number(texture?.height) || 0);
-  if (!texture || !texture.handle || width <= 0 || height <= 0) return { ok: false, reason: 'core has no shared output' };
+  if (!texture || !(texture.handle || texture.shared_name) || width <= 0 || height <= 0) return { ok: false, reason: kind === 'layer' ? 'layer view not drawn yet' : 'core has no shared output' };
   const format = String(texture.format ?? '').toLowerCase();
   if (format && !format.startsWith('bgra8')) return { ok: false, reason: `format ${format}` };
   const key = `${texture.platform}:${texture.handle}:${texture.shared_name ?? ''}:${width}x${height}`;
-  const info = { key, width, height, flipped: !!texture.flipped, srgbEncoded: /srgb/.test(String(texture.storage_encoding ?? format)) };
-  if (!args.force && simSharedTextureSent.get(wc.id) === key) return { ok: true, unchanged: true, ...info };
+  const info = { key, kind, width, height, flipped: !!texture.flipped, srgbEncoded: /srgb/.test(String(texture.storage_encoding ?? format)) };
+  const sentKey = `${wc.id}:${kind}`;
+  if (!args.force && simSharedTextureSent.get(sentKey) === key) return { ok: true, unchanged: true, ...info };
   const local = simSharedTextureHandle(texture);
   if (!local.handle) return { ok: false, reason: local.reason };
   let imported = null;
@@ -6593,9 +6617,15 @@ async function attachSimSharedTexture(wc, args = {}) {
   }
   // The window holds its own reference now; the surface is freed once it lets go.
   imported.release();
-  const id = wc.id;
-  if (!simSharedTextureSent.has(id)) wc.once('destroyed', () => simSharedTextureSent.delete(id));
-  simSharedTextureSent.set(id, key);
+  if (!simSharedTextureSent.has(sentKey)) wc.once('destroyed', () => {
+    simSharedTextureSent.delete(sentKey);
+    // A window that watched a layer and went: the core stops copying it.
+    if (kind === 'layer' && simLayerViewId) {
+      simLayerViewId = '';
+      nativeRendererBroker.invoke('native_renderer_set_layer_view', { layer_id: null }).catch(() => {});
+    }
+  });
+  simSharedTextureSent.set(sentKey, key);
   return { ok: true, ...info };
 }
 

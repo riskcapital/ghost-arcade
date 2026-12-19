@@ -526,40 +526,49 @@ try {
 // The editor (no mode) gets it too, for the mapping loupe.
 const isSimWindow = typeof window !== 'undefined' && (/[?&]mode=(stage-3d|projection-sim)\b/.test(window.location.search) || !/[?&]mode=/.test(window.location.search));
 if (isSimWindow) {
-  let simTexture = null;
+  // By kind: the program output ('output'), and in the editor the
+  // Interactive Studio's own layer ('layer', the core's layer view).
+  const simTextures = new Map();
   let simTextureError = '';
   let sharedTexture = null;
   try { ({ sharedTexture } = require('electron')); } catch (err) { simTextureError = String(err?.message || err); }
   const available = typeof sharedTexture?.setSharedTextureReceiver === 'function';
+  const release = (kind) => {
+    try { simTextures.get(kind)?.imported.release(); } catch { /* already gone */ }
+    simTextures.delete(kind);
+  };
   if (available) {
     sharedTexture.setSharedTextureReceiver(async (data, info) => {
-      const previous = simTexture;
-      simTexture = { imported: data.importedSharedTexture, info: info || null };
+      const kind = info?.kind === 'layer' ? 'layer' : 'output';
+      const previous = simTextures.get(kind);
+      simTextures.set(kind, { imported: data.importedSharedTexture, info: info || null });
       try { previous?.imported.release(); } catch { /* already gone */ }
     });
   } else if (!simTextureError) {
     simTextureError = 'sharedTexture is not available in this preload';
   }
-  // Let go of the texture before the page goes (reload, close), so the GPU
+  // Let go of the textures before the page goes (reload, close), so the GPU
   // process is not left holding a reference for a renderer that is gone.
   window.addEventListener('pagehide', () => {
-    try { simTexture?.imported.release(); } catch { /* already gone */ }
-    simTexture = null;
+    for (const kind of [...simTextures.keys()]) release(kind);
   });
+  const kindOf = (kind) => (kind === 'layer' ? 'layer' : 'output');
   contextBridge.exposeInMainWorld('simSharedTexture', {
     available,
     error: () => simTextureError,
-    attach: (force = false) => ipcRenderer.invoke('sim_shared_texture_attach', { force: !!force }),
-    info: () => (simTexture?.info ? { ...simTexture.info } : null),
-    /** A VideoFrame of the core's output as it is right now, or null. The caller closes it. */
-    frame: () => {
-      if (!simTexture) return null;
-      try { return simTexture.imported.getVideoFrame(); } catch (err) { simTextureError = String(err?.message || err); return null; }
+    /** `layer`: a layer id to watch through the core's layer view, or null to stop it. */
+    attach: (force = false, layer) => ipcRenderer.invoke('sim_shared_texture_attach', layer === undefined ? { force: !!force } : { force: !!force, layer: typeof layer === 'string' ? layer : null }),
+    info: (kind) => {
+      const t = simTextures.get(kindOf(kind));
+      return t?.info ? { ...t.info } : null;
     },
-    detach: () => {
-      try { simTexture?.imported.release(); } catch { /* already gone */ }
-      simTexture = null;
+    /** A VideoFrame of the texture as it is right now, or null. The caller closes it. */
+    frame: (kind) => {
+      const t = simTextures.get(kindOf(kind));
+      if (!t) return null;
+      try { return t.imported.getVideoFrame(); } catch (err) { simTextureError = String(err?.message || err); return null; }
     },
+    detach: (kind) => release(kindOf(kind)),
   });
 }
 

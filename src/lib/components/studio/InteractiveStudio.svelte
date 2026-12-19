@@ -1040,9 +1040,11 @@
       }
     } else if (!motionEnabled) motion = [];
   }
-  /** Desktop: the core renders the scene; copy its latest frame into the stage. */
+  /** Desktop: the core renders the scene; show its latest frame in the stage.
+   *  Every display frame: the layer's own frame is shared zero copy, and the
+   *  readback fallback paces itself. */
   function requestNativeFrame(now: number) {
-    if (!nativeFrame || now - nativeFrameAt <= 1000 / 30) return;
+    if (!nativeFrame) return;
     nativeFrameAt = now;
     void nativeFrame(canvas!).then((ok) => {
       if (ok) {
