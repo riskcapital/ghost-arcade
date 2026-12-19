@@ -273,6 +273,7 @@ function cleanLinkInfo(v) {
     revision: Number.isSafeInteger(v.revision) && v.revision >= 0 ? v.revision : 0,
     outputs,
     permissions: { geometry: p.geometry === true, performance: p.performance === true, patterns: p.patterns === true },
+    history: { canUndo: v.history?.canUndo === true, canRedo: v.history?.canRedo === true },
   };
 }
 function cleanCapabilities(v) {
@@ -1058,6 +1059,10 @@ function handleMessage(sender, msg) {
       broadcast(sender, msg);
       break;
     // The iPad's paint-mask brush: one finished stroke (its points as base64, bounded), its removal, Clear and Invert.
+    // Undo / redo on the desktop from a linked iPad (its own history, as Cmd+Z there).
+    case 'desktop_history':
+      if (msg.op === 'undo' || msg.op === 'redo') sendDesktop({ type: 'desktop_history', op: msg.op });
+      break;
     case 'paint_mask_stroke':
       if (typeof msg.layerId !== 'string' || !msg.stroke || typeof msg.stroke.points !== 'string' || msg.stroke.points.length > 22000) break;
       broadcast(sender, msg);
