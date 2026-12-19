@@ -380,7 +380,32 @@ describe('native Light Painting graph', () => {
     }
   });
 
-  it('caps packed strokes at the shader budget', () => {
+  it('draws past the single-pass budget in further passes, the first stroke included (DRAW-5)', () => {
+    for (const count of [17, 64, 250]) {
+      const content = createDefaultLightPaintingContent();
+      content.strokes = Array.from({ length: count }, (_, i) => ({ ...createStroke('neon'), id: `s${i}` }));
+      const t0 = performance.now();
+      const graph = buildLightPaintingNativeComputeGraph({ sourceId: 'many', content, width: 1920, height: 1080, time: 0, frameDelta: 1 / 60, frameIndex: 0 });
+      const ms = performance.now() - t0;
+      const packed = graph.config.buffers.reduce((n, b) => n + (b.initial_f32 as Float32Array)[4], 0);
+      expect(packed).toBe(count);
+      expect(graph.dropped).toBe(0);
+      expect(graph.config.render_passes).toHaveLength(Math.ceil(count / LIGHT_PAINTING_MAX_STROKES));
+      expect(graph.config.render_passes[0]).toMatchObject({ clear: true, blend: 'replace' });
+      expect(graph.config.render_passes.slice(1).every((p) => p.clear === false && p.blend === 'alpha')).toBe(true);
+      expect(new Set(graph.config.buffers.map((b) => b.id)).size).toBe(graph.config.buffers.length);
+      expect(ms).toBeLessThan(50);
+    }
+  });
+
+  it('says how many oldest strokes it leaves out past the pass limit', () => {
+    const content = createDefaultLightPaintingContent();
+    content.strokes = Array.from({ length: 600 }, (_, i) => ({ ...createStroke('neon'), id: `s${i}` }));
+    const graph = buildLightPaintingNativeComputeGraph({ sourceId: 'too-many', content, width: 1920, height: 1080, time: 0, frameDelta: 1 / 60, frameIndex: 0 });
+    expect(graph.dropped).toBe(600 - LIGHT_PAINTING_MAX_STROKES * 32);
+  });
+
+  it('caps packed strokes at the shader budget per pass', () => {
     const content = createDefaultLightPaintingContent();
     content.strokes = Array.from({ length: LIGHT_PAINTING_MAX_STROKES + 6 }, () =>
       createStroke('glow'),
@@ -396,8 +421,8 @@ describe('native Light Painting graph', () => {
       frameIndex: 0,
     });
 
-    const data = uniformData(graph);
-    expect(data[4]).toBe(LIGHT_PAINTING_MAX_STROKES);
+    expect(uniformData(graph)[4]).toBe(6);
+    expect(Array.from(graph.config.buffers[1]!.initial_f32 as ArrayLike<number>)[4]).toBe(LIGHT_PAINTING_MAX_STROKES);
   });
 
   it('precompiles the native Light Painting shader contract', () => {

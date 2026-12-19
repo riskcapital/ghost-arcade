@@ -22,6 +22,9 @@ export const REMOTE_BATCH_MAX_STROKES = 2000;
 /** Raw points taken from one stroke before smoothing and the 800-point cap. */
 export const REMOTE_RAW_MAX_POINTS = 20000;
 
+/** Desktop Link protocol: 2 = tagged edits need an open gesture, owned drawing streams, desktop history. */
+export const DESKTOP_LINK_PROTOCOL = 2;
+
 /** What a desktop tells a linked device it understands, in its `sync` (released desktops drop unknown types). */
 export const DESKTOP_LINK_CAPABILITIES = [
   'lightpainting-stroke-ids',
@@ -42,6 +45,8 @@ export const DESKTOP_LINK_CAPABILITIES = [
   'paint-mask',
   // desktop_history: Undo / Redo on this desktop; the sync's link block says what is available.
   'desktop-history',
+  // ink_begin / ink_samples / ink_end / ink_cancel, ink_layer_new, link_ping (protocol 2).
+  'ink-streams',
 ] as const;
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

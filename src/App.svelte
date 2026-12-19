@@ -125,6 +125,7 @@
   import { RemoteGestures } from './lib/sync/remoteGestures';
   import { layerInstrument, readInstrumentParam } from './lib/sync/layerInstrument';
   import { readPaintStroke, PAINT_STROKE_MAX_CHARS } from './lib/sync/paintMaskShared';
+  import { DESKTOP_LINK_PROTOCOL } from './lib/sync/remoteLightPainting';
   import { getShaderDef } from './lib/renderer/gpuShaderCatalog';
 
   // ── Interactive Studio (desktop editor) ───────────────────────────────
@@ -4077,7 +4078,8 @@
     if (!state || state.points.length < 2) return;
 
     const now = performance.now();
-    if (!force && now - (state.lastPreviewSyncTime ?? 0) < LP_LIVE_PREVIEW_SYNC_INTERVAL_MS) return;
+    // Link ink previews every display frame (its samples already arrive once per iPad frame).
+    if (!force && !state.ink && now - (state.lastPreviewSyncTime ?? 0) < LP_LIVE_PREVIEW_SYNC_INTERVAL_MS) return;
 
     state.lastPreviewSyncTime = now;
     project.updateLightPaintingContent(state.layerId, {
@@ -4088,6 +4090,8 @@
     });
   }
 
+  /** Desktop Link ink streams, by the iPad's stream id (several at once, each owned). */
+  const inkStreams = new Map<string, any>();
   function scheduleMobileLightPaintingPreview(state: any) {
     if (!state || state.previewRafId != null) return;
     state.previewRafId = requestAnimationFrame(() => {
@@ -5689,6 +5693,85 @@
         break;
       }
 
+      // ── Desktop Link ink (protocol 2): owned streams, samples batched per iPad frame, one commit at lift ──
+      case 'ink_begin': {
+        const m = msg as any;
+        const streamId = remoteStrokeId(m.streamId), strokeId = remoteStrokeId(m.strokeId);
+        const layer = get(project).layers.find((l) => l.id === m.layerId);
+        if (!streamId || !strokeId) break;
+        if (!layer?.lightPaintingContent || layer.locked) {
+          sendPhoneVisionSignal({ type: 'ink_committed', streamId, strokeId, layerId: m.layerId, ok: false, error: !layer ? 'That layer is not on the desktop.' : layer.locked ? 'That layer is locked on the desktop.' : 'That layer does not take Light Painting strokes.' });
+          break;
+        }
+        inkStreams.set(streamId, { layerId: layer.id, strokeId, brush: remoteBrush(m.brush), points: [], startTime: performance.now(), previewRafId: null, lastPreviewSyncTime: 0, ink: true });
+        break;
+      }
+      case 'ink_samples': {
+        const m = msg as any;
+        const state = inkStreams.get(String(m.streamId));
+        if (!state || !Array.isArray(m.points)) break;
+        // Samples from `from` on: a resent batch replaces what it overlaps, so nothing doubles.
+        const from = Number.isInteger(m.from) && m.from >= 0 ? Math.min(m.from, state.points.length) : state.points.length;
+        state.points.length = from;
+        for (const q of sanitizeRemotePoints(m.points, 4096 - from)) state.points.push(q);
+        const last = state.points[state.points.length - 1];
+        if (last) pencilFromStroke(last.x, last.y, last.pressure, true);
+        scheduleMobileLightPaintingPreview(state);
+        break;
+      }
+      case 'ink_end': {
+        const m = msg as any;
+        const streamId = String(m.streamId);
+        const state = inkStreams.get(streamId);
+        inkStreams.delete(streamId);
+        setPencilSignal('pressure', 0);
+        setPencilSignal('down', 0);
+        if (!state) { sendPhoneVisionSignal({ type: 'ink_committed', streamId, ok: false, error: 'The desktop lost this stroke. It will be sent again.' }); break; }
+        cancelMobileLightPaintingPreview(state);
+        // The complete stroke at lift (bounded), so a lost sample batch cannot leave a gap.
+        const whole = Array.isArray(m.points) ? sanitizeRemotePoints(m.points) : [];
+        const points = whole.length >= state.points.length ? whole : state.points;
+        // A tap makes a dot: one sample is drawn as a tiny stroke.
+        if (points.length === 1) points.push({ ...points[0], x: points[0].x + 0.0005, timestamp: points[0].timestamp + 1 });
+        if (points.length >= 2) addRemoteLightPaintingStroke(state.layerId, state.brush, points, Math.max(0, points[points.length - 1].timestamp - points[0].timestamp), state.strokeId);
+        project.updateLightPaintingContent(state.layerId, { isRecording: false, livePreviewStroke: null });
+        broadcastCursorClear();
+        sendPhoneVisionSignal({ type: 'ink_committed', streamId, strokeId: state.strokeId, layerId: state.layerId, ok: points.length >= 2, ...(points.length >= 2 ? {} : { error: 'No samples arrived for this stroke.' }) });
+        if (!inkStreams.size) schedulePhoneProjectSync();
+        break;
+      }
+      case 'ink_cancel': {
+        const state = inkStreams.get(String((msg as any).streamId));
+        inkStreams.delete(String((msg as any).streamId));
+        if (state) { cancelMobileLightPaintingPreview(state); project.updateLightPaintingContent(state.layerId, { isRecording: false, livePreviewStroke: null }); }
+        if (!inkStreams.size) schedulePhoneProjectSync();
+        break;
+      }
+      // A new drawing layer over a mapped surface, placed exactly on it (one undo step); its id comes back.
+      case 'ink_layer_new': {
+        const m = msg as any;
+        const requestId = typeof m.requestId === 'string' && m.requestId.length <= 100 ? m.requestId : null;
+        const over = get(project).layers.find((l) => l.id === m.overLayerId);
+        let layerId: string | null = null;
+        if (m.kind === 'lightpainting') {
+          runAsOneStep(() => {
+            if (over) project.selectLayer(over.id);
+            project.addLightPaintingLayer(typeof m.name === 'string' && m.name.trim() ? m.name.trim().slice(0, 60) : undefined);
+            const id = get(project).selectedLayerId;
+            if (!id || id === over?.id) return;
+            layerId = id;
+            // It follows the surface it was drawn over: that layer's warp is its warp (keepDrawingsOnSurfaces).
+            if (over) project.updateLayer(id, { drawOverLayerId: over.id } as any);
+          });
+        }
+        sendPhoneVisionSignal({ type: 'ink_layer_created', requestId, layerId, overLayerId: over?.id ?? null, kind: m.kind, ...(layerId ? {} : { error: m.kind === 'lightpainting' ? 'The desktop could not make the layer.' : 'That kind of drawing layer is not supported yet.' }) });
+        if (layerId) syncState();
+        break;
+      }
+      // Round trip for the link's Test panel.
+      case 'link_ping':
+        sendPhoneVisionSignal({ type: 'link_pong', id: (msg as any).id, t: (msg as any).t, desktopAt: Date.now() });
+        break;
       // ── Light painting from mobile (iPad Apple Pencil) ──
       case 'lightpainting_hover': {
         const { x, y } = msg as any;
@@ -5917,7 +6000,7 @@
       : [{ id: 'output', name: 'Output', width: p.width || 1920, height: p.height || 1080 }];
     // A new revision for a changed project only, so an identical re-sent sync stays identical (and is not sent again).
     if (p !== linkRevisionOf) { linkRevisionOf = p; linkRevision++; }
-    return { desktopId: desktopLinkId, name: 'Ghost Arcade', projectId: String(p.id ?? 'project'), revision: linkRevision, outputs, permissions: { geometry: true, performance: true, patterns: open.length > 0 }, history: { canUndo: get(canUndo), canRedo: get(canRedo) } };
+    return { desktopId: desktopLinkId, name: 'Ghost Arcade', projectId: String(p.id ?? 'project'), revision: linkRevision, outputs, permissions: { geometry: true, performance: true, patterns: open.length > 0 }, history: { canUndo: get(canUndo), canRedo: get(canRedo) }, app: { version: String(typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0'), protocol: DESKTOP_LINK_PROTOCOL } };
   }
 
   /** The project with each layer's Touch Stage instrument; the same object for the same project, so re-sends stay identical. */
@@ -6024,6 +6107,9 @@
   const PHONE_PROJECT_SYNC_MS = 100;
   let phoneProjectSyncTimer: ReturnType<typeof setTimeout> | null = null;
   function schedulePhoneProjectSync() {
+    // While an iPad is inking, its live preview changes the project every frame: the whole project
+    // is not sent back to the iPad for each one (it is sent once the stroke lands).
+    if (inkStreams.size) return;
     if (phoneProjectSyncTimer) return;
     phoneProjectSyncTimer = setTimeout(() => {
       phoneProjectSyncTimer = null;

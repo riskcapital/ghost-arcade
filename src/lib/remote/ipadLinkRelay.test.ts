@@ -122,6 +122,11 @@ describe('Desktop Link through the remote server', () => {
         { type: 'paint_mask_stroke_remove', layerId: 'L', strokeId: 's1' },
         { type: 'paint_mask_set', layerId: 'L', op: 'invert' },
         { type: 'desktop_history', op: 'undo' },
+        { type: 'ink_begin', streamId: 'k1', layerId: 'P', strokeId: 's9', brush: {} },
+        { type: 'ink_samples', streamId: 'k1', from: 0, points: [{ x: 0.1, y: 0.1 }] },
+        { type: 'ink_end', streamId: 'k1' },
+        { type: 'ink_layer_new', requestId: 'r', kind: 'lightpainting' },
+        { type: 'link_ping', id: 1 },
         { type: 'control_point', layerId: 'L', corner: 'topLeft', position: { x: 0.1, y: 0.1 } },
         { type: 'mesh_point', layerId: 'L', row: 0, col: 0, position: { x: 0.1, y: 0.1 } },
         { type: 'output_preview_request', on: true, width: 480 },
@@ -198,7 +203,7 @@ describe('Desktop Link session truth through the remote server (sidecar M0)', ()
       const n = ipad.got.length;
       host.ws.send(JSON.stringify({ type: 'sync', project: PROJECT, capabilities: ['ipad-link'], link: LINK }));
       const sync = await until(() => ipad.got.slice(n).find((m) => m.type === 'sync' && m.link));
-      expect(sync.link).toEqual({ version: 1, desktopId: 'desk-1', name: 'Studio Mac', projectId: 'proj-9', revision: 4, outputs: [{ id: 'screen-1', name: 'Projector', width: 1920, height: 1080 }], permissions: { geometry: true, performance: true, patterns: false }, history: { canUndo: true, canRedo: false } });
+      expect(sync.link).toEqual({ version: 1, desktopId: 'desk-1', name: 'Studio Mac', projectId: 'proj-9', revision: 4, outputs: [{ id: 'screen-1', name: 'Projector', width: 1920, height: 1080 }], permissions: { geometry: true, performance: true, patterns: false }, history: { canUndo: true, canRedo: false }, app: { version: '', protocol: 0 } });
       expect(sync.desktopOnline).toBe(true);
       const m = ipad.got.length;
       host.ws.close();
@@ -231,6 +236,37 @@ describe('Desktop Link session truth through the remote server (sidecar M0)', ()
       expect(host.got.some((m) => m.type === 'mapping_edit_ack')).toBe(false);
       host.ws.send(JSON.stringify({ type: 'mapping_edit_ack', gestureId: 'g1', layerId: 'L', base: 'def' }));
       expect((await until(() => ipad.got.find((m) => m.type === 'mapping_edit_ack'))).base).toBe('def');
+    } finally { close(); }
+  });
+});
+
+describe('gesture-tagged edits (M0: a refused edit never gets through)', () => {
+  it('keep their gesture id, go to the desktop only, and stay out of the cache a late joiner gets', async () => {
+    const { host, ipad, close } = await linked();
+    try {
+      const edits = [
+        { type: 'control_point', layerId: 'P', corner: 'topLeft', position: { x: 0.21, y: 0.3 }, gestureId: 'g1' },
+        { type: 'mesh_point', layerId: 'L', row: 0, col: 0, position: { x: 0.21, y: 0.3 }, gestureId: 'g1' },
+        { type: 'mesh_bezier', layerId: 'L', bezier: true, gestureId: 'g1' },
+        { type: 'mesh_tangents', layerId: 'L', row: 0, col: 0, tangents: { right: { x: 0.1, y: 0 } }, gestureId: 'g1' },
+        { type: 'layer_mask', layerId: 'L', mask: null, gestureId: 'g1' },
+        { type: 'warp_mode', layerId: 'P', mode: 'mesh', gestureId: 'g1' },
+        { type: 'mesh_resize', layerId: 'L', rows: 3, cols: 3, gestureId: 'g1' },
+      ];
+      const n = ipad.got.length;
+      for (const m of edits) ipad.ws.send(JSON.stringify(m));
+      for (const m of edits) {
+        const seen = await until(() => host.got.find((g) => g.type === m.type && g.gestureId));
+        expect(seen.gestureId).toBe('g1');
+      }
+      await pause(50);
+      expect(ipad.got.slice(n).some((m) => edits.some((e) => e.type === m.type))).toBe(false);
+      const late = await open();
+      try {
+        const sync = await until(() => late.got.find((m) => m.type === 'sync'));
+        expect(sync.project.layers[0].meshGrid).toEqual(PROJECT.layers[0].meshGrid);
+        expect(sync.project.layers[1].warpMode).toBeUndefined();
+      } finally { late.ws.close(); }
     } finally { close(); }
   });
 });

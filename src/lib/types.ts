@@ -3457,6 +3457,8 @@ export interface Layer {
    *  separate: the layer keeps its id (and every per-preset reference to
    *  it); only the geometry it draws with comes from the linked surface. */
   surfaceLinkFor?: string;
+  /** A drawing layer made over a mapped surface follows that layer's warp (stores/layers.ts keepDrawingsOnSurfaces). */
+  drawOverLayerId?: string;
   /** True when this layer keeps its own geometry instead of the shared
    *  surface's. Set by the user ("This preset only") or by migration when an
    *  older preset's geometry disagreed with the shared map. */

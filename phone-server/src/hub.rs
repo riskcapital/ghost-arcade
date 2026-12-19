@@ -761,6 +761,10 @@ impl Hub {
                     return Ok(());
                 }
                 let Some((x, y)) = position(&msg) else { return Ok(()) };
+                if let Some(g) = gesture_tag(&msg) {
+                    self.send_desktop(&json!({ "type": "control_point", "layerId": msg.get("layerId"), "corner": corner, "position": { "x": x, "y": y }, "gestureId": g }));
+                    return Ok(());
+                }
                 if let Some(layer) = find_layer(&mut self.project, msg.get("layerId"))?
                     && js::truthy(js::get(Some(layer), "corners")?) {
                         let corners = prop_mut(layer, "corners").expect("checked above");
@@ -774,6 +778,10 @@ impl Hub {
                     return Ok(());
                 }
                 let Some((x, y)) = position(&msg) else { return Ok(()) };
+                if let Some(g) = gesture_tag(&msg) {
+                    self.send_desktop(&json!({ "type": "mesh_point", "layerId": msg.get("layerId"), "row": num(row), "col": num(col), "position": { "x": x, "y": y }, "gestureId": g }));
+                    return Ok(());
+                }
                 if let Some(layer) = find_layer(&mut self.project, msg.get("layerId"))? {
                     let grid = js::get(Some(layer), "meshGrid")?;
                     if js::truthy(grid)
@@ -815,6 +823,10 @@ impl Hub {
             "mesh_bezier" => {
                 let Some(id) = msg.get("layerId").filter(|v| v.is_string()) else { return Ok(()) };
                 let bezier = msg.get("bezier") == Some(&Value::Bool(true));
+                if let Some(g) = gesture_tag(&msg) {
+                    self.send_desktop(&json!({ "type": "mesh_bezier", "layerId": id, "bezier": bezier, "gestureId": g }));
+                    return Ok(());
+                }
                 if let Some(layer) = find_layer(&mut self.project, Some(id))?
                     && js::truthy(js::get(Some(layer), "meshGrid")?) {
                         js::set(prop_mut(layer, "meshGrid").expect("checked above"), "bezier", Some(Value::Bool(bezier)))?;
@@ -828,6 +840,10 @@ impl Hub {
                     return Ok(());
                 }
                 let Some(tangents) = clean_tangents(msg.get("tangents")) else { return Ok(()) };
+                if let Some(g) = gesture_tag(&msg) {
+                    self.send_desktop(&json!({ "type": "mesh_tangents", "layerId": id, "row": num(row), "col": num(col), "tangents": tangents, "gestureId": g }));
+                    return Ok(());
+                }
                 if let Some(layer) = find_layer(&mut self.project, Some(&id))?
                     && let Some(grid @ Value::Object(_)) = prop_mut(layer, "meshGrid") {
                         let rows = grid.get("rows").and_then(Value::as_f64).unwrap_or(0.0);
@@ -849,6 +865,10 @@ impl Hub {
             "layer_mask" => {
                 let Some(id) = msg.get("layerId").filter(|v| v.is_string()).cloned() else { return Ok(()) };
                 let Some(mask) = clean_mask(msg.get("mask")) else { return Ok(()) };
+                if let Some(g) = gesture_tag(&msg) {
+                    self.send_desktop(&json!({ "type": "layer_mask", "layerId": id, "mask": mask, "gestureId": g }));
+                    return Ok(());
+                }
                 if let Some(layer) = find_layer(&mut self.project, Some(&id))? {
                     js::set(layer, "mask", Some(mask.clone()))?;
                 }
@@ -875,6 +895,12 @@ impl Hub {
                 self.broadcast_all(&whole);
             }
             "warp_mode" => {
+                if let Some(g) = gesture_tag(&msg) {
+                    if let Some(mode @ ("corners" | "mesh")) = msg.get("mode").and_then(Value::as_str) {
+                        self.send_desktop(&json!({ "type": "warp_mode", "layerId": msg.get("layerId"), "mode": mode, "gestureId": g }));
+                    }
+                    return Ok(());
+                }
                 if let Some(layer) = find_layer(&mut self.project, msg.get("layerId"))? {
                     js::set(layer, "warpMode", msg.get("mode").cloned())?;
                     if msg.get("mode").and_then(Value::as_str) == Some("mesh") && !js::truthy(js::get(Some(layer), "meshGrid")?) {
@@ -886,6 +912,10 @@ impl Hub {
             "mesh_resize" => {
                 let (Some(rows), Some(cols)) = (js::integer(msg.get("rows")), js::integer(msg.get("cols"))) else { return Ok(()) };
                 if !(2.0..=32.0).contains(&rows) || !(2.0..=32.0).contains(&cols) {
+                    return Ok(());
+                }
+                if let Some(g) = gesture_tag(&msg) {
+                    self.send_desktop(&json!({ "type": "mesh_resize", "layerId": msg.get("layerId"), "rows": num(rows), "cols": num(cols), "gestureId": g }));
                     return Ok(());
                 }
                 if let Some(layer) = find_layer(&mut self.project, msg.get("layerId"))? {
@@ -1144,7 +1174,20 @@ impl Hub {
                 }
             }
             // The desktop's answer to a gesture: accepted (with the new revision) or in conflict.
-            "mapping_edit_ack" | "mapping_edit_conflict" => self.broadcast(sender, &whole),
+            "mapping_edit_ack" | "mapping_edit_conflict" | "ink_committed" | "ink_layer_created" | "link_pong" => self.broadcast(sender, &whole),
+            // Desktop Link ink (protocol 2): to the desktop only, bounded (same rules as ws-server.js).
+            "ink_begin" | "ink_samples" | "ink_end" | "ink_cancel" => {
+                let stream_ok = msg.get("streamId").and_then(Value::as_str).is_some_and(|s| js::len16(s) <= 100);
+                let points_ok = match msg.get("points") {
+                    None => true,
+                    Some(Value::Array(a)) => a.len() <= 4096,
+                    _ => false,
+                };
+                if stream_ok && points_ok {
+                    self.send_desktop(&whole);
+                }
+            }
+            "ink_layer_new" | "link_ping" => self.send_desktop(&whole),
             // Ghost Arcade Pro's Touch Stage: Pencil, up to eight fingers and tilt, ~60 Hz. Desktop only, never logged.
             "studio_live_input" => {
                 if msg.get("touches").and_then(Value::as_array).is_none_or(|t| t.len() <= 8) {
@@ -1278,7 +1321,17 @@ fn clean_link(v: Option<&Value>) -> Option<Value> {
         "projectId": project_id, "revision": revision, "outputs": outputs,
         "permissions": { "geometry": allowed("geometry"), "performance": allowed("performance"), "patterns": allowed("patterns") },
         "history": { "canUndo": hist("canUndo"), "canRedo": hist("canRedo") },
+        "app": {
+            "version": link_text(l.get("app").and_then(|a| a.get("version")), 32).unwrap_or_default(),
+            "protocol": l.get("app").and_then(|a| a.get("protocol")).and_then(Value::as_f64).filter(|n| n.fract() == 0.0 && (0.0..1000.0).contains(n)).map_or(0, |n| n as u64),
+        },
     }))
+}
+
+/// A gesture-tagged edit from a linked iPad (same rule as ws-server.js `tagged`): it goes to the
+/// desktop only and never into the cached project, since the desktop may refuse it as a conflict.
+fn gesture_tag(msg: &Map<String, Value>) -> Option<String> {
+    msg.get("gestureId").and_then(Value::as_str).filter(|g| !g.is_empty() && js::len16(g) <= 64).map(str::to_string)
 }
 
 fn clean_capabilities(v: Option<&Value>) -> Option<Value> {
@@ -1490,6 +1543,11 @@ mod tests {
             json!({ "type": "paint_mask_stroke_remove", "layerId": "L", "strokeId": "s1" }),
             json!({ "type": "paint_mask_set", "layerId": "L", "op": "invert" }),
             json!({ "type": "desktop_history", "op": "undo" }),
+            json!({ "type": "ink_begin", "streamId": "k1", "layerId": "P", "strokeId": "s9", "brush": {} }),
+            json!({ "type": "ink_samples", "streamId": "k1", "from": 0, "points": [{ "x": 0.1, "y": 0.1 }] }),
+            json!({ "type": "ink_end", "streamId": "k1" }),
+            json!({ "type": "ink_layer_new", "requestId": "r", "kind": "lightpainting" }),
+            json!({ "type": "link_ping", "id": 1 }),
         ];
         for m in &sent {
             send(&mut h, 2, m.clone());
@@ -1505,6 +1563,36 @@ mod tests {
         let got = desktop.of("lightpainting_strokes_add");
         assert_eq!(got[0]["strokes"][0]["strokeId"], "a");
         assert_eq!(got[0]["requestId"], "r1");
+    }
+
+    #[test]
+    fn tagged_edits_keep_their_gesture_and_stay_out_of_the_cache() {
+        let (mut h, mut desktop, mut ipad) = linked();
+        let edits = [
+            json!({ "type": "mesh_point", "layerId": "L", "row": 0, "col": 0, "position": { "x": 0.21, "y": 0.3 }, "gestureId": "g1" }),
+            json!({ "type": "mesh_bezier", "layerId": "L", "bezier": true, "gestureId": "g1" }),
+            json!({ "type": "mesh_tangents", "layerId": "L", "row": 0, "col": 0, "tangents": { "right": { "x": 0.1, "y": 0.0 } }, "gestureId": "g1" }),
+            json!({ "type": "layer_mask", "layerId": "L", "mask": null, "gestureId": "g1" }),
+            json!({ "type": "warp_mode", "layerId": "P", "mode": "mesh", "gestureId": "g1" }),
+            json!({ "type": "mesh_resize", "layerId": "L", "rows": 3, "cols": 3, "gestureId": "g1" }),
+        ];
+        for m in &edits {
+            send(&mut h, 2, m.clone());
+        }
+        let got = desktop.got();
+        for m in &edits {
+            let k = m["type"].as_str().unwrap();
+            let seen = got.iter().find(|g| g["type"] == k).unwrap_or_else(|| panic!("{k} did not reach the desktop"));
+            assert_eq!(seen["gestureId"], "g1", "{k} lost its gesture");
+        }
+        // Not echoed to other phones, and the cache a late joiner gets is unchanged.
+        assert!(ipad.got().iter().all(|m| m["type"] != "mesh_point"));
+        let mut late = join(&mut h, 3);
+        send(&mut h, 3, json!({ "type": "sync_request" }));
+        let sync = late.of("sync").pop().expect("sync");
+        assert_eq!(sync["project"]["layers"][0]["meshGrid"]["points"][0][0], create_mesh_grid(2, 2)["points"][0][0]);
+        assert!(sync["project"]["layers"][0]["meshGrid"].get("bezier").is_none_or(|b| b != &Value::Bool(true)));
+        assert!(sync["project"]["layers"][1].get("warpMode").is_none());
     }
 
     #[test]
