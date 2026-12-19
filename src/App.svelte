@@ -124,6 +124,7 @@
   import {beginGesture,endGesture,recordDiscreteAction,runAsOneStep,scheduleHistorySnapshot} from './lib/stores/historyHooks';
   import { RemoteGestures } from './lib/sync/remoteGestures';
   import { layerInstrument, readInstrumentParam } from './lib/sync/layerInstrument';
+  import { readPaintStroke, PAINT_STROKE_MAX_CHARS } from './lib/sync/paintMaskShared';
   import { getShaderDef } from './lib/renderer/gpuShaderCatalog';
 
   // ── Interactive Studio (desktop editor) ───────────────────────────────
@@ -4912,7 +4913,7 @@
   /** Phone apps already named in the log (a phone asks for capabilities until it is answered). */
   const phoneClientsLogged=new Set<string>();
   /** Mapping edits a linked iPad sends as part of a gesture (dropped when that gesture was refused). */
-  const GESTURE_EDITS = new Set(['control_point', 'mesh_point', 'mesh_bezier', 'mesh_tangents', 'layer_mask', 'warp_mode', 'mesh_resize']);
+  const GESTURE_EDITS = new Set(['control_point', 'mesh_point', 'mesh_bezier', 'mesh_tangents', 'layer_mask', 'warp_mode', 'mesh_resize', 'paint_mask_stroke', 'paint_mask_stroke_remove', 'paint_mask_set']);
   function handleServerMessage(msg: { type: string; [key: string]: unknown }) {
     if (GESTURE_EDITS.has(msg.type) && !remoteGestures.accepts({ gestureId: msg.gestureId })) return;
     switch (msg.type) {
@@ -5794,6 +5795,25 @@
         break;
       }
       // Ghost Arcade Pro's Touch Stage: Light Bounce for the light painting it draws on.
+      // A linked iPad's paint-mask brush: one finished stroke per gesture (one undo step), its Undo, Clear and Invert.
+      case 'paint_mask_stroke': {
+        const { layerId } = msg as any;
+        const stroke = readPaintStroke((msg as any).stroke, PAINT_STROKE_MAX_CHARS);
+        if (typeof layerId === 'string' && stroke && get(project).layers.some((l) => l.id === layerId)) project.addPaintMaskStroke(layerId, stroke);
+        break;
+      }
+      case 'paint_mask_stroke_remove': {
+        const { layerId, strokeId } = msg as any;
+        if (typeof layerId === 'string' && typeof strokeId === 'string') project.removePaintMaskStroke(layerId, strokeId);
+        break;
+      }
+      case 'paint_mask_set': {
+        const { layerId, op } = msg as any;
+        if (typeof layerId !== 'string') break;
+        if (op === 'clear') project.clearPaintMask(layerId);
+        else if (op === 'invert') project.togglePaintMaskInvert(layerId);
+        break;
+      }
       case 'instrument_param': {
         // A linked iPad's Touch Stage moving one of the controls this layer advertises (layerInstrument.ts).
         const { layerId, key, value } = msg as any;

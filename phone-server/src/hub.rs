@@ -1121,6 +1121,15 @@ impl Hub {
                 self.relay_private(sender, &whole, "automap", msg.get("requestId"), kind == "studio_automap_request");
             }
             "studio_flux" => self.send_desktop(&whole),
+            // The iPad's paint-mask brush: one finished stroke (base64 points, bounded), its removal, Clear and Invert.
+            "paint_mask_stroke" | "paint_mask_stroke_remove" | "paint_mask_set" => {
+                let layer_ok = msg.get("layerId").and_then(Value::as_str).is_some_and(|s| js::len16(s) <= 128);
+                let stroke_ok = kind != "paint_mask_stroke"
+                    || msg.get("stroke").and_then(|s| s.get("points")).and_then(Value::as_str).is_some_and(|p| p.len() <= 22000);
+                if layer_ok && stroke_ok {
+                    self.broadcast(sender, &whole);
+                }
+            }
             // Desktop Link mapping gestures (begin, commit), so the desktop makes one history step per gesture.
             "mapping_edit_begin" | "mapping_edit_commit" => {
                 let short = |k: &str, max: usize| msg.get(k).and_then(Value::as_str).is_some_and(|s| js::len16(s) <= max);
@@ -1468,6 +1477,9 @@ mod tests {
             json!({ "type": "warp_mode", "layerId": "L", "mode": "mesh" }),
             json!({ "type": "parameter", "layerId": "L", "param": "opacity", "value": 0.5 }),
             json!({ "type": "instrument_param", "layerId": "L", "key": "speed", "value": 0.5 }),
+            json!({ "type": "paint_mask_stroke", "layerId": "L", "gestureId": "g1", "stroke": { "id": "s1", "points": "AAAAAA==" } }),
+            json!({ "type": "paint_mask_stroke_remove", "layerId": "L", "strokeId": "s1" }),
+            json!({ "type": "paint_mask_set", "layerId": "L", "op": "invert" }),
         ];
         for m in &sent {
             send(&mut h, 2, m.clone());
@@ -1483,6 +1495,16 @@ mod tests {
         let got = desktop.of("lightpainting_strokes_add");
         assert_eq!(got[0]["strokes"][0]["strokeId"], "a");
         assert_eq!(got[0]["requestId"], "r1");
+    }
+
+    #[test]
+    fn an_oversized_paint_mask_stroke_is_dropped() {
+        let (mut h, mut desktop, _ipad) = linked();
+        send(&mut h, 2, json!({ "type": "paint_mask_stroke", "layerId": "L", "stroke": { "id": "big", "points": "A".repeat(22001) } }));
+        send(&mut h, 2, json!({ "type": "paint_mask_stroke", "layerId": "L", "stroke": { "id": "ok", "points": "AAAAAA==" } }));
+        let got = desktop.of("paint_mask_stroke");
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0]["stroke"]["id"], "ok");
     }
 
     #[test]

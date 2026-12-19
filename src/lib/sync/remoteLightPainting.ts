@@ -38,6 +38,8 @@ export const DESKTOP_LINK_CAPABILITIES = [
   'light-bounce',
   // instrument_param: the Touch Stage moves a control the layer's instrument lists (layerInstrument.ts).
   'instrument-params',
+  // paint_mask_stroke / _remove / _set: the iPad's paint-mask brush, one stroke per gesture (layer.paintMask).
+  'paint-mask',
 ] as const;
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

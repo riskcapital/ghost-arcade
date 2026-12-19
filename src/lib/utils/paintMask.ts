@@ -23,62 +23,12 @@ import type { Layer, PaintMaskConfig, PaintMaskStroke, Point2D, WarpCorners } fr
 import { layerUsesPerspective, quadInverse } from './layerQuad';
 import { invertLayerMesh, layerRenderMeshGrid } from './meshWarp';
 
-/** Encoded point range (matches POINT_RANGE_* in paint_mask.rs). */
-export const PAINT_POINT_MIN = -0.25;
-export const PAINT_POINT_SPAN = 1.5;
-export const PAINT_MASK_MAX_STROKES = 4096;
-export const PAINT_MASK_MAX_POINTS = 16384;
+// The stroke format and its encoding are shared with the iPad app (sync/paintMaskShared.ts).
+export { PAINT_POINT_MIN, PAINT_POINT_SPAN, PAINT_MASK_MAX_STROKES, PAINT_MASK_MAX_POINTS, encodePaintPoints, decodePaintPoints } from '../sync/paintMaskShared';
+import { PAINT_MASK_MAX_STROKES, decodePaintPoints } from '../sync/paintMaskShared';
 
 export function createPaintMask(): PaintMaskConfig {
   return { enabled: true, inverted: false, strokes: [] };
-}
-
-// ─── Point encoding ─────────────────────────────────────────────────────
-
-function toBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
-
-function fromBase64(text: string): Uint8Array | null {
-  try {
-    const binary = atob(text);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
-  } catch {
-    return null;
-  }
-}
-
-/** Content-space points (y down) -> the stored base64 of LE uint16 pairs. */
-export function encodePaintPoints(points: readonly Point2D[]): string {
-  const count = Math.min(points.length, PAINT_MASK_MAX_POINTS);
-  const bytes = new Uint8Array(count * 4);
-  const view = new DataView(bytes.buffer);
-  const q = (v: number) => Math.round(Math.max(0, Math.min(1, (v - PAINT_POINT_MIN) / PAINT_POINT_SPAN)) * 65535);
-  for (let i = 0; i < count; i++) {
-    view.setUint16(i * 4, q(points[i].x), true);
-    view.setUint16(i * 4 + 2, q(points[i].y), true);
-  }
-  return toBase64(bytes);
-}
-
-export function decodePaintPoints(encoded: string): Point2D[] {
-  const bytes = fromBase64(encoded);
-  if (!bytes || bytes.length % 4 !== 0) return [];
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const out: Point2D[] = [];
-  for (let i = 0; i + 3 < bytes.length && out.length < PAINT_MASK_MAX_POINTS; i += 4) {
-    out.push({
-      x: PAINT_POINT_MIN + (view.getUint16(i, true) / 65535) * PAINT_POINT_SPAN,
-      y: PAINT_POINT_MIN + (view.getUint16(i + 2, true) / 65535) * PAINT_POINT_SPAN,
-    });
-  }
-  return out;
 }
 
 // ─── Persistence ────────────────────────────────────────────────────────

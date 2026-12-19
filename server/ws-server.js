@@ -1057,6 +1057,16 @@ function handleMessage(sender, msg) {
     case 'instrument_param':
       broadcast(sender, msg);
       break;
+    // The iPad's paint-mask brush: one finished stroke (its points as base64, bounded), its removal, Clear and Invert.
+    case 'paint_mask_stroke':
+      if (typeof msg.layerId !== 'string' || !msg.stroke || typeof msg.stroke.points !== 'string' || msg.stroke.points.length > 22000) break;
+      broadcast(sender, msg);
+      break;
+    case 'paint_mask_stroke_remove':
+    case 'paint_mask_set':
+      if (typeof msg.layerId !== 'string') break;
+      broadcast(sender, msg);
+      break;
     // The desktop's answer to lightpainting_strokes_add (host only).
     case 'lightpainting_strokes_added':
       broadcast(sender, msg);
