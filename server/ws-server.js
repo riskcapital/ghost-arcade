@@ -240,8 +240,40 @@ let projectState = {
 // with every sync so a linked iPad can tell a desktop that takes its newer
 // messages from a released one that drops them.
 let desktopCapabilities = null;
+// Who the desktop is and what the linked iPad may do (its sync's `link`), checked and passed on.
+let desktopLinkInfo = null;
+// Whether the desktop has sent a project yet. Until then projectState is an empty stand-in: a
+// linked iPad is told so (pending) and waits for the real one instead of taking it as an empty desktop.
+let desktopSynced = false;
 function syncMessage() {
-  return desktopCapabilities ? { type: 'sync', project: projectState, capabilities: desktopCapabilities } : { type: 'sync', project: projectState };
+  const out = desktopCapabilities ? { type: 'sync', project: projectState, capabilities: desktopCapabilities } : { type: 'sync', project: projectState };
+  if (!desktopSynced) out.pending = true;
+  // A linked iPad trusts a snapshot only while the desktop that sent it is still here.
+  if (desktopLinkInfo) { out.link = desktopLinkInfo; out.desktopOnline = !!desktopClient && desktopClient.readyState === 1; }
+  return out;
+}
+const linkText = (v, max) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : null);
+/** The desktop's identity, project, outputs and permissions, bounded; null when it sends none (an older desktop). */
+function cleanLinkInfo(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const desktopId = linkText(v.desktopId, 64), projectId = linkText(v.projectId, 128);
+  if (!desktopId || !projectId) return null;
+  const outputs = Array.isArray(v.outputs) ? v.outputs.slice(0, 16).flatMap((o) => {
+    if (!o || typeof o !== 'object') return [];
+    const id = linkText(o.id, 128), width = Number(o.width), height = Number(o.height);
+    if (!id || !Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 32768 || height > 32768) return [];
+    return [{ id, name: linkText(o.name, 80) ?? id, width, height }];
+  }) : [];
+  const p = v.permissions && typeof v.permissions === 'object' ? v.permissions : {};
+  return {
+    version: 1,
+    desktopId,
+    name: linkText(v.name, 80) ?? 'Ghost Arcade',
+    projectId,
+    revision: Number.isSafeInteger(v.revision) && v.revision >= 0 ? v.revision : 0,
+    outputs,
+    permissions: { geometry: p.geometry === true, performance: p.performance === true, patterns: p.patterns === true },
+  };
 }
 function cleanCapabilities(v) {
   if (!Array.isArray(v)) return null;
@@ -554,6 +586,8 @@ wss.on('connection', (ws, req) => {
       showStateCache = null;
       deckStateCache = null;
       console.log('[!] Desktop client disconnected');
+      // A linked iPad shows the last snapshot as no longer live (recovering) until the desktop is back.
+      if (desktopLinkInfo) broadcast(ws, syncMessage());
     }
 
     broadcastClientCount();
@@ -576,6 +610,8 @@ function handleMessage(sender, msg) {
       }
       if (desktopClient && desktopClient !== sender) desktopClient.close(4409, 'host replaced');
       desktopClient = sender;
+      // A desktop (re)starting may have another project: what is kept is a stand-in until it syncs.
+      desktopSynced = false;
       sender.send(JSON.stringify({ type: 'desktop_registered' }));
       sendStudioPeers();
       console.log('[*] Desktop client registered');
@@ -584,7 +620,9 @@ function handleMessage(sender, msg) {
     case 'sync':
       // Desktop sends full state update
       projectState = msg.project;
+      desktopSynced = true;
       desktopCapabilities = cleanCapabilities(msg.capabilities);
+      desktopLinkInfo = cleanLinkInfo(msg.link);
       // Broadcast to all other clients
       broadcast(sender, syncMessage());
       break;
@@ -1087,6 +1125,16 @@ function handleMessage(sender, msg) {
     // Flux played on a paired phone, applied to the desktop's outputs.
     case 'studio_flux':
       sendDesktop(msg);
+      break;
+    // Desktop Link mapping gestures (begin, commit), so the desktop makes one history step per gesture.
+    case 'mapping_edit_begin':
+    case 'mapping_edit_commit':
+      if (typeof msg.gestureId === 'string' && msg.gestureId.length <= 64 && typeof msg.layerId === 'string' && msg.layerId.length <= 128) sendDesktop(msg);
+      break;
+    // The desktop's answer to a gesture: accepted (with the new revision) or in conflict.
+    case 'mapping_edit_ack':
+    case 'mapping_edit_conflict':
+      broadcast(sender, msg);
       break;
     // Ghost Arcade Pro's Touch Stage: the Pencil, up to eight fingers and the
     // iPad's tilt, about 60 times a second. Desktop only, never logged.

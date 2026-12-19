@@ -113,6 +113,11 @@ pub struct Hub {
     /// on with every sync so a linked iPad can tell a desktop that takes its
     /// newer messages from a released one that drops them.
     capabilities: Option<Value>,
+    /// Who the desktop is and what a linked iPad may do (its sync's `link`), checked.
+    link: Option<Value>,
+    /// Whether the desktop has sent a project yet: until then `project` is a stand-in, and a sync
+    /// says so (`pending`) so a linked iPad waits for the real one.
+    desktop_synced: bool,
     media: Value,
     vj_clips: Option<Value>,
     compositions: Value,
@@ -342,6 +347,8 @@ impl Hub {
                 "id": "default", "name": "Untitled Project", "width": 1920, "height": 1080, "layers": [], "selectedLayerId": null,
             })),
             capabilities: None,
+            link: None,
+            desktop_synced: false,
             media: json!([]),
             vj_clips: None,
             compositions: json!([]),
@@ -542,6 +549,11 @@ impl Hub {
             self.show_state = None;
             self.deck_state = None;
             eprintln!("[!] Desktop client disconnected");
+            // A linked iPad shows the last snapshot as no longer live until the desktop is back.
+            if self.link.is_some() {
+                let out = self.sync_message();
+                self.broadcast(id, &out);
+            }
         }
         self.broadcast_client_count();
     }
@@ -696,6 +708,13 @@ impl Hub {
         if let Some(c) = &self.capabilities {
             out.insert("capabilities".into(), c.clone());
         }
+        if !self.desktop_synced {
+            out.insert("pending".into(), Value::Bool(true));
+        }
+        if let Some(l) = &self.link {
+            out.insert("link".into(), l.clone());
+            out.insert("desktopOnline".into(), Value::Bool(self.desktop.is_some()));
+        }
         obj(out)
     }
 
@@ -722,13 +741,17 @@ impl Hub {
                         self.close(d, 4409, "host replaced", Duration::from_secs(30));
                     }
                 self.desktop = Some(sender);
+                // A desktop (re)starting may have another project: what is kept is a stand-in until it syncs.
+                self.desktop_synced = false;
                 self.reply(sender, &json!({ "type": "desktop_registered" }));
                 self.send_studio_peers();
                 eprintln!("[*] Desktop client registered");
             }
             "sync" => {
                 self.project = msg.get("project").cloned();
+                self.desktop_synced = true;
                 self.capabilities = clean_capabilities(msg.get("capabilities"));
+                self.link = clean_link(msg.get("link"));
                 let out = self.sync_message();
                 self.broadcast(sender, &out);
             }
@@ -1098,6 +1121,15 @@ impl Hub {
                 self.relay_private(sender, &whole, "automap", msg.get("requestId"), kind == "studio_automap_request");
             }
             "studio_flux" => self.send_desktop(&whole),
+            // Desktop Link mapping gestures (begin, commit), so the desktop makes one history step per gesture.
+            "mapping_edit_begin" | "mapping_edit_commit" => {
+                let short = |k: &str, max: usize| msg.get(k).and_then(Value::as_str).is_some_and(|s| js::len16(s) <= max);
+                if short("gestureId", 64) && short("layerId", 128) {
+                    self.send_desktop(&whole);
+                }
+            }
+            // The desktop's answer to a gesture: accepted (with the new revision) or in conflict.
+            "mapping_edit_ack" | "mapping_edit_conflict" => self.broadcast(sender, &whole),
             // Ghost Arcade Pro's Touch Stage: Pencil, up to eight fingers and tilt, ~60 Hz. Desktop only, never logged.
             "studio_live_input" => {
                 if msg.get("touches").and_then(Value::as_array).is_none_or(|t| t.len() <= 8) {
@@ -1204,6 +1236,33 @@ fn position(msg: &Map<String, Value>) -> Option<(Value, Value)> {
 }
 
 /// The desktop's capability names: short lowercase words, at most 64.
+fn link_text(v: Option<&Value>, max: usize) -> Option<String> {
+    v?.as_str().filter(|s| !s.is_empty() && s.encode_utf16().count() <= max).map(str::to_string)
+}
+
+/// The desktop's identity, project, outputs and permissions, bounded (same rules as ws-server.js `cleanLinkInfo`).
+fn clean_link(v: Option<&Value>) -> Option<Value> {
+    let l = v?.as_object()?;
+    let desktop_id = link_text(l.get("desktopId"), 64)?;
+    let project_id = link_text(l.get("projectId"), 128)?;
+    let size = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|n| n.fract() == 0.0 && (1.0..=32768.0).contains(n)).map(|n| n as u64);
+    let outputs: Vec<Value> = l.get("outputs").and_then(Value::as_array).map(|a| a.iter().take(16).filter_map(|o| {
+        let o = o.as_object()?;
+        let id = link_text(o.get("id"), 128)?;
+        let (w, h) = (size(o.get("width"))?, size(o.get("height"))?);
+        let name = link_text(o.get("name"), 80).unwrap_or_else(|| id.clone());
+        Some(json!({ "id": id, "name": name, "width": w, "height": h }))
+    }).collect()).unwrap_or_default();
+    let p = l.get("permissions").and_then(Value::as_object);
+    let allowed = |k: &str| p.and_then(|p| p.get(k)) == Some(&Value::Bool(true));
+    let revision = l.get("revision").and_then(Value::as_f64).filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n <= 9007199254740991.0).unwrap_or(0.0) as u64;
+    Some(json!({
+        "version": 1, "desktopId": desktop_id, "name": link_text(l.get("name"), 80).unwrap_or_else(|| "Ghost Arcade".into()),
+        "projectId": project_id, "revision": revision, "outputs": outputs,
+        "permissions": { "geometry": allowed("geometry"), "performance": allowed("performance"), "patterns": allowed("patterns") },
+    }))
+}
+
 fn clean_capabilities(v: Option<&Value>) -> Option<Value> {
     let Some(Value::Array(items)) = v else { return None };
     let ok = |s: &str| (1..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');

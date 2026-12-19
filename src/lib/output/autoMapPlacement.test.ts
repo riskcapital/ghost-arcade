@@ -41,3 +41,27 @@ describe('placing a phone-measured point in the composition', () => {
     expect(placementCaveats({ crop, masterWarp: { enabled: true, mode: 'mesh', meshGrid: { rows: 2, cols: 2, points: [] } } })).toHaveLength(1);
   });
 });
+
+describe('precision limits (sidecar M0)', () => {
+  it('keeps a narrow notch that keeping every n-th point would skip', async () => {
+    const { simplifyOutline } = await import('./autoMapPlacement');
+    // A 400-point square outline (px) with a 3 px deep, 2-point-wide notch on its top edge.
+    const pts: { x: number; y: number }[] = [];
+    for (let i = 0; i < 100; i++) pts.push({ x: i * 10, y: i === 54 || i === 55 ? 3 : 0 });
+    for (let i = 0; i < 100; i++) pts.push({ x: 1000, y: i * 10 });
+    for (let i = 0; i < 100; i++) pts.push({ x: 1000 - i * 10, y: 1000 });
+    for (let i = 0; i < 100; i++) pts.push({ x: 0, y: 1000 - i * 10 });
+    const step = Math.ceil(pts.length / 32);
+    const decimated = pts.filter((_, i) => i % step === 0);
+    expect(decimated.some((p) => p.y === 3)).toBe(false);
+    const kept = simplifyOutline(pts, 1 / 3);
+    expect(kept.some((p) => p.y === 3)).toBe(true);
+    expect(kept.length).toBeLessThan(40);
+  });
+  it('says which output chains it can follow exactly', async () => {
+    const { placementExact } = await import('./autoMapPlacement');
+    expect(placementExact({ warpMode: 'mesh', meshGrid: { bezier: true } } as never)).toBe(false);
+    expect(placementExact({ masterWarp: { enabled: true, mode: 'mesh', meshGrid: {} } } as never)).toBe(false);
+    expect(placementExact({} as never)).toBe(true);
+  });
+});

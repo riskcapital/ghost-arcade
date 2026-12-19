@@ -108,3 +108,54 @@ export function placementCaveats(path: OutputPath): string[] {
   if (path.masterWarp?.enabled && path.masterWarp.mode === 'mesh' && path.masterWarp.meshGrid) notes.push('the Master Warp mesh is not followed, only its corners');
   return notes;
 }
+
+/**
+ * True when this output chain is followed exactly, so a placement through it may later be verified
+ * as exact; false for the approximations `placementCaveats` names (a curved Screen mesh followed as
+ * straight cells, a Master Warp mesh followed by its corners). Verified placement is withheld there.
+ */
+export function placementExact(path: OutputPath): boolean {
+  return placementCaveats(path).length === 0;
+}
+
+/**
+ * An outline with points that change it by less than `tolerance` removed (Ramer-Douglas-Peucker),
+ * so a narrow detail survives where every n-th point would skip it. Points are in any one unit
+ * (pass output pixels); the ends of a closed outline are kept; at most `max` points come back.
+ */
+export function simplifyOutline<T extends UV>(points: readonly T[], tolerance: number, max = 256): T[] {
+  if (points.length <= 3) return [...points];
+  const keep = new Uint8Array(points.length);
+  keep[0] = keep[points.length - 1] = 1;
+  const far = (a: number, b: number): [number, number] => {
+    const p = points[a], q = points[b];
+    const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy) || 1e-12;
+    let best = -1, at = -1;
+    for (let i = a + 1; i < b; i++) {
+      const d = Math.abs((points[i].x - p.x) * dy - (points[i].y - p.y) * dx) / len;
+      if (d > best) { best = d; at = i; }
+    }
+    return [at, best];
+  };
+  // A closed outline: split at the point furthest from the first, so both halves are open runs.
+  let split = 1, d0 = -1;
+  for (let i = 1; i < points.length; i++) { const d = Math.hypot(points[i].x - points[0].x, points[i].y - points[0].y); if (d > d0) { d0 = d; split = i; } }
+  keep[split] = 1;
+  let t = tolerance;
+  for (;;) {
+    const stack: [number, number][] = [[0, split], [split, points.length - 1]];
+    while (stack.length) {
+      const [a, b] = stack.pop()!;
+      if (b - a < 2) continue;
+      const [at, d] = far(a, b);
+      if (d > t) { keep[at] = 1; stack.push([a, at], [at, b]); }
+    }
+    let n = 0;
+    for (const k of keep) n += k;
+    if (n <= max) break;
+    // Too many for the renderer: loosen the tolerance and try again (the result says so via `tolerance`).
+    keep.fill(0); keep[0] = keep[points.length - 1] = keep[split] = 1;
+    t *= 1.5;
+  }
+  return points.filter((_, i) => keep[i]);
+}

@@ -6,7 +6,7 @@ export const desktopFeedKinds:DesktopFeedKind[]=['rear','front','dual','depth','
 export class DesktopFeedPreview {
  private sources:NativeLiveSource[]=[];private video?:HTMLVideoElement;private releaseCamera?:()=>void;
  private gl?:WebGLRenderingContext;private program?:WebGLProgram;private buffer?:WebGLBuffer;
- private raf=0;private closed=false;private stream?:MediaStream;
+ private raf=0;private closed=false;private stream?:MediaStream;private shown='';
  near=.2;far=5;color=0;
  constructor(readonly canvas:HTMLCanvasElement,readonly kind:DesktopFeedKind,private onError:(s:string)=>void){}
  async start(){
@@ -31,7 +31,9 @@ export class DesktopFeedPreview {
   if(this.closed)return;
   if(this.gl){const g=this.gl;
    this.sources.forEach(s=>s.draw({depthLook:this.kind==='points'?3:this.kind==='contours'?2:0,depthNear:this.near,depthFar:Math.max(this.near+.05,this.far),depthColor:this.color}));
-   const t=this.sources[0]?.textureOutput;if(t){const w=t.width*this.sources.length,h=t.height;if(this.canvas.width!==w||this.canvas.height!==h){this.canvas.width=w;this.canvas.height=h;}
+   // Copy to the canvas only when a source drew something new (depth comes about 15 times a second).
+   const shown=this.sources.map(s=>s.version).join(',');
+   const t=shown!==this.shown?this.sources[0]?.textureOutput:undefined;if(t){this.shown=shown;const w=t.width*this.sources.length,h=t.height;if(this.canvas.width!==w||this.canvas.height!==h){this.canvas.width=w;this.canvas.height=h;}
     g.bindFramebuffer(g.FRAMEBUFFER,null);g.disable(g.DEPTH_TEST);g.disable(g.BLEND);g.disable(g.SCISSOR_TEST);g.clearColor(0,0,0,1);g.clear(g.COLOR_BUFFER_BIT);g.useProgram(this.program!);g.bindBuffer(g.ARRAY_BUFFER,this.buffer!);g.enableVertexAttribArray(0);g.vertexAttribPointer(0,2,g.FLOAT,false,0,0);g.uniform1i(g.getUniformLocation(this.program!,'t'),0);
     this.sources.forEach((s,i)=>{const tex=s.textureOutput,area=w/this.sources.length,scale=Math.min(area/tex.width,h/tex.height),tw=tex.width*scale,th=tex.height*scale;g.viewport(i*area+(area-tw)/2,(h-th)/2,tw,th);g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,tex.texture);g.drawArrays(g.TRIANGLES,0,6);});
    }
