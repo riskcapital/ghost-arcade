@@ -25,6 +25,7 @@ import { SOUND_NODES } from './soundNodes';
 import { FX_NODES } from './fxNodes';
 import { FORM_NODES } from './formNodes';
 import { PHASE_FORMS } from './phaseForms';
+import { STUDY_NODES } from './fieldStudies';
 import { MATERIAL_FORMS } from './materialForms';
 import { MEDIA_NODES, type MediaKind } from './mediaNodes';
 
@@ -138,7 +139,7 @@ export interface NodeDef {
   particles?(c: EmitContext): ParticlesDecl;
   goo?(c: EmitContext): GooDecl;
   /** A 2D pass over the finished picture (fxNodes.ts). */
-  fx?(c: EmitContext): { kind: 'feedback' | 'warp' | 'custom'; params: number[]; mix: number; code?: string };
+  fx?(c: EmitContext): { kind: 'feedback' | 'warp' | 'custom'; params: Array<number | string>; mix: number; code?: string };
   /** A 2D picture source: 'fft' or 'layer:<name or id>'. */
   picture?(c: EmitContext): string;
   /** A media form's description (mediaNodes.ts): what it draws and where. */
@@ -183,6 +184,7 @@ const stripShape = (c: EmitContext): MeshShape => ({ kind: 'strip', maxStrips: N
 // ── Forms & Emitters ───────────────────────────────────────────────────
 const forms: NodeDef[] = [
   ...MATERIAL_FORMS,
+  ...STUDY_NODES,
   ...PHASE_FORMS,
 
   {
@@ -1671,7 +1673,7 @@ const worlds: NodeDef[] = [
 export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, ...FORM_NODES, ...MEDIA_NODES, output, reroute, subBlock];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 /** Nodes that become a parameter slot (an inspector control). */
-export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc', 'phaseGeometry', 'menuControl', 'toggleControl']);
+export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc', 'phaseGeometry', 'menuControl', 'toggleControl', 'layerSwitch']);
 
 export const FAMILY_LABELS: Record<Family, string> = {
   ink: 'Ink Worlds',

@@ -160,7 +160,9 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     const key = controlKey(name, taken);
     slots.set(node.id, controls.length);
     controlKeys.set(node.id, key);
-    if (node.type === 'phaseGeometry') {
+    if (node.type === 'layerSwitch') {
+      controls.push({ kind: 'toggle', key, label: name, group, default: v.default !== false });
+    } else if (node.type === 'phaseGeometry') {
       const menu = NODE_BY_TYPE.get(node.type)!.params.find(p => p.key === 'default')!;
       const options = menu.options!;
       const value = options.find(o => o.value === v.default)?.value ?? String(menu.default);
