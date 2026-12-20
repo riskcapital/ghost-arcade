@@ -5,12 +5,12 @@ import { autoControls } from './autoControls';
 import { GRAPH_TEMPLATES } from './templates';
 import { NODE_BY_TYPE } from './nodes';
 import { randomize, prng } from './random';
-import { CITY_SIZES, cityPlan } from './phaseForms';
+import { CITY_SIZES, CITY_SPRAWL, cityPlan } from './phaseForms';
 import { NOCTURNE, cityGraph, randomCity, syncCityPasses } from './cityscape';
 import { buildGraph } from './templates';
 
 const borough = () => GRAPH_TEMPLATES.find(t => t.id === 'nocturne-borough')!.make();
-const PARTS = ['crowns', 'frames', 'landmarks', 'mass', 'windows'];
+const PARTS = ['crowns', 'frames', 'landmarks', 'mass', 'sprawl', 'windows'];
 const verts = (g: ReturnType<typeof borough>) => compileGraph(g).bundle!.manifest.meshes.map(m => m.maxStrips * 24);
 
 describe('Nocturne Borough', () => {
@@ -22,19 +22,21 @@ describe('Nocturne Borough', () => {
     const { bundle, issues, files } = compileGraph(autoControls(g));
     expect(issues).toEqual([]);
     expect(files!.mesh).toContain('fn prismProfile');
-    expect(bundle!.manifest.stage.fog).toMatchObject({ far: 70, scale: 12 });
+    expect(bundle!.manifest.stage.fog).toMatchObject({ far: 200, scale: 8 });
+    // Thousands of buildings beyond the detailed city.
+    expect(cityPlan('city', 'metropolis').sprawl).toBeGreaterThanOrEqual(150);
     const labels = bundle!.manifest.controls.map(c => c.label);
     expect(labels).toEqual(expect.arrayContaining(['Skyline height', 'Rebuild rate', 'Morph wave', 'Windows lit', 'Steps per beat']));
   });
 
-  it.each(Object.keys(CITY_SIZES))('keeps a %s inside the vertex budget, every layout compiling', size => {
-    const plan = cityPlan(size);
+  it.each(Object.keys(CITY_SIZES).flatMap(size => Object.keys(CITY_SPRAWL).map(sprawl => [size, sprawl])))('keeps a %s with %s sprawl inside the vertex budget, every layout compiling', (size, sprawl) => {
+    const plan = cityPlan(size, sprawl);
     const total = Object.values(plan.strips).reduce((n, s) => n + s * 24, 0);
     expect(total).toBeLessThanOrEqual(MAX_VERTICES);
     for (const s of Object.values(plan.strips)) expect(s * 24).toBeLessThanOrEqual(MAX_MESH_VERTICES);
     const layouts = NODE_BY_TYPE.get('phaseCity')!.params.find(p => p.key === 'layout')!.options!.map(o => o.value);
     for (const layout of layouts) {
-      const g = cityGraph(buildGraph, { ...NOCTURNE, city: { ...NOCTURNE.city, size, layout } });
+      const g = cityGraph(buildGraph, { ...NOCTURNE, city: { ...NOCTURNE.city, size, sprawl, layout, world: layout === 'grid' ? 'space' : 'ground' } });
       expect(compileGraph(g).issues, `${size} ${layout}`).toEqual([]);
       expect(verts(g).reduce((a, b) => a + b, 0)).toBe(total);
     }

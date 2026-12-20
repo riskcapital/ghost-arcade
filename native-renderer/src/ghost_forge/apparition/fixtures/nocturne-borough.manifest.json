@@ -12,10 +12,10 @@
     {
       "name": "Phase City",
       "kind": "blocks",
-      "maxStrips": 25520,
+      "maxStrips": 48425,
       "steps": 1,
       "lanes": 1,
-      "count": 25520,
+      "count": 48425,
       "castsShadow": true,
       "material": {
         "albedo": [
@@ -32,10 +32,30 @@
     {
       "name": "Phase City",
       "kind": "blocks",
-      "maxStrips": 40480,
+      "maxStrips": 14720,
       "steps": 1,
       "lanes": 1,
-      "count": 40480,
+      "count": 14720,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0026,
+          0.0033,
+          0.0072
+        ],
+        "metallic": 0.45,
+        "roughness": 0.3,
+        "clearcoat": 0.6,
+        "glow": 1.5
+      }
+    },
+    {
+      "name": "Phase City",
+      "kind": "blocks",
+      "maxStrips": 21760,
+      "steps": 1,
+      "lanes": 1,
+      "count": 21760,
       "castsShadow": false,
       "material": {
         "albedo": [
@@ -52,10 +72,10 @@
     {
       "name": "Phase City",
       "kind": "blocks",
-      "maxStrips": 12000,
+      "maxStrips": 6120,
       "steps": 1,
       "lanes": 1,
-      "count": 12000,
+      "count": 6120,
       "castsShadow": false,
       "material": {
         "albedo": [
@@ -72,10 +92,10 @@
     {
       "name": "Phase City",
       "kind": "blocks",
-      "maxStrips": 4928,
+      "maxStrips": 2048,
       "steps": 1,
       "lanes": 1,
-      "count": 4928,
+      "count": 2048,
       "castsShadow": false,
       "material": {
         "albedo": [
@@ -92,10 +112,10 @@
     {
       "name": "Phase City",
       "kind": "blocks",
-      "maxStrips": 9856,
+      "maxStrips": 4096,
       "steps": 1,
       "lanes": 1,
-      "count": 9856,
+      "count": 4096,
       "castsShadow": true,
       "material": {
         "albedo": [
@@ -200,7 +220,7 @@
     },
     {
       "key": "node_lvxjwt",
-      "group": "Phase City 2",
+      "group": "Phase City 3",
       "label": "Windows lit",
       "kind": "slider",
       "min": 0,
@@ -210,7 +230,7 @@
     },
     {
       "key": "node_1ebcs1r",
-      "group": "Phase City 2",
+      "group": "Phase City 3",
       "label": "Window warm",
       "kind": "color",
       "default": [
@@ -221,7 +241,7 @@
     },
     {
       "key": "node_i3t5lr",
-      "group": "Phase City 2",
+      "group": "Phase City 3",
       "label": "Window cool",
       "kind": "color",
       "default": [
@@ -279,8 +299,8 @@
           0.5234431552143247,
           1
         ],
-        "intensity": 260,
-        "angle": 1.1,
+        "intensity": 150,
+        "angle": 0.9,
         "softness": 3
       },
       {
@@ -294,43 +314,16 @@
           0.3111804990579844,
           1
         ],
-        "intensity": 900,
+        "intensity": 260,
         "angle": 0.47
-      }
-    ],
-    "surfaces": [
-      {
-        "shape": "plane",
-        "position": [
-          0,
-          0,
-          -6
-        ],
-        "scale": [
-          40,
-          1,
-          40
-        ],
-        "spin": 0,
-        "material": {
-          "albedo": [
-            0.0003,
-            0.0004,
-            0.0008
-          ],
-          "metallic": 0.5,
-          "roughness": 0.14,
-          "clearcoat": 1,
-          "glow": 0
-        }
       }
     ],
     "fog": {
       "density": 0.1,
-      "far": 70,
-      "scale": 12,
+      "far": 200,
+      "scale": 8,
       "ambient": 0.02,
-      "falloff": 0.25,
+      "falloff": 0.12,
       "albedo": [
         0.04145189161146246,
         0.05818717747368543,

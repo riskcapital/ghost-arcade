@@ -17,13 +17,13 @@ export interface CityWorld {
   city: Settings;
   mass: Settings; glass: Settings; frame: Settings; crown: Settings; landmark: Settings;
   windowChase: Settings; frameChase: Settings;
-  sky: Settings; haze: number; street: Settings; moon: Settings; rim: RGB; camera: Settings;
+  sky: Settings; haze: number; moon: Settings; rim: RGB; camera: Settings;
 }
 
 export const NOCTURNE: CityWorld = {
   id: 'nocturne-borough', label: 'Nocturne Borough',
   description: 'A whole city of phase towers runs to the horizon and fades into the haze. Districts morph between slabs, twisting cores, ziggurats, clustered cells and spires in rolling waves; outline frames assemble and dissolve; blocks perch on the roofs. Lit floors stream through the windows and every beat pulses up from the street.',
-  city: { size: 'megacity', layout: 'grid', shapes: 'mixed', pitch: .56, height: 3.6, downtown: .7, slabs: .6, twisters: .35, ziggurats: .3, clusters: .45, spires: .25,
+  city: { size: 'city', sprawl: 'endless', world: 'ground', gap: 1.2, boroughs: .6, rivers: .5, layout: 'grid', shapes: 'mixed', pitch: .56, height: 3.6, downtown: .7, slabs: .6, twisters: .35, ziggurats: .3, clusters: .45, spires: .25,
     twist: .35, slide: .4, rebuild: .35, wave: .5, frameShare: .6, crowns: .3, bridges: .2, landmarks: .5, lit: .22, flicker: .3, farLights: .5, frameGlow: .5,
     warm: [255, 178, 104], cool: [96, 168, 255], accent: [120, 255, 230], coolShare: .25, seed: 7, speed: .5, drive: .85 },
   mass: { albedo: [17, 19, 27], metallic: .45, roughness: .3, clearcoat: .6, glow: 1.5 },
@@ -37,15 +37,14 @@ export const NOCTURNE: CityWorld = {
     sparkle: .2, glass: 0, unlit: 1, own: .5, colorA: [120, 255, 230], colorB: [170, 150, 255] },
   // Mirror reflections cost about 5 ms on this many towers: off live, raise them for renders.
   sky: { kind: 'studio', strips: 0, vignette: .3, background: 'color', backgroundColor: [8, 10, 20], ssr: 0, caustics: 'off',
-    fogReach: 70, fogScale: 12, fogGlow: .02, fogColor: [60, 70, 110], fogLift: .25 },
+    fogReach: 200, fogScale: 8, fogGlow: .02, fogColor: [60, 70, 110], fogLift: .12 },
   haze: .1,
-  street: { shape: 'plane', z: -10, scaleX: 40, scaleZ: 40, albedo: [6, 7, 10], metallic: .5, roughness: .14, clearcoat: 1 },
-  moon: { x: 3.5, y: 6.5, z: -6, intensity: 260, angle: 1.1, softness: 3, color: [170, 190, 255] },
+  moon: { x: 3.5, y: 6.5, z: -6, intensity: 150, angle: .9, softness: 3, color: [170, 190, 255] },
   rim: [120, 150, 255],
   camera: { distance: 11, height: 4, targetY: -.4, orbit: .3, lens: 26, fStop: 9, bloom: .14, orbitSpeed: .02, dolly: 1.2, dollyPeriod: 60, drift: .1 },
 };
 
-const PASSES = [['towers', 'mass', 'mass'], ['windows', 'windows', 'glass'], ['frames', 'frames', 'frame'], ['crowns', 'crowns', 'crown'], ['landmarks', 'landmarks', 'landmark']] as const;
+const PASSES = [['sprawl', 'sprawl', 'mass'], ['towers', 'mass', 'mass'], ['windows', 'windows', 'glass'], ['frames', 'frames', 'frame'], ['crowns', 'crowns', 'crown'], ['landmarks', 'landmarks', 'landmark']] as const;
 
 /** Settings every pass shares, published once as layer controls. */
 const SHARED: [string, string, string, number, number][] = [
@@ -67,12 +66,12 @@ export function cityGraph(build: typeof buildGraph, w: CityWorld) {
     } else links.push([id, id + 'Dress.in']);
   }
   specs.push(
-    ['moon', 'spotlight', w.moon], ['rim', 'rimLight', { color: w.rim, intensity: 900 }],
-    ['haze', 'smoke', { haze: w.haze }], ['street', 'stageSurface', w.street],
+    ['moon', 'spotlight', w.moon], ['rim', 'rimLight', { color: w.rim, intensity: 260 }],
+    ['haze', 'smoke', { haze: w.haze }],
     ['cam', 'camera', { focus: Math.min(12, Math.hypot(Number(w.camera.distance), Number(w.camera.height))), ...w.camera }],
     ['sky', 'environment', w.sky], ['out', 'output'],
   );
-  links.push(['moon', 'out.lights'], ['rim', 'out.lights'], ['haze', 'out.smoke'], ['street', 'out.surfaces'], ['cam', 'out.camera'], ['sky', 'out.environment']);
+  links.push(['moon', 'out.lights'], ['rim', 'out.lights'], ['haze', 'out.smoke'], ['cam', 'out.camera'], ['sky', 'out.environment']);
   for (const [key, name, group, min, max] of SHARED) {
     specs.push([key, 'expose', { name, group, min, max, default: Number(w.city[key]) }]);
     for (const [id] of PASSES) links.push([key, `${id}.${key}`]);
@@ -113,11 +112,11 @@ const PALETTES: Palette[] = [
   { name: 'Ember', warm: [255, 120, 40], cool: [255, 60, 34], accent: [255, 170, 60], sky: [16, 6, 4], fog: [80, 30, 18], fogGlow: .018, mass: [26, 16, 14], rim: [255, 110, 60], moon: [255, 205, 175], chase: [[255, 200, 90], [255, 70, 40]] },
 ];
 const ATMOSPHERES = [
-  { name: 'Clear', haze: .05, fogScale: 3, fogReach: 80, mist: 0, fogLift: .15 },
-  { name: 'Haze', haze: .1, fogScale: 12, fogReach: 70, mist: 0, fogLift: .25 },
-  { name: 'Low fog', haze: .08, fogScale: 9, fogReach: 60, mist: .55, fogLift: .9 },
-  { name: 'Deep fog', haze: .12, fogScale: 24, fogReach: 45, mist: .2, fogLift: .35 },
-  { name: 'Rain shimmer', haze: .1, fogScale: 14, fogReach: 60, mist: .3, fogLift: .4 },
+  { name: 'Clear', haze: .06, fogScale: 5, fogReach: 200, mist: 0, fogLift: .08 },
+  { name: 'Haze', haze: .1, fogScale: 8, fogReach: 200, mist: 0, fogLift: .12 },
+  { name: 'Low fog', haze: .08, fogScale: 8, fogReach: 200, mist: .55, fogLift: .6 },
+  { name: 'Deep fog', haze: .12, fogScale: 16, fogReach: 200, mist: .2, fogLift: .2 },
+  { name: 'Rain shimmer', haze: .1, fogScale: 10, fogReach: 200, mist: .3, fogLift: .25 },
 ];
 const CAMERAS = [
   { name: 'Flyover', camera: { distance: 10, height: 3.8, targetY: 0, lens: 26, orbitSpeed: .03, dolly: 2, dollyPeriod: 50, drift: .06 } },
@@ -133,6 +132,7 @@ export function randomCity(r: Roll, seed: number): CityWorld {
   const air = r.pick(ATMOSPHERES);
   const path = r.pick(CAMERAS);
   const layout = r.pick(['grid', 'grid', 'radial', 'river', 'islands', 'terraces', 'canyon'] as const);
+  const space = r.chance(.35);
   // One archetype leads each draw; the others mix in.
   const lead = r.int(0, 4);
   const mix = [0, 1, 2, 3, 4].map(i => i === lead ? r.range(.7, 1, .9) : r.range(0, .5, .2));
@@ -142,7 +142,8 @@ export function randomCity(r: Roll, seed: number): CityWorld {
     id: 'borough-draft', label,
     description: `Random city: ${p.name.toLowerCase()}, ${air.name.toLowerCase()}, ${layout} layout, ${path.name.toLowerCase()} camera.`,
     city: {
-      size: r.pick(['district', 'city', 'city', 'megacity', 'megacity']), layout, shapes: r.pick(['mixed', 'mixed', 'hexagon', 'triangle', 'square', 'round', 'pentagon', 'octagon']),
+      size: r.pick(['district', 'city', 'city', 'megacity']), sprawl: r.pick(['boroughs', 'metropolis', 'metropolis', 'endless']), world: space ? 'space' : 'ground',
+      gap: r.range(.4, 4, 1.4), boroughs: r.range(.2, 1, .6), rivers: r.range(0, 1, .5), layout, shapes: r.pick(['mixed', 'mixed', 'hexagon', 'triangle', 'square', 'round', 'pentagon', 'octagon']),
       pitch: r.range(.45, .75, .56), height: r.range(2, 7, 3.8), downtown: r.range(.2, 1, .7),
       slabs: mix[0], twisters: mix[1], ziggurats: mix[2], clusters: mix[3], spires: mix[4],
       twist: r.range(0, 1, .4), slide: r.range(0, 1, .45), rebuild: r.range(.1, .9, .4), wave: r.range(.2, 1, .6),
@@ -164,10 +165,11 @@ export function randomCity(r: Roll, seed: number): CityWorld {
     sky: { kind: 'studio', strips: 0, vignette: .3, background: 'color', backgroundColor: p.sky, ssr: air.name === 'Rain shimmer' ? .8 : 0, caustics: 'off',
       fogReach: air.fogReach, fogScale: air.fogScale, fogGlow: p.fogGlow, fogColor: p.fog, fogLift: air.fogLift, ...(air.mist ? { mist: air.mist } : {}) },
     haze: air.haze,
-    street: { shape: 'plane', z: -10, scaleX: 40, scaleZ: 40, albedo: [6, 7, 10], metallic: .5, roughness: air.name === 'Rain shimmer' ? .04 : r.range(.1, .3, .14), clearcoat: 1 },
-    moon: { x: r.range(-5, 5, 3.5), y: 6.5, z: -6, intensity: r.range(160, 360, 260) * (air.fogScale > 10 ? .45 : 1), angle: 1.1, softness: 3, color: p.moon },
+    moon: { x: r.range(-5, 5, 3.5), y: 6.5, z: -6, intensity: r.range(70, 180, 120) * (air.fogScale > 10 ? .5 : 1), angle: .9, softness: 3, color: p.moon },
     rim: p.rim,
     // Street-level paths stay on the central boulevard; the others may circle.
-    camera: { ...camera, orbit: ['Street drift', 'Avenue'].includes(path.name) ? 0 : r.range(-.8, .8, .3), fStop: 8, bloom: r.range(.1, .2, .14) },
+    camera: { ...camera, orbit: ['Street drift', 'Avenue'].includes(path.name) ? 0 : r.range(-.8, .8, .3), fStop: 8, bloom: r.range(.1, .2, .14),
+      // In space the camera rides the gap between the upper and the lower city.
+      ...(space ? { height: r.range(-.4, .4, 0), targetY: r.range(-.3, .3, 0) } : {}) },
   };
 }

@@ -325,12 +325,15 @@ export const CITY_SIZES: Record<string, [number, number, string]> = {
 const CITY_LAYOUTS: Record<string, [string, string]> = {
   grid: ['Grid', ''],
   radial: ['Radial', `
+    // Full rings round a plaza, the whole circle behind the front edge; one spoke is an avenue toward the viewer.
+    let rim = 1.6+__ROWS__*pitch*1.12;
     let ring = 1.6+cz*pitch*1.12;
-    let spoke = (cx/__COLS__-.5)*PI*1.35;
+    let spoke = cx/__COLS__*TAU;
     x = sin(spoke)*ring;
-    z = 2.2+depthM*.22-cos(spoke)*ring*.85-ring*.35;
+    z = .9+depthM*.22-rim+cos(spoke)*ring;
     turn = -spoke;
-    core = exp(-pow((ring-depthM*.42)/(depthM*.22),2.))*.8+.2*exp(-ring*ring/9.);`],
+    keep = step(.12,min(spoke,TAU-spoke));
+    core = exp(-pow((ring-rim*.45)/(rim*.25),2.))*.8+.2*exp(-ring*ring/9.);`],
   river: ['River cut', `
     let bank = 3.2*sin(z*.13+.8)+1.4*sin(z*.31);
     keep = step(1.1+.25*sin(z*.5),abs(x-bank));
@@ -350,8 +353,13 @@ const CITY_SHAPES: Array<[string, string, number]> = [
   ['mixed', 'Mixed per district', 0], ['hexagon', 'Hexagons', 6], ['triangle', 'Triangles', 3], ['square', 'Squares', 4],
   ['round', 'Rounds', 16], ['pentagon', 'Pentagons', 5], ['octagon', 'Octagons', 8],
 ];
+/** Lots per side of the sprawl around the detailed city (trimmed to the vertex budget). */
+export const CITY_SPRAWL: Record<string, [number, string]> = {
+  none: [0, 'None'], boroughs: [120, 'Boroughs'], metropolis: [170, 'Metropolis'], endless: [220, 'Endless'],
+};
+const GROUND_TILES = 25;
 const CITY_PARTS: Array<[string, string]> = [
-  ['mass', 'Towers'], ['windows', 'Windows'], ['frames', 'Outline frames'], ['crowns', 'Rooftop blocks and bridges'], ['landmarks', 'Landmark towers'],
+  ['sprawl', 'Sprawl and ground'], ['mass', 'Towers'], ['windows', 'Windows'], ['frames', 'Outline frames'], ['crowns', 'Rooftop blocks and bridges'], ['landmarks', 'Landmark towers'],
 ];
 
 function gcd(a: number, b: number): number { return b ? gcd(b, a % b) : a; }
@@ -361,7 +369,7 @@ function inverse(a: number, m: number): number {
   return ((t0 % m) + m) % m;
 }
 /** Sizes of one City plan: lot grid, near rows that get windows, frame towers, districts, and a scatter that picks frame lots. */
-export function cityPlan(size: string) {
+export function cityPlan(size: string, sprawlSize = 'none') {
   const [cols, rows] = CITY_SIZES[size] ?? CITY_SIZES.city;
   const lots = cols * rows;
   const near = Math.min(rows, 12);
@@ -376,7 +384,13 @@ export function cityPlan(size: string) {
     windows: cols * near * TIERS * WINDOWS + cols * (rows - near) * TIERS * 2, frames: frames * TIERS * EDGES,
     crowns: lots * 2, landmarks: dc * dr * LANDMARK_TIERS * 8,
   };
-  return { cols, rows, lots, near, nearMass, frames, dc, dr, prime, inv: inverse(prime, lots), strips };
+  // The sprawl takes what the vertex budget leaves: one box per building.
+  const core = Object.values(strips).reduce((n, v) => n + v, 0);
+  const room = Math.floor(2_590_000 / 24) - core - GROUND_TILES;
+  const sprawl = Math.max(0, Math.min(CITY_SPRAWL[sprawlSize]?.[0] ?? 0, Math.floor(Math.sqrt(Math.max(0, Math.min(room, 99_000))))));
+  strips.sprawl = sprawl * sprawl + GROUND_TILES;
+  const depth = rows * 0.56 + Math.floor(rows / 4) * 0.31;
+  return { cols, rows, lots, near, nearMass, frames, dc, dr, prime, inv: inverse(prime, lots), strips, sprawl, depth };
 }
 
 /** A night city of phase towers: archetypes per district that morph in waves, outline frames, rooftop blocks, bridges and landmark towers. */
@@ -388,8 +402,12 @@ const city: NodeDef = {
     { key: 'part', label: 'Pass', kind: 'select', default: 'mass', options: CITY_PARTS.map(([value, label]) => ({ value, label })) },
     { key: 'size', label: 'City size', kind: 'select', default: 'city', options: Object.entries(CITY_SIZES).map(([value, v]) => ({ value, label: v[2] })) },
     { key: 'layout', label: 'Layout', kind: 'select', default: 'grid', options: Object.entries(CITY_LAYOUTS).map(([value, v]) => ({ value, label: v[0] })) },
+    { key: 'world', label: 'World', kind: 'select', default: 'ground', options: [
+      { value: 'ground', label: 'On the ground' }, { value: 'space', label: 'Up and down in space' }] },
+    { key: 'sprawl', label: 'Sprawl', kind: 'select', default: 'none', options: Object.entries(CITY_SPRAWL).map(([value, v]) => ({ value, label: v[1] })) },
     { key: 'shapes', label: 'Landmark shapes', kind: 'select', default: 'mixed', options: CITY_SHAPES.map(([value, label]) => ({ value, label })) },
     knob('pitch', 'Lot size (m)', .3, 1.2, .56), knob('height', 'Skyline height (m)', .3, 8, 3.6),
+    knob('gap', 'Space between (m)', 0, 6, 1.2), knob('boroughs', 'Outer downtowns', 0, 1, .6), knob('rivers', 'Rivers', 0, 1, .5),
     knob('downtown', 'Downtown', 0, 1, .7), knob('slabs', 'Slabs', 0, 1, .6), knob('twisters', 'Twisting cores', 0, 1, .35),
     knob('ziggurats', 'Ziggurats', 0, 1, .3), knob('clusters', 'Clustered cells', 0, 1, .45), knob('spires', 'Spires', 0, 1, .25),
     knob('twist', 'Twist', 0, 1, .35), knob('slide', 'Sliding tiers', 0, 1, .4),
@@ -405,23 +423,23 @@ const city: NodeDef = {
     speed, drive,
   ],
   shape: c => {
-    const plan = cityPlan(String(c.v('size')));
+    const plan = cityPlan(String(c.v('size')), String(c.v('sprawl')));
     const part = String(c.v('part'));
-    return { kind: 'blocks', maxStrips: plan.strips[part] ?? plan.strips.mass, steps: 1, lanes: 1, castsShadow: part === 'mass' || part === 'landmarks' };
+    return { kind: 'blocks', maxStrips: plan.strips[part] ?? plan.strips.mass, steps: 1, lanes: 1, castsShadow: part === 'mass' || part === 'landmarks' || part === 'sprawl' };
   },
   prism: c => c.v('part') === 'landmarks' ? `vec2f(cityShape_${c.id}(index/8u), 0.)` : '',
   helpers: c => {
-    const plan = cityPlan(String(c.v('size')));
+    const plan = cityPlan(String(c.v('size')), String(c.v('sprawl')));
     const { cols, rows, lots } = plan;
     const id = c.id;
     const pitch = c.n('pitch');
     const halfC = ((cols - 1) / 2).toFixed(2);
     const avC = (Math.floor((cols - 1) / 4) / 2).toFixed(2);
     const depth = (rows * 0.56 + Math.floor(rows / 4) * 0.31).toFixed(2);
-    const layout = (CITY_LAYOUTS[String(c.v('layout'))] ?? CITY_LAYOUTS.grid)[1].replace(/__COLS__/g, cols.toFixed(1));
+    const layout = (CITY_LAYOUTS[String(c.v('layout'))] ?? CITY_LAYOUTS.grid)[1].replace(/__COLS__/g, cols.toFixed(1)).replace(/__ROWS__/g, rows.toFixed(1));
     const shape = CITY_SHAPES.find(s => s[0] === c.v('shapes')) ?? CITY_SHAPES[0];
     return `
-struct CityLot_${id} { base: vec3f, foot: f32, reach: f32, tiers: f32, setback: f32, twist: f32, cluster: f32, form: f32, row: f32, turn: f32, frame: f32, landmark: f32, keep: f32, age: f32, era: f32 };
+struct CityLot_${id} { base: vec3f, foot: f32, reach: f32, tiers: f32, setback: f32, twist: f32, cluster: f32, form: f32, row: f32, turn: f32, frame: f32, landmark: f32, keep: f32, age: f32, era: f32, dir: f32 };
 struct CityBox_${id} { c: vec3f, s: vec3f, turn: f32, grow: f32 };
 fn cityShape_${id}(element: u32) -> f32 {
     ${shape[2] ? `return ${shape[2]}.;` : `let d = element/${LANDMARK_TIERS}u;
@@ -477,7 +495,9 @@ fn cityLot_${id}(lot: u32) -> CityLot_${id} {
     o.form = form;
     o.row = cz;
     o.turn = turn;
-    o.base = vec3f(x,ground,z);
+    // In space the districts grow up or hang down from either side of a gap.
+    o.dir = ${c.v('world') === 'space' ? `select(-1.,1.,hashU(district*5u+1u)<.5)` : '1.'};
+    o.base = vec3f(x,ground${c.v('world') === 'space' ? `+o.dir*${c.n('gap')}*.5` : ''},z);
     o.keep = keep;
     o.age = age;
     o.era = era;
@@ -496,7 +516,7 @@ fn cityTier_${id}(L: CityLot_${id}, tier: f32, sub: u32, clock: f32) -> CityBox_
     let cl = L.cluster;
     let corner = vec3f(f32(sub&1u)*2.-1.,0.,f32(sub>>1u)*2.-1.);
     let cellH = mix(1.,.55+.9*hashU(u32(L.form*9999.)+sub*7u+u32(tier)*13u),cl);
-    o.c = L.base+vec3f(0.,tier*storey,0.)+shift+rotY(corner*foot*.27*cl,turn);
+    o.c = L.base+vec3f(0.,tier*storey*L.dir,0.)+shift+rotY(corner*foot*.27*cl,turn);
     o.s = vec3f(mix(foot,foot*.44,cl),storey*grow*.94*cellH,mix(foot,foot*.44,cl)*(.8+.4*fract(L.form*7.3)));
     o.turn = turn;
     o.grow = grow;
@@ -505,11 +525,65 @@ fn cityTier_${id}(L: CityLot_${id}, tier: f32, sub: u32, clock: f32) -> CityBox_
 `;
   },
   block: c => {
-    const plan = cityPlan(String(c.v('size')));
+    const plan = cityPlan(String(c.v('size')), String(c.v('sprawl')));
     const id = c.id;
     const part = String(c.v('part'));
     const head = `let clock = u.phase*${c.n('speed')};
     let beat = ${c.n('drive')}*(.5*u.strain+.35*kick());`;
+    if (part === 'sprawl') {
+      const n = plan.sprawl;
+      const halfW = ((plan.cols / 2) * 0.56 * 1.14 + 0.7 * 0.56 + 0.4).toFixed(3);
+      const space = c.v('world') === 'space';
+      return `${head}
+    let pitch = ${c.n('pitch')};
+    let scale = pitch/.56;
+    let depthM = ${plan.depth.toFixed(3)}*scale;
+    let front = .9+depthM*.22;
+    let zc = front-depthM*.5;
+    if (index >= ${n * n}u) {
+      // Ground: tiles far wider than the haze reaches, so no edge is ever seen.
+      let g = index-${n * n}u;
+      let tile = vec2f(f32(g%5u)-2.,f32(g/5u)-2.);
+      b.center = vec3f(tile.x*96.,-.12,zc+tile.y*96.);
+      b.size = select(vec3f(96.,.2,96.),vec3f(0.),${space});
+      b.glow = vec3f(0.);
+    } else {
+      // The outer boroughs: one box per building, in blocks of six, over the whole plain.
+      let sx = f32(index%${n}u);
+      let sz = f32(index/${n}u);
+      let ps = pitch*1.3;
+      let x = (sx-${((n - 1) / 2).toFixed(1)})*ps*1.12+(floor(sx/6.)-${(Math.floor((n - 1) / 6) / 2).toFixed(1)})*ps*.8;
+      let z = zc+(${((n - 1) / 2).toFixed(1)}-sz)*ps*1.12-(floor(sz/6.)-${(Math.floor((n - 1) / 6) / 2).toFixed(1)})*ps*.8;
+      let inner = ${c.v('layout') === 'radial'
+        ? `length(vec2f(x,z-(front-(1.6+${plan.rows}.*pitch*1.12))))<1.6+${plan.rows}.*pitch*1.12+.8`
+        : `abs(x)<${halfW}*scale && z<front+.6 && z>front-depthM-.6`};
+      // Open water in front of the city: the skyline is seen across a bay.
+      let bay = z>front+.6 && abs(x)<${halfW}*scale+10.+(z-front)*.6;
+      let river = ${c.n('rivers')}*(2.+2.5*${c.n('rivers')});
+      let east = abs(x-(${halfW}*scale+7.+6.*sin(z*.045+1.)))<river;
+      let harbor = abs(z-(front-depthM-9.+7.*sin(x*.035)))<river*1.2;
+      let hb = hashU(index*7u+${Number(c.v('seed'))}u);
+      let district = u32(floor(sx/6.))+u32(floor(sz/6.))*61u;
+      let peaks = .18+.6*exp(-(x*x+(z-zc)*(z-zc))/(depthM*depthM*.5+30.))
+        +${c.n('boroughs')}*(.55*exp(-((x-26.)*(x-26.)+(z-zc+14.)*(z-zc+14.))/260.)+.45*exp(-((x+24.)*(x+24.)+(z-zc+34.)*(z-zc+34.))/320.)
+        +.35*exp(-((x-8.)*(x-8.)+(z-zc-30.)*(z-zc-30.))/200.)+.3*exp(-((x+40.)*(x+40.)+(z-zc+4.)*(z-zc+4.))/260.));
+      let life = clock*(.015+.06*${c.n('rebuild')})+dot(vec2f(x,z),vec2f(.6,.8))*.03*${c.n('wave')}+hb*.3+8.;
+      let age = fract(life);
+      let era = u32(floor(life));
+      let form = hashU(index*13u+era*131u);
+      let standing = select(1.,smoothstep(0.,.12,age)*(1.-smoothstep(.92,1.,age)),hashU(index+era*5u)<.25);
+      let reach = ${c.n('height')}*peaks*(.25+1.1*form*form)*standing*(1.+.1*sin(clock*.6+form*6.283)+.12*beat);
+      let dir = ${space ? `select(-1.,1.,hashU(district*5u+1u+${Number(c.v('seed'))}u)<.5)` : '1.'};
+      let foot = ps*(.42+.4*hashU(index+3u));
+      b.center = vec3f(x,${space ? `dir*${c.n('gap')}*.5` : '0.'}+dir*reach*.5,z);
+      b.rotation = vec3f(0.,(hashU(district+9u)-.5)*.5*${c.n('twist')}+.05*sin(clock*.2+form*6.),0.);
+      b.size = select(vec3f(0.),vec3f(foot,reach,foot*(.7+.6*hashU(index+4u))),!inner && !bay && !east && !harbor && reach>.05);
+      let lamp = step(1.-${c.n('farLights')}*.35,hashU(index*3u+era));
+      let tone = mix(${c.col('warm')},${c.col('cool')},step(1.-${c.n('coolShare')},hashU(index+11u)));
+      b.glow = vec3f(.006,.008,.014)*(.3+beat)+tone*lamp*.06*(.6+.4*sin(clock*.25+hb*40.));
+    }
+    b.root = b.center;`;
+    }
     if (part === 'windows') return `${head}
     // Eight panes per storey near the front, two (facing the camera) beyond.
     let split = ${plan.cols * plan.near * TIERS * WINDOWS}u;
@@ -529,7 +603,7 @@ fn cityTier_${id}(L: CityLot_${id}, tier: f32, sub: u32, clock: f32) -> CityBox_
     let normal = vec3f(cos(face*PI*.5),0.,sin(face*PI*.5));
     let span = select(B.s.z,B.s.x,(w%2u)==1u);
     let depth = select(B.s.x,B.s.z,(w%2u)==1u);
-    let local = normal*(depth*.5+.004)+vec3f(0.,B.s.y*(.3+.42*level),0.);
+    let local = normal*(depth*.5+.004)+vec3f(0.,B.s.y*(.3+.42*level)*L.dir,0.);
     b.center = B.c+rotY(local,B.turn);
     b.rotation = vec3f(0.,B.turn-face*PI*.5,0.);
     b.size = select(vec3f(0.),vec3f(.012,B.s.y*.2,span*.78),show);
@@ -538,7 +612,7 @@ fn cityTier_${id}(L: CityLot_${id}, tier: f32, sub: u32, clock: f32) -> CityBox_
     let flick = select(1.,step(.4,hashU(index+u32(u.time*9.))),hashU(index+u32(u.time*.7)*31u)<${c.n('flicker')}*.08);
     let tone = mix(${c.col('warm')},${c.col('cool')},step(1.-${c.n('coolShare')},hashU(lot*17u+w)));
     b.glow = tone*select(0.,.85,on)*flick*B.grow;
-    b.center.y += b.size.y*.5;
+    b.center.y += b.size.y*.5*L.dir;
     b.root = b.center;`;
     if (part === 'frames') return `${head}
     let edge = index%${EDGES}u;
@@ -560,7 +634,7 @@ fn cityTier_${id}(L: CityLot_${id}, tier: f32, sub: u32, clock: f32) -> CityBox_
     if (axis == 1u) { off = vec3f(s1*hb.x,0.,s2*hb.z); len = vec3f(thick,hb.y*2.*build,thick); }
     if (axis == 2u) { off = vec3f(s1*hb.x,s2*hb.y,0.); len = vec3f(thick,thick,hb.z*2.*build); }
     let show = L.keep>.5 && L.frame>.5 && L.landmark<.5 && B.grow>.01;
-    b.center = B.c+vec3f(0.,hb.y,0.)+rotY(off,B.turn);
+    b.center = B.c+vec3f(0.,hb.y*L.dir,0.)+rotY(off,B.turn);
     b.rotation = vec3f(0.,B.turn,0.);
     b.size = select(vec3f(0.),len,show);
     b.glow = ${c.col('accent')}*${c.n('frameGlow')}*(.25+.75*build)*(.6+.6*beat);
@@ -569,13 +643,13 @@ fn cityTier_${id}(L: CityLot_${id}, tier: f32, sub: u32, clock: f32) -> CityBox_
     let lot = index/2u;
     let k = index%2u;
     let L = cityLot_${id}(lot);
-    let top = L.base.y+L.reach*min(L.tiers/${TIERS}.,1.);
+    let top = L.base.y+L.reach*min(L.tiers/${TIERS}.,1.)*L.dir;
     if (k == 0u) {
       // An oversized block perched on the roof, cantilevered and floating a little.
       let on = hashU(lot*5u+u32(L.era)*3u)<${c.n('crowns')}*.5 && L.frame<.5 && L.landmark<.5 && L.reach>${c.n('height')}*.4;
       let size = L.foot*(.85+.5*hashU(lot+9u))*smoothstep(.15,.3,L.age)*(1.-smoothstep(.82,.9,L.age));
       let reachOut = vec3f(hashU(lot+3u)-.5,0.,hashU(lot+4u)-.5)*L.foot*.9;
-      b.center = vec3f(L.base.x,top+size*.5+.04+.05*sin(clock+L.form*6.283),L.base.z)+rotY(reachOut,L.turn);
+      b.center = vec3f(L.base.x,top+(size*.5+.04+.05*sin(clock+L.form*6.283))*L.dir,L.base.z)+rotY(reachOut,L.turn);
       b.rotation = vec3f(0.,L.turn+clock*.08*(hashU(lot+6u)-.5),0.);
       b.size = select(vec3f(0.),vec3f(size,size*(.6+.5*hashU(lot+8u)),size),on && L.keep>.5 && size>.01);
       b.glow = ${c.col('accent')}*.015*(1.+beat);
@@ -585,8 +659,8 @@ fn cityTier_${id}(L: CityLot_${id}, tier: f32, sub: u32, clock: f32) -> CityBox_
       let h = min(L.reach,next.reach)*(.4+.35*hashU(lot+21u));
       let delta = next.base-L.base;
       let run = length(delta.xz)-(L.foot+next.foot)*.5;
-      let on = hashU(lot*11u+u32(L.era))<${c.n('bridges')} && lot%${plan.cols}u<${plan.cols - 1}u && L.keep*next.keep>.5 && h>.5 && run>.05 && run<1.5 && L.landmark+next.landmark<.5;
-      b.center = (L.base+next.base)*.5+vec3f(0.,h,0.);
+      let on = L.dir*next.dir>0. && hashU(lot*11u+u32(L.era))<${c.n('bridges')} && lot%${plan.cols}u<${plan.cols - 1}u && L.keep*next.keep>.5 && h>.5 && run>.05 && run<1.5 && L.landmark+next.landmark<.5;
+      b.center = (L.base+next.base)*.5+vec3f(0.,h*L.dir,0.);
       b.rotation = vec3f(0.,atan2(-delta.z,delta.x),0.);
       b.size = select(vec3f(0.),vec3f(run,.05,.1),on);
       b.glow = ${c.col('accent')}*.3*(.6+beat);
@@ -608,7 +682,7 @@ fn cityTier_${id}(L: CityLot_${id}, tier: f32, sub: u32, clock: f32) -> CityBox_
     let grow = clamp(L.tiers*${LANDMARK_TIERS / TIERS}-tier,0.,1.);
     let foot = ${c.n('pitch')}*.8*(1.-.5*tier/${LANDMARK_TIERS}.);
     let breathe = 1.+.08*sin(clock*1.1+tier*.7)+.1*beat;
-    b.center = L.base+vec3f(0.,(tier+.5)*storey*breathe,0.);
+    b.center = L.base+vec3f(0.,(tier+.5)*storey*breathe*L.dir,0.);
     b.rotation = vec3f(0.,L.turn+tier*.16*sin(clock*.2+L.form*6.283)+clock*.04,0.);
     b.size = select(vec3f(0.),vec3f(foot,storey*.9*grow,foot),valid && L.landmark>.5 && L.keep>.5 && grow>.01);
     b.glow = ${c.col('accent')}*select(0.,.18,u32(tier)%3u==2u)*(.5+beat);
@@ -624,7 +698,7 @@ fn cityTier_${id}(L: CityLot_${id}, tier: f32, sub: u32, clock: f32) -> CityBox_
     let B = cityTier_${id}(L,tier,sub,clock);
     let solid = L.frame<.5 || hashU(cell*7u+3u)>.55;
     let show = L.keep>.5 && B.grow>.01 && L.landmark<.5 && solid && (sub==0u || L.cluster>.03);
-    b.center = B.c+vec3f(0.,B.s.y*.5,0.);
+    b.center = B.c+vec3f(0.,B.s.y*.5*L.dir,0.);
     b.rotation = vec3f(0.,B.turn,0.);
     b.size = select(vec3f(0.),B.s,show);
     let distant = smoothstep(${plan.near - 2}.,${plan.near + 4}.,L.row);
