@@ -478,7 +478,7 @@ export const FEATURED_SPECTERS = ['nocturne-borough', ...studies.map(t => t.id),
 export const FEATURED_VERSIONS: Record<string, number> = {
   ...Object.fromEntries(studies.map(t => [t.id, 2])),
   'lichen-negative': 3, 'white-rot': 3, 'fault-jewel': 3, 'fall-in': 3,
-  'phase-estate': 3, 'coal-bloom': 4, 'verdant-echo': 2, 'black-iris': 2, 'vitreous': 2, 'nerve-garden': 2,
+  'nocturne-borough': 2, 'phase-estate': 3, 'coal-bloom': 4, 'verdant-echo': 2, 'black-iris': 2, 'vitreous': 2, 'nerve-garden': 2,
   'split-equinox': 2, 'relay-vault': 2, 'bias-loop': 2, 'tidal-score': 2,
   'goo-milk': 2, 'goo-chrome': 2, 'goo-reliquary': 2, 'goo-paint-splash': 2, 'goo-pastel-vortex': 2,
 };

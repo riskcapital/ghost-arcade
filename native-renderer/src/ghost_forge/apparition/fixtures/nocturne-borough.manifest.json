@@ -13,38 +13,38 @@
     {
       "name": "Phase City",
       "kind": "blocks",
-      "maxStrips": 25,
+      "maxStrips": 6425,
       "steps": 1,
       "lanes": 1,
-      "count": 25,
+      "count": 6425,
       "castsShadow": false,
       "span": 500,
       "material": {
-        "albedo": "$floorColour",
-        "metallic": 0.5,
-        "roughness": 0.16,
-        "clearcoat": 1,
-        "glow": 0
+        "albedo": "$waterColour",
+        "metallic": 1,
+        "roughness": 0.04,
+        "clearcoat": 0,
+        "glow": 1
       }
     },
     {
       "name": "Phase City",
       "kind": "blocks",
-      "maxStrips": 48400,
+      "maxStrips": 49833,
       "steps": 1,
       "lanes": 1,
-      "count": 48400,
+      "count": 49833,
       "castsShadow": true,
-      "span": 716,
+      "span": 721,
       "material": {
         "albedo": [
           0.0026,
           0.0033,
           0.0072
         ],
-        "metallic": 0.45,
-        "roughness": 0.3,
-        "clearcoat": 0.6,
+        "metallic": 0.28,
+        "roughness": 0.5,
+        "clearcoat": 0.08,
         "glow": 1.5
       }
     },
@@ -63,9 +63,9 @@
           0.0033,
           0.0072
         ],
-        "metallic": 0.45,
-        "roughness": 0.3,
-        "clearcoat": 0.6,
+        "metallic": 0.28,
+        "roughness": 0.5,
+        "clearcoat": 0.08,
         "glow": 1.5
       }
     },
@@ -84,9 +84,9 @@
           0.0029,
           0.0066
         ],
-        "metallic": 0.7,
-        "roughness": 0.06,
-        "clearcoat": 1,
+        "metallic": 0.25,
+        "roughness": 0.5,
+        "clearcoat": 0,
         "glow": 3.6
       }
     },
@@ -127,8 +127,8 @@
           0.1768
         ],
         "metallic": 0.2,
-        "roughness": 0.3,
-        "clearcoat": 0.7,
+        "roughness": 0.5,
+        "clearcoat": 0.05,
         "glow": 0.6
       }
     },
@@ -147,9 +147,9 @@
           0.0055,
           0.0119
         ],
-        "metallic": 0.6,
-        "roughness": 0.12,
-        "clearcoat": 1,
+        "metallic": 0.28,
+        "roughness": 0.45,
+        "clearcoat": 0.05,
         "glow": 2.5
       }
     }
@@ -292,9 +292,9 @@
       "label": "Floor colour",
       "group": "World",
       "default": [
-        7,
-        8,
-        11
+        9,
+        10,
+        14
       ]
     },
     {
@@ -303,6 +303,47 @@
       "label": "Bay in front",
       "group": "World",
       "default": true
+    },
+    {
+      "kind": "color",
+      "key": "waterColour",
+      "label": "Water colour",
+      "group": "World",
+      "default": [
+        40,
+        70,
+        120
+      ]
+    },
+    {
+      "kind": "slider",
+      "key": "waterGlow",
+      "label": "Water glow",
+      "group": "World",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.35
+    },
+    {
+      "kind": "slider",
+      "key": "waterRipple",
+      "label": "Water ripple",
+      "group": "World",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.4
+    },
+    {
+      "kind": "slider",
+      "key": "reflectionStrength",
+      "label": "Reflection strength",
+      "group": "World",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.9
     },
     {
       "kind": "slider",
@@ -742,16 +783,6 @@
     },
     {
       "kind": "slider",
-      "key": "reflections",
-      "label": "Reflections",
-      "group": "Look",
-      "min": 0,
-      "max": 1,
-      "step": 0.005,
-      "default": 0
-    },
-    {
-      "kind": "slider",
       "key": "cameraHeight",
       "label": "Camera height",
       "group": "Camera",
@@ -889,7 +920,7 @@
         10,
         20
       ],
-      "ssr": "$reflections",
+      "ssr": "$reflectionStrength",
       "taa": true,
       "caustics": "off",
       "causticStrength": 1.25,

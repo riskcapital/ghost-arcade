@@ -385,8 +385,11 @@ const CITY_PALETTES: number[][][] = [
   [[205, 240, 255], [120, 200, 255], [160, 255, 255]], [[255, 120, 40], [255, 60, 34], [255, 170, 60]],
 ];
 const GROUND_TILES = 25;
+/** Water: rippling tiles over the middle of the plan, and wide calm tiles to the horizon. */
+const WATER_GRID = 80;
+const WATER_TILES = WATER_GRID * WATER_GRID + GROUND_TILES;
 const CITY_PARTS: Array<[string, string]> = [
-  ['ground', 'Floor'], ['sprawl', 'Sprawl'], ['mass', 'Towers'], ['windows', 'Windows'], ['frames', 'Outline frames'], ['crowns', 'Rooftop blocks and bridges'], ['landmarks', 'Landmark towers'],
+  ['water', 'Water'], ['sprawl', 'Sprawl and land'], ['mass', 'Towers'], ['windows', 'Windows'], ['frames', 'Outline frames'], ['crowns', 'Rooftop blocks and bridges'], ['landmarks', 'Landmark towers'],
 ];
 
 function gcd(a: number, b: number): number { return b ? gcd(b, a % b) : a; }
@@ -413,12 +416,15 @@ export function cityPlan(size: string, sprawlSize = 'none') {
   };
   // The sprawl takes what the vertex budget leaves: one box per building.
   const core = Object.values(strips).reduce((n, v) => n + v, 0);
-  const room = Math.floor(2_590_000 / 24) - core - GROUND_TILES;
-  const sprawl = Math.max(0, Math.min(CITY_SPRAWL[sprawlSize]?.[0] ?? 0, Math.floor(Math.sqrt(Math.max(0, Math.min(room, 99_000))))));
-  strips.sprawl = Math.max(1, sprawl * sprawl);
-  strips.ground = GROUND_TILES;
+  const asked = CITY_SPRAWL[sprawlSize]?.[0] ?? 0;
+  // Land plates: one per district of the city and of the sprawl; water shows between them.
+  const plates = dc * dr + Math.ceil(asked / 6) ** 2;
+  const room = Math.floor(2_590_000 / 24) - core - plates - WATER_TILES;
+  const sprawl = Math.max(0, Math.min(asked, Math.floor(Math.sqrt(Math.max(0, Math.min(room, 99_000))))));
+  strips.sprawl = sprawl * sprawl + plates;
+  strips.water = WATER_TILES;
   const depth = rows * 0.56 + Math.floor(rows / 4) * 0.31;
-  return { cols, rows, lots, near, nearMass, frames, dc, dr, prime, inv: inverse(prime, lots), strips, sprawl, depth };
+  return { cols, rows, lots, near, nearMass, frames, dc, dr, prime, inv: inverse(prime, lots), strips, sprawl, depth, sprawlBlocks: Math.ceil(asked / 6) };
 }
 
 function cityHelperSource(c: EmitContext): string {
@@ -555,8 +561,8 @@ function cityHelpers(c: EmitContext): { id: string; code: string } {
 export function citySpan(plan: ReturnType<typeof cityPlan>, part: string): number {
   const pitch = 1.2; // the Lot size control's maximum
   const core = 2 * (1.6 + Math.max(plan.cols, plan.rows) * pitch * 1.6) + 20;
-  if (part === 'ground') return 5 * 96 + 20;
-  if (part === 'sprawl') return plan.sprawl * pitch * 1.3 * 1.6 + core + 20;
+  if (part === 'water') return 5 * 96 + 20;
+  if (part === 'sprawl') return Math.max(plan.sprawl, plan.sprawlBlocks * 6) * pitch * 1.3 * 1.6 + core + 20;
   return core;
 }
 
@@ -580,7 +586,9 @@ const city: NodeDef = {
     knob('sprawlWidth', 'Sprawl width', 0, 1, 1), knob('sprawlDepth', 'Sprawl depth', 0, 1, 1),
     knob('downtowns', 'Outer downtowns', 0, 4, 4), knob('floor', 'Floor', 0, 1, 1), knob('bay', 'Bay in front', 0, 1, 1),
     knob('pitch', 'Lot size (m)', .3, 1.2, .56), knob('height', 'Skyline height (m)', .3, 8, 3.6),
-    knob('gap', 'Space between (m)', 0, 6, 1.2), knob('boroughs', 'Outer downtown height', 0, 1, .6), knob('rivers', 'Rivers', 0, 1, .5),
+    knob('gap', 'Space between (m)', 0, 6, 1.2), knob('ripple', 'Water ripple', 0, 1, .4), knob('waterGlow', 'Water glow', 0, 2, .35),
+    { key: 'water', label: 'Water colour', kind: 'color', default: [40, 70, 120] },
+    { key: 'floorTint', label: 'Floor colour', kind: 'color', default: [9, 10, 14] }, knob('boroughs', 'Outer downtown height', 0, 1, .6), knob('rivers', 'Rivers', 0, 1, .5),
     knob('downtown', 'Downtown', 0, 1, .7), knob('slabs', 'Slabs', 0, 1, .6), knob('twisters', 'Twisting cores', 0, 1, .35),
     knob('ziggurats', 'Ziggurats', 0, 1, .3), knob('clusters', 'Clustered cells', 0, 1, .45), knob('spires', 'Spires', 0, 1, .25),
     knob('twist', 'Twist', 0, 1, .35), knob('slide', 'Sliding tiers', 0, 1, .4),
@@ -612,6 +620,7 @@ const city: NodeDef = {
     let beat = ${c.n('drive')}*(.5*u.strain+.35*kick());`;
     if (part === 'sprawl') {
       const n = plan.sprawl;
+      const nb = plan.sprawlBlocks;
       const halfW = ((plan.cols / 2) * 0.56 * 1.14 + 0.7 * 0.56 + 0.4).toFixed(3);
       return `${head}
     let space = citySpace_${id}();
@@ -620,7 +629,7 @@ const city: NodeDef = {
     let depthM = ${plan.depth.toFixed(3)}*scale;
     let front = .9+depthM*.22;
     let zc = front-depthM*.5;
-    {
+    if (index < ${n * n}u) {
       // The outer boroughs: one box per building, in blocks of six, over the whole plain.
       let sx = f32(index%${n}u);
       let sz = f32(index/${n}u);
@@ -658,19 +667,80 @@ const city: NodeDef = {
       let lamp = step(1.-${c.n('farLights')}*.35,hashU(index*3u+era));
       let tone = mix(cityTone_${id}(0u),cityTone_${id}(1u),step(1.-${c.n('coolShare')},hashU(index+11u)));
       b.glow = vec3f(.006,.008,.014)*(.3+beat)+tone*lamp*.06*(.6+.4*sin(loopSpin(sp*.25)+hb*40.));
+    } else {
+      // Land plates: the city's districts (four by four lots) and the sprawl's blocks (six by six); water shows between them.
+      let pi = index-${n * n}u;
+      let floorOn = ${c.n('floor')}>.5 && !space;
+      let coreBlocks = ${plan.dc * plan.dr}u;
+      if (pi < coreBlocks) {
+      let dx = pi%${plan.dc}u;
+      let dz = pi/${plan.dc}u;
+      let a = cityLot_${id}(min(dz*4u*${plan.cols}u+dx*4u,${plan.lots - 1}u));
+      let d = cityLot_${id}(min(min(dz*4u+3u,${plan.rows - 1}u)*${plan.cols}u+min(dx*4u+3u,${plan.cols - 1}u),${plan.lots - 1}u));
+      let lo = min(a.base,d.base);
+      let hi = max(a.base,d.base);
+      let mid = cityLot_${id}(min(min(dz*4u+1u,${plan.rows - 1}u)*${plan.cols}u+min(dx*4u+1u,${plan.cols - 1}u),${plan.lots - 1}u));
+      let land = max(max(a.keep,d.keep),mid.keep)>.5;
+      b.center = vec3f((lo.x+hi.x)*.5,mid.base.y-.02,(lo.z+hi.z)*.5);
+      b.rotation = vec3f(0.,mid.turn,0.);
+      b.size = select(vec3f(0.),vec3f(hi.x-lo.x+pitch*.95,.06,hi.z-lo.z+pitch*.95),floorOn && land);
+    } else {
+      let k = pi-coreBlocks;
+      let bx = f32(k%${nb}u);
+      let bz = f32(k/${nb}u);
+      let ps = pitch*1.3;
+      let sx = bx*6.+2.5;
+      let sz = bz*6.+2.5;
+      let x = (sx-${((n - 1) / 2).toFixed(1)})*ps*1.12+(bx-${(Math.floor((n - 1) / 6) / 2).toFixed(1)})*ps*.8;
+      let z = zc+(${((n - 1) / 2).toFixed(1)}-sz)*ps*1.12-(bz-${(Math.floor((n - 1) / 6) / 2).toFixed(1)})*ps*.8;
+      let rim = 1.6+${plan.rows}.*pitch*1.12;
+      let inner = select(abs(x)<${halfW}*scale && z<front+.6 && z>front-depthM-.6,length(vec2f(x,z-(front-rim)))<rim+.8,cityLayout_${id}() == 1u);
+      let bay = ${c.n('bay')}>.5 && z>front+.6 && abs(x)<${halfW}*scale+10.+(z-front)*.6;
+      let half = ${((n - 1) / 2).toFixed(1)};
+      let inside = sx < ${n}. && sz < ${n}. && abs(sx-half)<=${c.n('sprawlWidth')}*half+3. && sz>=half-${c.n('sprawlDepth')}*half-3. && sz<=half+${c.n('sprawlWidth')}*half+3.;
+      let river = ${c.n('rivers')}*(2.+2.5*${c.n('rivers')});
+      let east = abs(x-(${halfW}*scale+7.+6.*sin(z*.045+1.)))<river+ps*2.;
+      let harbor = abs(z-(front-depthM-9.+7.*sin(x*.035)))<river*1.2+ps*2.;
+      b.center = vec3f(x,-.02,z);
+      b.size = select(vec3f(0.),vec3f(6.*ps*1.12+ps*.15,.06,6.*ps*1.12+ps*.15),floorOn && inside && !inner && !bay && !east && !harbor);
+    }
+      b.glow = ${c.col('floorTint')}*.05;
     }
     b.root = b.center;`;
     }
-    if (part === 'ground') return `${head}
-    // The floor: tiles far wider than the haze reaches, so no edge is ever seen.
+    if (part === 'water') {
+      const n = plan.sprawl;
+      const nb = plan.sprawlBlocks;
+      const halfW = ((plan.cols / 2) * 0.56 * 1.14 + 0.7 * 0.56 + 0.4).toFixed(3);
+      const common = `${head}
     let pitch = ${c.n('pitch')};
-    let depthM = ${plan.depth.toFixed(3)}*pitch/.56;
-    let zc = .9+depthM*.22-depthM*.5;
-    let tile = vec2f(f32(index%5u)-2.,f32(index/5u)-2.);
-    b.center = vec3f(tile.x*96.,-.12,zc+tile.y*96.);
-    b.size = select(vec3f(0.),vec3f(96.,.2,96.),${c.n('floor')}>.5 && !citySpace_${id}());
-    b.glow = vec3f(0.);
+    let scale = pitch/.56;
+    let depthM = ${plan.depth.toFixed(3)}*scale;
+    let front = .9+depthM*.22;
+    let zc = front-depthM*.5;
+    let floorOn = ${c.n('floor')}>.5 && !citySpace_${id}();`;
+      if (part === 'water') return `${common}
+    // Water fills everything the land plates leave: avenues, rivers, the bay and the sea
+    // to the horizon. Near the city it is small tiles tilting in loop-safe ripples, so the
+    // screen-space reflections of the towers break up like real water.
+    let near = index < ${WATER_GRID * WATER_GRID}u;
+    let gx = f32(index%${WATER_GRID}u)-${((WATER_GRID - 1) / 2).toFixed(1)};
+    let gz = f32(index/${WATER_GRID}u)-${((WATER_GRID - 1) / 2).toFixed(1)};
+    let cell = 1.25*scale;
+    let g = index-${WATER_GRID * WATER_GRID}u;
+    let far = vec2f(f32(g%5u)-2.,f32(g/5u)-2.)*96.;
+    let at = select(vec3f(far.x,-.06,zc+far.y),vec3f(gx*cell,-.03,zc+gz*cell),near);
+    let wave = loopSpin(sp*1.1)+at.x*.9+at.z*.6;
+    let swell = loopSpin(sp*.7)-at.x*.35+at.z*1.3;
+    let tilt = ${c.n('ripple')}*.06*select(0.,1.,near);
+    b.center = at;
+    b.rotation = vec3f(sin(swell)*tilt,0.,cos(wave)*tilt);
+    b.size = select(vec3f(0.),select(vec3f(96.,.04,96.),vec3f(cell*1.04,.04,cell*1.04),near),floorOn);
+    // Its own glow: the water colour, shimmering a little with the ripples.
+    b.glow = ${c.col('water')}*${c.n('waterGlow')}*.25*(.85+.15*sin(wave*2.));
     b.root = b.center;`;
+      return '';
+    }
     if (part === 'windows') return `${head}
     // Eight panes per storey near the front, two (facing the camera) beyond.
     let split = ${plan.cols * plan.near * TIERS * WINDOWS}u;

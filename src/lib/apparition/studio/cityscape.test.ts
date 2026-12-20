@@ -11,7 +11,7 @@ import { NOCTURNE, cityGraph, randomCity, syncCityPasses } from './cityscape';
 import { buildGraph } from './templates';
 
 const borough = () => GRAPH_TEMPLATES.find(t => t.id === 'nocturne-borough')!.make();
-const PARTS = ['crowns', 'frames', 'ground', 'landmarks', 'mass', 'sprawl', 'windows'];
+const PARTS = ['crowns', 'frames', 'landmarks', 'mass', 'sprawl', 'water', 'windows'];
 const verts = (g: ReturnType<typeof borough>) => compileGraph(g).bundle!.manifest.meshes.map(m => m.maxStrips * 24);
 
 describe('Nocturne Borough', () => {
@@ -28,7 +28,7 @@ describe('Nocturne Borough', () => {
     expect(cityPlan('city', 'metropolis').sprawl).toBeGreaterThanOrEqual(150);
     const labels = bundle!.manifest.controls.map(c => c.label);
     expect(labels).toEqual(expect.arrayContaining(['Skyline height', 'Rebuild rate', 'Morph wave', 'Windows lit', 'Steps per beat',
-      'City width', 'Sprawl depth', 'World', 'Floor', 'Floor colour', 'Bay in front', 'Layout', 'Landmark shapes', 'Chase style', 'Palette', 'Haze reach', 'Reflections', 'Camera height']));
+      'City width', 'Sprawl depth', 'World', 'Floor', 'Floor colour', 'Bay in front', 'Layout', 'Landmark shapes', 'Chase style', 'Palette', 'Haze reach', 'Reflection strength', 'Water colour', 'Water glow', 'Water ripple', 'Camera height']));
     expect(new Set(bundle!.manifest.controls.map(c => c.group))).toEqual(new Set(['City', 'World', 'Buildings', 'Motion', 'Windows', 'Look', 'Camera', 'Lighting']));
     expect(bundle!.manifest.controls.length).toBeLessThanOrEqual(64);
   });
