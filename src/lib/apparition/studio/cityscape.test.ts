@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { compileGraph } from '../compiler';
 import { MAX_MESH_VERTICES, MAX_VERTICES } from '../schema';
+import { apparitionParams, packParams } from '../scene';
 import { autoControls } from './autoControls';
 import { GRAPH_TEMPLATES } from './templates';
 import { NODE_BY_TYPE } from './nodes';
@@ -10,7 +11,7 @@ import { NOCTURNE, cityGraph, randomCity, syncCityPasses } from './cityscape';
 import { buildGraph } from './templates';
 
 const borough = () => GRAPH_TEMPLATES.find(t => t.id === 'nocturne-borough')!.make();
-const PARTS = ['crowns', 'frames', 'landmarks', 'mass', 'sprawl', 'windows'];
+const PARTS = ['crowns', 'frames', 'ground', 'landmarks', 'mass', 'sprawl', 'windows'];
 const verts = (g: ReturnType<typeof borough>) => compileGraph(g).bundle!.manifest.meshes.map(m => m.maxStrips * 24);
 
 describe('Nocturne Borough', () => {
@@ -22,11 +23,14 @@ describe('Nocturne Borough', () => {
     const { bundle, issues, files } = compileGraph(autoControls(g));
     expect(issues).toEqual([]);
     expect(files!.mesh).toContain('fn prismProfile');
-    expect(bundle!.manifest.stage.fog).toMatchObject({ far: 200, scale: 8 });
+    expect(String(bundle!.manifest.stage.fog?.far)).toMatch(/^\$/);
     // Thousands of buildings beyond the detailed city.
     expect(cityPlan('city', 'metropolis').sprawl).toBeGreaterThanOrEqual(150);
     const labels = bundle!.manifest.controls.map(c => c.label);
-    expect(labels).toEqual(expect.arrayContaining(['Skyline height', 'Rebuild rate', 'Morph wave', 'Windows lit', 'Steps per beat']));
+    expect(labels).toEqual(expect.arrayContaining(['Skyline height', 'Rebuild rate', 'Morph wave', 'Windows lit', 'Steps per beat',
+      'City width', 'Sprawl depth', 'World', 'Floor', 'Floor colour', 'Bay in front', 'Layout', 'Landmark shapes', 'Chase style', 'Palette', 'Haze reach', 'Reflections', 'Camera height']));
+    expect(new Set(bundle!.manifest.controls.map(c => c.group))).toEqual(new Set(['City', 'World', 'Buildings', 'Motion', 'Windows', 'Look', 'Camera', 'Lighting']));
+    expect(bundle!.manifest.controls.length).toBeLessThanOrEqual(64);
   });
 
   it.each(Object.keys(CITY_SIZES).flatMap(size => Object.keys(CITY_SPRAWL).map(sprawl => [size, sprawl])))('keeps a %s with %s sprawl inside the vertex budget, every layout compiling', (size, sprawl) => {
@@ -40,6 +44,27 @@ describe('Nocturne Borough', () => {
       expect(compileGraph(g).issues, `${size} ${layout}`).toEqual([]);
       expect(verts(g).reduce((a, b) => a + b, 0)).toBe(total);
     }
+  });
+
+  it('takes every layer control at its min and max, live, without a rebuild', () => {
+    const { bundle } = compileGraph(autoControls(borough()));
+    const manifest = bundle!.manifest;
+    const ends = (pick: 'min' | 'max') => Object.fromEntries(manifest.controls.map(c => [c.key,
+      c.kind === 'slider' ? c[pick] : c.kind === 'select' ? c.options[pick === 'min' ? 0 : c.options.length - 1].value
+        : c.kind === 'toggle' ? pick === 'max' : c.kind === 'color' ? (pick === 'min' ? [0, 0, 0] : [255, 255, 255]) : undefined]));
+    for (const pick of ['min', 'max'] as const) {
+      const values = ends(pick);
+      const packed = packParams(manifest, values);
+      expect(packed.flat().every(Number.isFinite)).toBe(true);
+      const { forge } = apparitionParams(bundle!, values) as { forge: Record<string, any> };
+      expect([...forge.camera.position, ...forge.camera.target].every(Number.isFinite)).toBe(true);
+      expect(forge.fog.far).toBeGreaterThanOrEqual(4);
+      expect(forge.fog.far).toBeLessThanOrEqual(200);
+      expect(Number.isFinite(forge.optics.ssr ?? 0)).toBe(true);
+    }
+    // Every choice is live: the kernel reads it from a slot, so no setting rebuilds geometry.
+    const select = manifest.controls.filter(c => c.kind === 'select').map(c => c.label);
+    expect(select).toEqual(expect.arrayContaining(['World', 'Layout', 'Landmark shapes', 'Palette', 'Chase style', 'Wave source']));
   });
 
   it('picks frame lots with a scatter whose inverse the towers use', () => {

@@ -165,6 +165,14 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
       const options = menu.options!;
       const value = options.find(o => o.value === v.default)?.value ?? String(menu.default);
       controls.push({ kind: 'select', key, label: name, group, options, default: value });
+    } else if (node.type === 'menuControl') {
+      const options = String(v.options ?? '').split('|').map((e) => e.split('=')).filter((e) => e[0]?.trim())
+        .map(([value, label]) => ({ value: value.trim(), label: (label ?? value).trim() })).slice(0, 32);
+      if (!options.length) options.push({ value: 'a', label: 'A' });
+      const value = options.find((o) => o.value === String(v.default))?.value ?? options[0].value;
+      controls.push({ kind: 'select', key, label: name, group, options, default: value });
+    } else if (node.type === 'toggleControl') {
+      controls.push({ kind: 'toggle', key, label: name, group, default: v.default !== false });
     } else if (node.type === 'colorControl') {
       const c = Array.isArray(v.default) ? (v.default as number[]) : [255, 160, 60];
       controls.push({ kind: 'color', key, label: name, group, default: [c[0], c[1], c[2]].map((x) => Math.round(Math.min(255, Math.max(0, x)))) as [number, number, number] });
@@ -510,7 +518,8 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
   const sims = meshes.filter((m) => m.sim);
   if (sims.length > 1) issues.push({ message: 'a system can run one simulation; put the other on its own layer' });
   const simFns = sims.length ? `fn spawn(i: u32) -> Particle {\n    ${sims[0].sim!.spawn}\n}\nfn step(i: u32, p_in: Particle) -> Particle {\n    var p = p_in;\n    ${sims[0].sim!.step}\n    return p;\n}\n` : '';
-  const helperCode = [...new Set(meshes.flatMap((m) => m.chain))].map((n) => defs.get(n.id)?.helpers?.(ctx(n)) ?? '').filter(Boolean).join('');
+  // Identical helpers (passes of one system sharing a plan) are declared once.
+  const helperCode = [...new Set([...new Set(meshes.flatMap((m) => m.chain))].map((n) => defs.get(n.id)?.helpers?.(ctx(n)) ?? '').filter(Boolean))].join('');
   const chainFns = meshes.map((m, i) => m.shape.kind === 'sdf' || m.shape.kind === 'sim' ? '' : m.shape.kind === 'strip'
     ? `fn mesh${i}(strip: u32, t: f32) -> StrandState {\n    var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(0.0), 0.0);\n${m.chain.map((n) => step(n, 'strip')).join('')}    return s;\n}\n`
     : `fn mesh${i}(index: u32) -> BlockState {\n    let strip = index;\n    let t = 0.0;\n    var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));\n${m.chain.map((n) => step(n, 'blocks')).join('')}    return b;\n}\n`);

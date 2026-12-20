@@ -65,7 +65,7 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
     ...gooStageControls(manifest.stage.goo, new Set(manifest.controls.map(c => c.key))),
     { kind: 'slider', group, key: 'orbit', label: 'Orbit', min: -3.14, max: 3.14, step: 0.01, default: c.orbit ?? 0.2 },
     { kind: 'slider', group, key: 'lens', label: 'Lens', min: 18, max: 120, step: 1, default: c.lens ?? (flight ? lensDefault('lens', 26) : 50) },
-    { kind: 'slider', group, key: 'focus', label: 'Focus (m)', min: 0.5, max: flight ? 25 : 12, step: 0.01, default: c.focus ?? c.distance ?? (flight ? lensDefault('focus', 7.5) : 3.2) },
+    { kind: 'slider', group, key: 'focus', label: 'Focus (m)', min: 0.5, max: flight ? 25 : 12, step: 0.01, default: c.focus ?? (typeof c.distance === 'number' ? c.distance : undefined) ?? (flight ? lensDefault('focus', 7.5) : 3.2) },
     { kind: 'slider', group, key: 'aperture', label: 'Aperture (f-stop)', min: 0.7, max: 16, step: 0.1, default: c.fStop ?? (flight ? lensDefault('iris', 2.4) : 4) },
     { kind: 'slider', group, key: 'cameraRoll', label: 'Camera roll (°)', min: -360, max: 360, step: 0.1, default: lensDefault('cameraRoll', 0) },
     { kind: 'slider', group: 'Lighting', key: 'haze', label: 'Haze', min: 0, max: 0.15, step: 0.001, default: manifest.stage.fog?.density ?? 0.01 },
@@ -298,11 +298,12 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
   };
 
   const cam = manifest.stage.camera ?? {};
-  const target = cam.target ?? [0, 0.85, 0];
+  const target = (cam.target ?? [0, 0.85, 0]).map((x, i) => num(x, [0, 0.85, 0][i])) as [number, number, number];
   const orbit = n('orbit', cam.orbit ?? 0.2);
-  const distance = cam.distance ?? 3.3;
-  const height = cam.height ?? 0.25;
-  const hasCamMotion = Boolean(cam.orbitSpeed || cam.dolly || cam.drift);
+  const distance = num(cam.distance, 3.3);
+  const height = num(cam.height, 0.25);
+  const camMotion = { orbit: num(cam.orbitSpeed, 0), dolly: num(cam.dolly, 0), drift: num(cam.drift, 0) };
+  const hasCamMotion = Boolean(camMotion.orbit || camMotion.dolly || camMotion.drift);
   const camera = {
     roll: n('cameraRoll', 0),
     position: [target[0] + distance * Math.sin(orbit), target[1] + height, target[2] + distance * Math.cos(orbit)],
@@ -310,7 +311,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     focalLength: n('lens', cam.lens ?? 50),
     focusDistance: n('focus', cam.focus ?? distance),
     fStop: n('aperture', cam.fStop ?? 4),
-    ...(hasCamMotion ? { motion: { orbit: cam.orbitSpeed ?? 0, dolly: cam.dolly ?? 0, period: cam.dollyPeriod ?? 24, drift: cam.drift ?? 0 } } : {}),
+    ...(hasCamMotion ? { motion: { orbit: camMotion.orbit, dolly: camMotion.dolly, period: cam.dollyPeriod ?? 24, drift: camMotion.drift } } : {}),
   };
   const spot = (l: LightDecl) => {
     const angle = l.angle ?? 0.47;
@@ -714,7 +715,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     fog: (() => {
       const f = manifest.stage.fog;
       return {
-        density: n('haze', 0.01) * 0.022 * (f?.scale ?? 1), noise: 1, far: f?.far ?? 7, ambient: f?.ambient ?? 0.001, heightFalloff: f?.falloff ?? 0.1,
+        density: n('haze', 0.01) * 0.022 * num(f?.scale, 1), noise: 1, far: Math.min(200, Math.max(4, num(f?.far, 7))), ambient: f?.ambient ?? 0.001, heightFalloff: f?.falloff ?? 0.1,
         ...(f?.albedo ? { albedo: f.albedo } : {}), ...(f?.mist ? { mist: f.mist } : {}),
       };
     })(),
@@ -735,7 +736,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       ...(hasMirrorRoom(manifest) ? Object.fromEntries(ROOM_KEYS.map(k => [k, value(k)])) : {}),
       ...backgroundOptics(),
       ...(opt?.taa !== undefined ? { taa: opt.taa } : {}),
-      ...(opt?.ssr !== undefined ? { ssr: opt.ssr } : {}),
+      ...(opt?.ssr !== undefined ? { ssr: Math.min(1, Math.max(0, num(opt.ssr, 0))) } : {}),
       ...(opt?.shutter !== undefined ? { shutter: opt.shutter } : {}),
       ...(opt?.caustics !== undefined ? { caustics: opt.caustics } : {}),
       ...(opt?.causticStrength !== undefined ? { causticStrength: opt.causticStrength } : {}),

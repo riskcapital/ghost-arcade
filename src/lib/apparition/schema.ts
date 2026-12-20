@@ -605,10 +605,16 @@ function normalizeStage(
   if (isObject(s.camera)) {
     const c = s.camera;
     out.camera = {};
+    const key = (v: unknown) => typeof v === 'string' && v.startsWith('$') && v.length > 1;
     for (const k of ['orbit', 'distance', 'height', 'lens', 'focus', 'fStop', 'orbitSpeed', 'dolly', 'dollyPeriod', 'drift'] as const) {
       if (isNum(c[k]) || isSigRef(c[k])) out.camera[k] = c[k] as number;
+      else if (['distance', 'height', 'orbitSpeed', 'dolly', 'drift'].includes(k) && key(c[k])) { refOk(`camera.${k}`, c[k], isNum); out.camera[k] = c[k] as number; }
     }
     if (isVec3(c.target)) out.camera.target = c.target;
+    else if (Array.isArray(c.target) && c.target.length === 3 && c.target.every((x: unknown) => isNum(x) || key(x))) {
+      c.target.forEach((x: unknown, i: number) => refOk(`camera.target[${i}]`, x, isNum));
+      out.camera.target = c.target as [number, number, number];
+    }
   }
   if (isObject(s.environment)) {
     const e = s.environment;
@@ -648,7 +654,9 @@ function normalizeStage(
     out.fog = { density: s.fog.density as number };
     if (isNum(s.fog.mist) && s.fog.mist > 0) out.fog.mist = Math.min(1, s.fog.mist);
     if (isNum(s.fog.far)) out.fog.far = Math.min(200, Math.max(4, s.fog.far));
+    else if (typeof s.fog.far === 'string' && s.fog.far.startsWith('$')) { refOk('fog.far', s.fog.far, isNum); out.fog.far = s.fog.far as unknown as number; }
     if (isNum(s.fog.scale)) out.fog.scale = Math.min(40, Math.max(0, s.fog.scale));
+    else if (typeof s.fog.scale === 'string' && s.fog.scale.startsWith('$')) { refOk('fog.scale', s.fog.scale, isNum); out.fog.scale = s.fog.scale as unknown as number; }
     if (isNum(s.fog.ambient)) out.fog.ambient = Math.min(1, Math.max(0, s.fog.ambient));
     if (isNum(s.fog.falloff)) out.fog.falloff = Math.min(4, Math.max(0, s.fog.falloff));
     if (Array.isArray(s.fog.albedo) && s.fog.albedo.length === 3 && s.fog.albedo.every(isNum)) out.fog.albedo = s.fog.albedo.map((x: number) => Math.min(1, Math.max(0, x))) as [number, number, number];
@@ -665,7 +673,7 @@ function normalizeStage(
       ...(['scene', 'color', 'none'].includes(o.background) ? { background: o.background } : {}),
       ...(isVec3(o.backgroundColor) ? { backgroundColor: o.backgroundColor } : {}),
       ...Object.fromEntries((['mirrorLow', 'mirrorHigh', 'mirrorWaves', 'mirrorOrders'] as const).filter((k) => isNum(o[k])).map((k) => [k, o[k]])),
-      ...(isNum(o.ssr) ? { ssr: o.ssr } : {}),
+      ...(isNum(o.ssr) ? { ssr: o.ssr } : typeof o.ssr === 'string' && o.ssr.startsWith('$') ? (refOk('optics.ssr', o.ssr, isNum), { ssr: o.ssr as unknown as number }) : {}),
       ...(isNum(o.streak) ? { streak: o.streak } : {}),
       ...(isNum(o.dispersion) ? { dispersion: o.dispersion } : {}),
       ...(isNum(o.vignette) ? { vignette: o.vignette } : {}),

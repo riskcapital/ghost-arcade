@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CONTROL_NODE_TYPES } from './nodes';
 import { compileGraph } from '../compiler';
 import { allControls } from '../scene';
 import { autoControls } from './autoControls';
@@ -15,7 +16,9 @@ describe('layer controls for saved systems', () => {
       const groups = new Set(controls.map((c) => c.group));
       const world = !r.bundle!.manifest.meshes.length;
       const particles = !!r.bundle!.manifest.stage.field;
-      const want = r.bundle!.manifest.stage.goo ? ['Goo look', 'Goo shape', 'Goo motion', 'Background', 'Center object', 'Camera', 'Lighting'] : particles ? ['Particles', 'Camera'] : world ? ['World', 'Camera'] : ['Color', 'Shape', 'Camera', 'Lighting'];
+      // A template with its own full panel (Nocturne Borough) keeps only its groups.
+      const authored = g.nodes.filter((n) => CONTROL_NODE_TYPES.has(n.type)).length >= 20;
+      const want = authored ? ['Camera', 'Lighting'] : r.bundle!.manifest.stage.goo ? ['Goo look', 'Goo shape', 'Goo motion', 'Background', 'Center object', 'Camera', 'Lighting'] : particles ? ['Particles', 'Camera'] : world ? ['World', 'Camera'] : ['Color', 'Shape', 'Camera', 'Lighting'];
       for (const group of want) expect(groups, `${t.id}: ${group}`).toContain(group);
       if (!world) expect(controls.some((c) => c.kind === 'color')).toBe(true);
     }

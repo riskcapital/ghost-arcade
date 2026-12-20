@@ -12,10 +12,26 @@
     {
       "name": "Phase City",
       "kind": "blocks",
-      "maxStrips": 48425,
+      "maxStrips": 25,
       "steps": 1,
       "lanes": 1,
-      "count": 48425,
+      "count": 25,
+      "castsShadow": false,
+      "material": {
+        "albedo": "$floorColour",
+        "metallic": 0.5,
+        "roughness": 0.16,
+        "clearcoat": 1,
+        "glow": 0
+      }
+    },
+    {
+      "name": "Phase City",
+      "kind": "blocks",
+      "maxStrips": 48400,
+      "steps": 1,
+      "lanes": 1,
+      "count": 48400,
       "castsShadow": true,
       "material": {
         "albedo": [
@@ -140,9 +156,59 @@
   "controls": [
     {
       "kind": "slider",
+      "key": "cityWidth",
+      "label": "City width",
+      "group": "City",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "cityDepth",
+      "label": "City depth",
+      "group": "City",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "sprawlWidth",
+      "label": "Sprawl width",
+      "group": "City",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "sprawlDepth",
+      "label": "Sprawl depth",
+      "group": "City",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "lotSize",
+      "label": "Lot size",
+      "group": "City",
+      "min": 0.3,
+      "max": 1.2,
+      "step": 0.0045,
+      "default": 0.56
+    },
+    {
+      "kind": "slider",
       "key": "skylineHeight",
       "label": "Skyline height",
-      "group": "Shape",
+      "group": "City",
       "min": 0.3,
       "max": 8,
       "step": 0.0385,
@@ -152,7 +218,7 @@
       "kind": "slider",
       "key": "downtown",
       "label": "Downtown",
-      "group": "Shape",
+      "group": "City",
       "min": 0,
       "max": 1,
       "step": 0.005,
@@ -160,43 +226,245 @@
     },
     {
       "kind": "slider",
-      "key": "twist",
-      "label": "Twist",
-      "group": "Shape",
+      "key": "outerDowntowns",
+      "label": "Outer downtowns",
+      "group": "City",
       "min": 0,
-      "max": 1,
-      "step": 0.005,
-      "default": 0.35
+      "max": 4,
+      "step": 0.02,
+      "default": 4
     },
     {
       "kind": "slider",
-      "key": "slidingTiers",
-      "label": "Sliding tiers",
-      "group": "Shape",
+      "key": "outerDowntownHeight",
+      "label": "Outer downtown height",
+      "group": "City",
       "min": 0,
       "max": 1,
       "step": 0.005,
-      "default": 0.4
+      "default": 0.6
+    },
+    {
+      "kind": "select",
+      "key": "world",
+      "label": "World",
+      "group": "World",
+      "options": [
+        {
+          "value": "ground",
+          "label": "On the ground"
+        },
+        {
+          "value": "space",
+          "label": "Up and down in space"
+        }
+      ],
+      "default": "ground"
     },
     {
       "kind": "slider",
-      "key": "rebuildRate",
-      "label": "Rebuild rate",
-      "group": "Shape",
+      "key": "spaceBetween",
+      "label": "Space between",
+      "group": "World",
       "min": 0,
-      "max": 1,
-      "step": 0.005,
-      "default": 0.35
+      "max": 6,
+      "step": 0.03,
+      "default": 1.2
+    },
+    {
+      "kind": "toggle",
+      "key": "floor",
+      "label": "Floor",
+      "group": "World",
+      "default": true
+    },
+    {
+      "kind": "color",
+      "key": "floorColour",
+      "label": "Floor colour",
+      "group": "World",
+      "default": [
+        7,
+        8,
+        11
+      ]
+    },
+    {
+      "kind": "toggle",
+      "key": "bayInFront",
+      "label": "Bay in front",
+      "group": "World",
+      "default": true
     },
     {
       "kind": "slider",
-      "key": "morphWave",
-      "label": "Morph wave",
-      "group": "Shape",
+      "key": "rivers",
+      "label": "Rivers",
+      "group": "World",
       "min": 0,
       "max": 1,
       "step": 0.005,
       "default": 0.5
+    },
+    {
+      "kind": "select",
+      "key": "layout",
+      "label": "Layout",
+      "group": "World",
+      "options": [
+        {
+          "value": "grid",
+          "label": "Grid"
+        },
+        {
+          "value": "radial",
+          "label": "Radial"
+        },
+        {
+          "value": "river",
+          "label": "River cut"
+        },
+        {
+          "value": "islands",
+          "label": "Islands"
+        },
+        {
+          "value": "terraces",
+          "label": "Terraces"
+        },
+        {
+          "value": "canyon",
+          "label": "Canyon"
+        }
+      ],
+      "default": "grid"
+    },
+    {
+      "kind": "slider",
+      "key": "slabs",
+      "label": "Slabs",
+      "group": "Buildings",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.6
+    },
+    {
+      "kind": "slider",
+      "key": "twistingCores",
+      "label": "Twisting cores",
+      "group": "Buildings",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.35
+    },
+    {
+      "kind": "slider",
+      "key": "ziggurats",
+      "label": "Ziggurats",
+      "group": "Buildings",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.3
+    },
+    {
+      "kind": "slider",
+      "key": "clusteredCells",
+      "label": "Clustered cells",
+      "group": "Buildings",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.45
+    },
+    {
+      "kind": "slider",
+      "key": "spires",
+      "label": "Spires",
+      "group": "Buildings",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.25
+    },
+    {
+      "kind": "slider",
+      "key": "outlineFrames",
+      "label": "Outline frames",
+      "group": "Buildings",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.6
+    },
+    {
+      "kind": "slider",
+      "key": "rooftopBlocks",
+      "label": "Rooftop blocks",
+      "group": "Buildings",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.3
+    },
+    {
+      "kind": "slider",
+      "key": "bridges",
+      "label": "Bridges",
+      "group": "Buildings",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.2
+    },
+    {
+      "kind": "slider",
+      "key": "landmarks",
+      "label": "Landmarks",
+      "group": "Buildings",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.5
+    },
+    {
+      "kind": "select",
+      "key": "landmarkShapes",
+      "label": "Landmark shapes",
+      "group": "Buildings",
+      "options": [
+        {
+          "value": "mixed",
+          "label": "Mixed per district"
+        },
+        {
+          "value": "hexagon",
+          "label": "Hexagons"
+        },
+        {
+          "value": "triangle",
+          "label": "Triangles"
+        },
+        {
+          "value": "square",
+          "label": "Squares"
+        },
+        {
+          "value": "round",
+          "label": "Rounds"
+        },
+        {
+          "value": "pentagon",
+          "label": "Pentagons"
+        },
+        {
+          "value": "octagon",
+          "label": "Octagons"
+        }
+      ],
+      "default": "mixed"
     },
     {
       "kind": "slider",
@@ -210,6 +478,46 @@
     },
     {
       "kind": "slider",
+      "key": "rebuildRate",
+      "label": "Rebuild rate",
+      "group": "Motion",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.35
+    },
+    {
+      "kind": "slider",
+      "key": "morphWave",
+      "label": "Morph wave",
+      "group": "Motion",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.5
+    },
+    {
+      "kind": "slider",
+      "key": "twist",
+      "label": "Twist",
+      "group": "Motion",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.35
+    },
+    {
+      "kind": "slider",
+      "key": "slidingTiers",
+      "label": "Sliding tiers",
+      "group": "Motion",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.4
+    },
+    {
+      "kind": "slider",
       "key": "audioResponse",
       "label": "Audio response",
       "group": "Motion",
@@ -219,20 +527,20 @@
       "default": 0.85
     },
     {
-      "key": "node_lvxjwt",
-      "group": "Phase City 3",
-      "label": "Windows lit",
       "kind": "slider",
+      "key": "windowsLit",
+      "label": "Windows lit",
+      "group": "Windows",
       "min": 0,
       "max": 1,
-      "step": 0.01,
+      "step": 0.005,
       "default": 0.22
     },
     {
-      "key": "node_1ebcs1r",
-      "group": "Phase City 3",
-      "label": "Window warm",
       "kind": "color",
+      "key": "windowWarm",
+      "label": "Window warm",
+      "group": "Windows",
       "default": [
         255,
         178,
@@ -240,10 +548,10 @@
       ]
     },
     {
-      "key": "node_i3t5lr",
-      "group": "Phase City 3",
-      "label": "Window cool",
       "kind": "color",
+      "key": "windowCool",
+      "label": "Window cool",
+      "group": "Windows",
       "default": [
         96,
         168,
@@ -251,34 +559,268 @@
       ]
     },
     {
-      "key": "node_1sp90v7",
-      "group": "Glow Chase",
-      "label": "Steps per beat",
       "kind": "slider",
+      "key": "coolWindows",
+      "label": "Cool windows",
+      "group": "Windows",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.25
+    },
+    {
+      "kind": "slider",
+      "key": "flicker",
+      "label": "Flicker",
+      "group": "Windows",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.3
+    },
+    {
+      "kind": "select",
+      "key": "chaseStyle",
+      "label": "Chase style",
+      "group": "Windows",
+      "options": [
+        {
+          "value": "spiral",
+          "label": "In order"
+        },
+        {
+          "value": "lanes",
+          "label": "Three lanes"
+        },
+        {
+          "value": "star",
+          "label": "Star hops"
+        },
+        {
+          "value": "scatter",
+          "label": "Scatter"
+        }
+      ],
+      "default": "lanes"
+    },
+    {
+      "kind": "slider",
+      "key": "stepsPerBeat",
+      "label": "Steps per beat",
+      "group": "Windows",
       "min": 0.25,
       "max": 8,
-      "step": 0.01,
+      "step": 0.03875,
       "default": 4
+    },
+    {
+      "kind": "slider",
+      "key": "chaseWave",
+      "label": "Chase wave",
+      "group": "Windows",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.55
+    },
+    {
+      "kind": "select",
+      "key": "waveSource",
+      "label": "Wave source",
+      "group": "Windows",
+      "options": [
+        {
+          "value": "centre",
+          "label": "Center"
+        },
+        {
+          "value": "floor",
+          "label": "From below"
+        },
+        {
+          "value": "chain",
+          "label": "Along the route"
+        }
+      ],
+      "default": "floor"
+    },
+    {
+      "kind": "select",
+      "key": "palette",
+      "label": "Palette",
+      "group": "Look",
+      "options": [
+        {
+          "value": "own",
+          "label": "Own colours"
+        },
+        {
+          "value": "nocturne",
+          "label": "Nocturne"
+        },
+        {
+          "value": "neon",
+          "label": "Night neon"
+        },
+        {
+          "value": "dusk",
+          "label": "Dusk"
+        },
+        {
+          "value": "mono",
+          "label": "Monochrome"
+        },
+        {
+          "value": "ice",
+          "label": "Ice"
+        },
+        {
+          "value": "ember",
+          "label": "Ember"
+        }
+      ],
+      "default": "own"
+    },
+    {
+      "kind": "color",
+      "key": "accent",
+      "label": "Accent",
+      "group": "Look",
+      "default": [
+        120,
+        255,
+        230
+      ]
+    },
+    {
+      "kind": "slider",
+      "key": "distantLights",
+      "label": "Distant lights",
+      "group": "Look",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.5
+    },
+    {
+      "kind": "slider",
+      "key": "frameGlow",
+      "label": "Frame glow",
+      "group": "Look",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.5
+    },
+    {
+      "kind": "slider",
+      "key": "hazeReach",
+      "label": "Haze reach",
+      "group": "Look",
+      "min": 20,
+      "max": 200,
+      "step": 0.9,
+      "default": 200
+    },
+    {
+      "kind": "slider",
+      "key": "hazeThickness",
+      "label": "Haze thickness",
+      "group": "Look",
+      "min": 0,
+      "max": 30,
+      "step": 0.15,
+      "default": 8
+    },
+    {
+      "kind": "slider",
+      "key": "reflections",
+      "label": "Reflections",
+      "group": "Look",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0
+    },
+    {
+      "kind": "slider",
+      "key": "cameraHeight",
+      "label": "Camera height",
+      "group": "Camera",
+      "min": -2,
+      "max": 4,
+      "step": 0.03,
+      "default": 4
+    },
+    {
+      "kind": "slider",
+      "key": "cameraDistance",
+      "label": "Camera distance",
+      "group": "Camera",
+      "min": 0.5,
+      "max": 12,
+      "step": 0.0575,
+      "default": 11
+    },
+    {
+      "kind": "slider",
+      "key": "lookAtHeight",
+      "label": "Look at height",
+      "group": "Camera",
+      "min": -3,
+      "max": 3,
+      "step": 0.03,
+      "default": -0.4
+    },
+    {
+      "kind": "slider",
+      "key": "cameraSpeed",
+      "label": "Camera speed",
+      "group": "Camera",
+      "min": -0.3,
+      "max": 0.3,
+      "step": 0.003,
+      "default": 0.02
+    },
+    {
+      "kind": "slider",
+      "key": "dolly",
+      "label": "Dolly",
+      "group": "Camera",
+      "min": 0,
+      "max": 3,
+      "step": 0.015,
+      "default": 1.2
+    },
+    {
+      "kind": "slider",
+      "key": "drift",
+      "label": "Drift",
+      "group": "Camera",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.1
     }
   ],
   "looks": [],
   "stage": {
     "camera": {
       "orbit": 0.3,
-      "distance": 11,
-      "height": 4,
+      "distance": "$cameraDistance",
+      "height": "$cameraHeight",
       "target": [
         0,
-        0,
+        "$lookAtHeight",
         0
       ],
       "lens": 26,
       "focus": 11.704699910719626,
       "fStop": 9,
-      "orbitSpeed": 0.02,
-      "dolly": 1.2,
+      "orbitSpeed": "$cameraSpeed",
+      "dolly": "$dolly",
       "dollyPeriod": 60,
-      "drift": 0.1
+      "drift": "$drift"
     },
     "environment": {
       "kind": "studio",
@@ -320,8 +862,8 @@
     ],
     "fog": {
       "density": 0.1,
-      "far": 200,
-      "scale": 8,
+      "far": "$hazeReach",
+      "scale": "$hazeThickness",
       "ambient": 0.02,
       "falloff": 0.12,
       "albedo": [
@@ -339,7 +881,7 @@
         10,
         20
       ],
-      "ssr": 0,
+      "ssr": "$reflections",
       "taa": true,
       "caustics": "off",
       "causticStrength": 1.25,
