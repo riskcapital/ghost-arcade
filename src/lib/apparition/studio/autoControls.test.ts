@@ -30,7 +30,7 @@ describe('layer controls for saved systems', () => {
       expect(r.issues, `seed ${seed}`).toEqual([]);
       expect(r.bundle!.manifest.controls.length).toBeGreaterThanOrEqual(6);
       // No setting gets two wires.
-      const targets = withControls.wires.map((w) => `${w.to.node}:${w.to.port}`).filter((k) => !k.includes(':lights'));
+      const targets = withControls.wires.map((w) => `${w.to.node}:${w.to.port}`).filter((k) => !k.includes(':lights') && !k.includes(':forms'));
       expect(new Set(targets).size).toBe(targets.length);
       for (const k of before) expect(targets.filter((x) => x === k).length).toBeLessThanOrEqual(1);
     }

@@ -1,52 +1,97 @@
 import { describe, expect, it } from 'vitest';
 import { compileGraph } from '../compiler';
+import { MAX_MESH_VERTICES, MAX_VERTICES } from '../schema';
 import { autoControls } from './autoControls';
 import { GRAPH_TEMPLATES } from './templates';
 import { NODE_BY_TYPE } from './nodes';
-import { randomize } from './random';
+import { randomize, prng } from './random';
+import { CITY_SIZES, cityPlan } from './phaseForms';
+import { NOCTURNE, cityGraph, randomCity, syncCityPasses } from './cityscape';
+import { buildGraph } from './templates';
 
 const borough = () => GRAPH_TEMPLATES.find(t => t.id === 'nocturne-borough')!.make();
+const PARTS = ['crowns', 'frames', 'landmarks', 'mass', 'windows'];
+const verts = (g: ReturnType<typeof borough>) => compileGraph(g).bundle!.manifest.meshes.map(m => m.maxStrips * 24);
 
 describe('Nocturne Borough', () => {
-  it('is two passes of one Phase City, its windows run by a Glow Chase, inside the vertex budget', () => {
+  it('is five passes of one Phase City plan, windows and frames run by Glow Chases', () => {
     const g = borough();
-    const passes = g.nodes.filter(n => n.type === 'phaseCity').map(n => n.values.part);
-    expect(passes.sort()).toEqual(['mass', 'windows']);
-    expect(g.wires.some(w => w.from.node === 'windows' && w.to.node === 'chase')).toBe(true);
-    const { bundle, issues } = compileGraph(autoControls(g));
+    expect(g.nodes.filter(n => n.type === 'phaseCity').map(n => n.values.part).sort()).toEqual(PARTS);
+    expect(g.wires.some(w => w.from.node === 'windows' && w.to.node === 'windowsChase')).toBe(true);
+    expect(g.wires.some(w => w.from.node === 'frames' && w.to.node === 'framesChase')).toBe(true);
+    const { bundle, issues, files } = compileGraph(autoControls(g));
     expect(issues).toEqual([]);
-    const meshes = bundle!.manifest.meshes;
-    expect(meshes.map(m => m.maxStrips)).toEqual([14 * 12 * 5, 14 * 12 * 5 * 16]);
-    expect(meshes.reduce((n, m) => n + m.maxStrips * 24, 0)).toBeLessThanOrEqual(400_000);
+    expect(files!.mesh).toContain('fn prismProfile');
+    expect(bundle!.manifest.stage.fog).toMatchObject({ far: 70, scale: 12 });
     const labels = bundle!.manifest.controls.map(c => c.label);
-    expect(labels).toEqual(expect.arrayContaining(['Skyline height', 'Rebuild rate', 'Windows lit', 'Steps per beat', 'Wave strength']));
+    expect(labels).toEqual(expect.arrayContaining(['Skyline height', 'Rebuild rate', 'Morph wave', 'Windows lit', 'Steps per beat']));
   });
 
-  it('keeps every lot count the editor allows inside the vertex budget', () => {
-    const def = NODE_BY_TYPE.get('phaseCity')!;
-    const max = (k: string) => def.params.find(p => p.key === k)!.max!;
-    expect(max('cols') * max('rows') * 5 * (16 + 1) * 24).toBeLessThanOrEqual(400_000);
-    const big = borough();
-    for (const n of big.nodes) if (n.type === 'phaseCity') Object.assign(n.values, { cols: max('cols'), rows: max('rows') });
-    expect(compileGraph(big).issues).toEqual([]);
+  it.each(Object.keys(CITY_SIZES))('keeps a %s inside the vertex budget, every layout compiling', size => {
+    const plan = cityPlan(size);
+    const total = Object.values(plan.strips).reduce((n, s) => n + s * 24, 0);
+    expect(total).toBeLessThanOrEqual(MAX_VERTICES);
+    for (const s of Object.values(plan.strips)) expect(s * 24).toBeLessThanOrEqual(MAX_MESH_VERTICES);
+    const layouts = NODE_BY_TYPE.get('phaseCity')!.params.find(p => p.key === 'layout')!.options!.map(o => o.value);
+    for (const layout of layouts) {
+      const g = cityGraph(buildGraph, { ...NOCTURNE, city: { ...NOCTURNE.city, size, layout } });
+      expect(compileGraph(g).issues, `${size} ${layout}`).toEqual([]);
+      expect(verts(g).reduce((a, b) => a + b, 0)).toBe(total);
+    }
   });
 
-  it('Random draws Borough recipes that compile and keep the windows chased', () => {
+  it('picks frame lots with a scatter whose inverse the towers use', () => {
+    for (const size of Object.keys(CITY_SIZES)) {
+      const p = cityPlan(size);
+      expect((p.prime * p.inv) % p.lots).toBe(1);
+      const lots = new Set(Array.from({ length: p.frames }, (_, t) => (t * p.prime) % p.lots));
+      expect(lots.size).toBe(p.frames);
+    }
+  });
+
+  it('draws whole random cities that compile and differ (palette, layout, size, camera)', () => {
+    const seen = { layout: new Set<unknown>(), size: new Set<unknown>(), label: new Set<string>() };
+    for (let seed = 1; seed <= 60; seed++) {
+      const w = randomCity({
+        range: (lo, hi, mid = (lo + hi) / 2) => Math.min(hi, Math.max(lo, mid + (prng(seed)() * 2 - 1) * (hi - lo) * 0.5)),
+        int: (lo, hi) => lo + Math.floor(prng(seed * 3)() * (hi - lo + 1)),
+        pick: list => list[Math.floor(prng(seed * 7 + list.length)() * list.length)],
+        chance: p => prng(seed * 11)() < p,
+      }, seed);
+      const g = cityGraph(buildGraph, w);
+      expect(compileGraph(g).issues, w.label).toEqual([]);
+      seen.layout.add(w.city.layout); seen.size.add(w.city.size); seen.label.add(w.label.split(' ').slice(0, -1).join(' '));
+    }
+    expect(seen.layout.size).toBeGreaterThanOrEqual(4);
+    expect(seen.size.size).toBeGreaterThanOrEqual(3);
+    expect(seen.label.size).toBeGreaterThanOrEqual(10);
+  });
+
+  it('Surprise draws city worlds lit for night, and Mutate keeps every pass on one plan', () => {
     let found = 0;
-    for (let seed = 1; seed <= 200; seed++) {
+    for (let seed = 1; seed <= 300; seed++) {
       const g = randomize(null, { mode: 'surprise', seed, intensity: (['low', 'medium', 'wild'] as const)[seed % 3] }).graph!;
       if (!g.nodes.some(n => n.type === 'phaseCity')) continue;
       found++;
       expect(compileGraph(g).issues).toEqual([]);
-      expect(g.nodes.filter(n => n.type === 'phaseCity').map(n => n.values.part).sort()).toEqual(['mass', 'windows']);
+      expect(g.nodes.filter(n => n.type === 'phaseCity').map(n => n.values.part).sort()).toEqual(PARTS);
+      // Its own night rig: no bright studio key.
+      expect(g.nodes.some(n => n.type === 'spotlight' && Number(n.values.intensity) > 700)).toBe(false);
     }
-    expect(found).toBeGreaterThan(3);
-  });
-
-  it('mutates into valid variations', () => {
-    for (let seed = 1; seed <= 12; seed++) {
+    expect(found).toBeGreaterThan(5);
+    for (let seed = 1; seed <= 10; seed++) {
       const g = randomize(borough(), { mode: 'mutate', seed, intensity: 'wild' }).graph!;
       expect(compileGraph(g).issues).toEqual([]);
+      const passes = g.nodes.filter(n => n.type === 'phaseCity');
+      const { part: _p, ...plan } = passes[0].values;
+      for (const n of passes) expect({ ...n.values, part: undefined }).toEqual({ ...plan, part: undefined });
     }
+  });
+
+  it('syncs a nudged pass back to the towers', () => {
+    const g = borough();
+    g.nodes.find(n => n.id === 'windows')!.values.pitch = 0.9;
+    syncCityPasses(g);
+    expect(g.nodes.find(n => n.id === 'windows')!.values.pitch).toBe(g.nodes.find(n => n.id === 'towers')!.values.pitch);
   });
 });

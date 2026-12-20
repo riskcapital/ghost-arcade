@@ -314,88 +314,322 @@ function chaseCode(c: EmitContext, id: string, where: string, glow: string, stra
     if (lit > .3 && s.flat <= -3.) { s.flat = -2.; }` : ''}`;
 }
 const TIERS = 5;
-const WINDOWS = 16;
+const SUBS = 4;
+const WINDOWS = 8;
+const EDGES = 12;
+const LANDMARK_TIERS = 8;
+/** Lots across and deep for each City size. */
+export const CITY_SIZES: Record<string, [number, number, string]> = {
+  block: [12, 10, 'Block'], district: [20, 18, 'District'], city: [32, 32, 'City'], megacity: [44, 56, 'Megacity'],
+};
+const CITY_LAYOUTS: Record<string, [string, string]> = {
+  grid: ['Grid', ''],
+  radial: ['Radial', `
+    let ring = 1.6+cz*pitch*1.12;
+    let spoke = (cx/__COLS__-.5)*PI*1.35;
+    x = sin(spoke)*ring;
+    z = 2.2+depthM*.22-cos(spoke)*ring*.85-ring*.35;
+    turn = -spoke;
+    core = exp(-pow((ring-depthM*.42)/(depthM*.22),2.))*.8+.2*exp(-ring*ring/9.);`],
+  river: ['River cut', `
+    let bank = 3.2*sin(z*.13+.8)+1.4*sin(z*.31);
+    keep = step(1.1+.25*sin(z*.5),abs(x-bank));
+    core = core*.6+.4*exp(-pow(abs(x-bank)-2.,2.)/3.);`],
+  islands: ['Islands', `
+    let sea = sin(x*.34+1.7)*sin(z*.27+.4)+.45*sin(x*.9+z*.7);
+    keep = step(-.15,sea);
+    core = core*.5+.5*smoothstep(-.1,.9,sea);`],
+  terraces: ['Terraces', `
+    ground = floor(max(depthM*.22-z,0.)/5.)*.55;
+    core = core*.7+.3*smoothstep(0.,depthM,depthM*.22-z);`],
+  canyon: ['Canyon', `
+    keep = step(1.3,abs(x));
+    core = exp(-pow(abs(x)-2.2,2.)/3.)*(.6+.4*smoothstep(0.,depthM*.6,-z))+.15;`],
+};
+const CITY_SHAPES: Array<[string, string, number]> = [
+  ['mixed', 'Mixed per district', 0], ['hexagon', 'Hexagons', 6], ['triangle', 'Triangles', 3], ['square', 'Squares', 4],
+  ['round', 'Rounds', 16], ['pentagon', 'Pentagons', 5], ['octagon', 'Octagons', 8],
+];
+const CITY_PARTS: Array<[string, string]> = [
+  ['mass', 'Towers'], ['windows', 'Windows'], ['frames', 'Outline frames'], ['crowns', 'Rooftop blocks and bridges'], ['landmarks', 'Landmark towers'],
+];
 
-/** A night city of tiered phase towers that grows, cracks and rebuilds; the window pass lights its floors. */
+function gcd(a: number, b: number): number { return b ? gcd(b, a % b) : a; }
+function inverse(a: number, m: number): number {
+  let [r0, r1, t0, t1] = [m, a % m, 0, 1];
+  while (r1) { const q = Math.floor(r0 / r1); [r0, r1] = [r1, r0 - q * r1]; [t0, t1] = [t1, t0 - q * t1]; }
+  return ((t0 % m) + m) % m;
+}
+/** Sizes of one City plan: lot grid, near rows that get windows, frame towers, districts, and a scatter that picks frame lots. */
+export function cityPlan(size: string) {
+  const [cols, rows] = CITY_SIZES[size] ?? CITY_SIZES.city;
+  const lots = cols * rows;
+  const near = Math.min(rows, 12);
+  // Clustered cells (four per storey) only near the camera; one per storey beyond.
+  const nearMass = Math.min(rows, near + 8);
+  const frames = Math.min(200, Math.max(8, Math.round(lots * 0.1)));
+  const dc = Math.ceil(cols / 4), dr = Math.ceil(rows / 4);
+  let prime = [7919, 104729, 15485863, 2, 3].map(p => p % lots).find(p => p > 1 && gcd(p, lots) === 1) ?? 1;
+  if (prime <= 1) prime = 1;
+  const strips: Record<string, number> = {
+    mass: cols * nearMass * TIERS * SUBS + cols * (rows - nearMass) * TIERS,
+    windows: cols * near * TIERS * WINDOWS + cols * (rows - near) * TIERS * 2, frames: frames * TIERS * EDGES,
+    crowns: lots * 2, landmarks: dc * dr * LANDMARK_TIERS * 8,
+  };
+  return { cols, rows, lots, near, nearMass, frames, dc, dr, prime, inv: inverse(prime, lots), strips };
+}
+
+/** A night city of phase towers: archetypes per district that morph in waves, outline frames, rooftop blocks, bridges and landmark towers. */
 const city: NodeDef = {
   type: 'phaseCity', label: 'Phase City', family: 'form',
-  description: 'An abstract city of tiered towers running into the distance. Towers swell and settle, tiers slide and twist, and whole lots sink and rebuild as new shapes. The Windows pass puts lit floors on every tier: connect a Glow Chase to run lights through them.',
+  description: 'A whole city of phase towers that never sits still. Districts morph between slabs, twisting cores, ziggurats, clustered cells and spires as waves roll across the plan; outline frames assemble and dissolve; oversized blocks perch on roofs and bridges link towers. Each pass is one layer of the city: use the same settings on all of them.',
   inputs: [], outputs: [{ key: 'out', label: 'City', type: 'blocks' }],
   params: [
-    { key: 'part', label: 'Pass', kind: 'select', default: 'mass', options: [
-      { value: 'mass', label: 'Towers' }, { value: 'windows', label: 'Windows' }] },
-    { key: 'cols', label: 'Lots across', kind: 'int', min: 4, max: 16, step: 1, default: 14, pin: false },
-    { key: 'rows', label: 'Lots deep', kind: 'int', min: 4, max: 12, step: 1, default: 12, pin: false },
-    knob('pitch', 'Lot size (m)', .3, 1.2, .56), knob('height', 'Skyline height (m)', .3, 6, 2.8),
-    knob('downtown', 'Downtown', 0, 1, .7), knob('setback', 'Setbacks', 0, 1, .45),
+    { key: 'part', label: 'Pass', kind: 'select', default: 'mass', options: CITY_PARTS.map(([value, label]) => ({ value, label })) },
+    { key: 'size', label: 'City size', kind: 'select', default: 'city', options: Object.entries(CITY_SIZES).map(([value, v]) => ({ value, label: v[2] })) },
+    { key: 'layout', label: 'Layout', kind: 'select', default: 'grid', options: Object.entries(CITY_LAYOUTS).map(([value, v]) => ({ value, label: v[0] })) },
+    { key: 'shapes', label: 'Landmark shapes', kind: 'select', default: 'mixed', options: CITY_SHAPES.map(([value, label]) => ({ value, label })) },
+    knob('pitch', 'Lot size (m)', .3, 1.2, .56), knob('height', 'Skyline height (m)', .3, 8, 3.6),
+    knob('downtown', 'Downtown', 0, 1, .7), knob('slabs', 'Slabs', 0, 1, .6), knob('twisters', 'Twisting cores', 0, 1, .35),
+    knob('ziggurats', 'Ziggurats', 0, 1, .3), knob('clusters', 'Clustered cells', 0, 1, .45), knob('spires', 'Spires', 0, 1, .25),
     knob('twist', 'Twist', 0, 1, .35), knob('slide', 'Sliding tiers', 0, 1, .4),
-    knob('rebuild', 'Rebuild rate', 0, 1, .35), knob('lit', 'Windows lit', 0, 1, .42),
-    knob('flicker', 'Flicker', 0, 1, .3),
+    knob('rebuild', 'Rebuild rate', 0, 1, .35), knob('wave', 'Morph wave', 0, 1, .5),
+    knob('frameShare', 'Outline frames', 0, 1, .6), knob('crowns', 'Rooftop blocks', 0, 1, .3),
+    knob('bridges', 'Bridges', 0, 1, .2), knob('landmarks', 'Landmarks', 0, 1, .5),
+    knob('lit', 'Windows lit', 0, 1, .22), knob('flicker', 'Flicker', 0, 1, .3),
+    knob('farLights', 'Distant lights', 0, 1, .5), knob('frameGlow', 'Frame glow', 0, 2, .5),
     { key: 'warm', label: 'Window warm', kind: 'color', default: [255, 178, 104] },
     { key: 'cool', label: 'Window cool', kind: 'color', default: [96, 168, 255] },
-    knob('coolShare', 'Cool windows', 0, 1, .35), speed, drive,
+    { key: 'accent', label: 'Accent', kind: 'color', default: [120, 255, 230] },
+    knob('coolShare', 'Cool windows', 0, 1, .25), { key: 'seed', label: 'Seed', kind: 'int', min: 0, max: 999, step: 1, default: 7, pin: false },
+    speed, drive,
   ],
   shape: c => {
-    const lots = Number(c.v('cols'))*Number(c.v('rows'));
-    return { kind: 'blocks', maxStrips: lots*TIERS*(c.v('part') === 'windows' ? WINDOWS : 1), steps: 1, lanes: 1 };
+    const plan = cityPlan(String(c.v('size')));
+    const part = String(c.v('part'));
+    return { kind: 'blocks', maxStrips: plan.strips[part] ?? plan.strips.mass, steps: 1, lanes: 1, castsShadow: part === 'mass' || part === 'landmarks' };
   },
-  block: c => {
-    const cols = Math.max(1, Math.round(Number(c.v('cols'))));
-    const windows = c.v('part') === 'windows';
-    return `let per = ${windows ? WINDOWS : 1}u;
-    let cell = index/per;
-    let w = index%per;
-    let lot = cell/${TIERS}u;
-    let tier = f32(cell%${TIERS}u);
+  prism: c => c.v('part') === 'landmarks' ? `vec2f(cityShape_${c.id}(index/8u), 0.)` : '',
+  helpers: c => {
+    const plan = cityPlan(String(c.v('size')));
+    const { cols, rows, lots } = plan;
+    const id = c.id;
+    const pitch = c.n('pitch');
+    const halfC = ((cols - 1) / 2).toFixed(2);
+    const avC = (Math.floor((cols - 1) / 4) / 2).toFixed(2);
+    const depth = (rows * 0.56 + Math.floor(rows / 4) * 0.31).toFixed(2);
+    const layout = (CITY_LAYOUTS[String(c.v('layout'))] ?? CITY_LAYOUTS.grid)[1].replace(/__COLS__/g, cols.toFixed(1));
+    const shape = CITY_SHAPES.find(s => s[0] === c.v('shapes')) ?? CITY_SHAPES[0];
+    return `
+struct CityLot_${id} { base: vec3f, foot: f32, reach: f32, tiers: f32, setback: f32, twist: f32, cluster: f32, form: f32, row: f32, turn: f32, frame: f32, landmark: f32, keep: f32, age: f32, era: f32 };
+struct CityBox_${id} { c: vec3f, s: vec3f, turn: f32, grow: f32 };
+fn cityShape_${id}(element: u32) -> f32 {
+    ${shape[2] ? `return ${shape[2]}.;` : `let d = element/${LANDMARK_TIERS}u;
+    return array<f32,6>(3.,4.,5.,6.,8.,16.)[u32(hashU(d*53u+${Number(c.v('seed'))}u)*5.99)];`}
+}
+// Archetype numbers: setback, twist, cluster, height, footprint.
+fn cityArch_${id}(pick: f32) -> array<f32,5> {
+    let w = vec4f(${c.n('slabs')},${c.n('twisters')},${c.n('ziggurats')},${c.n('clusters')});
+    let total = max(w.x+w.y+w.z+w.w+${c.n('spires')},.001);
+    let u = pick*total;
+    if (u < w.x) { return array<f32,5>(.25,.05,0.,1.,1.); }
+    if (u < w.x+w.y) { return array<f32,5>(.12,.95,0.,1.35,.78); }
+    if (u < w.x+w.y+w.z) { return array<f32,5>(1.1,0.,0.,.55,1.25); }
+    if (u < w.x+w.y+w.z+w.w) { return array<f32,5>(.3,.1,1.,.85,1.15); }
+    return array<f32,5>(.7,.25,0.,2.1,.5);
+}
+fn cityLot_${id}(lot: u32) -> CityLot_${id} {
+    var o: CityLot_${id};
     let cx = f32(lot%${cols}u);
     let cz = f32(lot/${cols}u);
+    let pitch = ${pitch};
+    let depthM = ${depth}*pitch/.56;
+    var x = (cx-${halfC})*pitch+(floor(cx/4.)-${avC})*pitch*.55;
+    // A central boulevard, and the plan starting a quarter of its depth in front of the stage centre.
+    x += sign(x)*pitch*.7;
+    var z = .9+depthM*.22-cz*pitch-floor(cz/4.)*pitch*.55;
+    var ground = 0.;
+    var turn = 0.;
+    var keep = 1.;
+    var core = exp(-(x*x/(depthM*.12+4.)+(z+depthM*.25)*(z+depthM*.25)/(depthM*depthM*.06+4.)));${layout}
     let clock = u.phase*${c.n('speed')};
     let beat = ${c.n('drive')}*(.5*u.strain+.35*kick());
-    // Avenues every fourth lot; the grid runs away from the camera.
-    let pitch = ${c.n('pitch')};
-    let x = (cx-${((cols-1)/2).toFixed(2)})*pitch+(floor(cx/4.)-${(Math.floor((cols-1)/4)/2).toFixed(2)})*pitch*.55;
-    let z = .9-cz*pitch-floor(cz/4.)*pitch*.55;
-    // Each lot lives through cycles: rise, stand, sink, rebuild as another shape.
-    let life = clock*(.02+.09*${c.n('rebuild')})+hashU(lot+71u);
-    let era = u32(floor(life));
+    // A morph wave rolls across the plan: each lot's era turns as it passes.
+    let front = dot(vec2f(x,z),vec2f(.6,.8))*.05*${c.n('wave')};
+    let life = clock*(.02+.09*${c.n('rebuild')})+front+hashU(lot+71u)*.3+8.;
+    let era = floor(life);
     let age = fract(life);
-    let form = hashU(lot*7u+era*131u+3u);
-    let standing = smoothstep(0.,.16,age)*(1.-smoothstep(.86,1.,age));
-    let core = exp(-(x*x/9.+(z+5.5)*(z+5.5)/26.));
-    let reach = ${c.n('height')}*(.16+.84*mix(.45,core,${c.n('downtown')}))*(.35+.9*form*form);
-    let swell = 1.+.12*sin(clock*.7+form*6.283)+.14*beat;
-    let tiers = ${TIERS}.*clamp(reach*swell/${c.n('height')},.2,1.)*standing;
-    let grow = clamp(tiers-tier,0.,1.);
-    let storey = reach/${TIERS}.;
-    let foot = pitch*(.5+.32*hashU(lot*13u+era*7u))*(1.-${c.n('setback')}*.42*tier/${TIERS}.);
-    let ripple = sin(clock*1.3-cz*.5+tier*.9+form*4.);
-    let shift = vec3f(cos(form*9.+tier),0.,sin(form*7.+tier*1.3))*${c.n('slide')}*foot*.22*ripple;
-    let turn = (tier*.13*(form-.5)+.05*ripple)*${c.n('twist')}*3.;
-    let base = vec3f(x,tier*storey,z)+shift;
-    let size = vec3f(foot,storey*grow*.94,foot*(.8+.4*hashU(lot+5u+era)));
-    let show = grow>.01;${windows ? `
-    // Two floors of two panes per face per tier; most are dark, some lit.
+    let e = u32(era);
+    let district = u32(floor(cx/4.))+u32(floor(cz/4.))*97u+${Number(c.v('seed'))}u*7919u;
+    let now = cityArch_${id}(hashU(district*97u+e*131u));
+    let was = cityArch_${id}(hashU(district*97u+(e-1u)*131u));
+    let blend = smoothstep(0.,.35,age);
+    let form = hashU(lot*7u+e*131u+3u);
+    let rebuilds = hashU(lot+e*7u+5u)<.35;
+    let standing = select(1.,smoothstep(0.,.14,age)*(1.-smoothstep(.9,1.,age)),rebuilds);
+    let height = mix(was[3],now[3],blend);
+    o.reach = ${c.n('height')}*(.14+.86*mix(.4,core,${c.n('downtown')}))*(.35+.9*form*form)*height*(1.+.12*sin(clock*.7+form*6.283)+.14*beat);
+    o.tiers = ${TIERS}.*standing;
+    o.foot = min(pitch*(.5+.32*hashU(lot*13u+e*7u))*mix(was[4],now[4],blend),pitch*.95);
+    o.setback = mix(was[0],now[0],blend);
+    o.twist = mix(was[1],now[1],blend);
+    o.cluster = mix(was[2],now[2],blend)*(1.-smoothstep(${plan.nearMass - 4}.,${plan.nearMass}.,cz));
+    o.form = form;
+    o.row = cz;
+    o.turn = turn;
+    o.base = vec3f(x,ground,z);
+    o.keep = keep;
+    o.age = age;
+    o.era = era;
+    o.frame = select(0.,1.,(lot*${plan.inv}u)%${lots}u<${plan.frames}u && hashU(lot+e*3u+17u)<${c.n('frameShare')});
+    o.landmark = select(0.,1.,u32(cx)%4u==1u && u32(cz)%4u==1u && hashU(district*3u+11u)<${c.n('landmarks')});
+    return o;
+}
+fn cityTier_${id}(L: CityLot_${id}, tier: f32, sub: u32, clock: f32) -> CityBox_${id} {
+    var o: CityBox_${id};
+    let storey = L.reach/${TIERS}.;
+    let grow = clamp(L.tiers-tier,0.,1.);
+    let foot = L.foot*(1.-min(L.setback*.62*tier/${TIERS}.,.8));
+    let ripple = sin(clock*1.3-L.row*.5+tier*.9+L.form*4.);
+    let shift = vec3f(cos(L.form*9.+tier),0.,sin(L.form*7.+tier*1.3))*${c.n('slide')}*foot*.22*ripple;
+    let turn = L.turn+(tier*.13*(L.form-.5)+.05*ripple)*${c.n('twist')}*3.+L.twist*tier*.34*sin(clock*.21+L.form*6.283);
+    let cl = L.cluster;
+    let corner = vec3f(f32(sub&1u)*2.-1.,0.,f32(sub>>1u)*2.-1.);
+    let cellH = mix(1.,.55+.9*hashU(u32(L.form*9999.)+sub*7u+u32(tier)*13u),cl);
+    o.c = L.base+vec3f(0.,tier*storey,0.)+shift+rotY(corner*foot*.27*cl,turn);
+    o.s = vec3f(mix(foot,foot*.44,cl),storey*grow*.94*cellH,mix(foot,foot*.44,cl)*(.8+.4*fract(L.form*7.3)));
+    o.turn = turn;
+    o.grow = grow;
+    return o;
+}
+`;
+  },
+  block: c => {
+    const plan = cityPlan(String(c.v('size')));
+    const id = c.id;
+    const part = String(c.v('part'));
+    const head = `let clock = u.phase*${c.n('speed')};
+    let beat = ${c.n('drive')}*(.5*u.strain+.35*kick());`;
+    if (part === 'windows') return `${head}
+    // Eight panes per storey near the front, two (facing the camera) beyond.
+    let split = ${plan.cols * plan.near * TIERS * WINDOWS}u;
+    let j = index-split;
+    let cell = select(${plan.cols * plan.near * TIERS}u+j/2u,index/${WINDOWS}u,index<split);
+    let w = select((j%2u)*4u+1u,index%${WINDOWS}u,index<split);
+    let lot = cell/${TIERS}u;
+    let tier = f32(cell%${TIERS}u);
+    let L = cityLot_${id}(lot);
+    let sub = select(0u,(w+cell)%4u,L.cluster>.5);
+    let B = cityTier_${id}(L,tier,sub,clock);
+    let solid = L.frame<.5 || hashU(cell*7u+3u)>.55;
+    let show = L.keep>.5 && B.grow>.01 && L.landmark<.5 && solid;
+    // Two floors per face; most panes dark, some lit warm or cool.
     let face = f32(w%4u);
-    let level = f32((w/4u)%2u);
-    let pane = f32(w/8u);
+    let level = f32(w/4u);
     let normal = vec3f(cos(face*PI*.5),0.,sin(face*PI*.5));
-    let span = select(size.z,size.x,(w%2u)==1u);
-    let depth = select(size.x,size.z,(w%2u)==1u);
-    let along = vec3f(-normal.z,0.,normal.x);
-    let local = normal*(depth*.5+.004)+along*span*(pane-.5)*.46+vec3f(0.,size.y*(.3+.42*level),0.);
-    b.center = base+rotY(local,turn);
-    b.rotation = vec3f(0.,turn-face*PI*.5,0.);
-    b.size = select(vec3f(0.),vec3f(.012,size.y*.2,span*.38),show);
-    let shift2 = u32(floor(clock*.06+hashU(index+19u)*7.));
-    let on = hashU(index*3u+shift2*977u+era*61u)<${c.n('lit')};
+    let span = select(B.s.z,B.s.x,(w%2u)==1u);
+    let depth = select(B.s.x,B.s.z,(w%2u)==1u);
+    let local = normal*(depth*.5+.004)+vec3f(0.,B.s.y*(.3+.42*level),0.);
+    b.center = B.c+rotY(local,B.turn);
+    b.rotation = vec3f(0.,B.turn-face*PI*.5,0.);
+    b.size = select(vec3f(0.),vec3f(.012,B.s.y*.2,span*.78),show);
+    let swap = u32(floor(clock*.06+hashU(index+19u)*7.));
+    let on = hashU(index*3u+swap*977u+u32(L.era)*61u)<${c.n('lit')};
     let flick = select(1.,step(.4,hashU(index+u32(u.time*9.))),hashU(index+u32(u.time*.7)*31u)<${c.n('flicker')}*.08);
-    let tone = mix(${c.col('warm')},${c.col('cool')},step(1.-${c.n('coolShare')},hashU(lot*17u+w%8u)));
-    b.glow = tone*select(.0,.85,on)*flick*grow;` : `
-    b.center = base;
-    b.rotation = vec3f(0.,turn,0.);
-    b.size = select(vec3f(0.),size,show);
-    b.glow = vec3f(.006,.008,.014)*(.3+beat);`}
+    let tone = mix(${c.col('warm')},${c.col('cool')},step(1.-${c.n('coolShare')},hashU(lot*17u+w)));
+    b.glow = tone*select(0.,.85,on)*flick*B.grow;
     b.center.y += b.size.y*.5;
+    b.root = b.center;`;
+    if (part === 'frames') return `${head}
+    let edge = index%${EDGES}u;
+    let cell = index/${EDGES}u;
+    let tier = f32(cell%${TIERS}u);
+    let lot = ((cell/${TIERS}u)*${plan.prime}u)%${plan.lots}u;
+    var L = cityLot_${id}(lot);
+    L.cluster = 0.;
+    let B = cityTier_${id}(L,tier,0u,clock);
+    // Outline cages: twelve edges per storey that assemble and dissolve in turn.
+    let build = smoothstep(.15,.85,.5+.5*sin(clock*.45+tier*.8+L.form*6.283+L.row*.2)+.3*beat);
+    let axis = edge/4u;
+    let s1 = f32(edge&1u)*2.-1.;
+    let s2 = f32((edge>>1u)&1u)*2.-1.;
+    let hb = B.s*vec3f(.53,.5,.53);
+    let thick = .011;
+    var off = vec3f(0.,s1*hb.y,s2*hb.z);
+    var len = vec3f(hb.x*2.*build,thick,thick);
+    if (axis == 1u) { off = vec3f(s1*hb.x,0.,s2*hb.z); len = vec3f(thick,hb.y*2.*build,thick); }
+    if (axis == 2u) { off = vec3f(s1*hb.x,s2*hb.y,0.); len = vec3f(thick,thick,hb.z*2.*build); }
+    let show = L.keep>.5 && L.frame>.5 && L.landmark<.5 && B.grow>.01;
+    b.center = B.c+vec3f(0.,hb.y,0.)+rotY(off,B.turn);
+    b.rotation = vec3f(0.,B.turn,0.);
+    b.size = select(vec3f(0.),len,show);
+    b.glow = ${c.col('accent')}*${c.n('frameGlow')}*(.25+.75*build)*(.6+.6*beat);
+    b.root = b.center;`;
+    if (part === 'crowns') return `${head}
+    let lot = index/2u;
+    let k = index%2u;
+    let L = cityLot_${id}(lot);
+    let top = L.base.y+L.reach*min(L.tiers/${TIERS}.,1.);
+    if (k == 0u) {
+      // An oversized block perched on the roof, cantilevered and floating a little.
+      let on = hashU(lot*5u+u32(L.era)*3u)<${c.n('crowns')}*.5 && L.frame<.5 && L.landmark<.5 && L.reach>${c.n('height')}*.4;
+      let size = L.foot*(.85+.5*hashU(lot+9u))*smoothstep(.15,.3,L.age)*(1.-smoothstep(.82,.9,L.age));
+      let reachOut = vec3f(hashU(lot+3u)-.5,0.,hashU(lot+4u)-.5)*L.foot*.9;
+      b.center = vec3f(L.base.x,top+size*.5+.04+.05*sin(clock+L.form*6.283),L.base.z)+rotY(reachOut,L.turn);
+      b.rotation = vec3f(0.,L.turn+clock*.08*(hashU(lot+6u)-.5),0.);
+      b.size = select(vec3f(0.),vec3f(size,size*(.6+.5*hashU(lot+8u)),size),on && L.keep>.5 && size>.01);
+      b.glow = ${c.col('accent')}*.015*(1.+beat);
+    } else {
+      // A skywalk to the next tower along the row.
+      let next = cityLot_${id}(min(lot+1u,${plan.lots - 1}u));
+      let h = min(L.reach,next.reach)*(.4+.35*hashU(lot+21u));
+      let delta = next.base-L.base;
+      let run = length(delta.xz)-(L.foot+next.foot)*.5;
+      let on = hashU(lot*11u+u32(L.era))<${c.n('bridges')} && lot%${plan.cols}u<${plan.cols - 1}u && L.keep*next.keep>.5 && h>.5 && run>.05 && run<1.5 && L.landmark+next.landmark<.5;
+      b.center = (L.base+next.base)*.5+vec3f(0.,h,0.);
+      b.rotation = vec3f(0.,atan2(-delta.z,delta.x),0.);
+      b.size = select(vec3f(0.),vec3f(run,.05,.1),on);
+      b.glow = ${c.col('accent')}*.3*(.6+beat);
+    }
+    b.root = b.center;`;
+    if (part === 'landmarks') return `${head}
+    let element = index/8u;
+    let d = element/${LANDMARK_TIERS}u;
+    let tier = f32(element%${LANDMARK_TIERS}u);
+    let dx = d%${plan.dc}u;
+    let dz = d/${plan.dc}u;
+    let gx = dx*4u+1u;
+    let gz = dz*4u+1u;
+    let valid = gx<${plan.cols}u && gz<${plan.rows}u;
+    let L = cityLot_${id}(min(gz*${plan.cols}u+gx,${plan.lots - 1}u));
+    // A landmark: a tall tapered prism of eight storeys in its district's shape, twisting slowly.
+    let reach = L.reach*1.9+.6;
+    let storey = reach/${LANDMARK_TIERS}.;
+    let grow = clamp(L.tiers*${LANDMARK_TIERS / TIERS}-tier,0.,1.);
+    let foot = ${c.n('pitch')}*.8*(1.-.5*tier/${LANDMARK_TIERS}.);
+    let breathe = 1.+.08*sin(clock*1.1+tier*.7)+.1*beat;
+    b.center = L.base+vec3f(0.,(tier+.5)*storey*breathe,0.);
+    b.rotation = vec3f(0.,L.turn+tier*.16*sin(clock*.2+L.form*6.283)+clock*.04,0.);
+    b.size = select(vec3f(0.),vec3f(foot,storey*.9*grow,foot),valid && L.landmark>.5 && L.keep>.5 && grow>.01);
+    b.glow = ${c.col('accent')}*select(0.,.18,u32(tier)%3u==2u)*(.5+beat);
+    b.root = b.center;`;
+    // Towers: up to four cells per storey (clustered archetypes), distant towers lit from within.
+    return `${head}
+    let split = ${plan.cols * plan.nearMass * TIERS * SUBS}u;
+    let sub = select(0u,index%${SUBS}u,index<split);
+    let cell = select(${plan.cols * plan.nearMass * TIERS}u+index-split,index/${SUBS}u,index<split);
+    let lot = cell/${TIERS}u;
+    let tier = f32(cell%${TIERS}u);
+    let L = cityLot_${id}(lot);
+    let B = cityTier_${id}(L,tier,sub,clock);
+    let solid = L.frame<.5 || hashU(cell*7u+3u)>.55;
+    let show = L.keep>.5 && B.grow>.01 && L.landmark<.5 && solid && (sub==0u || L.cluster>.03);
+    b.center = B.c+vec3f(0.,B.s.y*.5,0.);
+    b.rotation = vec3f(0.,B.turn,0.);
+    b.size = select(vec3f(0.),B.s,show);
+    let distant = smoothstep(${plan.near - 2}.,${plan.near + 4}.,L.row);
+    let lamp = step(1.-${c.n('farLights')}*.3,hashU(cell*3u+u32(L.era)));
+    b.glow = vec3f(.006,.008,.014)*(.3+beat)+mix(${c.col('warm')},${c.col('cool')},.3)*lamp*distant*.12;
     b.root = b.center;`;
   },
 };

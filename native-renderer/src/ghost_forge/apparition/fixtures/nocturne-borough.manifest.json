@@ -3,7 +3,7 @@
   "id": "nocturne-borough",
   "label": "Nocturne Borough",
   "author": "",
-  "description": "A borough of tiered towers runs into the haze over a dark wet street. Towers swell, tiers slide and twist, whole lots sink and rebuild as new shapes. Lit floors chase through the windows and every beat pulses up from the street.",
+  "description": "A whole city of phase towers runs to the horizon and fades into the haze. Districts morph between slabs, twisting cores, ziggurats, clustered cells and spires in rolling waves; outline frames assemble and dissolve; blocks perch on the roofs. Lit floors stream through the windows and every beat pulses up from the street.",
   "category": "Studio",
   "tags": [
     "studio"
@@ -12,10 +12,10 @@
     {
       "name": "Phase City",
       "kind": "blocks",
-      "maxStrips": 840,
+      "maxStrips": 25520,
       "steps": 1,
       "lanes": 1,
-      "count": 840,
+      "count": 25520,
       "castsShadow": true,
       "material": {
         "albedo": [
@@ -32,11 +32,11 @@
     {
       "name": "Phase City",
       "kind": "blocks",
-      "maxStrips": 13440,
+      "maxStrips": 40480,
       "steps": 1,
       "lanes": 1,
-      "count": 13440,
-      "castsShadow": true,
+      "count": 40480,
+      "castsShadow": false,
       "material": {
         "albedo": [
           0.0023,
@@ -47,6 +47,66 @@
         "roughness": 0.06,
         "clearcoat": 1,
         "glow": 3.6
+      }
+    },
+    {
+      "name": "Phase City",
+      "kind": "blocks",
+      "maxStrips": 12000,
+      "steps": 1,
+      "lanes": 1,
+      "count": 12000,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          0.586,
+          0.6524,
+          0.7593
+        ],
+        "metallic": 0.9,
+        "roughness": 0.2,
+        "clearcoat": 0.4,
+        "glow": 2.4
+      }
+    },
+    {
+      "name": "Phase City",
+      "kind": "blocks",
+      "maxStrips": 4928,
+      "steps": 1,
+      "lanes": 1,
+      "count": 4928,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          0.1905,
+          0.1835,
+          0.1768
+        ],
+        "metallic": 0.2,
+        "roughness": 0.3,
+        "clearcoat": 0.7,
+        "glow": 0.6
+      }
+    },
+    {
+      "name": "Phase City",
+      "kind": "blocks",
+      "maxStrips": 9856,
+      "steps": 1,
+      "lanes": 1,
+      "count": 9856,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0037,
+          0.0055,
+          0.0119
+        ],
+        "metallic": 0.6,
+        "roughness": 0.12,
+        "clearcoat": 1,
+        "glow": 2.5
       }
     }
   ],
@@ -64,8 +124,8 @@
       "label": "Skyline height",
       "group": "Shape",
       "min": 0.3,
-      "max": 6,
-      "step": 0.0285,
+      "max": 8,
+      "step": 0.0385,
       "default": 3.6
     },
     {
@@ -107,6 +167,16 @@
       "max": 1,
       "step": 0.005,
       "default": 0.35
+    },
+    {
+      "kind": "slider",
+      "key": "morphWave",
+      "label": "Morph wave",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.5
     },
     {
       "kind": "slider",
@@ -161,7 +231,7 @@
       ]
     },
     {
-      "key": "node_o31ozu",
+      "key": "node_1sp90v7",
       "group": "Glow Chase",
       "label": "Steps per beat",
       "kind": "slider",
@@ -169,36 +239,26 @@
       "max": 8,
       "step": 0.01,
       "default": 4
-    },
-    {
-      "key": "node_ionwfd",
-      "group": "Glow Chase",
-      "label": "Wave strength",
-      "kind": "slider",
-      "min": 0,
-      "max": 2,
-      "step": 0.01,
-      "default": 0.55
     }
   ],
   "looks": [],
   "stage": {
     "camera": {
-      "orbit": 0.32,
-      "distance": 7.2,
-      "height": 1.5,
+      "orbit": 0.3,
+      "distance": 11,
+      "height": 4,
       "target": [
         0,
-        0.95,
+        0,
         0
       ],
-      "lens": 30,
-      "focus": 7.354590403278758,
-      "fStop": 6,
-      "orbitSpeed": 0.025,
-      "dolly": 0.7,
-      "dollyPeriod": 48,
-      "drift": 0.12
+      "lens": 26,
+      "focus": 11.704699910719626,
+      "fStop": 9,
+      "orbitSpeed": 0.02,
+      "dolly": 1.2,
+      "dollyPeriod": 60,
+      "drift": 0.1
     },
     "environment": {
       "kind": "studio",
@@ -219,7 +279,7 @@
           0.5234431552143247,
           1
         ],
-        "intensity": 420,
+        "intensity": 260,
         "angle": 1.1,
         "softness": 3
       },
@@ -254,9 +314,9 @@
         "spin": 0,
         "material": {
           "albedo": [
+            0.0003,
             0.0004,
-            0.0005,
-            0.001
+            0.0008
           ],
           "metallic": 0.5,
           "roughness": 0.14,
@@ -266,20 +326,29 @@
       }
     ],
     "fog": {
-      "density": 0.1
+      "density": 0.1,
+      "far": 70,
+      "scale": 12,
+      "ambient": 0.02,
+      "falloff": 0.25,
+      "albedo": [
+        0.04145189161146246,
+        0.05818717747368543,
+        0.1572807278900734
+      ]
     },
     "optics": {
       "bloom": 0.14,
       "exposure": 1,
       "background": "color",
       "backgroundColor": [
-        9,
-        11,
-        22
+        8,
+        10,
+        20
       ],
-      "ssr": 0.9,
+      "ssr": 0,
       "taa": true,
-      "caustics": "auto",
+      "caustics": "off",
       "causticStrength": 1.25,
       "streak": 0.008,
       "dispersion": 0.003,

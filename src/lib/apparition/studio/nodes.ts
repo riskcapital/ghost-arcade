@@ -85,6 +85,8 @@ export interface EmitContext {
 
 export interface MeshShape {
   kind: 'strip' | 'blocks' | 'sdf' | 'sim';
+  /** False for thin or glowing parts that need not cast shadows (saves the shadow pass). */
+  castsShadow?: boolean;
   /** SDF surfaces: the grid's half extent, metres. */
   extent?: number;
   maxStrips: number;
@@ -149,7 +151,7 @@ export interface NodeDef {
   surfaceCode?(c: EmitContext): string;
   /** Particle field nodes: their part of the field's description (particleNodes.ts). */
   fieldPart?(c: EmitContext): Record<string, unknown>;
-  environment?(c: EmitContext): { environment: EnvironmentDecl; optics?: StageDecl['optics']; fog?: { mist?: number } };
+  environment?(c: EmitContext): { environment: EnvironmentDecl; optics?: StageDecl['optics']; fog?: StageDecl['fog'] };
   light?(c: EmitContext): LightDecl;
   camera?(c: EmitContext): Record<string, unknown>;
   smoke?(c: EmitContext): number;
@@ -996,6 +998,8 @@ const looks: NodeDef[] = [
       num('dispersion', 'Lens dispersion', 0, 0.025, 0.003, 0.001),
       num('vignette', 'Vignette', 0, 1.2, 0.28), num('shutter', 'Motion blur', 0, 0.8, 0),
       num('mist', 'Floor mist', 0, 1, 0, 0.01),
+      num('fogReach', 'Haze reach (m)', 4, 200, 7, 1), num('fogScale', 'Haze thickness', 0, 40, 1, 0.1),
+      num('fogGlow', 'Haze glow', 0, 0.3, 0.001, 0.001), color('fogColor', 'Haze color', [235, 235, 242]), num('fogLift', 'Haze height falloff', 0, 2, 0.1),
     ],
     environment: (c) => ({
       environment: {
@@ -1023,7 +1027,18 @@ const looks: NodeDef[] = [
         vignette: Number(c.v('vignette')),
         shutter: Number(c.v('shutter')),
       },
-      ...(Number(c.v('mist')) > 0 ? { fog: { mist: Number(c.v('mist')) } } : {}),
+      ...(() => {
+        // Only what differs from the studio haze, so existing scenes keep their manifests.
+        const fog: NonNullable<StageDecl['fog']> = {};
+        if (Number(c.v('mist')) > 0) fog.mist = Number(c.v('mist'));
+        if (Number(c.v('fogReach')) !== 7) fog.far = Number(c.v('fogReach'));
+        if (Number(c.v('fogScale')) !== 1) fog.scale = Number(c.v('fogScale'));
+        if (Number(c.v('fogGlow')) !== 0.001) fog.ambient = Number(c.v('fogGlow'));
+        if (Number(c.v('fogLift')) !== 0.1) fog.falloff = Number(c.v('fogLift'));
+        const col = c.v('fogColor') as number[];
+        if (col.join() !== '235,235,242') fog.albedo = col.map((x) => Math.pow(x / 255, 2.2)) as [number, number, number];
+        return Object.keys(fog).length ? { fog } : {};
+      })(),
     }),
   },
   {

@@ -710,7 +710,13 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     } : {}),
     lights,
     ...(fluid ? { smoke: fluid } : {}),
-    fog: { density: n('haze', 0.01) * 0.022, noise: 1, far: 7, ambient: 0.001, heightFalloff: 0.1, ...(manifest.stage.fog?.mist ? { mist: manifest.stage.fog.mist } : {}) },
+    fog: (() => {
+      const f = manifest.stage.fog;
+      return {
+        density: n('haze', 0.01) * 0.022 * (f?.scale ?? 1), noise: 1, far: f?.far ?? 7, ambient: f?.ambient ?? 0.001, heightFalloff: f?.falloff ?? 0.1,
+        ...(f?.albedo ? { albedo: f.albedo } : {}), ...(f?.mist ? { mist: f.mist } : {}),
+      };
+    })(),
     optics: {
       maxCoc: 13,
       ...(fieldBackground(manifest) ? {

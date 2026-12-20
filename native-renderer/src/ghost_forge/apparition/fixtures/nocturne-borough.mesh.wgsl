@@ -3,49 +3,439 @@
 struct StrandState { p: vec3f, root: vec3f, dir: vec3f, radius: f32, glow: vec3f, flat: f32 };
 struct BlockState { center: vec3f, size: vec3f, rotation: vec3f, glow: vec3f, root: vec3f };
 
+
+struct CityLot_towers { base: vec3f, foot: f32, reach: f32, tiers: f32, setback: f32, twist: f32, cluster: f32, form: f32, row: f32, turn: f32, frame: f32, landmark: f32, keep: f32, age: f32, era: f32 };
+struct CityBox_towers { c: vec3f, s: vec3f, turn: f32, grow: f32 };
+fn cityShape_towers(element: u32) -> f32 {
+    let d = element/8u;
+    return array<f32,6>(3.,4.,5.,6.,8.,16.)[u32(hashU(d*53u+7u)*5.99)];
+}
+// Archetype numbers: setback, twist, cluster, height, footprint.
+fn cityArch_towers(pick: f32) -> array<f32,5> {
+    let w = vec4f(0.6,0.35,0.3,0.45);
+    let total = max(w.x+w.y+w.z+w.w+0.25,.001);
+    let u = pick*total;
+    if (u < w.x) { return array<f32,5>(.25,.05,0.,1.,1.); }
+    if (u < w.x+w.y) { return array<f32,5>(.12,.95,0.,1.35,.78); }
+    if (u < w.x+w.y+w.z) { return array<f32,5>(1.1,0.,0.,.55,1.25); }
+    if (u < w.x+w.y+w.z+w.w) { return array<f32,5>(.3,.1,1.,.85,1.15); }
+    return array<f32,5>(.7,.25,0.,2.1,.5);
+}
+fn cityLot_towers(lot: u32) -> CityLot_towers {
+    var o: CityLot_towers;
+    let cx = f32(lot%44u);
+    let cz = f32(lot/44u);
+    let pitch = 0.56;
+    let depthM = 35.70*pitch/.56;
+    var x = (cx-21.50)*pitch+(floor(cx/4.)-5.00)*pitch*.55;
+    // A central boulevard, and the plan starting a quarter of its depth in front of the stage centre.
+    x += sign(x)*pitch*.7;
+    var z = .9+depthM*.22-cz*pitch-floor(cz/4.)*pitch*.55;
+    var ground = 0.;
+    var turn = 0.;
+    var keep = 1.;
+    var core = exp(-(x*x/(depthM*.12+4.)+(z+depthM*.25)*(z+depthM*.25)/(depthM*depthM*.06+4.)));
+    let clock = u.phase*param(6u);
+    let beat = param(7u)*(.5*u.strain+.35*kick());
+    // A morph wave rolls across the plan: each lot's era turns as it passes.
+    let front = dot(vec2f(x,z),vec2f(.6,.8))*.05*param(5u);
+    let life = clock*(.02+.09*param(4u))+front+hashU(lot+71u)*.3+8.;
+    let era = floor(life);
+    let age = fract(life);
+    let e = u32(era);
+    let district = u32(floor(cx/4.))+u32(floor(cz/4.))*97u+7u*7919u;
+    let now = cityArch_towers(hashU(district*97u+e*131u));
+    let was = cityArch_towers(hashU(district*97u+(e-1u)*131u));
+    let blend = smoothstep(0.,.35,age);
+    let form = hashU(lot*7u+e*131u+3u);
+    let rebuilds = hashU(lot+e*7u+5u)<.35;
+    let standing = select(1.,smoothstep(0.,.14,age)*(1.-smoothstep(.9,1.,age)),rebuilds);
+    let height = mix(was[3],now[3],blend);
+    o.reach = param(0u)*(.14+.86*mix(.4,core,param(1u)))*(.35+.9*form*form)*height*(1.+.12*sin(clock*.7+form*6.283)+.14*beat);
+    o.tiers = 5.*standing;
+    o.foot = min(pitch*(.5+.32*hashU(lot*13u+e*7u))*mix(was[4],now[4],blend),pitch*.95);
+    o.setback = mix(was[0],now[0],blend);
+    o.twist = mix(was[1],now[1],blend);
+    o.cluster = mix(was[2],now[2],blend)*(1.-smoothstep(16.,20.,cz));
+    o.form = form;
+    o.row = cz;
+    o.turn = turn;
+    o.base = vec3f(x,ground,z);
+    o.keep = keep;
+    o.age = age;
+    o.era = era;
+    o.frame = select(0.,1.,(lot*879u)%2464u<200u && hashU(lot+e*3u+17u)<0.6);
+    o.landmark = select(0.,1.,u32(cx)%4u==1u && u32(cz)%4u==1u && hashU(district*3u+11u)<0.5);
+    return o;
+}
+fn cityTier_towers(L: CityLot_towers, tier: f32, sub: u32, clock: f32) -> CityBox_towers {
+    var o: CityBox_towers;
+    let storey = L.reach/5.;
+    let grow = clamp(L.tiers-tier,0.,1.);
+    let foot = L.foot*(1.-min(L.setback*.62*tier/5.,.8));
+    let ripple = sin(clock*1.3-L.row*.5+tier*.9+L.form*4.);
+    let shift = vec3f(cos(L.form*9.+tier),0.,sin(L.form*7.+tier*1.3))*param(3u)*foot*.22*ripple;
+    let turn = L.turn+(tier*.13*(L.form-.5)+.05*ripple)*param(2u)*3.+L.twist*tier*.34*sin(clock*.21+L.form*6.283);
+    let cl = L.cluster;
+    let corner = vec3f(f32(sub&1u)*2.-1.,0.,f32(sub>>1u)*2.-1.);
+    let cellH = mix(1.,.55+.9*hashU(u32(L.form*9999.)+sub*7u+u32(tier)*13u),cl);
+    o.c = L.base+vec3f(0.,tier*storey,0.)+shift+rotY(corner*foot*.27*cl,turn);
+    o.s = vec3f(mix(foot,foot*.44,cl),storey*grow*.94*cellH,mix(foot,foot*.44,cl)*(.8+.4*fract(L.form*7.3)));
+    o.turn = turn;
+    o.grow = grow;
+    return o;
+}
+
+struct CityLot_windows { base: vec3f, foot: f32, reach: f32, tiers: f32, setback: f32, twist: f32, cluster: f32, form: f32, row: f32, turn: f32, frame: f32, landmark: f32, keep: f32, age: f32, era: f32 };
+struct CityBox_windows { c: vec3f, s: vec3f, turn: f32, grow: f32 };
+fn cityShape_windows(element: u32) -> f32 {
+    let d = element/8u;
+    return array<f32,6>(3.,4.,5.,6.,8.,16.)[u32(hashU(d*53u+7u)*5.99)];
+}
+// Archetype numbers: setback, twist, cluster, height, footprint.
+fn cityArch_windows(pick: f32) -> array<f32,5> {
+    let w = vec4f(0.6,0.35,0.3,0.45);
+    let total = max(w.x+w.y+w.z+w.w+0.25,.001);
+    let u = pick*total;
+    if (u < w.x) { return array<f32,5>(.25,.05,0.,1.,1.); }
+    if (u < w.x+w.y) { return array<f32,5>(.12,.95,0.,1.35,.78); }
+    if (u < w.x+w.y+w.z) { return array<f32,5>(1.1,0.,0.,.55,1.25); }
+    if (u < w.x+w.y+w.z+w.w) { return array<f32,5>(.3,.1,1.,.85,1.15); }
+    return array<f32,5>(.7,.25,0.,2.1,.5);
+}
+fn cityLot_windows(lot: u32) -> CityLot_windows {
+    var o: CityLot_windows;
+    let cx = f32(lot%44u);
+    let cz = f32(lot/44u);
+    let pitch = 0.56;
+    let depthM = 35.70*pitch/.56;
+    var x = (cx-21.50)*pitch+(floor(cx/4.)-5.00)*pitch*.55;
+    // A central boulevard, and the plan starting a quarter of its depth in front of the stage centre.
+    x += sign(x)*pitch*.7;
+    var z = .9+depthM*.22-cz*pitch-floor(cz/4.)*pitch*.55;
+    var ground = 0.;
+    var turn = 0.;
+    var keep = 1.;
+    var core = exp(-(x*x/(depthM*.12+4.)+(z+depthM*.25)*(z+depthM*.25)/(depthM*depthM*.06+4.)));
+    let clock = u.phase*param(6u);
+    let beat = param(7u)*(.5*u.strain+.35*kick());
+    // A morph wave rolls across the plan: each lot's era turns as it passes.
+    let front = dot(vec2f(x,z),vec2f(.6,.8))*.05*param(5u);
+    let life = clock*(.02+.09*param(4u))+front+hashU(lot+71u)*.3+8.;
+    let era = floor(life);
+    let age = fract(life);
+    let e = u32(era);
+    let district = u32(floor(cx/4.))+u32(floor(cz/4.))*97u+7u*7919u;
+    let now = cityArch_windows(hashU(district*97u+e*131u));
+    let was = cityArch_windows(hashU(district*97u+(e-1u)*131u));
+    let blend = smoothstep(0.,.35,age);
+    let form = hashU(lot*7u+e*131u+3u);
+    let rebuilds = hashU(lot+e*7u+5u)<.35;
+    let standing = select(1.,smoothstep(0.,.14,age)*(1.-smoothstep(.9,1.,age)),rebuilds);
+    let height = mix(was[3],now[3],blend);
+    o.reach = param(0u)*(.14+.86*mix(.4,core,param(1u)))*(.35+.9*form*form)*height*(1.+.12*sin(clock*.7+form*6.283)+.14*beat);
+    o.tiers = 5.*standing;
+    o.foot = min(pitch*(.5+.32*hashU(lot*13u+e*7u))*mix(was[4],now[4],blend),pitch*.95);
+    o.setback = mix(was[0],now[0],blend);
+    o.twist = mix(was[1],now[1],blend);
+    o.cluster = mix(was[2],now[2],blend)*(1.-smoothstep(16.,20.,cz));
+    o.form = form;
+    o.row = cz;
+    o.turn = turn;
+    o.base = vec3f(x,ground,z);
+    o.keep = keep;
+    o.age = age;
+    o.era = era;
+    o.frame = select(0.,1.,(lot*879u)%2464u<200u && hashU(lot+e*3u+17u)<0.6);
+    o.landmark = select(0.,1.,u32(cx)%4u==1u && u32(cz)%4u==1u && hashU(district*3u+11u)<0.5);
+    return o;
+}
+fn cityTier_windows(L: CityLot_windows, tier: f32, sub: u32, clock: f32) -> CityBox_windows {
+    var o: CityBox_windows;
+    let storey = L.reach/5.;
+    let grow = clamp(L.tiers-tier,0.,1.);
+    let foot = L.foot*(1.-min(L.setback*.62*tier/5.,.8));
+    let ripple = sin(clock*1.3-L.row*.5+tier*.9+L.form*4.);
+    let shift = vec3f(cos(L.form*9.+tier),0.,sin(L.form*7.+tier*1.3))*param(3u)*foot*.22*ripple;
+    let turn = L.turn+(tier*.13*(L.form-.5)+.05*ripple)*param(2u)*3.+L.twist*tier*.34*sin(clock*.21+L.form*6.283);
+    let cl = L.cluster;
+    let corner = vec3f(f32(sub&1u)*2.-1.,0.,f32(sub>>1u)*2.-1.);
+    let cellH = mix(1.,.55+.9*hashU(u32(L.form*9999.)+sub*7u+u32(tier)*13u),cl);
+    o.c = L.base+vec3f(0.,tier*storey,0.)+shift+rotY(corner*foot*.27*cl,turn);
+    o.s = vec3f(mix(foot,foot*.44,cl),storey*grow*.94*cellH,mix(foot,foot*.44,cl)*(.8+.4*fract(L.form*7.3)));
+    o.turn = turn;
+    o.grow = grow;
+    return o;
+}
+
+struct CityLot_frames { base: vec3f, foot: f32, reach: f32, tiers: f32, setback: f32, twist: f32, cluster: f32, form: f32, row: f32, turn: f32, frame: f32, landmark: f32, keep: f32, age: f32, era: f32 };
+struct CityBox_frames { c: vec3f, s: vec3f, turn: f32, grow: f32 };
+fn cityShape_frames(element: u32) -> f32 {
+    let d = element/8u;
+    return array<f32,6>(3.,4.,5.,6.,8.,16.)[u32(hashU(d*53u+7u)*5.99)];
+}
+// Archetype numbers: setback, twist, cluster, height, footprint.
+fn cityArch_frames(pick: f32) -> array<f32,5> {
+    let w = vec4f(0.6,0.35,0.3,0.45);
+    let total = max(w.x+w.y+w.z+w.w+0.25,.001);
+    let u = pick*total;
+    if (u < w.x) { return array<f32,5>(.25,.05,0.,1.,1.); }
+    if (u < w.x+w.y) { return array<f32,5>(.12,.95,0.,1.35,.78); }
+    if (u < w.x+w.y+w.z) { return array<f32,5>(1.1,0.,0.,.55,1.25); }
+    if (u < w.x+w.y+w.z+w.w) { return array<f32,5>(.3,.1,1.,.85,1.15); }
+    return array<f32,5>(.7,.25,0.,2.1,.5);
+}
+fn cityLot_frames(lot: u32) -> CityLot_frames {
+    var o: CityLot_frames;
+    let cx = f32(lot%44u);
+    let cz = f32(lot/44u);
+    let pitch = 0.56;
+    let depthM = 35.70*pitch/.56;
+    var x = (cx-21.50)*pitch+(floor(cx/4.)-5.00)*pitch*.55;
+    // A central boulevard, and the plan starting a quarter of its depth in front of the stage centre.
+    x += sign(x)*pitch*.7;
+    var z = .9+depthM*.22-cz*pitch-floor(cz/4.)*pitch*.55;
+    var ground = 0.;
+    var turn = 0.;
+    var keep = 1.;
+    var core = exp(-(x*x/(depthM*.12+4.)+(z+depthM*.25)*(z+depthM*.25)/(depthM*depthM*.06+4.)));
+    let clock = u.phase*param(6u);
+    let beat = param(7u)*(.5*u.strain+.35*kick());
+    // A morph wave rolls across the plan: each lot's era turns as it passes.
+    let front = dot(vec2f(x,z),vec2f(.6,.8))*.05*param(5u);
+    let life = clock*(.02+.09*param(4u))+front+hashU(lot+71u)*.3+8.;
+    let era = floor(life);
+    let age = fract(life);
+    let e = u32(era);
+    let district = u32(floor(cx/4.))+u32(floor(cz/4.))*97u+7u*7919u;
+    let now = cityArch_frames(hashU(district*97u+e*131u));
+    let was = cityArch_frames(hashU(district*97u+(e-1u)*131u));
+    let blend = smoothstep(0.,.35,age);
+    let form = hashU(lot*7u+e*131u+3u);
+    let rebuilds = hashU(lot+e*7u+5u)<.35;
+    let standing = select(1.,smoothstep(0.,.14,age)*(1.-smoothstep(.9,1.,age)),rebuilds);
+    let height = mix(was[3],now[3],blend);
+    o.reach = param(0u)*(.14+.86*mix(.4,core,param(1u)))*(.35+.9*form*form)*height*(1.+.12*sin(clock*.7+form*6.283)+.14*beat);
+    o.tiers = 5.*standing;
+    o.foot = min(pitch*(.5+.32*hashU(lot*13u+e*7u))*mix(was[4],now[4],blend),pitch*.95);
+    o.setback = mix(was[0],now[0],blend);
+    o.twist = mix(was[1],now[1],blend);
+    o.cluster = mix(was[2],now[2],blend)*(1.-smoothstep(16.,20.,cz));
+    o.form = form;
+    o.row = cz;
+    o.turn = turn;
+    o.base = vec3f(x,ground,z);
+    o.keep = keep;
+    o.age = age;
+    o.era = era;
+    o.frame = select(0.,1.,(lot*879u)%2464u<200u && hashU(lot+e*3u+17u)<0.6);
+    o.landmark = select(0.,1.,u32(cx)%4u==1u && u32(cz)%4u==1u && hashU(district*3u+11u)<0.5);
+    return o;
+}
+fn cityTier_frames(L: CityLot_frames, tier: f32, sub: u32, clock: f32) -> CityBox_frames {
+    var o: CityBox_frames;
+    let storey = L.reach/5.;
+    let grow = clamp(L.tiers-tier,0.,1.);
+    let foot = L.foot*(1.-min(L.setback*.62*tier/5.,.8));
+    let ripple = sin(clock*1.3-L.row*.5+tier*.9+L.form*4.);
+    let shift = vec3f(cos(L.form*9.+tier),0.,sin(L.form*7.+tier*1.3))*param(3u)*foot*.22*ripple;
+    let turn = L.turn+(tier*.13*(L.form-.5)+.05*ripple)*param(2u)*3.+L.twist*tier*.34*sin(clock*.21+L.form*6.283);
+    let cl = L.cluster;
+    let corner = vec3f(f32(sub&1u)*2.-1.,0.,f32(sub>>1u)*2.-1.);
+    let cellH = mix(1.,.55+.9*hashU(u32(L.form*9999.)+sub*7u+u32(tier)*13u),cl);
+    o.c = L.base+vec3f(0.,tier*storey,0.)+shift+rotY(corner*foot*.27*cl,turn);
+    o.s = vec3f(mix(foot,foot*.44,cl),storey*grow*.94*cellH,mix(foot,foot*.44,cl)*(.8+.4*fract(L.form*7.3)));
+    o.turn = turn;
+    o.grow = grow;
+    return o;
+}
+
+struct CityLot_crowns { base: vec3f, foot: f32, reach: f32, tiers: f32, setback: f32, twist: f32, cluster: f32, form: f32, row: f32, turn: f32, frame: f32, landmark: f32, keep: f32, age: f32, era: f32 };
+struct CityBox_crowns { c: vec3f, s: vec3f, turn: f32, grow: f32 };
+fn cityShape_crowns(element: u32) -> f32 {
+    let d = element/8u;
+    return array<f32,6>(3.,4.,5.,6.,8.,16.)[u32(hashU(d*53u+7u)*5.99)];
+}
+// Archetype numbers: setback, twist, cluster, height, footprint.
+fn cityArch_crowns(pick: f32) -> array<f32,5> {
+    let w = vec4f(0.6,0.35,0.3,0.45);
+    let total = max(w.x+w.y+w.z+w.w+0.25,.001);
+    let u = pick*total;
+    if (u < w.x) { return array<f32,5>(.25,.05,0.,1.,1.); }
+    if (u < w.x+w.y) { return array<f32,5>(.12,.95,0.,1.35,.78); }
+    if (u < w.x+w.y+w.z) { return array<f32,5>(1.1,0.,0.,.55,1.25); }
+    if (u < w.x+w.y+w.z+w.w) { return array<f32,5>(.3,.1,1.,.85,1.15); }
+    return array<f32,5>(.7,.25,0.,2.1,.5);
+}
+fn cityLot_crowns(lot: u32) -> CityLot_crowns {
+    var o: CityLot_crowns;
+    let cx = f32(lot%44u);
+    let cz = f32(lot/44u);
+    let pitch = 0.56;
+    let depthM = 35.70*pitch/.56;
+    var x = (cx-21.50)*pitch+(floor(cx/4.)-5.00)*pitch*.55;
+    // A central boulevard, and the plan starting a quarter of its depth in front of the stage centre.
+    x += sign(x)*pitch*.7;
+    var z = .9+depthM*.22-cz*pitch-floor(cz/4.)*pitch*.55;
+    var ground = 0.;
+    var turn = 0.;
+    var keep = 1.;
+    var core = exp(-(x*x/(depthM*.12+4.)+(z+depthM*.25)*(z+depthM*.25)/(depthM*depthM*.06+4.)));
+    let clock = u.phase*param(6u);
+    let beat = param(7u)*(.5*u.strain+.35*kick());
+    // A morph wave rolls across the plan: each lot's era turns as it passes.
+    let front = dot(vec2f(x,z),vec2f(.6,.8))*.05*param(5u);
+    let life = clock*(.02+.09*param(4u))+front+hashU(lot+71u)*.3+8.;
+    let era = floor(life);
+    let age = fract(life);
+    let e = u32(era);
+    let district = u32(floor(cx/4.))+u32(floor(cz/4.))*97u+7u*7919u;
+    let now = cityArch_crowns(hashU(district*97u+e*131u));
+    let was = cityArch_crowns(hashU(district*97u+(e-1u)*131u));
+    let blend = smoothstep(0.,.35,age);
+    let form = hashU(lot*7u+e*131u+3u);
+    let rebuilds = hashU(lot+e*7u+5u)<.35;
+    let standing = select(1.,smoothstep(0.,.14,age)*(1.-smoothstep(.9,1.,age)),rebuilds);
+    let height = mix(was[3],now[3],blend);
+    o.reach = param(0u)*(.14+.86*mix(.4,core,param(1u)))*(.35+.9*form*form)*height*(1.+.12*sin(clock*.7+form*6.283)+.14*beat);
+    o.tiers = 5.*standing;
+    o.foot = min(pitch*(.5+.32*hashU(lot*13u+e*7u))*mix(was[4],now[4],blend),pitch*.95);
+    o.setback = mix(was[0],now[0],blend);
+    o.twist = mix(was[1],now[1],blend);
+    o.cluster = mix(was[2],now[2],blend)*(1.-smoothstep(16.,20.,cz));
+    o.form = form;
+    o.row = cz;
+    o.turn = turn;
+    o.base = vec3f(x,ground,z);
+    o.keep = keep;
+    o.age = age;
+    o.era = era;
+    o.frame = select(0.,1.,(lot*879u)%2464u<200u && hashU(lot+e*3u+17u)<0.6);
+    o.landmark = select(0.,1.,u32(cx)%4u==1u && u32(cz)%4u==1u && hashU(district*3u+11u)<0.5);
+    return o;
+}
+fn cityTier_crowns(L: CityLot_crowns, tier: f32, sub: u32, clock: f32) -> CityBox_crowns {
+    var o: CityBox_crowns;
+    let storey = L.reach/5.;
+    let grow = clamp(L.tiers-tier,0.,1.);
+    let foot = L.foot*(1.-min(L.setback*.62*tier/5.,.8));
+    let ripple = sin(clock*1.3-L.row*.5+tier*.9+L.form*4.);
+    let shift = vec3f(cos(L.form*9.+tier),0.,sin(L.form*7.+tier*1.3))*param(3u)*foot*.22*ripple;
+    let turn = L.turn+(tier*.13*(L.form-.5)+.05*ripple)*param(2u)*3.+L.twist*tier*.34*sin(clock*.21+L.form*6.283);
+    let cl = L.cluster;
+    let corner = vec3f(f32(sub&1u)*2.-1.,0.,f32(sub>>1u)*2.-1.);
+    let cellH = mix(1.,.55+.9*hashU(u32(L.form*9999.)+sub*7u+u32(tier)*13u),cl);
+    o.c = L.base+vec3f(0.,tier*storey,0.)+shift+rotY(corner*foot*.27*cl,turn);
+    o.s = vec3f(mix(foot,foot*.44,cl),storey*grow*.94*cellH,mix(foot,foot*.44,cl)*(.8+.4*fract(L.form*7.3)));
+    o.turn = turn;
+    o.grow = grow;
+    return o;
+}
+
+struct CityLot_landmarks { base: vec3f, foot: f32, reach: f32, tiers: f32, setback: f32, twist: f32, cluster: f32, form: f32, row: f32, turn: f32, frame: f32, landmark: f32, keep: f32, age: f32, era: f32 };
+struct CityBox_landmarks { c: vec3f, s: vec3f, turn: f32, grow: f32 };
+fn cityShape_landmarks(element: u32) -> f32 {
+    let d = element/8u;
+    return array<f32,6>(3.,4.,5.,6.,8.,16.)[u32(hashU(d*53u+7u)*5.99)];
+}
+// Archetype numbers: setback, twist, cluster, height, footprint.
+fn cityArch_landmarks(pick: f32) -> array<f32,5> {
+    let w = vec4f(0.6,0.35,0.3,0.45);
+    let total = max(w.x+w.y+w.z+w.w+0.25,.001);
+    let u = pick*total;
+    if (u < w.x) { return array<f32,5>(.25,.05,0.,1.,1.); }
+    if (u < w.x+w.y) { return array<f32,5>(.12,.95,0.,1.35,.78); }
+    if (u < w.x+w.y+w.z) { return array<f32,5>(1.1,0.,0.,.55,1.25); }
+    if (u < w.x+w.y+w.z+w.w) { return array<f32,5>(.3,.1,1.,.85,1.15); }
+    return array<f32,5>(.7,.25,0.,2.1,.5);
+}
+fn cityLot_landmarks(lot: u32) -> CityLot_landmarks {
+    var o: CityLot_landmarks;
+    let cx = f32(lot%44u);
+    let cz = f32(lot/44u);
+    let pitch = 0.56;
+    let depthM = 35.70*pitch/.56;
+    var x = (cx-21.50)*pitch+(floor(cx/4.)-5.00)*pitch*.55;
+    // A central boulevard, and the plan starting a quarter of its depth in front of the stage centre.
+    x += sign(x)*pitch*.7;
+    var z = .9+depthM*.22-cz*pitch-floor(cz/4.)*pitch*.55;
+    var ground = 0.;
+    var turn = 0.;
+    var keep = 1.;
+    var core = exp(-(x*x/(depthM*.12+4.)+(z+depthM*.25)*(z+depthM*.25)/(depthM*depthM*.06+4.)));
+    let clock = u.phase*param(6u);
+    let beat = param(7u)*(.5*u.strain+.35*kick());
+    // A morph wave rolls across the plan: each lot's era turns as it passes.
+    let front = dot(vec2f(x,z),vec2f(.6,.8))*.05*param(5u);
+    let life = clock*(.02+.09*param(4u))+front+hashU(lot+71u)*.3+8.;
+    let era = floor(life);
+    let age = fract(life);
+    let e = u32(era);
+    let district = u32(floor(cx/4.))+u32(floor(cz/4.))*97u+7u*7919u;
+    let now = cityArch_landmarks(hashU(district*97u+e*131u));
+    let was = cityArch_landmarks(hashU(district*97u+(e-1u)*131u));
+    let blend = smoothstep(0.,.35,age);
+    let form = hashU(lot*7u+e*131u+3u);
+    let rebuilds = hashU(lot+e*7u+5u)<.35;
+    let standing = select(1.,smoothstep(0.,.14,age)*(1.-smoothstep(.9,1.,age)),rebuilds);
+    let height = mix(was[3],now[3],blend);
+    o.reach = param(0u)*(.14+.86*mix(.4,core,param(1u)))*(.35+.9*form*form)*height*(1.+.12*sin(clock*.7+form*6.283)+.14*beat);
+    o.tiers = 5.*standing;
+    o.foot = min(pitch*(.5+.32*hashU(lot*13u+e*7u))*mix(was[4],now[4],blend),pitch*.95);
+    o.setback = mix(was[0],now[0],blend);
+    o.twist = mix(was[1],now[1],blend);
+    o.cluster = mix(was[2],now[2],blend)*(1.-smoothstep(16.,20.,cz));
+    o.form = form;
+    o.row = cz;
+    o.turn = turn;
+    o.base = vec3f(x,ground,z);
+    o.keep = keep;
+    o.age = age;
+    o.era = era;
+    o.frame = select(0.,1.,(lot*879u)%2464u<200u && hashU(lot+e*3u+17u)<0.6);
+    o.landmark = select(0.,1.,u32(cx)%4u==1u && u32(cz)%4u==1u && hashU(district*3u+11u)<0.5);
+    return o;
+}
+fn cityTier_landmarks(L: CityLot_landmarks, tier: f32, sub: u32, clock: f32) -> CityBox_landmarks {
+    var o: CityBox_landmarks;
+    let storey = L.reach/5.;
+    let grow = clamp(L.tiers-tier,0.,1.);
+    let foot = L.foot*(1.-min(L.setback*.62*tier/5.,.8));
+    let ripple = sin(clock*1.3-L.row*.5+tier*.9+L.form*4.);
+    let shift = vec3f(cos(L.form*9.+tier),0.,sin(L.form*7.+tier*1.3))*param(3u)*foot*.22*ripple;
+    let turn = L.turn+(tier*.13*(L.form-.5)+.05*ripple)*param(2u)*3.+L.twist*tier*.34*sin(clock*.21+L.form*6.283);
+    let cl = L.cluster;
+    let corner = vec3f(f32(sub&1u)*2.-1.,0.,f32(sub>>1u)*2.-1.);
+    let cellH = mix(1.,.55+.9*hashU(u32(L.form*9999.)+sub*7u+u32(tier)*13u),cl);
+    o.c = L.base+vec3f(0.,tier*storey,0.)+shift+rotY(corner*foot*.27*cl,turn);
+    o.s = vec3f(mix(foot,foot*.44,cl),storey*grow*.94*cellH,mix(foot,foot*.44,cl)*(.8+.4*fract(L.form*7.3)));
+    o.turn = turn;
+    o.grow = grow;
+    return o;
+}
 fn mesh0(index: u32) -> BlockState {
     let strip = index;
     let t = 0.0;
     var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));
     // Phase City (towers)
     {
-    let per = 1u;
-    let cell = index/per;
-    let w = index%per;
+    let clock = u.phase*param(6u);
+    let beat = param(7u)*(.5*u.strain+.35*kick());
+    let split = 17600u;
+    let sub = select(0u,index%4u,index<split);
+    let cell = select(4400u+index-split,index/4u,index<split);
     let lot = cell/5u;
     let tier = f32(cell%5u);
-    let cx = f32(lot%14u);
-    let cz = f32(lot/14u);
-    let clock = u.phase*param(5u);
-    let beat = param(6u)*(.5*u.strain+.35*kick());
-    // Avenues every fourth lot; the grid runs away from the camera.
-    let pitch = 0.56;
-    let x = (cx-6.50)*pitch+(floor(cx/4.)-1.50)*pitch*.55;
-    let z = .9-cz*pitch-floor(cz/4.)*pitch*.55;
-    // Each lot lives through cycles: rise, stand, sink, rebuild as another shape.
-    let life = clock*(.02+.09*param(4u))+hashU(lot+71u);
-    let era = u32(floor(life));
-    let age = fract(life);
-    let form = hashU(lot*7u+era*131u+3u);
-    let standing = smoothstep(0.,.16,age)*(1.-smoothstep(.86,1.,age));
-    let core = exp(-(x*x/9.+(z+5.5)*(z+5.5)/26.));
-    let reach = param(0u)*(.16+.84*mix(.45,core,param(1u)))*(.35+.9*form*form);
-    let swell = 1.+.12*sin(clock*.7+form*6.283)+.14*beat;
-    let tiers = 5.*clamp(reach*swell/param(0u),.2,1.)*standing;
-    let grow = clamp(tiers-tier,0.,1.);
-    let storey = reach/5.;
-    let foot = pitch*(.5+.32*hashU(lot*13u+era*7u))*(1.-0.45*.42*tier/5.);
-    let ripple = sin(clock*1.3-cz*.5+tier*.9+form*4.);
-    let shift = vec3f(cos(form*9.+tier),0.,sin(form*7.+tier*1.3))*param(3u)*foot*.22*ripple;
-    let turn = (tier*.13*(form-.5)+.05*ripple)*param(2u)*3.;
-    let base = vec3f(x,tier*storey,z)+shift;
-    let size = vec3f(foot,storey*grow*.94,foot*(.8+.4*hashU(lot+5u+era)));
-    let show = grow>.01;
-    b.center = base;
-    b.rotation = vec3f(0.,turn,0.);
-    b.size = select(vec3f(0.),size,show);
-    b.glow = vec3f(.006,.008,.014)*(.3+beat);
-    b.center.y += b.size.y*.5;
+    let L = cityLot_towers(lot);
+    let B = cityTier_towers(L,tier,sub,clock);
+    let solid = L.frame<.5 || hashU(cell*7u+3u)>.55;
+    let show = L.keep>.5 && B.grow>.01 && L.landmark<.5 && solid && (sub==0u || L.cluster>.03);
+    b.center = B.c+vec3f(0.,B.s.y*.5,0.);
+    b.rotation = vec3f(0.,B.turn,0.);
+    b.size = select(vec3f(0.),B.s,show);
+    let distant = smoothstep(10.,16.,L.row);
+    let lamp = step(1.-0.5*.3,hashU(cell*3u+u32(L.era)));
+    b.glow = vec3f(.006,.008,.014)*(.3+beat)+mix(vec3f(1.0, 0.4535, 0.139),vec3f(0.1166, 0.3993, 1.0),.3)*lamp*distant*.12;
     b.root = b.center;
     }
     return b;
@@ -57,59 +447,39 @@ fn mesh1(index: u32) -> BlockState {
     var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));
     // Phase City (windows)
     {
-    let per = 16u;
-    let cell = index/per;
-    let w = index%per;
+    let clock = u.phase*param(6u);
+    let beat = param(7u)*(.5*u.strain+.35*kick());
+    // Eight panes per storey near the front, two (facing the camera) beyond.
+    let split = 21120u;
+    let j = index-split;
+    let cell = select(2640u+j/2u,index/8u,index<split);
+    let w = select((j%2u)*4u+1u,index%8u,index<split);
     let lot = cell/5u;
     let tier = f32(cell%5u);
-    let cx = f32(lot%14u);
-    let cz = f32(lot/14u);
-    let clock = u.phase*param(5u);
-    let beat = param(6u)*(.5*u.strain+.35*kick());
-    // Avenues every fourth lot; the grid runs away from the camera.
-    let pitch = 0.56;
-    let x = (cx-6.50)*pitch+(floor(cx/4.)-1.50)*pitch*.55;
-    let z = .9-cz*pitch-floor(cz/4.)*pitch*.55;
-    // Each lot lives through cycles: rise, stand, sink, rebuild as another shape.
-    let life = clock*(.02+.09*param(4u))+hashU(lot+71u);
-    let era = u32(floor(life));
-    let age = fract(life);
-    let form = hashU(lot*7u+era*131u+3u);
-    let standing = smoothstep(0.,.16,age)*(1.-smoothstep(.86,1.,age));
-    let core = exp(-(x*x/9.+(z+5.5)*(z+5.5)/26.));
-    let reach = param(0u)*(.16+.84*mix(.45,core,param(1u)))*(.35+.9*form*form);
-    let swell = 1.+.12*sin(clock*.7+form*6.283)+.14*beat;
-    let tiers = 5.*clamp(reach*swell/param(0u),.2,1.)*standing;
-    let grow = clamp(tiers-tier,0.,1.);
-    let storey = reach/5.;
-    let foot = pitch*(.5+.32*hashU(lot*13u+era*7u))*(1.-0.45*.42*tier/5.);
-    let ripple = sin(clock*1.3-cz*.5+tier*.9+form*4.);
-    let shift = vec3f(cos(form*9.+tier),0.,sin(form*7.+tier*1.3))*param(3u)*foot*.22*ripple;
-    let turn = (tier*.13*(form-.5)+.05*ripple)*param(2u)*3.;
-    let base = vec3f(x,tier*storey,z)+shift;
-    let size = vec3f(foot,storey*grow*.94,foot*(.8+.4*hashU(lot+5u+era)));
-    let show = grow>.01;
-    // Two floors of two panes per face per tier; most are dark, some lit.
+    let L = cityLot_windows(lot);
+    let sub = select(0u,(w+cell)%4u,L.cluster>.5);
+    let B = cityTier_windows(L,tier,sub,clock);
+    let solid = L.frame<.5 || hashU(cell*7u+3u)>.55;
+    let show = L.keep>.5 && B.grow>.01 && L.landmark<.5 && solid;
+    // Two floors per face; most panes dark, some lit warm or cool.
     let face = f32(w%4u);
-    let level = f32((w/4u)%2u);
-    let pane = f32(w/8u);
+    let level = f32(w/4u);
     let normal = vec3f(cos(face*PI*.5),0.,sin(face*PI*.5));
-    let span = select(size.z,size.x,(w%2u)==1u);
-    let depth = select(size.x,size.z,(w%2u)==1u);
-    let along = vec3f(-normal.z,0.,normal.x);
-    let local = normal*(depth*.5+.004)+along*span*(pane-.5)*.46+vec3f(0.,size.y*(.3+.42*level),0.);
-    b.center = base+rotY(local,turn);
-    b.rotation = vec3f(0.,turn-face*PI*.5,0.);
-    b.size = select(vec3f(0.),vec3f(.012,size.y*.2,span*.38),show);
-    let shift2 = u32(floor(clock*.06+hashU(index+19u)*7.));
-    let on = hashU(index*3u+shift2*977u+era*61u)<param(7u);
+    let span = select(B.s.z,B.s.x,(w%2u)==1u);
+    let depth = select(B.s.x,B.s.z,(w%2u)==1u);
+    let local = normal*(depth*.5+.004)+vec3f(0.,B.s.y*(.3+.42*level),0.);
+    b.center = B.c+rotY(local,B.turn);
+    b.rotation = vec3f(0.,B.turn-face*PI*.5,0.);
+    b.size = select(vec3f(0.),vec3f(.012,B.s.y*.2,span*.78),show);
+    let swap = u32(floor(clock*.06+hashU(index+19u)*7.));
+    let on = hashU(index*3u+swap*977u+u32(L.era)*61u)<param(8u);
     let flick = select(1.,step(.4,hashU(index+u32(u.time*9.))),hashU(index+u32(u.time*.7)*31u)<0.3*.08);
-    let tone = mix(paramColor(8u),paramColor(9u),step(1.-0.25,hashU(lot*17u+w%8u)));
-    b.glow = tone*select(.0,.85,on)*flick*grow;
+    let tone = mix(paramColor(9u),paramColor(10u),step(1.-0.25,hashU(lot*17u+w)));
+    b.glow = tone*select(0.,.85,on)*flick*B.grow;
     b.center.y += b.size.y*.5;
     b.root = b.center;
     }
-    // Glow Chase (chase)
+    // Glow Chase (windowsChase)
     {
     let per = 1u;
     let e = index/per;
@@ -118,7 +488,7 @@ fn mesh1(index: u32) -> BlockState {
     let tempo = select(120.,u.transients.w,u.transients.w>30.);
     let raw = u.time*tempo/60.;
     let beats = select(raw,round(raw-u.transients.z)+u.transients.z,u.transients.w>30.);
-    let steps = beats*param(10u);
+    let steps = beats*param(11u);
     let head = floor(steps);
     let ease = steps-head;
     let trail = max(7.0,.05);
@@ -148,7 +518,7 @@ fn mesh1(index: u32) -> BlockState {
     let front = fract(beats)*reach;
     let dist = max(0.,b.center.y-.05);
     let ring = exp(-pow((dist-front)/(.06+.04*reach),2.))*exp(-dist*0.5);
-    let ripple = param(11u)*(.35+u.audio.y)*(1.+kick())*ring;
+    let ripple = 0.55*(.35+u.audio.y)*(1.+kick())*ring;
     let bar = floor(beats/4.);
     let flare = select(0.,1.,hashU(u32(bar)*31u+7u)<0.45);
     let spot = vec3f(hashU(u32(bar)+3u)-.5,hashU(u32(bar)+9u)-.5,hashU(u32(bar)+17u)-.5)*vec3f(2.4,1.4,1.)+vec3f(0.,1.1,0.);
@@ -167,8 +537,176 @@ fn mesh1(index: u32) -> BlockState {
     return b;
 }
 
+fn mesh2(index: u32) -> BlockState {
+    let strip = index;
+    let t = 0.0;
+    var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));
+    // Phase City (frames)
+    {
+    let clock = u.phase*param(6u);
+    let beat = param(7u)*(.5*u.strain+.35*kick());
+    let edge = index%12u;
+    let cell = index/12u;
+    let tier = f32(cell%5u);
+    let lot = ((cell/5u)*527u)%2464u;
+    var L = cityLot_frames(lot);
+    L.cluster = 0.;
+    let B = cityTier_frames(L,tier,0u,clock);
+    // Outline cages: twelve edges per storey that assemble and dissolve in turn.
+    let build = smoothstep(.15,.85,.5+.5*sin(clock*.45+tier*.8+L.form*6.283+L.row*.2)+.3*beat);
+    let axis = edge/4u;
+    let s1 = f32(edge&1u)*2.-1.;
+    let s2 = f32((edge>>1u)&1u)*2.-1.;
+    let hb = B.s*vec3f(.53,.5,.53);
+    let thick = .011;
+    var off = vec3f(0.,s1*hb.y,s2*hb.z);
+    var len = vec3f(hb.x*2.*build,thick,thick);
+    if (axis == 1u) { off = vec3f(s1*hb.x,0.,s2*hb.z); len = vec3f(thick,hb.y*2.*build,thick); }
+    if (axis == 2u) { off = vec3f(s1*hb.x,s2*hb.y,0.); len = vec3f(thick,thick,hb.z*2.*build); }
+    let show = L.keep>.5 && L.frame>.5 && L.landmark<.5 && B.grow>.01;
+    b.center = B.c+vec3f(0.,hb.y,0.)+rotY(off,B.turn);
+    b.rotation = vec3f(0.,B.turn,0.);
+    b.size = select(vec3f(0.),len,show);
+    b.glow = vec3f(0.1905, 1.0, 0.7969)*0.5*(.25+.75*build)*(.6+.6*beat);
+    b.root = b.center;
+    }
+    // Glow Chase (framesChase)
+    {
+    let per = 12u;
+    let e = index/per;
+    let sub = index%per;
+    let count = max(u.stripCount/per,1u);
+    let tempo = select(120.,u.transients.w,u.transients.w>30.);
+    let raw = u.time*tempo/60.;
+    let beats = select(raw,round(raw-u.transients.z)+u.transients.z,u.transients.w>30.);
+    let steps = beats*2.0;
+    let head = floor(steps);
+    let ease = steps-head;
+    let trail = max(5.0,.05);
+    let heads = u32(clamp(round(4.0),1.,4.));
+    let span = max(count/heads,1u);
+    let hop = max(u32(round(f32(count)*.382))|1u,2u);
+    let branch = 0.3;
+    var light = 0.;
+    var travel = 0.;
+    for (var h = 0u; h < 4u; h++) {
+      if (h >= heads) { break; }
+      for (var i = 0u; i < 13u; i++) {
+        let n = u32(max(head-f32(i),0.));
+        let at = u32(hashU(n*2654435761u + h*977u + 41u)*f32(count)) % count;
+        let age = f32(i)+ease;
+        let level = select(exp(-(age-1.)/trail)*step(f32(i),trail+1.),smoothstep(0.,.3,ease),i==0u);
+        let mine = select(0.,level,at==e);
+        // A branch leaves the route at a hashed step and runs the other way.
+        let split = select(0.,1.,hashU(n*7919u+h*13u+5u)<branch && i>0u);
+        let back = (at+count*4u-(i%count))%count;
+        let fork = split*select(0.,.8*exp(-f32(i)/(trail+1.)),back==e);
+        light = max(light,max(mine,fork));
+        travel = select(travel,f32(n)+f32(h)*3.,mine+fork>.001 && i==0u);
+      }
+    }
+    let reach = 4.0;
+    let front = fract(beats)*reach;
+    let dist = length(b.center-vec3f(0.,1.1,0.));
+    let ring = exp(-pow((dist-front)/(.06+.04*reach),2.))*exp(-dist*0.08);
+    let ripple = 0.4*(.35+u.audio.y)*(1.+kick())*ring;
+    let bar = floor(beats/4.);
+    let flare = select(0.,1.,hashU(u32(bar)*31u+7u)<0.5);
+    let spot = vec3f(hashU(u32(bar)+3u)-.5,hashU(u32(bar)+9u)-.5,hashU(u32(bar)+17u)-.5)*vec3f(2.4,1.4,1.)+vec3f(0.,1.1,0.);
+    let cluster = flare*exp(-dot(b.center-spot,b.center-spot)/.18)*exp(-fract(beats/4.)*3.);
+    // The wave lights a sphere only near its crest; elsewhere the glass catches it.
+    let lit = (light*0.9+cluster*1.4+max(ripple-.28,0.)*2.2)*select(1.,.45,sub!=0u);
+    let flick = step(1.-0.2*u.audio.w*1.6,hashU(index*31u+u32(u.time*24.)))*min(lit,1.);
+    let total = lit;
+    let peak = max(b.glow.x,max(b.glow.y,b.glow.z));
+    let mixT = .5+.5*cos(travel*.37+beats*.11);
+    let tone = mix(vec3f(0.1905, 1.0, 0.7969),vec3f(0.4098, 0.3112, 1.0),mixT);
+    let own = select(tone,b.glow/max(peak,.02),peak>.02);
+    let hue = mix(tone,own,0.5);
+    b.glow = b.glow*1.0+hue*(total+flick*(.25+light))+own*0.0*ripple*.4;
+    }
+    return b;
+}
+
+fn mesh3(index: u32) -> BlockState {
+    let strip = index;
+    let t = 0.0;
+    var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));
+    // Phase City (crowns)
+    {
+    let clock = u.phase*param(6u);
+    let beat = param(7u)*(.5*u.strain+.35*kick());
+    let lot = index/2u;
+    let k = index%2u;
+    let L = cityLot_crowns(lot);
+    let top = L.base.y+L.reach*min(L.tiers/5.,1.);
+    if (k == 0u) {
+      // An oversized block perched on the roof, cantilevered and floating a little.
+      let on = hashU(lot*5u+u32(L.era)*3u)<0.3*.5 && L.frame<.5 && L.landmark<.5 && L.reach>param(0u)*.4;
+      let size = L.foot*(.85+.5*hashU(lot+9u))*smoothstep(.15,.3,L.age)*(1.-smoothstep(.82,.9,L.age));
+      let reachOut = vec3f(hashU(lot+3u)-.5,0.,hashU(lot+4u)-.5)*L.foot*.9;
+      b.center = vec3f(L.base.x,top+size*.5+.04+.05*sin(clock+L.form*6.283),L.base.z)+rotY(reachOut,L.turn);
+      b.rotation = vec3f(0.,L.turn+clock*.08*(hashU(lot+6u)-.5),0.);
+      b.size = select(vec3f(0.),vec3f(size,size*(.6+.5*hashU(lot+8u)),size),on && L.keep>.5 && size>.01);
+      b.glow = vec3f(0.1905, 1.0, 0.7969)*.015*(1.+beat);
+    } else {
+      // A skywalk to the next tower along the row.
+      let next = cityLot_crowns(min(lot+1u,2463u));
+      let h = min(L.reach,next.reach)*(.4+.35*hashU(lot+21u));
+      let delta = next.base-L.base;
+      let run = length(delta.xz)-(L.foot+next.foot)*.5;
+      let on = hashU(lot*11u+u32(L.era))<0.2 && lot%44u<43u && L.keep*next.keep>.5 && h>.5 && run>.05 && run<1.5 && L.landmark+next.landmark<.5;
+      b.center = (L.base+next.base)*.5+vec3f(0.,h,0.);
+      b.rotation = vec3f(0.,atan2(-delta.z,delta.x),0.);
+      b.size = select(vec3f(0.),vec3f(run,.05,.1),on);
+      b.glow = vec3f(0.1905, 1.0, 0.7969)*.3*(.6+beat);
+    }
+    b.root = b.center;
+    }
+    return b;
+}
+
+fn mesh4(index: u32) -> BlockState {
+    let strip = index;
+    let t = 0.0;
+    var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));
+    // Phase City (landmarks)
+    {
+    let clock = u.phase*param(6u);
+    let beat = param(7u)*(.5*u.strain+.35*kick());
+    let element = index/8u;
+    let d = element/8u;
+    let tier = f32(element%8u);
+    let dx = d%11u;
+    let dz = d/11u;
+    let gx = dx*4u+1u;
+    let gz = dz*4u+1u;
+    let valid = gx<44u && gz<56u;
+    let L = cityLot_landmarks(min(gz*44u+gx,2463u));
+    // A landmark: a tall tapered prism of eight storeys in its district's shape, twisting slowly.
+    let reach = L.reach*1.9+.6;
+    let storey = reach/8.;
+    let grow = clamp(L.tiers*1.6-tier,0.,1.);
+    let foot = 0.56*.8*(1.-.5*tier/8.);
+    let breathe = 1.+.08*sin(clock*1.1+tier*.7)+.1*beat;
+    b.center = L.base+vec3f(0.,(tier+.5)*storey*breathe,0.);
+    b.rotation = vec3f(0.,L.turn+tier*.16*sin(clock*.2+L.form*6.283)+clock*.04,0.);
+    b.size = select(vec3f(0.),vec3f(foot,storey*.9*grow,foot),valid && L.landmark>.5 && L.keep>.5 && grow>.01);
+    b.glow = vec3f(0.1905, 1.0, 0.7969)*select(0.,.18,u32(tier)%3u==2u)*(.5+beat);
+    b.root = b.center;
+    }
+    return b;
+}
+
+fn prismProfile(index: u32) -> vec2f {
+    if (u.meshIndex == 4u) { return vec2f(cityShape_landmarks(index/8u), 0.); }
+    return vec2f(0.0);
+}
 fn block(index: u32) -> Block {
     var b = mesh0(index);
     if (u.meshIndex == 1u) { b = mesh1(index); }
+    if (u.meshIndex == 2u) { b = mesh2(index); }
+    if (u.meshIndex == 3u) { b = mesh3(index); }
+    if (u.meshIndex == 4u) { b = mesh4(index); }
     return Block(b.center, b.size, b.rotation, b.glow);
 }

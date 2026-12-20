@@ -12,6 +12,7 @@
 import type { ApparitionGraph, ParamValue } from './graph';
 import { SURFACES } from './nodes';
 import { buildGraph } from './templates';
+import { cityGraph, randomCity } from './cityscape';
 
 type Rand = () => number;
 type Spec = [id: string, type: string, values?: Record<string, ParamValue>];
@@ -28,6 +29,8 @@ interface Motif {
   camera: (r: R) => Record<string, ParamValue>;
   /** A practical lamp inside or beside the form. */
   lamp?: (r: R, p: Palette) => Record<string, ParamValue>;
+  /** A motif that is a whole world: it builds the entire graph itself. */
+  whole?: (r: R, seed: number) => ApparitionGraph;
 }
 
 /** Light and glow colors that sit together (key, rim, accent glow). */
@@ -218,34 +221,11 @@ const MOTIFS: Motif[] = [
     }),
     camera: (r) => ({ distance: r.range(4.6, 6, 5.3), lens: r.range(32, 42, 36), height: r.range(0.4, 2, 1), targetY: 1.2, fStop: 5, focus: 5.3 }),
   },  {
-    // Nocturne Borough's family: a night city of phase towers whose windows a Glow Chase runs through.
-    id: 'borough', label: 'Borough',
-    surfaces: ['obsidian', 'oilslick'],
-    build: (r, p, x) => {
-      const city: Record<string, ParamValue> = { cols: r.int(8, 16, 13), rows: r.int(6, 12, 11), pitch: r.range(0.42, 0.75, 0.56), height: r.range(1.6, 5, 3.4),
-        downtown: r.range(0.2, 1, 0.7), setback: r.range(0, 0.9, 0.45), twist: r.range(0, 0.9, 0.35), slide: r.range(0, 0.9, 0.4),
-        rebuild: r.range(0.1, 0.9, 0.35), lit: r.range(0.12, 0.4, 0.22), flicker: r.range(0, 0.7, 0.3), coolShare: r.range(0, 0.8, 0.3),
-        warm: r.pick<RGB>([[255, 178, 104], [255, 214, 150], [255, 140, 90]]), cool: r.pick<RGB>([[96, 168, 255], [140, 230, 255], p.rim]) };
-      return {
-        specs: [
-          [`${x}towers`, 'phaseCity', { ...city, part: 'mass' }],
-          [`${x}windows`, 'phaseCity', { ...city, part: 'windows' }],
-          [`${x}chase`, 'glowChase', { per: 1, route: r.pick(['lanes', 'scatter', 'spiral', 'star']), rate: r.pick([2, 4, 4, 8]), heads: r.int(1, 4, 3),
-            trail: r.range(2, 10, 6), branch: r.range(0, 0.4, 0.15), burst: r.range(0, 0.8, 0.4), source: r.pick(['floor', 'floor', 'centre', 'chain']),
-            wave: r.range(0.3, 0.9, 0.55), reach: r.range(2, 4, 3.2), falloff: r.range(0.3, 0.8, 0.5), sparkle: r.range(0, 0.3, 0.12), glass: 0, unlit: 1,
-            own: r.range(0.1, 0.8, 0.3), colorA: p.glow, colorB: p.rim }],
-          [`${x}glass`, 'pbrMetal', { albedo: [16, 18, 26], metallic: 0.7, roughness: 0.06, clearcoat: 1, glow: r.range(2.6, 4.6, 3.6) }],
-          [`${x}windowsDress`, 'dressForm'],
-          // Night: a dark wet street and a deep sky behind the skyline.
-          [`${x}street`, 'stageSurface', { shape: 'plane', z: -6, scaleX: 40, scaleZ: 40, albedo: [7, 8, 11], metallic: 0.5, roughness: r.range(0.08, 0.3, 0.14), clearcoat: 1 }],
-          [`${x}sky`, 'environment', { kind: 'studio', strips: 0, vignette: 0.3, background: 'color', backgroundColor: r.pick([[9, 11, 22], [14, 8, 22], [6, 14, 18]]), ssr: 0.9 }],
-        ],
-        links: [[`${x}windows`, `${x}chase.in`], [`${x}chase`, `${x}windowsDress.in`], [`${x}glass`, `${x}windowsDress.material`], [`${x}windowsDress`, 'out.forms'],
-          [`${x}street`, 'out.surfaces'], [`${x}sky`, 'out.environment']],
-        tail: `${x}towers`,
-      };
-    },
-    camera: (r) => ({ distance: r.range(4.2, 7.6, 6.5), lens: r.range(24, 36, 30), height: r.range(0.3, 2.2, 1.4), targetY: r.range(0.7, 1.2, 0.95), fStop: 6, focus: 6.5, drift: 0.12, orbitSpeed: r.range(-0.04, 0.04, 0.02) }),
+    // Nocturne Borough's family: a whole random city world (cityscape.ts) with its own night light.
+    id: 'borough', label: 'Borough', surfaces: [],
+    build: () => ({ specs: [], links: [], tail: '' }),
+    camera: () => ({}),
+    whole: (r, seed) => cityGraph(buildGraph, randomCity(r, seed)),
   },
 ];
 
@@ -254,6 +234,7 @@ export function recipeGraph(rand: Rand, intensity: Intensity, seed: number): App
   const reach = intensity === 'low' ? 0.35 : intensity === 'medium' ? 0.7 : 1;
   const r = new R(rand, reach);
   const motif = r.pick(MOTIFS);
+  if (motif.whole) return motif.whole(r, seed);
   const palette = r.pick(PALETTES);
   const main = motif.build(r, palette, '');
   const specs: Spec[] = [...main.specs];

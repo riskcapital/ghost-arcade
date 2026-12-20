@@ -303,7 +303,11 @@ export interface StageDecl {
   environment?: EnvironmentDecl;
   lights?: LightDecl[];
   /** `mist`: a low floor mist in the haze (density per metre, 0 off). */
-  fog?: { density?: number; mist?: number };
+  fog?: {
+    density?: number; mist?: number;
+    /** How far the haze reaches (m, default 7), a thickness multiplier, its own glow, colour and height falloff. */
+    far?: number; scale?: number; ambient?: number; albedo?: [number, number, number]; falloff?: number;
+  };
   optics?: {
     bloom?: number;
     exposure?: number;
@@ -641,6 +645,11 @@ function normalizeStage(
   if (isObject(s.fog) && (isNum(s.fog.density) || isSigRef(s.fog.density))) {
     out.fog = { density: s.fog.density as number };
     if (isNum(s.fog.mist) && s.fog.mist > 0) out.fog.mist = Math.min(1, s.fog.mist);
+    if (isNum(s.fog.far)) out.fog.far = Math.min(200, Math.max(4, s.fog.far));
+    if (isNum(s.fog.scale)) out.fog.scale = Math.min(40, Math.max(0, s.fog.scale));
+    if (isNum(s.fog.ambient)) out.fog.ambient = Math.min(1, Math.max(0, s.fog.ambient));
+    if (isNum(s.fog.falloff)) out.fog.falloff = Math.min(4, Math.max(0, s.fog.falloff));
+    if (Array.isArray(s.fog.albedo) && s.fog.albedo.length === 3 && s.fog.albedo.every(isNum)) out.fog.albedo = s.fog.albedo.map((x: number) => Math.min(1, Math.max(0, x))) as [number, number, number];
   }
   if (isObject(s.optics)) {
     const o = s.optics;

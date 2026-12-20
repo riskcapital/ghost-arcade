@@ -783,7 +783,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
     meshes: meshes.map((m) => ({
       name: m.name, kind: m.shape.kind, maxStrips: m.shape.maxStrips, steps: m.shape.steps, lanes: m.shape.lanes,
       ...(m.shape.kind === 'sdf' ? { extent: m.shape.extent ?? 1.25 } : {}),
-      count: binding(m.chain[0], 'count')?.control.key ?? m.shape.maxStrips, castsShadow: true, material: m.material,
+      count: binding(m.chain[0], 'count')?.control.key ?? m.shape.maxStrips, castsShadow: m.shape.castsShadow ?? true, material: m.material,
     })),
     ...(glassNode?.def.glass ? { glass: glassNode.def.glass(ctx(glassNode.node)) } : {}),
     motion,

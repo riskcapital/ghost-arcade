@@ -138,9 +138,9 @@ fn mesh3(index: u32) -> BlockState {
     // Scatter (scatter1)
     {
     let home = (vec3f(cos(hashU(index * 3u + 4u) * TAU), 0.0, sin(hashU(index * 3u + 4u) * TAU)) * (1.0 + (hashU(index * 5u + 6u) - 0.5) * 0.25) * 0.656866 + vec3f(0.0, 0.9 + (hashU(index * 7u + 8u) - 0.5) * 0.3, 0.0));
-    b.center = mix(home, b.center, sig(5u));
+    b.center = mix(home, b.center, 0.926561);
     b.size *= 1.347984;
-    b.rotation += vec3f(hashU(index * 17u), hashU(index * 19u + 1u), hashU(index * 23u + 2u)) * TAU + vec3f(0.0, u.time * 0.6, 0.0);
+    b.rotation += vec3f(hashU(index * 17u), hashU(index * 19u + 1u), hashU(index * 23u + 2u)) * TAU + vec3f(0.0, u.time * sig(5u), 0.0);
     }
     return b;
 }

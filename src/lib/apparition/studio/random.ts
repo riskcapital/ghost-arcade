@@ -20,6 +20,7 @@ import { INK_IDS } from '../../forge/inkIds';
 import { inkGraph, layoutGraph } from './templates';
 import { recipeGraph } from './recipes';
 import { addEffect, attempt, wildMixGraph, wireSound } from './wildMix';
+import { syncCityPasses } from './cityscape';
 
 /** 2: Surprise builds from the built-in Specters' recipes (recipes.ts). */
 export const GENERATOR_VERSION = 2;
@@ -270,6 +271,8 @@ function mutateGraph(base: ApparitionGraph, rand: () => number, opts: Required<P
       connect(g, { from: { node: id, port: 'out' }, to: { node: out.id, port: 'meshB' } });
     }
   }
+  // A city's passes share one plan.
+  syncCityPasses(g);
   // Keep the artist's layout; place only nodes that are new (swapped nodes keep their spot).
   for (const n of g.nodes) {
     if (n.x !== 0 || n.y !== 0 || base.nodes.some((b) => b.id === n.id)) continue;
