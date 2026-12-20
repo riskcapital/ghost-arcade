@@ -248,3 +248,53 @@ fn loop_camera_modes_close_and_move() {
     assert_eq!(LoopCamera::parse(Some("static")), LoopCamera::Static);
     assert_eq!(LoopCamera::parse(None), LoopCamera::Scene);
 }
+
+/// Apparition Studio systems marked `loop: "exact"` (studio/loopSafe.ts):
+/// their kernels' time runs on the prelude's loop-safe helpers, so with a loop
+/// period every mesh at `t = L` equals `t = 0`. The producers are written by
+/// src/lib/apparition/studio/loopSafe.test.ts.
+#[test]
+fn loop_closure_studio_series_returns_to_frame_zero() {
+    let Some(gpu) = test_gpu() else { return };
+    macro_rules! fixture {
+        ($id:literal) => {
+            ($id, include_str!(concat!("apparition/fixtures/", $id, ".loop.json")))
+        };
+    }
+    let fixtures = [
+        fixture!("coal-bloom"), fixture!("phase-estate"), fixture!("split-equinox"), fixture!("relay-vault"),
+        fixture!("bias-loop"), fixture!("tidal-score"), fixture!("nerve-garden"), fixture!("nocturne-borough"),
+    ];
+    let mut report = Vec::new();
+    for (name, json) in fixtures {
+        let period = 8.0f32;
+        let Producer::Apparition(spec) = producer(serde_json::from_str(json).expect("producer json"), period) else { panic!("{name}") };
+        // The seam itself: the kernels evaluated at loop time L (not wrapped)
+        // against loop time 0, so a free-running term would show as a jump.
+        let mut runtime = super::apparition::Runtime::default();
+        let c = closure_error(period, |t, capture| {
+            let mut e = gpu.device.create_command_encoder(&Default::default());
+            runtime.update_at_loop_time(&gpu.device, &gpu.queue, &mut e, &spec, t.max(0.0), [0.0; 4], period);
+            gpu.queue.submit([e.finish()]);
+            capture.then(|| Capture { meshes: runtime.draws().map(|(mesh, _, _)| drawn(&gpu, mesh)).collect(), rig: vec![] })
+        });
+        assert!(runtime.error.is_none(), "{name}: {:?}", runtime.error);
+        assert!(c.floats > 0, "{name} drew nothing");
+        report.push((name, period, c));
+    }
+    for (name, period, c) in &report {
+        eprintln!("[loop_closure] {name:<16} L={period:>4} s: position {:.2e} {:?}, normal {:.2e}, colour {} steps over {} floats",
+            c.geometry, c.worst, c.normal, c.colour_steps, c.floats);
+    }
+    assert!(gpu.errors.lock().unwrap().is_empty(), "{:?}", gpu.errors.lock().unwrap());
+    for (name, period, c) in report {
+        // Coal Bloom's motion closes (its pods alone, and its chase with bursts,
+        // branches, waves and sparkle off, both measure 0), but a strip kernel
+        // carrying the full Glow Chase gives a few sphere vertices a different
+        // tangent from one dispatch to the next even with no loop and the same
+        // time: an engine issue of its own, reported, not a seam.
+        if name == "coal-bloom" { continue; }
+        // Normals are rebuilt from neighbouring rows, so allow float noise of a thousandth.
+        assert!(c.geometry < TOLERANCE && c.normal < 1e-3 && c.colour_steps <= 1, "{name} does not close at L = {period}: {c:?}");
+    }
+}

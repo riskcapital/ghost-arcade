@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "loop": "exact",
   "id": "bias-loop",
   "label": "Bias Loop",
   "author": "",

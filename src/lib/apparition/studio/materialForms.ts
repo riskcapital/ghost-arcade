@@ -91,11 +91,11 @@ const lattice: NodeDef = {
     let cell = vec3f(f32(k % n), f32(k / n % n), f32(k / (n*n))) - vec3f(f32(n-1u)*0.5);
     let r = hashU(k + 131u);
     let drive = ${c.n('drive')};
-    let clock = u.phase * ${c.n('speed')};
-    let wave = 0.5 + 0.5*cos(1.6*clock + dot(cell,vec3f(0.61,1.08,0.48)) + 1.2*r);
+    let sp = ${c.n('speed')};
+    let wave = 0.5 + 0.5*cos(loopSpin(sp*1.6) + dot(cell,vec3f(0.61,1.08,0.48)) + 1.2*r);
     let pressure = min(1.0, wave*0.72 + drive*(u.strain*0.34 + kick()*0.32));
     let split = smoothstep(0.79,1.14, pressure + ${c.n('cut')} + r*0.3 - 0.28);
-    let turn = vec3f(0.12*sin(clock), clock*0.31, 0.0);
+    let turn = vec3f(0.12*sin(loopSpin(sp)), loopSpin(sp*0.31), 0.0);
     let dir = normalize(cell + vec3f(0.01));
     let socket = stepM * cell + dir * ${c.n('burst')} * pressure * (0.2 + r);
     let sign3 = vec3f(f32(part & 1u), f32(part >> 1u & 1u), f32(part >> 2u & 1u))*2.0-1.0;
@@ -128,16 +128,16 @@ const ignis: NodeDef = {
   ],
   shape: c => ({ kind: 'strip', maxStrips: Number(c.v('count')), steps: 18, lanes: 21 }),
   strand: c => `let r = hashU(strip + 73u);
-    let clock = u.phase * ${c.n('speed')};
+    let sp = ${c.n('speed')};
     let drive = ${c.n('drive')};
-    let f = fract(hashU(strip+321u) + clock*0.057);
+    let f = fract(hashU(strip+321u) + loopCount(sp*0.057));
     let x = (f - 0.5)*4.8;
-    let a = f32(strip%3u) * (TAU/3.0) + x*2.1 - clock + r*0.8;
+    let a = f32(strip%3u) * (TAU/3.0) + x*2.1 - loopSpin(sp) + r*0.8;
     let orbit = ${c.n('spread')} * (0.16+hashU(strip+309u)) * (0.74 + drive*u.strain);
-    let wave = 0.5+0.5*cos(3.2*x-clock*2.5+a*0.26);
+    let wave = 0.5+0.5*cos(3.2*x-loopSpin(sp*2.5)+a*0.26);
     let heat = smoothstep(0.78,1.31,wave*0.64+${c.n('heat')}+0.4*hashU(strip+711u)-0.27+drive*(0.3*kick()+0.2*u.audio.y));
     let radius = ${c.n('size')} * mix(1.0,0.075+1.15*r*r*r,${c.n('variety')}) * smoothstep(0.0,0.11,min(f,1.0-f));
-    s.root = vec3f(x, 0.94 + ${c.n('rise')}*sin(x*1.75 + clock*0.62) + sin(a)*orbit, cos(a)*orbit + 0.24*sin(x*2.3-clock));
+    s.root = vec3f(x, 0.94 + ${c.n('rise')}*sin(x*1.75 + loopSpin(sp*0.62)) + sin(a)*orbit, cos(a)*orbit + 0.24*sin(x*2.3-loopSpin(sp)));
     s.p = s.root + vec3f(0.0,-cos(PI*t)*radius,0.0);
     s.radius = radius * max(0.0,sin(t*PI));
     s.flat = -2.0; // polar normals in apparition_strip
@@ -165,25 +165,25 @@ const orbit: NodeDef = {
     const blade = c.v('mode') === 'blade', roots = c.v('mode') === 'roots';
     return `let v = (f32(strip)+0.5)/f32(u.stripCount);
     let r = hashU(strip+351u);
-    let clock = ${c.n('speed')} * u.phase;
+    let sp = ${c.n('speed')};
     let drive = ${c.n('drive')};
-    let angle = ${roots ? 'v*TAU + (t-0.5)*(0.08+0.74*r)' : blade ? 't*4.2+v*TAU+clock' : 't*TAU'};
+    let angle = ${roots ? 'v*TAU + (t-0.5)*(0.08+0.74*r)' : blade ? 't*4.2+v*TAU+loopSpin(sp)' : 't*TAU'};
     let d = ${roots ? '0.74 + 0.1*r' : blade ? '0.15 + 0.9*t' : '0.08 + 0.92*v'};
-    let twist = ${c.n('curl')} * (0.91 + 0.38*sin(clock) + 0.3*drive*u.strain);
+    let twist = ${c.n('curl')} * (0.91 + 0.38*sin(loopSpin(sp)) + 0.3*drive*u.strain);
     let phase = ${roots ? '0.0' : 'v*TAU'};
-    let wave = sin(2.0*angle + clock + phase);
+    let wave = sin(2.0*angle + loopSpin(sp) + phase);
     let span = ${c.n('span')}*d*(1.0+0.13*twist*wave);
-    var p = vec3f(cos(angle)*span, sin(angle)*span, span*twist*0.53*cos(angle*3.0+clock+phase));
-    p = rotY(p, ${c.n('tilt')} + twist*0.9*sin(phase+clock*0.65));
-    p = rotZ(p, ${c.n('peel')}*phase+0.3*clock);
+    var p = vec3f(cos(angle)*span, sin(angle)*span, span*twist*0.53*cos(angle*3.0+loopSpin(sp)+phase));
+    p = rotY(p, ${c.n('tilt')} + twist*0.9*sin(phase+loopSpin(sp*0.65)));
+    p = rotZ(p, ${c.n('peel')}*phase+loopSpin(sp*0.3));
 ${roots ? `    let branch = (t-0.5) * ${c.n('fracture')};
-    p += branch * (vec3f(sin(r*125.0),cos(r*35.0),sin(clock+r*12.0)) +
-      0.24*vec3f(sin(16.0*t+clock+r*22.0),cos(11.0*t+clock+r),sin(26.0*t+clock+r*52.0)));` : ''}
+    p += branch * (vec3f(sin(r*125.0),cos(r*35.0),sin(loopSpin(sp)+r*12.0)) +
+      0.24*vec3f(sin(16.0*t+loopSpin(sp)+r*22.0),cos(11.0*t+loopSpin(sp)+r),sin(26.0*t+loopSpin(sp)+r*52.0)));` : ''}
     s.root = vec3f(0.0,1.04,0.0);
     s.p = s.root + p;
     s.radius = ${c.n('radius')}*0.001 * ${blade ? '(0.62+0.36*wave)*pow(max(0.0,sin(PI*t)),0.52)*(1.0+drive*u.audio.y)' : roots ? '(0.18+0.9*r)*sin(PI*t)' : '(0.85+0.15*wave)'};
     s.flat = ${blade ? '0.55 + 0.31*wave' : '0.0'};
-    let front = pow(max(0.0,cos(angle - 2.5*clock + phase)),10.0);
+    let front = pow(max(0.0,cos(angle - loopSpin(sp*2.5) + phase)),10.0);
     s.glow = ${c.col('tint')} * ${c.n('charge')} * (0.08 + front*(0.68+drive*(u.audio.w+snare())));`;
   },
 };

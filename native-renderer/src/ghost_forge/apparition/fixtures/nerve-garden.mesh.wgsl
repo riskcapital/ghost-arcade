@@ -9,23 +9,23 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     {
     let v = (f32(strip)+0.5)/f32(u.stripCount);
     let r = hashU(strip+351u);
-    let clock = param(4u) * u.phase;
+    let sp = param(4u);
     let drive = param(5u);
     let angle = t*TAU;
     let d = 0.08 + 0.92*v;
-    let twist = 0.68 * (0.91 + 0.38*sin(clock) + 0.3*drive*u.strain);
+    let twist = 0.68 * (0.91 + 0.38*sin(loopSpin(sp)) + 0.3*drive*u.strain);
     let phase = v*TAU;
-    let wave = sin(2.0*angle + clock + phase);
+    let wave = sin(2.0*angle + loopSpin(sp) + phase);
     let span = 1.04*d*(1.0+0.13*twist*wave);
-    var p = vec3f(cos(angle)*span, sin(angle)*span, span*twist*0.53*cos(angle*3.0+clock+phase));
-    p = rotY(p, 0.05 + twist*0.9*sin(phase+clock*0.65));
-    p = rotZ(p, param(1u)*phase+0.3*clock);
+    var p = vec3f(cos(angle)*span, sin(angle)*span, span*twist*0.53*cos(angle*3.0+loopSpin(sp)+phase));
+    p = rotY(p, 0.05 + twist*0.9*sin(phase+loopSpin(sp*0.65)));
+    p = rotZ(p, param(1u)*phase+loopSpin(sp*0.3));
 
     s.root = vec3f(0.0,1.04,0.0);
     s.p = s.root + p;
     s.radius = param(0u)*0.001 * (0.85+0.15*wave);
     s.flat = 0.0;
-    let front = pow(max(0.0,cos(angle - 2.5*clock + phase)),10.0);
+    let front = pow(max(0.0,cos(angle - loopSpin(sp*2.5) + phase)),10.0);
     s.glow = paramColor(2u) * param(3u) * (0.08 + front*(0.68+drive*(u.audio.w+snare())));
     }
     return s;
@@ -37,25 +37,25 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     {
     let v = (f32(strip)+0.5)/f32(u.stripCount);
     let r = hashU(strip+351u);
-    let clock = 0.26 * u.phase;
+    let sp = 0.26;
     let drive = 0.85;
     let angle = v*TAU + (t-0.5)*(0.08+0.74*r);
     let d = 0.74 + 0.1*r;
-    let twist = 0.68 * (0.91 + 0.38*sin(clock) + 0.3*drive*u.strain);
+    let twist = 0.68 * (0.91 + 0.38*sin(loopSpin(sp)) + 0.3*drive*u.strain);
     let phase = 0.0;
-    let wave = sin(2.0*angle + clock + phase);
+    let wave = sin(2.0*angle + loopSpin(sp) + phase);
     let span = param(6u)*d*(1.0+0.13*twist*wave);
-    var p = vec3f(cos(angle)*span, sin(angle)*span, span*twist*0.53*cos(angle*3.0+clock+phase));
-    p = rotY(p, 0.05 + twist*0.9*sin(phase+clock*0.65));
-    p = rotZ(p, 0.72*phase+0.3*clock);
+    var p = vec3f(cos(angle)*span, sin(angle)*span, span*twist*0.53*cos(angle*3.0+loopSpin(sp)+phase));
+    p = rotY(p, 0.05 + twist*0.9*sin(phase+loopSpin(sp*0.65)));
+    p = rotZ(p, 0.72*phase+loopSpin(sp*0.3));
     let branch = (t-0.5) * param(7u);
-    p += branch * (vec3f(sin(r*125.0),cos(r*35.0),sin(clock+r*12.0)) +
-      0.24*vec3f(sin(16.0*t+clock+r*22.0),cos(11.0*t+clock+r),sin(26.0*t+clock+r*52.0)));
+    p += branch * (vec3f(sin(r*125.0),cos(r*35.0),sin(loopSpin(sp)+r*12.0)) +
+      0.24*vec3f(sin(16.0*t+loopSpin(sp)+r*22.0),cos(11.0*t+loopSpin(sp)+r),sin(26.0*t+loopSpin(sp)+r*52.0)));
     s.root = vec3f(0.0,1.04,0.0);
     s.p = s.root + p;
     s.radius = 1.1*0.001 * (0.18+0.9*r)*sin(PI*t);
     s.flat = 0.0;
-    let front = pow(max(0.0,cos(angle - 2.5*clock + phase)),10.0);
+    let front = pow(max(0.0,cos(angle - loopSpin(sp*2.5) + phase)),10.0);
     s.glow = vec3f(0.4762, 0.6524, 0.1701) * 0.28 * (0.08 + front*(0.68+drive*(u.audio.w+snare())));
     }
     return s;

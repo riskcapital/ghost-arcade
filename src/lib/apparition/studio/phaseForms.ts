@@ -32,10 +32,10 @@ const layouts = {
     let cz = f32(k/5u%5u)-2.;
     let tier = f32(k/25u);
     let column = k%25u;
-    let swell = sin(clock*.58+cx*.83+cz*.61);
+    let swell = sin(loopSpin(sp*.58)+cx*.83+cz*.61);
     let rise = 2.05+1.35*swell+1.15*hashU(column+417u)+beat*.7;
     let grow = select(clamp(rise-tier,0.,1.),1.,tier<.5);
-    let ripple = .5+.5*sin(clock*1.7-(cx+cz)*.74+tier*.66);
+    let ripple = .5+.5*sin(loopSpin(sp*1.7)-(cx+cz)*.74+tier*.66);
     let storey = .5;
     let lift = tier*(storey+burst*(.05+.09*r)*(.4+ripple)*(1.+pressure));
     let split = smoothstep(.9,1.25,wave*.55+cut+r*.3-.25+beat*.3);
@@ -45,8 +45,8 @@ const layouts = {
     let whole = vec3f(.18,storey*.92*grow,.18);
     let share = mix(intact,.47*mix(1.,.38+.55*hashU(id+551u),split),open);
     let local = select(child*whole*.26*open*(1.+split*(.55+r)),vec3f(0.),wire);
-    let twist = (tier*.19+.06*cz)*(.35+.65*ripple)*(.6+burst)+clock*.05;
-    let spin = vec3f(0.,clock*.09+.3,0.);
+    let twist = (tier*.19+.06*cz)*(.35+.65*ripple)*(.6+burst)+loopSpin(sp*.05);
+    let spin = vec3f(0.,loopSpin(sp*.09)+.3,0.);
     let socket = vec3f(cx*.33,lift+whole.y*.5-1.12,cz*.33);
     let pos = rot3(socket+rotY(local,twist),spin);
     let turn = vec3f(0.,twist+spin.y,0.);
@@ -56,8 +56,8 @@ const layouts = {
     let x = f32(k%23u)-11.;
     let z = f32(k/23u)-8.;
     let location = vec3f(x*.142,0.,(z+.5*f32(k%2u))*.162);
-    let crest = sin(4.*location.x+2.3*location.z-clock*2.+sin(clock+location.z*4.));
-    let echo = cos(7.*length(location-vec3f(.45*sin(clock),0.,0.))-clock*3.);
+    let crest = sin(4.*location.x+2.3*location.z-loopSpin(sp*2.)+sin(loopSpin(sp)+location.z*4.));
+    let echo = cos(7.*length(location-vec3f(.45*sin(loopSpin(sp)),0.,0.))-loopSpin(sp*3.));
     let height = .18+(.54+.3*crest+.21*echo)*(.62+cut*.61+beat*.62);
     let pos = location + vec3f(0.,height*.5-.59+select(0.,burst*(.25+wave),wire),0.);
     let dims = vec3f(.178,height+.022,.178);
@@ -66,32 +66,34 @@ const layouts = {
   equinox: { label: 'Counterweights', count: 156, code: `
     let ring = f32(k/39u);
     let dir = select(-1.,1.,k/39u%2u==0u);
-    let a = TAU*f32(k%39u)/39.+clock*dir*(.21+ring*.11);
-    let lift = .36*sin(clock+ring*1.7)+ring*.77-.85+clock*.32;
-    let radius = .34+ring*.22+burst*.26*cos(a*3.-clock)+beat*.11;
-    let pos = rotY(vec3f(radius*cos(a),radius*sin(a),.07*sin(5.*a+clock)),lift);
-    let turn = vec3f(.24*sin(clock*2.+a*4.),lift,a-PI*.5);
+    let a = TAU*f32(k%39u)/39.+loopSpin(sp*dir*(.21+ring*.11));
+    let lift = .36*sin(loopSpin(sp)+ring*1.7)+ring*.77-.85+loopSpin(sp*.32);
+    let radius = .34+ring*.22+burst*.26*cos(a*3.-loopSpin(sp))+beat*.11;
+    let pos = rotY(vec3f(radius*cos(a),radius*sin(a),.07*sin(5.*a+loopSpin(sp))),lift);
+    let turn = vec3f(.24*sin(loopSpin(sp*2.)+a*4.),lift,a-PI*.5);
     let dim = .047+.026*ring;
-    let dims = vec3f(dim,.08+cut*(.14+.11*cos(6.*a+clock*dir))+.14*pressure,dim);
+    let dims = vec3f(dim,.08+cut*(.14+.11*cos(6.*a+loopSpin(sp*dir)))+.14*pressure,dim);
     let visible = select((r<.78),(r>.62),wire);` },
   loop: { label: 'Half twist', count: 192, code: `
-    let a = TAU*f32(k)/64.+clock*.45;
+    // The twist turns at half the ring's rate: one shared slow turn keeps both whole per loop.
+    let slow = loopSpin(sp*.225);
+    let a = TAU*f32(k)/64.+2.*slow;
     let row = select(1.,0.,k>=128u);
-    let tilt = a*.5+clock*.77;
+    let tilt = TAU*f32(k)/128.+slow+loopSpin(sp*.77);
     let w = row*(.154+burst*.22);
-    let radius = .84+w*cos(tilt)+.09*cos(a*3.+clock);
-    let pos = vec3f(radius*cos(a),w*sin(tilt)+.28*sin(a*2.+clock),radius*sin(a));
+    let radius = .84+w*cos(tilt)+.09*cos(a*3.+loopSpin(sp));
+    let pos = vec3f(radius*cos(a),w*sin(tilt)+.28*sin(a*2.+loopSpin(sp)),radius*sin(a));
     let turn = vec3f(PI*.5,-a,0.);
     let dim = .105+cut*.11+.04*beat;
     let dims = vec3f(dim,.046+.025*wave,dim);
     let visible = select((r<.82),(r>.66),wire);` },
   vault: { label: 'Relay tunnel', count: 252, code: `
-    let f = fract(f32(k/18u)/14.+clock*.12);
+    let f = fract(f32(k/18u)/14.+loopCount(sp*.12));
     let depth = 10.*f-7.55;
-    let a = TAU*f32(k%18u)/18.+.4*sin(depth*.87+clock)+clock*.31;
-    let radius = 1.03+burst*.4*cos(a*3.+clock+depth)+.12*beat;
-    let pos = vec3f(radius*cos(a)+.42*sin(.86*depth+clock),radius*sin(a)+.2*cos(depth+clock),depth);
-    let turn = vec3f(.18*cos(depth+clock),0.,a-PI*.5);
+    let a = TAU*f32(k%18u)/18.+.4*sin(depth*.87+loopSpin(sp))+loopSpin(sp*.31);
+    let radius = 1.03+burst*.4*cos(a*3.+loopSpin(sp)+depth)+.12*beat;
+    let pos = vec3f(radius*cos(a)+.42*sin(.86*depth+loopSpin(sp)),radius*sin(a)+.2*cos(depth+loopSpin(sp)),depth);
+    let turn = vec3f(.18*cos(depth+loopSpin(sp)),0.,a-PI*.5);
     let size = smoothstep(0.,.11,min(f,1.-f));
     let dims = vec3f(.34,.12+cut*.27+.22*pressure,.51)*size;
     let visible = select((r<.64),(r>.46),wire);` },
@@ -132,9 +134,9 @@ const cells: NodeDef = {
     let d = id % ${children}u;
     let geometry = ${c.n('geometry')};
     let r = hashU(k+131u);
-    let clock = u.phase*${c.n('speed')};
+    let sp = ${c.n('speed')};
     let beat = ${c.n('drive')}*(.48*u.strain+.34*kick());
-    let wave = .5+.5*cos(clock*1.9+f32(k%5u)*.61+f32(k/5u%5u)*1.08+f32(k/25u)*.48+r);
+    let wave = .5+.5*cos(loopSpin(sp*1.9)+f32(k%5u)*.61+f32(k/5u%5u)*1.08+f32(k/25u)*.48+r);
     let pressure = min(1.,wave*.72+beat);
     let burst = ${c.n('burst')};
     let cut = ${c.n('cut')};
@@ -174,25 +176,25 @@ const pods: NodeDef = {
     // Stream: pods braid round a trefoil facing the camera, moons trail behind.
     const place = stream ? `
     let lag = select(0.,f32(j)*(.0095+.0045*seed),moon);
-    let ride = fract(f32(k)/f32(${count})+r*.012+clock*.034)-lag;
+    let ride = fract(f32(k)/f32(${count})+r*.012+loopCount(sp*.034))-lag;
     let a = TAU*ride;
     let lobe = 1.+.42*cos(3.*a);
     let reach = ${c.n('spread')}*(1.+.1*pressure);
     let knotP = vec3f(lobe*cos(2.*a),.6*lobe*sin(2.*a),.5*sin(3.*a))*reach;
-    let swell = pow(.5+.5*sin(TAU*ride*3.-clock*2.3),6.)*(.45+pressure);
+    let swell = pow(.5+.5*sin(TAU*ride*3.-loopSpin(sp*2.3)),6.)*(.45+pressure);
     let radius = ${c.n('size')}*(.42+.76*r*r+.14*pressure)*(1.+.3*swell);
     let away = normalize(vec3f(knotP.x,knotP.y,0.)+vec3f(.0001,0.,0.));
-    let theta = r*TAU+a*2.+clock*.4+select(0.,f32(j)*.95+clock*1.2,moon);
+    let theta = r*TAU+a*2.+loopSpin(sp*.4)+select(0.,f32(j)*.95+loopSpin(sp*1.2),moon);
     let tube = reach*(.04+.1*r)*(1.+.9*swell)+select(0.,radius*(.75+.09*f32(j)),moon);
     let home = vec3f(0.,1.1,0.)+knotP+(away*cos(theta)+vec3f(0.,0.,sin(theta)))*tube;
     let fade = 1.-f32(j)/14.;` : `
     let ride = f32(k)/f32(${count});
-    let a = f32(k)*2.399963+clock*.32;
-    let swell = .5+.5*sin(a*3.-clock*1.65);
-    let axis = vec3f(cos(a),sin(a),sin(a*2.+clock));
+    let a = f32(k)*2.399963+loopSpin(sp*.32);
+    let swell = .5+.5*sin(a*3.-loopSpin(sp*1.65));
+    let axis = vec3f(cos(a),sin(a),sin(a*2.+loopSpin(sp)));
     let orbit = ${c.n('spread')}*(.38+sqrt((f32(k)+.5)/f32(${count}))*.93+.12*(2.*swell-1.)+.13*pressure);
     let radius = ${c.n('size')}*(.42+.76*r*r+.14*pressure);
-    let phi = f32(strip)*2.399963+clock*(.52+r);
+    let phi = f32(strip)*2.399963+loopSpin(sp*(.52+r));
     let tilt = 2.*hashU(strip+351u)-1.;
     let belt = sqrt(max(0.,1.-tilt*tilt));
     let home = vec3f(0.,1.1,0.)+axis*vec3f(1.25,.79,.65)*orbit
@@ -201,7 +203,7 @@ const pods: NodeDef = {
     return `let k = strip/13u;
     let j = strip%13u;
     let moon = j!=0u;
-    let clock = u.phase*${c.n('speed')};
+    let sp = ${c.n('speed')};
     let r = hashU(k+31u);
     let seed = hashU(strip+783u);
     let drive = ${c.n('drive')};
@@ -268,9 +270,13 @@ function chaseCode(c: EmitContext, id: string, where: string, glow: string, stra
     let count = max(u.stripCount/per,1u);
     let tempo = select(120.,u.transients.w,u.transients.w>30.);
     let raw = u.time*tempo/60.;
-    let beats = select(raw,round(raw-u.transients.z)+u.transients.z,u.transients.w>30.);
-    let steps = beats*${c.n('rate')};
+    let rate = ${c.n('rate')};
+    // Inside a Perfect Loop the beats and steps run a whole number per loop.
+    let beats = select(select(raw,round(raw-u.transients.z)+u.transients.z,u.transients.w>30.),loopBeats(tempo/60.),loopOn());
+    let steps = select(beats*rate,loopBeats(tempo/60.*rate),loopOn());
+    let perLoop = select(0.,round(tempo/60.*rate*u.loopInfo.x),loopOn());
     let head = floor(steps);
+    let wrapSteps = u32(perLoop);
     let ease = steps-head;
     let trail = max(${c.n('trail')},.05);
     let heads = u32(clamp(round(${c.n('heads')}),1.,4.));
@@ -286,7 +292,8 @@ function chaseCode(c: EmitContext, id: string, where: string, glow: string, stra
     for (var h = 0u; h < 4u; h++) {
       if (h >= heads) { break; }
       for (var i = 0u; i < 13u; i++) {
-        let n = u32(max(head-f32(i),0.));
+        // Inside a loop the step count wraps to the loop's own steps (integer arithmetic, so it is exact).
+        let n = select(u32(max(head-f32(i),0.)),(u32(head)%wrapSteps+wrapSteps*4u-i%wrapSteps)%wrapSteps,wrapSteps>0u);
         var at = 0u;
         ${routeCode}
         let age = f32(i)+ease;
@@ -307,16 +314,19 @@ function chaseCode(c: EmitContext, id: string, where: string, glow: string, stra
     if (sourceId == 2u) { dist = f32((e+count-u32(head)%count)%count)/f32(count)*reach; }
     let ring = exp(-pow((dist-front)/(.06+.04*reach),2.))*exp(-dist*${c.n('falloff')});
     let ripple = ${c.n('wave')}*(.35+u.audio.y)*(1.+kick())*ring;
-    let bar = floor(beats/4.);
-    let flare = select(0.,1.,hashU(u32(bar)*31u+7u)<${c.n('burst')});
-    let spot = vec3f(hashU(u32(bar)+3u)-.5,hashU(u32(bar)+9u)-.5,hashU(u32(bar)+17u)-.5)*vec3f(2.4,1.4,1.)+vec3f(0.,1.1,0.);
+    // Bars as whole numbers; inside a loop they wrap to the loop's own bars.
+    let beatI = u32(max(floor(beats),0.));
+    let barsPerLoop = u32(max(floor(perLoop/max(rate,.001)/4.),0.));
+    let barI = select(beatI/4u,(beatI/4u)%max(barsPerLoop,1u),barsPerLoop>0u);
+    let flare = select(0.,1.,hashU(barI*31u+7u)<${c.n('burst')});
+    let spot = vec3f(hashU(barI+3u)-.5,hashU(barI+9u)-.5,hashU(barI+17u)-.5)*vec3f(2.4,1.4,1.)+vec3f(0.,1.1,0.);
     let cluster = flare*exp(-dot(${where}-spot,${where}-spot)/.18)*exp(-fract(beats/4.)*3.);
     // The wave lights a sphere only near its crest; elsewhere the glass catches it.
     let lit = (light*${c.n('gain')}+cluster*1.4+max(ripple-.28,0.)*2.2)*select(1.,.45,sub!=0u);
-    let flick = step(1.-${c.n('sparkle')}*u.audio.w*1.6,hashU(${id}*31u+u32(u.time*24.)))*min(lit,1.);
+    let flick = step(1.-${c.n('sparkle')}*u.audio.w*1.6,hashU(${id}*31u+u32(max(loopTime(),0.)*24.)))*min(lit,1.);
     let total = lit;
     let peak = max(${glow}.x,max(${glow}.y,${glow}.z));
-    let mixT = .5+.5*cos(travel*.37+beats*.11);
+    let mixT = .5+.5*cos(travel*.37);
     let tone = mix(${c.col('colorA')},${c.col('colorB')},mixT);
     let own = select(tone,${glow}/max(peak,.02),peak>.02);
     let hue = mix(tone,own,${c.n('own')});
@@ -471,23 +481,27 @@ fn cityLot_${id}(lot: u32) -> CityLot_${id} {
     let layoutId = cityLayout_${id}();${layout}
     // City width and depth: lots outside the chosen share stand empty.
     keep *= step(abs(cx-${halfC}),${c.n('coreWidth')}*${(cols / 2).toFixed(1)}+.01)*step(cz+.5,${c.n('coreDepth')}*${rows}.+.01);
-    let clock = u.phase*${c.n('speed')};
+    let sp = ${c.n('speed')};
     let beat = ${c.n('drive')}*(.5*u.strain+.35*kick());
     // A morph wave rolls across the plan: each lot's era turns as it passes.
     let front = dot(vec2f(x,z),vec2f(.6,.8))*.05*${c.n('wave')};
-    let life = clock*(.02+.09*${c.n('rebuild')})+front+hashU(lot+71u)*.3+8.;
-    let era = floor(life);
+    let rate = sp*(.02+.09*${c.n('rebuild')});
+    let life = loopCount(rate)+front+hashU(lot+71u)*.3+8.;
+    // Inside a loop the eras wrap to the loop's own count, so the last frame meets the first.
+    let perLoop = loopCycles(rate);
+    let era = loopWrap(floor(life),perLoop);
     let age = fract(life);
     let e = u32(era);
+    let ePrev = u32(loopWrap(floor(life)-1.,perLoop));
     let district = u32(floor(cx/4.))+u32(floor(cz/4.))*97u+${Number(c.v('seed'))}u*7919u;
     let now = cityArch_${id}(hashU(district*97u+e*131u));
-    let was = cityArch_${id}(hashU(district*97u+(e-1u)*131u));
+    let was = cityArch_${id}(hashU(district*97u+ePrev*131u));
     let blend = smoothstep(0.,.35,age);
     let form = hashU(lot*7u+e*131u+3u);
     let rebuilds = hashU(lot+e*7u+5u)<.35;
     let standing = select(1.,smoothstep(0.,.14,age)*(1.-smoothstep(.9,1.,age)),rebuilds);
     let height = mix(was[3],now[3],blend);
-    o.reach = ${c.n('height')}*(.14+.86*mix(.4,core,${c.n('downtown')}))*(.35+.9*form*form)*height*(1.+.12*sin(clock*.7+form*6.283)+.14*beat);
+    o.reach = ${c.n('height')}*(.14+.86*mix(.4,core,${c.n('downtown')}))*(.35+.9*form*form)*height*(1.+.12*sin(loopSpin(sp*.7)+form*6.283)+.14*beat);
     o.tiers = ${TIERS}.*standing;
     o.foot = min(pitch*(.5+.32*hashU(lot*13u+e*7u))*mix(was[4],now[4],blend),pitch*.95);
     o.setback = mix(was[0],now[0],blend);
@@ -507,14 +521,14 @@ fn cityLot_${id}(lot: u32) -> CityLot_${id} {
     o.landmark = select(0.,1.,u32(cx)%4u==1u && u32(cz)%4u==1u && hashU(district*3u+11u)<${c.n('landmarks')});
     return o;
 }
-fn cityTier_${id}(L: CityLot_${id}, tier: f32, sub: u32, clock: f32) -> CityBox_${id} {
+fn cityTier_${id}(L: CityLot_${id}, tier: f32, sub: u32, sp: f32) -> CityBox_${id} {
     var o: CityBox_${id};
     let storey = L.reach/${TIERS}.;
     let grow = clamp(L.tiers-tier,0.,1.);
     let foot = L.foot*(1.-min(L.setback*.62*tier/${TIERS}.,.8));
-    let ripple = sin(clock*1.3-L.row*.5+tier*.9+L.form*4.);
+    let ripple = sin(loopSpin(sp*1.3)-L.row*.5+tier*.9+L.form*4.);
     let shift = vec3f(cos(L.form*9.+tier),0.,sin(L.form*7.+tier*1.3))*${c.n('slide')}*foot*.22*ripple;
-    let turn = L.turn+(tier*.13*(L.form-.5)+.05*ripple)*${c.n('twist')}*3.+L.twist*tier*.34*sin(clock*.21+L.form*6.283);
+    let turn = L.turn+(tier*.13*(L.form-.5)+.05*ripple)*${c.n('twist')}*3.+L.twist*tier*.34*sin(loopSpin(sp*.21)+L.form*6.283);
     let cl = L.cluster;
     let corner = vec3f(f32(sub&1u)*2.-1.,0.,f32(sub>>1u)*2.-1.);
     let cellH = mix(1.,.55+.9*hashU(u32(L.form*9999.)+sub*7u+u32(tier)*13u),cl);
@@ -594,7 +608,7 @@ const city: NodeDef = {
     const part = String(c.v('part'));
     // Every pass shares one plan, so each one takes the city's wires, read or not.
     for (const p of city.params) if (p.kind === 'number') c.n(p.key); else if (p.kind === 'color') c.col(p.key);
-    const head = `let clock = u.phase*${c.n('speed')};
+    const head = `let sp = ${c.n('speed')};
     let beat = ${c.n('drive')}*(.5*u.strain+.35*kick());`;
     if (part === 'sprawl') {
       const n = plan.sprawl;
@@ -629,20 +643,21 @@ const city: NodeDef = {
       let peaks = .18+.6*exp(-(x*x+(z-zc)*(z-zc))/(depthM*depthM*.5+30.))
         +${c.n('boroughs')}*(clamp(towns,0.,1.)*.55*exp(-((x-26.)*(x-26.)+(z-zc+14.)*(z-zc+14.))/260.)+clamp(towns-1.,0.,1.)*.45*exp(-((x+24.)*(x+24.)+(z-zc+34.)*(z-zc+34.))/320.)
         +clamp(towns-2.,0.,1.)*.35*exp(-((x-8.)*(x-8.)+(z-zc-30.)*(z-zc-30.))/200.)+clamp(towns-3.,0.,1.)*.3*exp(-((x+40.)*(x+40.)+(z-zc+4.)*(z-zc+4.))/260.));
-      let life = clock*(.015+.06*${c.n('rebuild')})+dot(vec2f(x,z),vec2f(.6,.8))*.03*${c.n('wave')}+hb*.3+8.;
+      let rate = sp*(.015+.06*${c.n('rebuild')});
+      let life = loopCount(rate)+dot(vec2f(x,z),vec2f(.6,.8))*.03*${c.n('wave')}+hb*.3+8.;
       let age = fract(life);
-      let era = u32(floor(life));
+      let era = u32(loopWrap(floor(life),loopCycles(rate)));
       let form = hashU(index*13u+era*131u);
       let standing = select(1.,smoothstep(0.,.12,age)*(1.-smoothstep(.92,1.,age)),hashU(index+era*5u)<.25);
-      let reach = ${c.n('height')}*peaks*(.25+1.1*form*form)*standing*(1.+.1*sin(clock*.6+form*6.283)+.12*beat);
+      let reach = ${c.n('height')}*peaks*(.25+1.1*form*form)*standing*(1.+.1*sin(loopSpin(sp*.6)+form*6.283)+.12*beat);
       let dir = select(1.,select(-1.,1.,hashU(district*5u+1u+${Number(c.v('seed'))}u)<.5),space);
       let foot = ps*(.42+.4*hashU(index+3u));
       b.center = vec3f(x,select(0.,dir*${c.n('gap')}*.5,space)+dir*reach*.5,z);
-      b.rotation = vec3f(0.,(hashU(district+9u)-.5)*.5*${c.n('twist')}+.05*sin(clock*.2+form*6.),0.);
+      b.rotation = vec3f(0.,(hashU(district+9u)-.5)*.5*${c.n('twist')}+.05*sin(loopSpin(sp*.2)+form*6.),0.);
       b.size = select(vec3f(0.),vec3f(foot,reach,foot*(.7+.6*hashU(index+4u))),inside && !inner && !bay && !east && !harbor && reach>.05);
       let lamp = step(1.-${c.n('farLights')}*.35,hashU(index*3u+era));
       let tone = mix(cityTone_${id}(0u),cityTone_${id}(1u),step(1.-${c.n('coolShare')},hashU(index+11u)));
-      b.glow = vec3f(.006,.008,.014)*(.3+beat)+tone*lamp*.06*(.6+.4*sin(clock*.25+hb*40.));
+      b.glow = vec3f(.006,.008,.014)*(.3+beat)+tone*lamp*.06*(.6+.4*sin(loopSpin(sp*.25)+hb*40.));
     }
     b.root = b.center;`;
     }
@@ -666,7 +681,7 @@ const city: NodeDef = {
     let tier = f32(cell%${TIERS}u);
     let L = cityLot_${id}(lot);
     let sub = select(0u,(w+cell)%4u,L.cluster>.5);
-    let B = cityTier_${id}(L,tier,sub,clock);
+    let B = cityTier_${id}(L,tier,sub,sp);
     let solid = L.frame<.5 || hashU(cell*7u+3u)>.55;
     let show = L.keep>.5 && B.grow>.01 && L.landmark<.5 && solid;
     // Two floors per face; most panes dark, some lit warm or cool.
@@ -679,9 +694,9 @@ const city: NodeDef = {
     b.center = B.c+rotY(local,B.turn);
     b.rotation = vec3f(0.,B.turn-face*PI*.5,0.);
     b.size = select(vec3f(0.),vec3f(.012,B.s.y*.2,span*.78),show);
-    let swap = u32(floor(clock*.06+hashU(index+19u)*7.));
+    let swap = u32(loopWrap(floor(loopCount(sp*.06)+hashU(index+19u)*7.),loopCycles(sp*.06)));
     let on = hashU(index*3u+swap*977u+u32(L.era)*61u)<${c.n('lit')};
-    let flick = select(1.,step(.4,hashU(index+u32(u.time*9.))),hashU(index+u32(u.time*.7)*31u)<${c.n('flicker')}*.08);
+    let flick = select(1.,step(.4,hashU(index+u32(max(loopTime(),0.)*9.))),hashU(index+u32(max(loopTime(),0.)*.7)*31u)<${c.n('flicker')}*.08);
     let tone = mix(cityTone_${id}(0u),cityTone_${id}(1u),step(1.-${c.n('coolShare')},hashU(lot*17u+w)));
     b.glow = tone*select(0.,.85,on)*flick*B.grow;
     b.center.y += b.size.y*.5*L.dir;
@@ -693,9 +708,9 @@ const city: NodeDef = {
     let lot = ((cell/${TIERS}u)*${plan.prime}u)%${plan.lots}u;
     var L = cityLot_${id}(lot);
     L.cluster = 0.;
-    let B = cityTier_${id}(L,tier,0u,clock);
+    let B = cityTier_${id}(L,tier,0u,sp);
     // Outline cages: twelve edges per storey that assemble and dissolve in turn.
-    let build = smoothstep(.15,.85,.5+.5*sin(clock*.45+tier*.8+L.form*6.283+L.row*.2)+.3*beat);
+    let build = smoothstep(.15,.85,.5+.5*sin(loopSpin(sp*.45)+tier*.8+L.form*6.283+L.row*.2)+.3*beat);
     let axis = edge/4u;
     let s1 = f32(edge&1u)*2.-1.;
     let s2 = f32((edge>>1u)&1u)*2.-1.;
@@ -721,8 +736,8 @@ const city: NodeDef = {
       let on = hashU(lot*5u+u32(L.era)*3u)<${c.n('crowns')}*.5 && L.frame<.5 && L.landmark<.5 && L.reach>${c.n('height')}*.4;
       let size = L.foot*(.85+.5*hashU(lot+9u))*smoothstep(.15,.3,L.age)*(1.-smoothstep(.82,.9,L.age));
       let reachOut = vec3f(hashU(lot+3u)-.5,0.,hashU(lot+4u)-.5)*L.foot*.9;
-      b.center = vec3f(L.base.x,top+(size*.5+.04+.05*sin(clock+L.form*6.283))*L.dir,L.base.z)+rotY(reachOut,L.turn);
-      b.rotation = vec3f(0.,L.turn+clock*.08*(hashU(lot+6u)-.5),0.);
+      b.center = vec3f(L.base.x,top+(size*.5+.04+.05*sin(loopSpin(sp)+L.form*6.283))*L.dir,L.base.z)+rotY(reachOut,L.turn);
+      b.rotation = vec3f(0.,L.turn+loopSpin(sp*.08*(hashU(lot+6u)-.5)),0.);
       b.size = select(vec3f(0.),vec3f(size,size*(.6+.5*hashU(lot+8u)),size),on && L.keep>.5 && size>.01);
       b.glow = cityTone_${id}(2u)*.015*(1.+beat);
     } else {
@@ -753,9 +768,9 @@ const city: NodeDef = {
     let storey = reach/${LANDMARK_TIERS}.;
     let grow = clamp(L.tiers*${LANDMARK_TIERS / TIERS}-tier,0.,1.);
     let foot = ${c.n('pitch')}*.8*(1.-.5*tier/${LANDMARK_TIERS}.);
-    let breathe = 1.+.08*sin(clock*1.1+tier*.7)+.1*beat;
+    let breathe = 1.+.08*sin(loopSpin(sp*1.1)+tier*.7)+.1*beat;
     b.center = L.base+vec3f(0.,(tier+.5)*storey*breathe*L.dir,0.);
-    b.rotation = vec3f(0.,L.turn+tier*.16*sin(clock*.2+L.form*6.283)+clock*.04,0.);
+    b.rotation = vec3f(0.,L.turn+tier*.16*sin(loopSpin(sp*.2)+L.form*6.283)+loopSpin(sp*.04),0.);
     b.size = select(vec3f(0.),vec3f(foot,storey*.9*grow,foot),valid && L.landmark>.5 && L.keep>.5 && grow>.01);
     b.glow = cityTone_${id}(2u)*select(0.,.18,u32(tier)%3u==2u)*(.5+beat);
     b.root = b.center;`;
@@ -767,7 +782,7 @@ const city: NodeDef = {
     let lot = cell/${TIERS}u;
     let tier = f32(cell%${TIERS}u);
     let L = cityLot_${id}(lot);
-    let B = cityTier_${id}(L,tier,sub,clock);
+    let B = cityTier_${id}(L,tier,sub,sp);
     let solid = L.frame<.5 || hashU(cell*7u+3u)>.55;
     let show = L.keep>.5 && B.grow>.01 && L.landmark<.5 && solid && (sub==0u || L.cluster>.03);
     b.center = B.c+vec3f(0.,B.s.y*.5*L.dir,0.);

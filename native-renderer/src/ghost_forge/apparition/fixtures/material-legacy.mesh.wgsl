@@ -16,11 +16,11 @@ fn mesh0(index: u32) -> BlockState {
     let cell = vec3f(f32(k % n), f32(k / n % n), f32(k / (n*n))) - vec3f(f32(n-1u)*0.5);
     let r = hashU(k + 131u);
     let drive = 0.85;
-    let clock = u.phase * 0.52;
-    let wave = 0.5 + 0.5*cos(1.6*clock + dot(cell,vec3f(0.61,1.08,0.48)) + 1.2*r);
+    let sp = 0.52;
+    let wave = 0.5 + 0.5*cos(loopSpin(sp*1.6) + dot(cell,vec3f(0.61,1.08,0.48)) + 1.2*r);
     let pressure = min(1.0, wave*0.72 + drive*(u.strain*0.34 + kick()*0.32));
     let split = smoothstep(0.79,1.14, pressure + 0.54 + r*0.3 - 0.28);
-    let turn = vec3f(0.12*sin(clock), clock*0.31, 0.0);
+    let turn = vec3f(0.12*sin(loopSpin(sp)), loopSpin(sp*0.31), 0.0);
     let dir = normalize(cell + vec3f(0.01));
     let socket = stepM * cell + dir * 0.22 * pressure * (0.2 + r);
     let sign3 = vec3f(f32(part & 1u), f32(part >> 1u & 1u), f32(part >> 2u & 1u))*2.0-1.0;
@@ -41,16 +41,16 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     // Thermal Beads (stream)
     {
     let r = hashU(strip + 73u);
-    let clock = u.phase * 0.52;
+    let sp = 0.52;
     let drive = 0.85;
-    let f = fract(hashU(strip+321u) + clock*0.057);
+    let f = fract(hashU(strip+321u) + loopCount(sp*0.057));
     let x = (f - 0.5)*4.8;
-    let a = f32(strip%3u) * (TAU/3.0) + x*2.1 - clock + r*0.8;
+    let a = f32(strip%3u) * (TAU/3.0) + x*2.1 - loopSpin(sp) + r*0.8;
     let orbit = 0.52 * (0.16+hashU(strip+309u)) * (0.74 + drive*u.strain);
-    let wave = 0.5+0.5*cos(3.2*x-clock*2.5+a*0.26);
+    let wave = 0.5+0.5*cos(3.2*x-loopSpin(sp*2.5)+a*0.26);
     let heat = smoothstep(0.78,1.31,wave*0.64+0.5+0.4*hashU(strip+711u)-0.27+drive*(0.3*kick()+0.2*u.audio.y));
     let radius = 0.16 * mix(1.0,0.075+1.15*r*r*r,0.96) * smoothstep(0.0,0.11,min(f,1.0-f));
-    s.root = vec3f(x, 0.94 + 0.31*sin(x*1.75 + clock*0.62) + sin(a)*orbit, cos(a)*orbit + 0.24*sin(x*2.3-clock));
+    s.root = vec3f(x, 0.94 + 0.31*sin(x*1.75 + loopSpin(sp*0.62)) + sin(a)*orbit, cos(a)*orbit + 0.24*sin(x*2.3-loopSpin(sp)));
     s.p = s.root + vec3f(0.0,-cos(PI*t)*radius,0.0);
     s.radius = radius * max(0.0,sin(t*PI));
     s.flat = -2.0; // polar normals in apparition_strip

@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "loop": "exact",
   "id": "nocturne-borough",
   "label": "Nocturne Borough",
   "author": "",

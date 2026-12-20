@@ -103,6 +103,8 @@ export function bundleDef(bundle: ApparitionBundle): GpuShaderDef {
     looks: m.looks.map((l) => ({ id: l.id, label: l.label, params: l.params })),
     nativeOnly: true,
     needsSource: false,
+    // Studio systems on loop-safe time export an exact Perfect Loop.
+    ...(m.loop === 'exact' ? { exactLoop: true } : {}),
     create: () => { throw new Error(`${m.label} is drawn by the native render core`); },
   };
 }

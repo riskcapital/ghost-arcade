@@ -43,7 +43,7 @@ pub(crate) fn prepare_test(device: &wgpu::Device, queue: &wgpu::Queue, spec: &Sp
         let mut report = None;
         for (frame, time) in [0.5f32, 2.0].into_iter().enumerate() {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Apparition test") });
-            let words = uniforms(spec, [time * spec.motion[0], spec.motion[1], spec.motion[2], spec.motion[4]], time, 1. / 60., [1., 0.4, 0.6, 1.], i as u32, mesh, frame as u32);
+            let words = uniforms(spec, [time * spec.motion[0], spec.motion[1], spec.motion[2], spec.motion[4]], time, 1. / 60., [1., 0.4, 0.6, 1.], i as u32, mesh, frame as u32, [0.0; 4]);
             kernel.dispatch(queue, &mut encoder, &words, mesh.count, "apparition-test");
             if frame == 1 && used > 0 {
                 report = Some(super::test_reduce::encode(device, &mut encoder, &kernel.mesh.vertices, used, (VERTEX_BYTES / 4) as u32));
@@ -92,7 +92,7 @@ pub(crate) fn test_render_full(device: &wgpu::Device, queue: &wgpu::Queue, spec:
         });
         for (frame, time) in [0.5f32, 2.0].into_iter().enumerate() {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Apparition test") });
-            let words = uniforms(spec, [time * spec.motion[0], spec.motion[1], spec.motion[2], spec.motion[4]], time, 1. / 60., [1., 0.4, 0.6, 1.], i as u32, mesh, frame as u32);
+            let words = uniforms(spec, [time * spec.motion[0], spec.motion[1], spec.motion[2], spec.motion[4]], time, 1. / 60., [1., 0.4, 0.6, 1.], i as u32, mesh, frame as u32, [0.0; 4]);
             kernel.dispatch(queue, &mut encoder, &words, mesh.count, "apparition-test");
             if frame == 1 && used > 0 {
                 encoder.copy_buffer_to_buffer(&kernel.mesh.vertices, 0, &readback, 0, bytes);

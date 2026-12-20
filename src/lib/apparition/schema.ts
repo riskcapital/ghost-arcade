@@ -380,6 +380,8 @@ export interface ApparitionManifest {
   looks: ApparitionLook[];
   stage: StageDecl;
   capabilities?: ApparitionCapability[];
+  /** 'exact' when every moving term snaps to a Perfect Loop period (studio/loopSafe.ts). */
+  loop?: 'exact';
   /** The signal bus's slots (signals.ts): live numbers settings follow through `{ "$sig": slot }`. */
   signals?: SignalSlot[];
 }
@@ -594,6 +596,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
       category: typeof raw.category === 'string' && raw.category ? raw.category.slice(0, 32) : 'Custom',
       tags: Array.isArray(raw.tags) ? raw.tags.filter((t: unknown) => typeof t === 'string').slice(0, 12) : [],
       meshes, glass, motion, controls, looks, stage, capabilities,
+      ...(raw.loop === 'exact' ? { loop: 'exact' as const } : {}),
       ...(signalCount ? { signals: normalizeSlots(raw.signals) } : {}),
     },
   };
