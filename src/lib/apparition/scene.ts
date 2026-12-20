@@ -474,6 +474,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
   });
   for (const sf of manifest.stage.surfaces ?? []) {
     if (!floorShown && sf.shape === 'plane') continue;
+    if (resolve<unknown>(sf.enabled, true) === false) continue;
     const mat = sf.material;
     const glow = mat ? num(mat.glow, 0) : 0;
     producers.push({

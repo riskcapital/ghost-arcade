@@ -223,6 +223,8 @@ export interface SurfaceDecl {
   rotation?: [number, number, number];
   spin?: Ref<number>;
   shadow?: boolean;
+  /** Drawn while true; a `$key` toggle control lets a layer switch the surface off. */
+  enabled?: Ref<boolean>;
   material?: MeshMaterial;
 }
 
@@ -778,6 +780,7 @@ function normalizeStage(
         return [];
       }
       refOk(`stage.surfaces[${i}].spin`, sf.spin, isNum);
+      refOk(`stage.surfaces[${i}].enabled`, sf.enabled, (v: unknown) => typeof v === 'boolean');
       const shape = sf.shape === 'plane' || sf.shape === 'sphere' ? sf.shape : 'cube';
       let material: MeshMaterial | undefined;
       if (isObject(sf.material)) {
@@ -802,6 +805,7 @@ function normalizeStage(
         ...(isVec3(sf.rotation) ? { rotation: sf.rotation } : {}),
         ...(sf.spin !== undefined ? { spin: sf.spin } : {}),
         ...(typeof sf.shadow === 'boolean' ? { shadow: sf.shadow } : {}),
+        ...(sf.enabled !== undefined ? { enabled: sf.enabled } : {}),
         ...(material ? { material } : {}),
       }];
     });
