@@ -3,7 +3,7 @@
   "id": "lichen-negative",
   "label": "Lichen Negative",
   "author": "",
-  "description": "A wind-torn herbarium of lichen, loose flax and vermilion roots. Move the photographic plate across the fibers or dissolve it into the sky.",
+  "description": "A wind-torn herbarium of lichen, loose flax and vermilion roots. Track the changing mass, glints or pigments with linked ink and X-ray windows.",
   "category": "Studio",
   "tags": [
     "studio"
@@ -174,111 +174,370 @@
       "kind": "toggle",
       "key": "plate",
       "label": "Plate",
-      "group": "Floating negative",
+      "group": "Blob tracking",
       "default": true
     },
     {
+      "kind": "select",
+      "key": "trackBy",
+      "label": "Track by",
+      "group": "Blob tracking",
+      "options": [
+        {
+          "value": "0",
+          "label": "Mass"
+        },
+        {
+          "value": "1",
+          "label": "Highlights"
+        },
+        {
+          "value": "2",
+          "label": "Pigment"
+        },
+        {
+          "value": "3",
+          "label": "Free float"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "kind": "select",
+      "key": "targets",
+      "label": "Targets",
+      "group": "Blob tracking",
+      "options": [
+        {
+          "value": "0",
+          "label": "1"
+        },
+        {
+          "value": "1",
+          "label": "2"
+        },
+        {
+          "value": "2",
+          "label": "3"
+        },
+        {
+          "value": "3",
+          "label": "4"
+        },
+        {
+          "value": "4",
+          "label": "5"
+        },
+        {
+          "value": "5",
+          "label": "6"
+        },
+        {
+          "value": "6",
+          "label": "7"
+        },
+        {
+          "value": "7",
+          "label": "8"
+        },
+        {
+          "value": "8",
+          "label": "9"
+        },
+        {
+          "value": "9",
+          "label": "10"
+        },
+        {
+          "value": "10",
+          "label": "11"
+        },
+        {
+          "value": "11",
+          "label": "12"
+        }
+      ],
+      "default": "4"
+    },
+    {
       "kind": "slider",
-      "key": "plateHeight",
-      "label": "Plate height",
-      "group": "Floating negative",
-      "min": 0.08,
-      "max": 1.4,
-      "step": 0.006599999999999999,
-      "default": 0.49
+      "key": "detectionFloor",
+      "label": "Detection floor",
+      "group": "Blob tracking",
+      "min": 0,
+      "max": 0.7,
+      "step": 0.0034999999999999996,
+      "default": 0.014
+    },
+    {
+      "kind": "slider",
+      "key": "trackingLag",
+      "label": "Tracking lag",
+      "group": "Blob tracking",
+      "min": 0,
+      "max": 1.5,
+      "step": 0.0075,
+      "default": 0.14
+    },
+    {
+      "kind": "slider",
+      "key": "fitToBlob",
+      "label": "Fit to blob",
+      "group": "Blob tracking",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.64
     },
     {
       "kind": "slider",
       "key": "plateX",
       "label": "Plate X",
-      "group": "Floating negative",
+      "group": "Blob tracking",
       "min": -1,
       "max": 1,
       "step": 0.01,
-      "default": 0.185
+      "default": 0
     },
     {
       "kind": "slider",
       "key": "plateY",
       "label": "Plate Y",
-      "group": "Floating negative",
+      "group": "Blob tracking",
       "min": -0.7,
       "max": 0.7,
       "step": 0.006999999999999999,
-      "default": -0.08
-    },
-    {
-      "kind": "slider",
-      "key": "plateWidthRatio",
-      "label": "Plate width ratio",
-      "group": "Floating negative",
-      "min": 0.15,
-      "max": 2,
-      "step": 0.009250000000000001,
-      "default": 0.62
+      "default": 0
     },
     {
       "kind": "slider",
       "key": "floatDistance",
       "label": "Float distance",
-      "group": "Floating negative",
+      "group": "Blob tracking",
       "min": 0,
       "max": 2,
       "step": 0.01,
-      "default": 0.41
+      "default": 0.54
     },
     {
       "kind": "slider",
       "key": "floatSpeed",
       "label": "Float speed",
-      "group": "Floating negative",
+      "group": "Blob tracking",
       "min": -2,
       "max": 2,
       "step": 0.02,
       "default": 0.49
     },
     {
-      "kind": "toggle",
-      "key": "landscape",
-      "label": "Landscape",
-      "group": "Landscape",
-      "default": true
+      "kind": "select",
+      "key": "windowShape",
+      "label": "Window shape",
+      "group": "Negative windows",
+      "options": [
+        {
+          "value": "0",
+          "label": "Square"
+        },
+        {
+          "value": "1",
+          "label": "Rectangle"
+        },
+        {
+          "value": "2",
+          "label": "Circle"
+        },
+        {
+          "value": "3",
+          "label": "Diamond"
+        },
+        {
+          "value": "4",
+          "label": "Hexagon"
+        },
+        {
+          "value": "5",
+          "label": "Mixed"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "kind": "slider",
+      "key": "plateHeight",
+      "label": "Plate height",
+      "group": "Negative windows",
+      "min": 0.025,
+      "max": 1.4,
+      "step": 0.006875,
+      "default": 0.177
+    },
+    {
+      "kind": "slider",
+      "key": "plateWidthRatio",
+      "label": "Plate width ratio",
+      "group": "Negative windows",
+      "min": 0.15,
+      "max": 2,
+      "step": 0.009250000000000001,
+      "default": 0.63
     },
     {
       "kind": "slider",
       "key": "plateRotation",
       "label": "Plate rotation",
-      "group": "Floating negative",
+      "group": "Negative windows",
       "min": -3.14,
       "max": 3.14,
       "step": 0.031400000000000004,
       "default": 0
     },
     {
-      "kind": "slider",
-      "key": "horizon",
-      "label": "Horizon",
-      "group": "Landscape",
-      "min": -0.48,
-      "max": 0.52,
-      "step": 0.005,
-      "default": 0.33
+      "kind": "select",
+      "key": "treatment",
+      "label": "Treatment",
+      "group": "Negative windows",
+      "options": [
+        {
+          "value": "0",
+          "label": "Ink / X-ray"
+        },
+        {
+          "value": "1",
+          "label": "Invert color"
+        },
+        {
+          "value": "2",
+          "label": "High contrast"
+        },
+        {
+          "value": "3",
+          "label": "Outline only"
+        }
+      ],
+      "default": "0"
     },
     {
       "kind": "slider",
       "key": "inkToXRay",
       "label": "Ink to X-ray",
-      "group": "Floating negative",
+      "group": "Negative windows",
       "min": 0,
       "max": 1,
       "step": 0.005,
       "default": 0
     },
     {
+      "kind": "slider",
+      "key": "fillOpacity",
+      "label": "Fill opacity",
+      "group": "Negative windows",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.95
+    },
+    {
       "kind": "toggle",
       "key": "paperSky",
       "label": "Paper sky",
-      "group": "Landscape",
+      "group": "Negative windows",
+      "default": true
+    },
+    {
+      "kind": "select",
+      "key": "connections",
+      "label": "Connections",
+      "group": "Annotations",
+      "options": [
+        {
+          "value": "0",
+          "label": "Off"
+        },
+        {
+          "value": "1",
+          "label": "Chain"
+        },
+        {
+          "value": "2",
+          "label": "Closed circuit"
+        },
+        {
+          "value": "3",
+          "label": "Hub"
+        },
+        {
+          "value": "4",
+          "label": "Dashed"
+        }
+      ],
+      "default": "1"
+    },
+    {
+      "kind": "select",
+      "key": "metrics",
+      "label": "Metrics",
+      "group": "Annotations",
+      "options": [
+        {
+          "value": "0",
+          "label": "Off"
+        },
+        {
+          "value": "1",
+          "label": "Target ID"
+        },
+        {
+          "value": "2",
+          "label": "X / Y pixels"
+        },
+        {
+          "value": "3",
+          "label": "Width in pixels"
+        }
+      ],
+      "default": "1"
+    },
+    {
+      "kind": "select",
+      "key": "pen",
+      "label": "Pen",
+      "group": "Annotations",
+      "options": [
+        {
+          "value": "0",
+          "label": "Carbon"
+        },
+        {
+          "value": "1",
+          "label": "Chalk"
+        },
+        {
+          "value": "2",
+          "label": "Vermilion"
+        },
+        {
+          "value": "3",
+          "label": "Electric blue"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "kind": "slider",
+      "key": "lineWeight",
+      "label": "Line weight",
+      "group": "Annotations",
+      "min": 0,
+      "max": 5,
+      "step": 0.025,
+      "default": 1.42
+    },
+    {
+      "kind": "toggle",
+      "key": "crosshairs",
+      "label": "Crosshairs",
+      "group": "Annotations",
       "default": true
     }
   ],
@@ -339,22 +598,40 @@
       "passes": [
         {
           "kind": "custom",
+          "code": "\nfn last(i: i32) -> vec3f {\n    return vec3f(textureLoad(fx_prev,vec2i(i,0),0).a,\n                 textureLoad(fx_prev,vec2i(i,1),0).a,\n                 textureLoad(fx_prev,vec2i(i,2),0).a);\n}\nfn fx(uv: vec2f) -> vec4f {\n    let raw = src(uv);\n    let cell = vec2i(uv*u.res);\n    let count = clamp(i32(round(P(0u)))+1,1,12);\n    if (cell.y >= 3 || cell.x >= 12) { return raw; }\n    if (P(1u) < .5 || cell.x >= count) { return vec4f(raw.rgb,0.); }\n    let mode = i32(round(P(2u)));\n    let aspect = vec2f(u.res.x/u.res.y,1.);\n    let clock = u.time*P(6u);\n    let old = last(cell.x);\n    var centers: array<vec2f,12>;\n    for (var j = 0; j < 12; j++) {\n        if (j >= count) { break; }\n        let angle = TAU*f32(j)/f32(count)+.47;\n        let radial = vec2f(cos(angle),sin(angle))*select(1.,0.,count == 1);\n        let home = vec2f(.5) + radial*vec2f(.29,.235);\n        let prior = last(j);\n        let valid = prior.z > 0. && prior.z < 1. && u.frame > 0.;\n        centers[j] = mix(home,prior.xy,select(0.,.965,valid));\n    }\n    var center = centers[cell.x];\n    var radius = .0;\n    if (mode == 3) {\n        let a = TAU*f32(cell.x)/f32(count)+clock*.42;\n        let ellipse = vec2f(.41*cos(a),.238*sin(a))*select(1.,0.,count == 1);\n        center = .5+(ellipse+P(5u)*vec2f(.24*cos(.91*clock+1.16+a),.092*sin(clock+a)))/aspect;\n        radius = .1;\n    } else {\n        // One damped weighted Voronoi update per frame, in isotropic screen units.\n        var sum = vec4f(0.);\n        for (var y = 0; y < 14; y++) {\n            for (var x = 0; x < 24; x++) {\n                let grid = vec2f(24.,14.);\n                let st = (vec2f(f32(x),f32(y))+.5)/grid;\n                let dp = (st-center)*aspect;\n                let d2 = dot(dp,dp);\n                var owned = true;\n                for (var k = 0; k < 12; k++) {\n                    if (k >= count) { break; }\n                    let r = (st-centers[k])*aspect;\n                    if (dot(r,r) < d2) { owned = false; break; }\n                }\n                if (!owned) { continue; }\n                let s = .25/grid;\n                let t = vec2f(s.x,-s.y);\n                let c = .25*(src(st+s).rgb+src(st-s).rgb+src(st+t).rgb+src(st-t).rgb);\n                let light = max(c.r,max(c.g,c.b));\n                let chroma = light-min(c.r,min(c.g,c.b));\n                var w = smoothstep(P(3u),P(3u)+.062,light);\n                if (mode == 1) { w *= min(4.,light*light); }\n                if (mode == 2) { w *= smoothstep(.025,.31,chroma/max(.01,light)); }\n                sum += vec4f(dp,d2,1.)*w;\n            }\n        }\n        if (sum.w > .001) {\n            let mean = sum.xy/sum.w;\n            center += mean/aspect;\n            radius = clamp(sqrt(max(0.,sum.z/sum.w-dot(mean,mean))),.024,.48);\n        }\n        if (old.z > 0. && old.z < 1. && u.frame > 0.) {\n            let gain = 1.-exp(-max(.001,u.dt)/max(.001,P(4u)));\n            center = mix(old.xy,center,gain);\n            radius = mix(old.z,radius,gain);\n        }\n    }\n    // Zero terminates the list. Two marks a lost region that can acquire again.\n    let state = vec3f(center,select(radius,2.,radius < .006));\n    return vec4f(raw.rgb,state[cell.y]);\n}",
+          "mix": 1,
           "params": [
+            "$targets",
             "$plate",
-            "$plateHeight",
+            "$trackBy",
+            "$detectionFloor",
+            "$trackingLag",
+            "$floatDistance",
+            "$floatSpeed"
+          ]
+        },
+        {
+          "kind": "custom",
+          "code": "\nfn region(i: i32) -> vec3f {\n    let st = vec2f(textureLoad(fx_in0,vec2i(i,0),0).a, textureLoad(fx_in0,vec2i(i,1),0).a);\n    let r = textureLoad(fx_in0,vec2i(i,2),0).a;\n    return vec3f(st*u.res + vec2f(P(0u),P(1u))*u.res.y,r);\n}\nfn segment(p: vec2f, a: vec2f, b: vec2f, dashed: bool) -> f32 {\n    let ab = b-a;\n    let t = clamp(dot(p-a,ab)/max(.001,dot(ab,ab)),0.,1.);\n    if (dashed && fract(t*length(ab)/12.) > .56) { return 1e5; }\n    return length(p-a-t*ab);\n}\nfn glyph(pos: vec2i, value: i32, places: i32) -> bool {\n    if (pos.x < 0 || pos.x >= 4*places || pos.y < 0 || pos.y > 4 || pos.x%4 == 3) { return false; }\n    let divisors = array<i32,5>(1,10,100,1000,10000);\n    let digit = (value/divisors[places-1-pos.x/4])%10;\n    let font = array<u32,10>(0x7b6fu,0x2697u,0x73e7u,0x73cfu,0x5bc9u,0x79cfu,0x79efu,0x7249u,0x7befu,0x7bcfu);\n    return (font[digit] & (1u << u32(14-pos.y*3-pos.x%4))) != 0u;\n}\nfn fx(uv: vec2f) -> vec4f {\n    let raw = src(uv);\n    let pt = uv*u.res;\n    let paper = mix(vec3f(.71,.78,.91),vec3f(.41,.37,.38),uv.y);\n    let light = max(raw.r,max(raw.g,raw.b));\n    let coverage = smoothstep(.001,.036,light);\n    let air = mix(paper,raw.rgb*vec3f(.86,.87,.9),coverage);\n    let grain = hash21(floor(pt))-.5;\n    let base = mix(raw.rgb,air,P(9u))+grain*.023*P(9u);\n    let shape = i32(round(P(2u)));\n    let links = i32(round(P(3u)));\n    let labels = i32(round(P(4u)));\n    let style = i32(round(P(5u)));\n    let inkSet = array<vec3f,4>(vec3f(.004,.006,.008),vec3f(1.1,1.1,1.),vec3f(1.,.044,.009),vec3f(.012,.065,1.));\n    let pen = inkSet[clamp(i32(round(P(6u))),0,3)];\n    let weight = P(7u)*max(.76,u.res.y/900.);\n    let axis = vec2f(cos(P(10u)),sin(P(10u)));\n    let unit = max(1.,round(u.res.y/480.));\n    var dist = 1e5;\n    var line = 1e5;\n    var frame = 1e5;\n    var mark = 1e5;\n    var badge = false;\n    var textOn = false;\n    var prevPoint = vec2f(0.);\n    var first = vec2f(0.);\n    var seen = 0;\n    for (var i = 0; i < 12; i++) {\n        if (i >= i32(u.res.x) || u.res.y < 3.) { break; }\n        let targetInfo = region(i);\n        if (targetInfo.z <= 0.) { break; }\n        if (targetInfo.z >= 1.) { continue; }\n        let center = targetInfo.xy;\n        if (seen == 0) { first = center; }\n        if (seen > 0 && links > 0) {\n            line = min(line,segment(pt,select(prevPoint,first,links == 3),center,links == 4));\n        }\n        prevPoint = center;\n        seen++;\n        let kind = select(shape,i%5,shape == 5);\n        let radius = .5*P(11u)*u.res.y*mix(1.,clamp(targetInfo.z*8.,.42,1.85),P(12u));\n        let width = radius*select(1.,P(13u),kind == 1);\n        let p = pt-center;\n        let v = abs(vec2f(dot(p,axis),dot(p,vec2f(-axis.y,axis.x))));\n        var d = max(v.x-width,v.y-radius);\n        if (kind == 2) { d = length(v)-radius; }\n        if (kind == 3) { d = (v.x+v.y-radius)*.707107; }\n        if (kind == 4) { d = max(v.y,dot(v,vec2f(.866025,.5)))-radius*.866025; }\n        dist = min(dist,d);\n        frame = min(frame,abs(d));\n        let m = abs(p);\n        mark = min(mark,max(min(m.x,m.y),max(m.x,m.y)-5.*unit));\n        if (labels > 0 && all(center >= vec2f(0.)) && all(center < u.res)) {\n            let places = select(2,5,labels > 1);\n            let cells = select(4*places,42,labels == 2);\n            let bound = abs(axis)*width+abs(axis.yx)*radius;\n            let top = select(bound.y+3.,-bound.y-9.*unit-3.,center.y > bound.y+9.*unit+3.);\n            let corner = clamp(center+vec2f(-bound.x,top),vec2f(0.),max(vec2f(0.),u.res-vec2f(f32(cells+3),9.)*unit));\n            let b = vec2i(floor((pt-floor(corner))/unit))-vec2i(2);\n            if (b.x >= -2 && b.x <= cells && b.y >= -2 && b.y <= 6) {\n                badge = true;\n                let number = select(i+1,i32(round(width*2.)),labels == 3);\n                textOn = glyph(b,number,places);\n                if (labels == 2) {\n                    let xy = vec2i(clamp(round(center),vec2f(0.),u.res-1.));\n                    textOn = glyph(b,xy.x,5) || glyph(b-vec2i(22,0),xy.y,5) || (b.x == 20 && b.y == 3);\n                }\n            }\n        }\n    }\n    if (links == 2 && seen > 2) { line = min(line,segment(pt,prevPoint,first,false)); }\n    var col = base;\n    if (dist < 1. && style != 3) {\n        let detail = abs(luma(src(uv+texel()).rgb)-luma(src(uv-texel()).rgb));\n        let shadow = clamp(coverage*(.37+.62*smoothstep(.018,.49,light))+1.8*detail,0.,1.);\n        let negative = mix(paper*.84,vec3f(.003,.002,.006),shadow);\n        let xray = mix(vec3f(.004,.008,.026),vec3f(.42,.9,1.),.46*shadow+min(.76,3.*detail));\n        var scan = mix(negative,xray,P(8u));\n        if (style == 1) { scan = 1.-clamp(base,vec3f(0.),vec3f(1.)); }\n        if (style == 2) { scan = vec3f(1.-smoothstep(.48,.52,shadow)); }\n        col = mix(col,scan,P(15u)*(1.-smoothstep(-.7,.7,dist)));\n    }\n    if (weight > 0.) {\n        let stroke = min(frame,select(1e5,mark,P(14u) > .5));\n        let edges = 1.-smoothstep(-.65,.65,stroke-weight*.5);\n        let wire = (1.-smoothstep(-.6,.6,line-weight*.4))*smoothstep(0.,2.,dist);\n        col = mix(col,pen,max(edges,.85*wire));\n    }\n    if (badge) { col = select(pen,select(vec3f(1.),vec3f(.003),luma(pen) > .4),textOn); }\n    return vec4f(col,1.);\n}",
+          "mix": 1,
+          "params": [
             "$plateX",
             "$plateY",
-            "$plateWidthRatio",
-            "$floatDistance",
-            "$floatSpeed",
-            "$landscape",
-            "$plateRotation",
-            "$horizon",
+            "$windowShape",
+            "$connections",
+            "$metrics",
+            "$treatment",
+            "$pen",
+            "$lineWeight",
             "$inkToXRay",
-            "$paperSky"
-          ],
-          "mix": 1,
-          "code": "\nfn fx(uv: vec2f) -> vec4f {\n    let raw = src(uv);\n    let px = 1./u.res.y;\n    let p = (uv-.5)*vec2f(u.res.x/u.res.y,1.);\n    let clock = u.time*P(6u);\n    let q = p-vec2f(P(2u),P(3u))-P(5u)*vec2f(.24*cos(.91*clock+1.16),.092*sin(clock));\n    let a = P(8u)+.062*P(5u)*sin(clock*.62);\n    let local = vec2f(dot(q,vec2f(cos(a),sin(a))),dot(q,vec2f(-sin(a),cos(a))));\n    let d = abs(local)-vec2f(P(4u),1.)*P(1u)*.5;\n    let dist = max(d.x,d.y);\n    let mask = P(0u)*(1.-smoothstep(-px,px,dist));\n    let grain = hash21(floor(uv*u.res))-.5;\n    let horizon = p.y-P(9u)+.019*noise2(vec2f(6.*p.x,1.))+.004*noise2(vec2f(29.*p.x,2.));\n    var sky = mix(vec3f(.71,.78,.91),vec3f(.41,.37,.38),uv.y);\n    sky += .09*(noise2(p*4.+vec2f(.055*clock,0.))-.5);\n    if (horizon > -px && P(7u) > 0.) {\n        let z = .32/(.033+max(0.,horizon));\n        let g = vec2f(p.x*z*2.,z*2.4-.13*clock);\n        let v = noise2(g*6.)*.54+noise2(g*17.)*.28+noise2(g*62.)*.18;\n        let cliff = mix(vec3f(.005,.004,.006),vec3f(.068,.068,.031),smoothstep(.31,.89,v));\n        sky = mix(sky,cliff*(.59+.41*noise2(g*177.))+.0009*min(z,10.),smoothstep(-px,px,horizon));\n    }\n    let light = max(raw.r,max(raw.g,raw.b));\n    let coverage = smoothstep(.001,.036,light);\n    let air = mix(sky,raw.rgb*vec3f(.86,.87,.9),coverage);\n    let detail = abs(luma(src(uv+texel()).rgb)-luma(src(uv-texel()).rgb));\n    let shadow = clamp(coverage*(.37+.62*smoothstep(.018,.49,light))+1.8*detail,0.,1.);\n    let negative = mix(sky*.84,vec3f(.003,.002,.006),shadow);\n    let xray = mix(vec3f(.004,.008,.026),vec3f(.42,.9,1.),.46*shadow+min(.76,3.*detail));\n    let scan = mix(negative,xray,P(10u));\n    var col = mix(mix(raw.rgb,air,P(11u)),scan,mask);\n    let border = P(0u)*(1.-smoothstep(px*.35,px*1.35,abs(dist)));\n    col = mix(col,vec3f(.015),.84*border);\n    return vec4f(col+grain*.023,1.);\n}"
+            "$paperSky",
+            "$plateRotation",
+            "$plateHeight",
+            "$fitToBlob",
+            "$plateWidthRatio",
+            "$crosshairs",
+            "$fillOpacity"
+          ]
         }
       ]
     },

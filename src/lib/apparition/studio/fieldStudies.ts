@@ -1,6 +1,7 @@
 import type { NodeDef, ParamDef } from './nodes';
 import type { GraphTemplate, buildGraph } from './templates';
-import { negativePlate, plateControls } from './negativePlate';
+import { depthNodes } from './fieldDepth';
+import { blobNegative, trackerSettings } from './blobNegative';
 
 type RGB = [number, number, number];
 type Layer = {
@@ -58,7 +59,7 @@ const lichen: Study = {
   label: 'Lichen Negative',
   plate: true,
   description:
-    'A wind-torn herbarium of lichen, loose flax and vermilion roots. Move the photographic plate across the fibers or dissolve it into the sky.',
+    'A wind-torn herbarium of lichen, loose flax and vermilion roots. Track the changing mass, glints or pigments with linked ink and X-ray windows.',
   colors: [
     [107, 141, 28],
     [255, 64, 12],
@@ -257,52 +258,45 @@ const roots: Study = {
   id: 'white-rot',
   label: 'White Rot',
   colors: [
-    [234, 213, 156],
-    [211, 255, 41],
+    [201, 171, 214],
+    [206, 229, 255],
   ],
-  description: 'Fungal fans bifurcate through a dark understory. Pulses run down the roots to fruiting tips.',
-  detail: 'Branch spread',
-  motion: 'Tropism',
+  description:
+    'Enter an underground cross-section. Rotating scales of hyphae feed pulsing cells through a tangle of suspended cords.',
+  detail: 'Hyphae spread',
+  motion: 'Cross current',
   distance: 4.34,
   height: 0.48,
   lens: 38,
   speed: 0.5,
   bloom: 0.089,
   layers: [
-    line('Hyphae', 7 * 255, 12, 5, [118, 77, 49], 1.42, 0.15, 0.49),
-    line('Seed cases', 7 * 128, 8, 9, [118, 97, 22], 3.1, 0.28, 0.26),
+    line('Hyphae', 8 * 21, 152, 5, [54, 46, 66], 1.12, 0.09, 0.56, false),
+    line('Seed cases', 8 * 21 * 4, 8, 9, [85, 71, 92], 2.4, 0.21, 0.32),
   ],
-  body: (part) => `let family = strip/${part ? 128 : 255}u;
-    let id = ${part ? 'strip%128u+128u' : 'strip%255u+1u'};
-    let depth = floor(log2(f32(id)));
-    let phi = f32(family)*TAU/7.+.25*clock;
-    var pos = vec3f(0.);
-    var heading = phi;
-    var segment = vec3f(0.);
-    var start = vec3f(0.);
-    for (var j=0u; j<8u; j++) {
-        if (f32(j)<=depth) {
-            let branch = id>>u32(depth-f32(j));
-            let seed = hashU(branch+family*271u);
-            let bias = select(-1.,1.,branch%2u==1u);
-            heading += bias*(.079+detail*.38)*select(1.,0.,j==0u)+motion*.24*sin(clock+phi+seed*5.);
-            start = pos;
-            segment = vec3f(cos(heading),.68*sin(heading),.81*(seed-.5)+.48*cos(phi*3.+clock))*
-                      (.296*pow(.82,f32(j))*(1.+.21*low));
-            pos += segment;
-        }
-    }
-    let pulse = pow(.5+.5*cos(.98*(depth+${part ? '1.' : 't'})-clock*3.+phi),12.);
+  body: (part) => `let rootId = strip/${part ? 4 : 1}u;
+    let level = f32(rootId/21u);
+    let row = f32(rootId%21u)-10.;
+    let seed = hashU(rootId+741u);
+    let a = pow(.8,level);
+    let f = ${part ? 'fract((f32(strip%4u)+seed)*.25+clock*.025)' : 't'};
+    let x = (f-.5)*7.6;
+    let phase = x/a+clock*(1.+level*.2);
+    let growth = exp(sin(phase)-3.)*a;
+    let branch = sin(.72*phase+seed)+cos(1.27*phase+row);
+    let y = row*.31+growth+(.04+.14*detail)*a*branch+.07*motion*sin(x*2.+clock);
+    let depth = (level-3.5)*.34+.19*cos(x*1.36+row)+.25*low*sin(phase);
+    let pulse = pow(.5+.5*sin(phase*1.7-clock*4.+row),9.);
+    s.p = rotZ(vec3f(x,y,depth),4.*level+.09*sin(.26*clock+row));
     ${
       part
-        ? `let rad = .003+.014*r*r*(1.+.66*high);
-    s.p = pos-vec3f(0.,rad*cos(t*PI),0.);
+        ? `let rad = (.003+.014*seed*seed)*(.52+.57*pulse+high);
+    s.p.y -= rad*cos(t*PI);
     s.radius = rad*max(0.,sin(t*PI));
     s.flat = -2.;`
-        : `s.p = mix(start,pos,t)+vec3f(-segment.y,segment.x,.007)*(.104*sin(PI*t));
-    s.radius = .015*pow(.72,depth+t);`
+        : `s.radius = (.0012+.0043*seed*seed)*(.72+.35*pulse); `
     }
-    s.glow = mix(cool,warm,pulse)*(.096+.71*pulse+.16*high);`,
+    s.glow = mix(cool,warm,pulse)*(.104+.69*pulse+.15*high)*(.38+.08*level);`,
 };
 
 // Circumcenters of adjacent triangles are endpoints of one Voronoi edge.
@@ -417,14 +411,14 @@ const jewel: Study = {
     [255, 58, 159],
   ],
   description:
-    'An exploding geode cut along the eight faces of an octahedron. Thin gilded splinters hang where the heavy shards have left.',
+    'Look through a moving crystal void. Octahedral folds reflect a splitting geode across thousands of Voronoi facets.',
   detail: 'Cleavage',
   motion: 'Shear',
   distance: 4.66,
   height: 0.46,
   lens: 37,
   bloom: 0.077,
-  speed: 0.37,
+  speed: 0.25,
   layers: [
     cut('Bismuth', 8 * 45, 3, 0, [119, 108, 155], 1.24),
     cut('Seams', 8 * 45, 3, 0.0023, [238, 185, 109], 1.4),
@@ -458,16 +452,15 @@ const collapse: Study = {
     [142, 105, 255],
     [215, 243, 255],
   ],
-  description:
-    'A scaffolding buckles into an orbital knot, collapses to a stellar core and springs open. Take over the collapse with Gravity.',
-  detail: 'Gravity',
+  description: 'Fold a crystalline lattice into log-polar tissue and collapse it into a singularity with Morph state.',
+  detail: 'Morph state',
   motion: 'Buckle',
   distance: 4.68,
   height: 0.77,
   orbit: 0.48,
   lens: 39,
   bloom: 0.102,
-  speed: 0.52,
+  speed: 0.25,
   layers: [
     line('Bonds', 729 * 3, 16, 4, [40, 39, 107], 1.68, 0.42, 0.27, false),
     line('Atoms', 729, 9, 11, [57, 44, 91], 3.7, 0.48, 0.23),
@@ -557,7 +550,7 @@ const settings = (study: Study): ParamDef[] => [
     min: 0,
     max: 1,
     step: 0.01,
-    default: study === duct ? 0.21 : 0.52,
+    default: study === duct ? 0.21 : study === collapse ? 0 : 0.52,
   },
   { key: 'motion', label: study.motion, kind: 'number', min: 0, max: 1, step: 0.01, default: 0.58 },
   { key: 'speed', label: 'Speed', kind: 'number', min: -2, max: 2, step: 0.01, default: study.speed ?? 0.5 },
@@ -629,7 +622,7 @@ function form(study: Study): NodeDef {
   };
 }
 
-export const STUDY_NODES: NodeDef[] = [negativePlate, ...fieldStudies.map(form)];
+export const STUDY_NODES: NodeDef[] = [blobNegative, ...Object.values(depthNodes), ...fieldStudies.map(form)];
 
 export function studySeries(build: typeof buildGraph): GraphTemplate[] {
   return fieldStudies.map((study) => ({
@@ -677,16 +670,32 @@ export function studySeries(build: typeof buildGraph): GraphTemplate[] {
         params.forEach((p) => links.push([p.key, id + '.' + p.key]));
         links.push([id, id + 'Dress.in'], [id + 'Mat', id + 'Dress.material'], [id + 'Dress', 'out.forms']);
       });
+      const field = depthNodes[study.id];
+      if (field) {
+        specs.push(['depthField', field.type]);
+        for (const p of field.params) {
+          if (!params.some((shared) => shared.key === p.key)) control(p, field.label);
+          links.push([p.key, 'depthField.' + p.key]);
+        }
+        links.push(['depthField', 'out.picture']);
+      }
       if (study.plate) {
-        specs.push(['window', 'negativePlate']);
-        plateControls.forEach((p) => {
-          control(
-            p,
-            ['air', 'ground', 'horizon'].includes(p.key) ? 'Landscape' : 'Floating negative',
-            ['ground', 'plate', 'air'].includes(p.key),
-          );
+        specs.push(['window', 'blobNegative']);
+        for (const { param: p, group, menu, toggle } of trackerSettings) {
+          if (menu) {
+            specs.push([
+              p.key,
+              'menuControl',
+              {
+                name: p.label,
+                group,
+                default: String(p.default),
+                options: menu.map((label, i) => i + '=' + label).join('|'),
+              },
+            ]);
+          } else control(p, group, toggle);
           links.push([p.key, 'window.' + p.key]);
-        });
+        }
         links.push(['window', 'out.picture']);
       }
       const height = study.height ?? 0;

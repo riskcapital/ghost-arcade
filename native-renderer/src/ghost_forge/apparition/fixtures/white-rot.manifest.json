@@ -3,7 +3,7 @@
   "id": "white-rot",
   "label": "White Rot",
   "author": "",
-  "description": "Fungal fans bifurcate through a dark understory. Pulses run down the roots to fruiting tips.",
+  "description": "Enter an underground cross-section. Rotating scales of hyphae feed pulsing cells through a tangle of suspended cords.",
   "category": "Studio",
   "tags": [
     "studio"
@@ -12,41 +12,41 @@
     {
       "name": "White Rot",
       "kind": "strip",
-      "maxStrips": 1785,
-      "steps": 12,
+      "maxStrips": 168,
+      "steps": 152,
       "lanes": 5,
-      "count": 1785,
-      "castsShadow": true,
+      "count": 168,
+      "castsShadow": false,
       "material": {
         "albedo": [
-          0.1835,
-          0.0718,
-          0.0265
+          0.0329,
+          0.0231,
+          0.0511
         ],
-        "metallic": 0.15,
-        "roughness": 0.49,
+        "metallic": 0.09,
+        "roughness": 0.56,
         "clearcoat": 0.28,
-        "glow": 1.42
+        "glow": 1.12
       }
     },
     {
       "name": "White Rot",
       "kind": "strip",
-      "maxStrips": 896,
+      "maxStrips": 672,
       "steps": 8,
       "lanes": 9,
-      "count": 896,
+      "count": 672,
       "castsShadow": true,
       "material": {
         "albedo": [
-          0.1835,
-          0.1193,
-          0.0046
+          0.0892,
+          0.06,
+          0.1062
         ],
-        "metallic": 0.28,
-        "roughness": 0.26,
+        "metallic": 0.21,
+        "roughness": 0.32,
         "clearcoat": 0.28,
-        "glow": 3.1
+        "glow": 2.4
       }
     }
   ],
@@ -70,8 +70,8 @@
     },
     {
       "kind": "slider",
-      "key": "branchSpread",
-      "label": "Branch spread",
+      "key": "hyphaeSpread",
+      "label": "Hyphae spread",
       "group": "Shape",
       "min": 0,
       "max": 1,
@@ -80,8 +80,8 @@
     },
     {
       "kind": "slider",
-      "key": "tropism",
-      "label": "Tropism",
+      "key": "crossCurrent",
+      "label": "Cross current",
       "group": "Shape",
       "min": 0,
       "max": 1,
@@ -114,9 +114,9 @@
       "label": "Pigment A",
       "group": "Color",
       "default": [
-        234,
-        213,
-        156
+        201,
+        171,
+        214
       ]
     },
     {
@@ -125,10 +125,130 @@
       "label": "Pigment B",
       "group": "Color",
       "default": [
-        211,
-        255,
-        41
+        206,
+        229,
+        255
       ]
+    },
+    {
+      "kind": "slider",
+      "key": "networkDensity",
+      "label": "Network density",
+      "group": "Hyphae Field",
+      "min": 0.1,
+      "max": 2,
+      "step": 0.0095,
+      "default": 0.73
+    },
+    {
+      "kind": "slider",
+      "key": "rotateView",
+      "label": "Rotate view",
+      "group": "Hyphae Field",
+      "min": -3.14,
+      "max": 3.14,
+      "step": 0.031400000000000004,
+      "default": 0
+    },
+    {
+      "kind": "slider",
+      "key": "tiltView",
+      "label": "Tilt view",
+      "group": "Hyphae Field",
+      "min": -1,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.14
+    },
+    {
+      "kind": "slider",
+      "key": "soilDepth",
+      "label": "Soil depth",
+      "group": "Hyphae Field",
+      "min": 0.12,
+      "max": 1.5,
+      "step": 0.0069,
+      "default": 0.82
+    },
+    {
+      "kind": "slider",
+      "key": "hyphaeWidth",
+      "label": "Hyphae width",
+      "group": "Hyphae Field",
+      "min": 0.1,
+      "max": 2,
+      "step": 0.0095,
+      "default": 0.61
+    },
+    {
+      "kind": "slider",
+      "key": "nutrientFlow",
+      "label": "Nutrient flow",
+      "group": "Hyphae Field",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.75
+    },
+    {
+      "kind": "slider",
+      "key": "signalHue",
+      "label": "Signal hue",
+      "group": "Hyphae Field",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.73
+    },
+    {
+      "kind": "slider",
+      "key": "fruitingBodies",
+      "label": "Fruiting bodies",
+      "group": "Hyphae Field",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.42
+    },
+    {
+      "kind": "slider",
+      "key": "sporulation",
+      "label": "Sporulation",
+      "group": "Hyphae Field",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.34
+    },
+    {
+      "kind": "slider",
+      "key": "bioluminescence",
+      "label": "Bioluminescence",
+      "group": "Hyphae Field",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.84
+    },
+    {
+      "kind": "slider",
+      "key": "cordLight",
+      "label": "Cord light",
+      "group": "Hyphae Field",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.52
+    },
+    {
+      "kind": "slider",
+      "key": "fieldMix",
+      "label": "Field mix",
+      "group": "Hyphae Field",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 1
     }
   ],
   "looks": [],
@@ -176,14 +296,40 @@
           -2.3
         ],
         "color": [
-          0.6592239918133873,
-          1,
-          0.017936433339950233
+          0.6253447208024265,
+          0.7893137424155858,
+          1
         ],
         "intensity": 1250,
         "angle": 0.47
       }
     ],
+    "post": {
+      "passes": [
+        {
+          "kind": "custom",
+          "params": [
+            "$speed",
+            "$audioResponse",
+            "$hyphaeSpread",
+            "$crossCurrent",
+            "$networkDensity",
+            "$rotateView",
+            "$tiltView",
+            "$soilDepth",
+            "$hyphaeWidth",
+            "$nutrientFlow",
+            "$signalHue",
+            "$fruitingBodies",
+            "$sporulation",
+            "$bioluminescence",
+            "$cordLight"
+          ],
+          "mix": "$fieldMix",
+          "code": "\nfn turn2(p: vec2f, a: f32) -> vec2f {\n    return vec2f(p.x*cos(a)-p.y*sin(a),p.y*cos(a)+p.x*sin(a));\n}\nfn spectrum(h: f32) -> vec3f {\n    return .54+.46*cos(TAU*(vec3f(0.,-.333333,.333333)+h));\n}\nfn cellular(p: vec2f, time: f32) -> vec3f {\n    let root = floor(p);\n    var first = 9.;\n    var second = 9.;\n    var key = .0;\n    for (var j = 0; j < 9; j++) {\n        let id = root + vec2f(f32(j%3)-1.,f32(j/3)-1.);\n        let seed = hash21(id);\n        let dev = vec2f(seed,hash21(id+vec2f(71.,12.)));\n        let offset = .5+.464*sin(TAU*dev+time);\n        let d = id+offset-p;\n        let dd = dot(d,d);\n        if (dd < first) { key = seed; }\n        second = min(second,max(first,dd));\n        first = min(first,dd);\n    }\n    return vec3f(sqrt(first),sqrt(second)-sqrt(first),key);\n}\n\nfn fx(uv: vec2f) -> vec4f {\n    if (u.mixAmount <= 0.) { return src(uv); }\n    let t = u.time*P(0u);\n    let low = clamp(fft(.036)*P(1u),0.,1.);\n    let high = clamp(fft(.31)*P(1u),0.,1.);\n    let xy = turn2((uv-.5)*u.res/u.res.y,P(5u));\n    let ground = xy/max(.42,1.+P(6u)*xy.y);\n    let wind = vec2f(sin(ground.y*4.+.45*t),cos(ground.x*4.6-t*.31));\n    let q = ground*P(4u)*6.+.15*P(3u)*wind+vec2f(.14*t,.09*sin(t));\n    var a = P(7u);\n    var strands = .0;\n    var flash = .0;\n    var halo = .0;\n    for (var i=0; i<8; i++) {\n        let fi = f32(i);\n        let h = turn2(q,4.*fi);\n        let growth = exp(sin(h.y/a+t*(1.+.2*fi))-3.)*a;\n        let split = abs(sin(.3*h.x/a)+sin(.5*h.y/a))*a;\n        let d = abs(growth-split);\n        let width = max(.003,P(8u)*(.014+.026*P(2u))*(1.+.34*low));\n        let impulse = pow(max(0.,sin(3.*h.x-4.*t*P(9u)+fi*1.5)),5.);\n        let filament = a*(1.-smoothstep(0.,width,d));\n        strands += filament;\n        halo += a*exp(-d*19.);\n        flash += filament*impulse;\n        a *= .8;\n    }\n    let sites = cellular(.8*q,t*.37);\n    let rim = exp(-sites.y*32.);\n    let node = exp(-sites.x*sites.x*32.);\n    let pulse = .5+.5*sin(2.*t+sites.z*TAU);\n    let path = pow(max(0.,sin(40.*sites.y-5.*t*P(9u)+sites.z*8.)),4.);\n    let soil = noise2(q*.78)+.37*noise2(q*4.3)+.14*noise2(q*13.);\n    let strata = .5+.5*sin(ground.y*69.+soil*7.);\n    let hue = spectrum(P(10u)+.09*sites.z);\n    let signal = spectrum(P(10u)+.17+.08*low);\n    let flesh = mix(vec3f(1.),hue,.46);\n    let caps = smoothstep(1.-P(11u),1.15-P(11u),sites.z)*node*node;\n    let spores = pow(noise2(ground*76.+t*.31),8.)*P(12u)*pulse;\n    var col = vec3f(.032,.018,.012)*soil*(.7+.3*strata);\n    col += flesh*(.31*strands+.044*halo+.21*rim);\n    col += P(13u)*(signal*(.77*flash+rim*path*.58)+hue*node*(.095+.54*pulse)+flesh*(caps+spores)*(1.+high));\n    col += src(uv).rgb*P(14u);\n    return vec4f(col*(1.-.33*min(dot(xy,xy),1.)),1.);\n}"
+        }
+      ]
+    },
     "fog": {
       "density": 0.008
     },

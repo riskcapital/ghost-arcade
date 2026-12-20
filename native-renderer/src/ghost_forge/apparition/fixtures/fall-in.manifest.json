@@ -3,7 +3,7 @@
   "id": "fall-in",
   "label": "Fall In",
   "author": "",
-  "description": "A scaffolding buckles into an orbital knot, collapses to a stellar core and springs open. Take over the collapse with Gravity.",
+  "description": "Fold a crystalline lattice into log-polar tissue and collapse it into a singularity with Morph state.",
   "category": "Studio",
   "tags": [
     "studio"
@@ -70,13 +70,13 @@
     },
     {
       "kind": "slider",
-      "key": "gravity",
-      "label": "Gravity",
+      "key": "morphState",
+      "label": "Morph state",
       "group": "Shape",
       "min": 0,
       "max": 1,
       "step": 0.005,
-      "default": 0.52
+      "default": 0
     },
     {
       "kind": "slider",
@@ -96,7 +96,7 @@
       "min": -2,
       "max": 2,
       "step": 0.02,
-      "default": 0.52
+      "default": 0.25
     },
     {
       "kind": "slider",
@@ -129,6 +129,136 @@
         243,
         255
       ]
+    },
+    {
+      "kind": "slider",
+      "key": "foldDepth",
+      "label": "Fold depth",
+      "group": "Quantum Fold",
+      "min": 1,
+      "max": 9,
+      "step": 0.04,
+      "default": 4
+    },
+    {
+      "kind": "slider",
+      "key": "voronoiScale",
+      "label": "Voronoi scale",
+      "group": "Quantum Fold",
+      "min": 1,
+      "max": 8,
+      "step": 0.035,
+      "default": 3
+    },
+    {
+      "kind": "slider",
+      "key": "crystalExtrusion",
+      "label": "Crystal extrusion",
+      "group": "Quantum Fold",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.3
+    },
+    {
+      "kind": "slider",
+      "key": "fieldZoom",
+      "label": "Field zoom",
+      "group": "Quantum Fold",
+      "min": 0.2,
+      "max": 2,
+      "step": 0.009000000000000001,
+      "default": 1.08
+    },
+    {
+      "kind": "slider",
+      "key": "prismaticSpread",
+      "label": "Prismatic spread",
+      "group": "Quantum Fold",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.5
+    },
+    {
+      "kind": "slider",
+      "key": "baseHue",
+      "label": "Base hue",
+      "group": "Quantum Fold",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.58
+    },
+    {
+      "kind": "slider",
+      "key": "fieldYaw",
+      "label": "Field yaw",
+      "group": "Quantum Fold",
+      "min": -3.14,
+      "max": 3.14,
+      "step": 0.031400000000000004,
+      "default": 0
+    },
+    {
+      "kind": "slider",
+      "key": "fieldPitch",
+      "label": "Field pitch",
+      "group": "Quantum Fold",
+      "min": -3.14,
+      "max": 3.14,
+      "step": 0.031400000000000004,
+      "default": 0
+    },
+    {
+      "kind": "slider",
+      "key": "fieldRoll",
+      "label": "Field roll",
+      "group": "Quantum Fold",
+      "min": -3.14,
+      "max": 3.14,
+      "step": 0.031400000000000004,
+      "default": 0
+    },
+    {
+      "kind": "slider",
+      "key": "volumetricGlow",
+      "label": "Volumetric glow",
+      "group": "Quantum Fold",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.97
+    },
+    {
+      "kind": "slider",
+      "key": "raySteps",
+      "label": "Ray steps",
+      "group": "Quantum Fold",
+      "min": 24,
+      "max": 80,
+      "step": 0.28,
+      "default": 64
+    },
+    {
+      "kind": "slider",
+      "key": "fieldBrightness",
+      "label": "Field brightness",
+      "group": "Quantum Fold",
+      "min": 0.1,
+      "max": 3,
+      "step": 0.014499999999999999,
+      "default": 1.1
+    },
+    {
+      "kind": "slider",
+      "key": "fieldMix",
+      "label": "Field mix",
+      "group": "Quantum Fold",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 1
     }
   ],
   "looks": [],
@@ -184,6 +314,33 @@
         "angle": 0.47
       }
     ],
+    "post": {
+      "passes": [
+        {
+          "kind": "custom",
+          "params": [
+            "$speed",
+            "$audioResponse",
+            "$morphState",
+            "$buckle",
+            "$foldDepth",
+            "$voronoiScale",
+            "$crystalExtrusion",
+            "$fieldZoom",
+            "$prismaticSpread",
+            "$baseHue",
+            "$fieldYaw",
+            "$fieldPitch",
+            "$fieldRoll",
+            "$volumetricGlow",
+            "$raySteps",
+            "$fieldBrightness"
+          ],
+          "mix": "$fieldMix",
+          "code": "\nfn turn2(p: vec2f, a: f32) -> vec2f {\n    return vec2f(p.x*cos(a)-p.y*sin(a),p.y*cos(a)+p.x*sin(a));\n}\nfn spectrum(h: f32) -> vec3f {\n    return .54+.46*cos(TAU*(vec3f(0.,-.333333,.333333)+h));\n}\nfn cellular(p: vec2f, time: f32) -> vec3f {\n    let root = floor(p);\n    var first = 9.;\n    var second = 9.;\n    var key = .0;\n    for (var j = 0; j < 9; j++) {\n        let id = root + vec2f(f32(j%3)-1.,f32(j/3)-1.);\n        let seed = hash21(id);\n        let dev = vec2f(seed,hash21(id+vec2f(71.,12.)));\n        let offset = .5+.464*sin(TAU*dev+time);\n        let d = id+offset-p;\n        let dd = dot(d,d);\n        if (dd < first) { key = seed; }\n        second = min(second,max(first,dd));\n        first = min(first,dd);\n    }\n    return vec3f(sqrt(first),sqrt(second)-sqrt(first),key);\n}\n\nfn cameraSpin(v: vec3f, yaw: f32, pitch: f32) -> vec3f {\n    let xz = turn2(v.xz,yaw);\n    return vec3f(xz.x,turn2(vec2f(v.y,xz.y),pitch));\n}\nfn rock(v: vec3f, t: f32, morph: f32, relief: f32) -> vec4f {\n    var q = v;\n    var d = 20.;\n    let folds = i32(clamp(floor(P(4u)),1.,9.));\n    for (var j=0; j<9; j++) {\n        if (j>=folds || morph >= .5) { break; }\n        let f = f32(j);\n        let p = abs(cameraSpin(q,t*.2+f*.3,t*.15-f*.2));\n        let lo = min(p.x,min(p.y,p.z));\n        let hi = max(p.x,max(p.y,p.z));\n        q = vec3f(hi,p.x+p.y+p.z-lo-hi,lo)-(.45+f*.06);\n        let delta = max(abs(q)-vec3f(.18*(1.+f*.08)),vec3f(0.));\n        d = min(d,length(delta)-.02);\n    }\n    \n    if (morph >= 1.) {\n        d = length(v)-.5+.1*sin(2.*t);\n    } else if (morph > 0.) {\n        let r = max(length(v),.0001);\n        let logP = vec3f(log2(r)-t,asin(clamp(-v.z/r,-1.,1.)),atan2(v.x,v.y+.00001)-t*.2);\n        var organic = .0;\n        var octave = 1.;\n        for (var k=0; k<6; k++) {\n            organic += abs(dot(sin(logP.zxx*octave),cos(logP*octave)))/octave;\n            octave *= 2.;\n        }\n        let surface = organic*.15-.3+max(0.,r-2.28)*.41;\n        d = mix(mix(d,surface,smoothstep(0.,.5,morph)),r-.5+.1*sin(2.*t),smoothstep(.5,1.,morph));\n        q = mix(q,v,smoothstep(0.,.5,morph));\n    }\n    if (d > relief+.03) { return vec4f(d-relief,0.,0.,0.); }\n    let site = cellular((q.xz+.28*v.xy)*P(5u),t*.5);\n    let cut = site.z*relief*smoothstep(0.,.04,site.y);\n    return vec4f(d-cut,site);\n}\nfn fx(uv: vec2f) -> vec4f {\n    if (u.mixAmount <= 0.) { return src(uv); }\n    let t = u.time*P(0u);\n    let low = clamp(fft(.04)*P(1u),0.,1.);\n    let high = clamp(fft(.35)*P(1u),0.,1.);\n    let morph = clamp(P(2u)+max(0.,low-.31)*.22,0.,1.);\n    let relief = (.15*P(6u)+.044*low)*(1.-morph);\n    let zoom = max(.2,P(7u));\n    let xy = turn2((uv-.5)*vec2f(1.,-1.)*u.res/min(u.res.x,u.res.y),P(12u));\n    let yaw = t*.2+P(10u);\n    let pitch = .3*sin(.15*t)+P(11u);\n    let eye = cameraSpin(vec3f(0.,0.,-mix(4.8,2.2,smoothstep(.5,1.,morph))),yaw,pitch);\n    let ray = cameraSpin(normalize(vec3f(xy,zoom)),yaw,pitch);\n    // Keep a little clearance around the lens as the outside folds turn past it.\n    var depth = .44;\n    var mist = .0;\n    var sampleD = vec4f(0.);\n    var hit = false;\n    for (var j=0; j<80; j++) {\n        if (f32(j)>=P(14u) || depth>15.) { break; }\n        sampleD = rock(eye+depth*ray,t,morph,relief);\n        sampleD.x += max(0.,.36-.3*depth);\n        mist += exp(-abs(sampleD.x)*8.)*.004;\n        if (sampleD.x < .001+.00018*depth) { hit = true; break; }\n        depth += sampleD.x*mix(.94,.68,morph);\n    }\n    let tint = spectrum(P(9u)+.09*low);\n    var color = tint*(.011+mist*P(13u));\n    if (hit) {\n        let pos = eye+depth*ray;\n        let e = vec2f(.0024,-.0024);\n        let gradient = e.xyy*rock(pos+e.xyy,t,morph,relief).x\n                     + e.yyx*rock(pos+e.yyx,t,morph,relief).x\n                     + e.yxy*rock(pos+e.yxy,t,morph,relief).x\n                     + e.xxx*rock(pos+e.xxx,t,morph,relief).x;\n        let n = normalize(gradient-ray*.000001);\n        let rim = pow(1.-clamp(abs(dot(n,ray)),0.,1.),3.);\n        let spread = P(8u);\n        let h = P(9u)+sampleD.w*.42+spread*rim+.09*low;\n        let prism = vec3f(spectrum(h-.1*spread).r,spectrum(h).g,spectrum(h+.1*spread).b);\n        let key = normalize(vec3f(.5,.8,-.3));\n        let light = .046+.49*max(0.,dot(key,n));\n        let glint = pow(max(0.,dot(reflect(-key,n),-ray)),52.);\n        let seam = exp(-sampleD.z*25.)*(.36+.82*high);\n        let refUv = fract(.5+reflect(ray,n).xy*.62+pos.xy*.17);\n        let reflected = src(refUv).rgb;\n        let sheen = mix(vec3f(1.),spectrum(h+.23),.57);\n        color += (prism*light+sheen*(seam+.43*rim)+.83*glint+reflected*(.07+.53*rim)*P(3u))*exp(-.105*depth);\n    }\n    return vec4f(color*P(15u),1.);\n}"
+        }
+      ]
+    },
     "fog": {
       "density": 0.008
     },

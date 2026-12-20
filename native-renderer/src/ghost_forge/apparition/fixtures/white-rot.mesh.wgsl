@@ -15,30 +15,22 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     let cool = paramColor(5u);
     let warm = paramColor(6u);
     let r = hashU(strip+1431u);
-    let family = strip/255u;
-    let id = strip%255u+1u;
-    let depth = floor(log2(f32(id)));
-    let phi = f32(family)*TAU/7.+.25*clock;
-    var pos = vec3f(0.);
-    var heading = phi;
-    var segment = vec3f(0.);
-    var start = vec3f(0.);
-    for (var j=0u; j<8u; j++) {
-        if (f32(j)<=depth) {
-            let branch = id>>u32(depth-f32(j));
-            let seed = hashU(branch+family*271u);
-            let bias = select(-1.,1.,branch%2u==1u);
-            heading += bias*(.079+detail*.38)*select(1.,0.,j==0u)+motion*.24*sin(clock+phi+seed*5.);
-            start = pos;
-            segment = vec3f(cos(heading),.68*sin(heading),.81*(seed-.5)+.48*cos(phi*3.+clock))*
-                      (.296*pow(.82,f32(j))*(1.+.21*low));
-            pos += segment;
-        }
-    }
-    let pulse = pow(.5+.5*cos(.98*(depth+t)-clock*3.+phi),12.);
-    s.p = mix(start,pos,t)+vec3f(-segment.y,segment.x,.007)*(.104*sin(PI*t));
-    s.radius = .015*pow(.72,depth+t);
-    s.glow = mix(cool,warm,pulse)*(.096+.71*pulse+.16*high);
+    let rootId = strip/1u;
+    let level = f32(rootId/21u);
+    let row = f32(rootId%21u)-10.;
+    let seed = hashU(rootId+741u);
+    let a = pow(.8,level);
+    let f = t;
+    let x = (f-.5)*7.6;
+    let phase = x/a+clock*(1.+level*.2);
+    let growth = exp(sin(phase)-3.)*a;
+    let branch = sin(.72*phase+seed)+cos(1.27*phase+row);
+    let y = row*.31+growth+(.04+.14*detail)*a*branch+.07*motion*sin(x*2.+clock);
+    let depth = (level-3.5)*.34+.19*cos(x*1.36+row)+.25*low*sin(phase);
+    let pulse = pow(.5+.5*sin(phase*1.7-clock*4.+row),9.);
+    s.p = rotZ(vec3f(x,y,depth),4.*level+.09*sin(.26*clock+row));
+    s.radius = (.0012+.0043*seed*seed)*(.72+.35*pulse);
+    s.glow = mix(cool,warm,pulse)*(.104+.69*pulse+.15*high)*(.38+.08*level);
     s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
     s.radius *= param(0u);
     }
@@ -57,32 +49,25 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     let cool = paramColor(5u);
     let warm = paramColor(6u);
     let r = hashU(strip+1431u);
-    let family = strip/128u;
-    let id = strip%128u+128u;
-    let depth = floor(log2(f32(id)));
-    let phi = f32(family)*TAU/7.+.25*clock;
-    var pos = vec3f(0.);
-    var heading = phi;
-    var segment = vec3f(0.);
-    var start = vec3f(0.);
-    for (var j=0u; j<8u; j++) {
-        if (f32(j)<=depth) {
-            let branch = id>>u32(depth-f32(j));
-            let seed = hashU(branch+family*271u);
-            let bias = select(-1.,1.,branch%2u==1u);
-            heading += bias*(.079+detail*.38)*select(1.,0.,j==0u)+motion*.24*sin(clock+phi+seed*5.);
-            start = pos;
-            segment = vec3f(cos(heading),.68*sin(heading),.81*(seed-.5)+.48*cos(phi*3.+clock))*
-                      (.296*pow(.82,f32(j))*(1.+.21*low));
-            pos += segment;
-        }
-    }
-    let pulse = pow(.5+.5*cos(.98*(depth+1.)-clock*3.+phi),12.);
-    let rad = .003+.014*r*r*(1.+.66*high);
-    s.p = pos-vec3f(0.,rad*cos(t*PI),0.);
+    let rootId = strip/4u;
+    let level = f32(rootId/21u);
+    let row = f32(rootId%21u)-10.;
+    let seed = hashU(rootId+741u);
+    let a = pow(.8,level);
+    let f = fract((f32(strip%4u)+seed)*.25+clock*.025);
+    let x = (f-.5)*7.6;
+    let phase = x/a+clock*(1.+level*.2);
+    let growth = exp(sin(phase)-3.)*a;
+    let branch = sin(.72*phase+seed)+cos(1.27*phase+row);
+    let y = row*.31+growth+(.04+.14*detail)*a*branch+.07*motion*sin(x*2.+clock);
+    let depth = (level-3.5)*.34+.19*cos(x*1.36+row)+.25*low*sin(phase);
+    let pulse = pow(.5+.5*sin(phase*1.7-clock*4.+row),9.);
+    s.p = rotZ(vec3f(x,y,depth),4.*level+.09*sin(.26*clock+row));
+    let rad = (.003+.014*seed*seed)*(.52+.57*pulse+high);
+    s.p.y -= rad*cos(t*PI);
     s.radius = rad*max(0.,sin(t*PI));
     s.flat = -2.;
-    s.glow = mix(cool,warm,pulse)*(.096+.71*pulse+.16*high);
+    s.glow = mix(cool,warm,pulse)*(.104+.69*pulse+.15*high)*(.38+.08*level);
     s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
     s.radius *= param(0u);
     }

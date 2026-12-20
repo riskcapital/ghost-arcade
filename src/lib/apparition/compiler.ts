@@ -752,7 +752,8 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       const c = ctx(node);
       if (def.fx) {
         if (node.type === 'customMagic' && String(node.values.mode ?? 'fx') !== 'fx') issues.push({ node: node.id, message: 'Custom Magic: set Mode to 2D effect to use it as a picture effect' });
-        passes.unshift(def.fx(c));
+        const effect = def.fx(c);
+        passes.unshift(...(Array.isArray(effect) ? effect : [effect]));
         const pic = source(node.id, 'picture');
         const pdef = pic && defs.get(pic.node);
         if (pic && pdef?.picture) {

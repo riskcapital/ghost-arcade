@@ -58,7 +58,8 @@ it('installs the Block Passages with their pictures, replacing pictureless draft
   expect(lichen.issues).toEqual([]);
   expect(lichen.def!.paramSchema).toEqual(expect.arrayContaining([
     expect.objectContaining({ key: 'plate', kind: 'toggle' }),
-    expect.objectContaining({ key: 'landscape', kind: 'toggle' }),
+    expect.objectContaining({ key: 'trackBy', kind: 'select' }),
+    expect.objectContaining({ key: 'metrics', kind: 'select' }),
   ]));
   for (const id of ['geo-suture', 'geo-fault-choir']) {
     const system = get(apparitionSystems).find((s) => s.id === id)!;

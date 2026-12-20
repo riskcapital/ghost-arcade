@@ -25,9 +25,12 @@ import { SOUND_NODES } from './soundNodes';
 import { FX_NODES } from './fxNodes';
 import { FORM_NODES } from './formNodes';
 import { PHASE_FORMS } from './phaseForms';
+import { negativePlate } from './negativePlate';
 import { STUDY_NODES } from './fieldStudies';
 import { MATERIAL_FORMS } from './materialForms';
 import { MEDIA_NODES, type MediaKind } from './mediaNodes';
+
+type PicturePass = { kind: 'feedback' | 'warp' | 'custom'; params: Array<number | string>; mix: number | string; code?: string };
 
 export interface ParamDef {
   key: string;
@@ -138,8 +141,8 @@ export interface NodeDef {
   surface?(c: EmitContext): SurfaceDecl;
   particles?(c: EmitContext): ParticlesDecl;
   goo?(c: EmitContext): GooDecl;
-  /** A 2D pass over the finished picture (fxNodes.ts). */
-  fx?(c: EmitContext): { kind: 'feedback' | 'warp' | 'custom'; params: Array<number | string>; mix: number; code?: string };
+  /** Ordered passes stay adjacent when an effect needs intermediate GPU state. */
+  fx?(c: EmitContext): PicturePass | PicturePass[];
   /** A 2D picture source: 'fft' or 'layer:<name or id>'. */
   picture?(c: EmitContext): string;
   /** A media form's description (mediaNodes.ts): what it draws and where. */
@@ -1672,6 +1675,8 @@ const worlds: NodeDef[] = [
 
 export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, ...FORM_NODES, ...MEDIA_NODES, output, reroute, subBlock];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
+// Keep the original Floating Negative available to previously saved compositions.
+NODE_BY_TYPE.set('negativePlate', negativePlate);
 // Preserve graphs saved while the field studies shipped their own switch.
 NODE_BY_TYPE.set('layerSwitch', NODE_BY_TYPE.get('toggleControl')!);
 /** Nodes that become a parameter slot (an inspector control). */
