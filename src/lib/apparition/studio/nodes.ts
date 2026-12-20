@@ -1672,6 +1672,8 @@ const worlds: NodeDef[] = [
 
 export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, ...FORM_NODES, ...MEDIA_NODES, output, reroute, subBlock];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
+// Preserve graphs saved while the field studies shipped their own switch.
+NODE_BY_TYPE.set('layerSwitch', NODE_BY_TYPE.get('toggleControl')!);
 /** Nodes that become a parameter slot (an inspector control). */
 export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc', 'phaseGeometry', 'menuControl', 'toggleControl', 'layerSwitch']);
 

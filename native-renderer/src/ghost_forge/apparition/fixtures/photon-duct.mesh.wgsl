@@ -26,8 +26,9 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     let scan = pow(.5+.5*cos(z*2.36-clock*4.+2.*a),9.);
     let pos = vec3f(1.35*x,y,0.)*radius;
     s.p = rotZ(pos,turn)+vec3f(.49*sin(.47*z-clock*.5),.16*cos(.63*z-clock*.6),z);
-    s.radius = .006*smoothstep(0.,.057,min(f,1.-f))*(1.+high*.73);
-    s.glow = mix(cool,warm,.5+.46*cos(z*1.4+a*2.+clock))*(.09+scan*(.72+high)+.12*low)*(.24+.76*f);
+    let envelope = smoothstep(0.,.057,min(f,1.-f));
+    s.radius = .005*envelope*(1.+high*.73);
+    s.glow = mix(cool,warm,.5+.46*cos(z*1.4+a*2.+clock))*(.055+scan*(.72+high)+.12*low)*(.24+.76*f);
     s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
     s.radius *= param(0u);
     }
@@ -57,8 +58,44 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     let scan = pow(.5+.5*cos(z*2.36-clock*4.+2.*a),9.);
     let pos = vec3f(1.35*x,y,0.)*radius;
     s.p = rotZ(pos,turn)+vec3f(.49*sin(.47*z-clock*.5),.16*cos(.63*z-clock*.6),z);
-    s.radius = .003*smoothstep(0.,.057,min(f,1.-f))*(1.+high*.73);
-    s.glow = mix(cool,warm,.5+.46*cos(z*1.4+a*2.+clock))*(.09+scan*(.72+high)+.12*low)*(.24+.76*f);
+    let envelope = smoothstep(0.,.057,min(f,1.-f));
+    s.radius = .0026*envelope*(1.+high*.73);
+    s.glow = mix(cool,warm,.5+.46*cos(z*1.4+a*2.+clock))*(.055+scan*(.72+high)+.12*low)*(.24+.76*f);
+    s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
+    s.radius *= param(0u);
+    }
+    return s;
+}
+
+fn mesh2(strip: u32, t: f32) -> StrandState {
+    var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(0.0), 0.0);
+    // Photon Duct (part2)
+    {
+    let clock = u.phase*param(3u);
+    let detail = param(1u);
+    let motion = param(2u);
+    let low = param(4u)*(.57*u.strain+.32*kick()+.14*u.audio.y);
+    let high = param(4u)*(.38*snare()+.67*u.audio.w);
+    let cool = paramColor(5u);
+    let warm = paramColor(6u);
+    let r = hashU(strip+1431u);
+    let f = fract(f32(strip/4u)/108.+clock*.116);
+    let z = f*13.-10.67;
+    let a = TAU*f32((strip%4u)*16u+(strip/4u)%16u)/64.;
+    let x = cos(a);
+    let y = sin(a);
+    let square = 1./max(.01,max(abs(x),abs(y)));
+    let turn = motion*(.32*z+.5*sin(.87*z-clock*.8));
+    let radius = mix(square,1.,detail)*(.96+.063*sin(4.*z-clock)+.17*low);
+    let scan = pow(.5+.5*cos(z*2.36-clock*4.+2.*a),9.);
+    let pos = vec3f(1.35*x,y,0.)*radius;
+    s.p = rotZ(pos,turn)+vec3f(.49*sin(.47*z-clock*.5),.16*cos(.63*z-clock*.6),z);
+    let envelope = smoothstep(0.,.057,min(f,1.-f));
+    let rad = (.009+.024*scan+.011*high)*envelope;
+    s.p.y -= rad*cos(PI*t);
+    s.flat = -2.;
+    s.radius = rad*max(0.,sin(t*PI));
+    s.glow = mix(cool,warm,.5+.46*cos(z*1.4+a*2.+clock))*(.48+scan*(.72+high)+.12*low)*(.24+.76*f);
     s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
     s.radius *= param(0u);
     }
@@ -68,5 +105,6 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
 fn weave(strip: u32, t: f32) -> Strand {
     var s = mesh0(strip, t);
     if (u.meshIndex == 1u) { s = mesh1(strip, t); }
+    if (u.meshIndex == 2u) { s = mesh2(strip, t); }
     return Strand(s.p, s.radius, s.glow, s.flat);
 }

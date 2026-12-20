@@ -160,9 +160,7 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     const key = controlKey(name, taken);
     slots.set(node.id, controls.length);
     controlKeys.set(node.id, key);
-    if (node.type === 'layerSwitch') {
-      controls.push({ kind: 'toggle', key, label: name, group, default: v.default !== false });
-    } else if (node.type === 'phaseGeometry') {
+    if (node.type === 'phaseGeometry') {
       const menu = NODE_BY_TYPE.get(node.type)!.params.find(p => p.key === 'default')!;
       const options = menu.options!;
       const value = options.find(o => o.value === v.default)?.value ?? String(menu.default);
@@ -173,7 +171,7 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
       if (!options.length) options.push({ value: 'a', label: 'A' });
       const value = options.find((o) => o.value === String(v.default))?.value ?? options[0].value;
       controls.push({ kind: 'select', key, label: name, group, options, default: value });
-    } else if (node.type === 'toggleControl') {
+    } else if (node.type === 'toggleControl' || node.type === 'layerSwitch') {
       controls.push({ kind: 'toggle', key, label: name, group, default: v.default !== false });
     } else if (node.type === 'colorControl') {
       const c = Array.isArray(v.default) ? (v.default as number[]) : [255, 160, 60];

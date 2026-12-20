@@ -12,16 +12,16 @@
     {
       "name": "Lichen Negative",
       "kind": "strip",
-      "maxStrips": 1360,
-      "steps": 96,
-      "lanes": 4,
-      "count": 1360,
+      "maxStrips": 1280,
+      "steps": 112,
+      "lanes": 5,
+      "count": 1280,
       "castsShadow": false,
       "material": {
         "albedo": [
-          0.2632,
-          0.2716,
-          0.3345
+          0.1835,
+          0.1975,
+          0.2349
         ],
         "metallic": 0.12,
         "roughness": 0.6,
@@ -32,50 +32,50 @@
     {
       "name": "Lichen Negative",
       "kind": "strip",
-      "maxStrips": 1260,
-      "steps": 12,
-      "lanes": 6,
-      "count": 1260,
+      "maxStrips": 9600,
+      "steps": 9,
+      "lanes": 5,
+      "count": 9600,
       "castsShadow": true,
       "material": {
         "albedo": [
           0.006,
-          0.017,
-          0.0005
+          0.0097,
+          0.0003
         ],
-        "metallic": 0.08,
-        "roughness": 0.78,
+        "metallic": 0,
+        "roughness": 0.98,
         "clearcoat": 0.28,
-        "glow": 0.49
+        "glow": 0.36
       }
     },
     {
       "name": "Lichen Negative",
       "kind": "strip",
-      "maxStrips": 114,
-      "steps": 96,
+      "maxStrips": 54,
+      "steps": 108,
       "lanes": 6,
-      "count": 114,
+      "count": 54,
       "castsShadow": true,
       "material": {
         "albedo": [
-          0.2468,
-          0.009,
-          0.0002
+          0.2084,
+          0.0097,
+          0.0003
         ],
-        "metallic": 0.17,
-        "roughness": 0.38,
+        "metallic": 0.08,
+        "roughness": 0.47,
         "clearcoat": 0.28,
-        "glow": 0.77
+        "glow": 0.33
       }
     },
     {
       "name": "Lichen Negative",
       "kind": "strip",
-      "maxStrips": 224,
-      "steps": 96,
+      "maxStrips": 190,
+      "steps": 88,
       "lanes": 4,
-      "count": 224,
+      "count": 190,
       "castsShadow": false,
       "material": {
         "albedo": [
@@ -154,9 +154,9 @@
       "label": "Pigment A",
       "group": "Color",
       "default": [
-        103,
-        151,
-        34
+        107,
+        141,
+        28
       ]
     },
     {
@@ -185,7 +185,7 @@
       "min": 0.08,
       "max": 1.4,
       "step": 0.006599999999999999,
-      "default": 0.56
+      "default": 0.49
     },
     {
       "kind": "slider",
@@ -205,7 +205,7 @@
       "min": -0.7,
       "max": 0.7,
       "step": 0.006999999999999999,
-      "default": -0.083
+      "default": -0.08
     },
     {
       "kind": "slider",
@@ -225,7 +225,7 @@
       "min": 0,
       "max": 2,
       "step": 0.01,
-      "default": 0.29
+      "default": 0.41
     },
     {
       "kind": "slider",
@@ -262,7 +262,7 @@
       "min": -0.48,
       "max": 0.52,
       "step": 0.005,
-      "default": 0.286
+      "default": 0.33
     },
     {
       "kind": "slider",
@@ -286,15 +286,15 @@
   "stage": {
     "camera": {
       "orbit": 0,
-      "distance": 4.08,
+      "distance": 4.6,
       "height": 0,
       "target": [
         0,
         1.1,
         0
       ],
-      "lens": 41,
-      "focus": 4.08,
+      "lens": 30,
+      "focus": 4.6,
       "fStop": 6
     },
     "environment": {
@@ -354,7 +354,7 @@
             "$paperSky"
           ],
           "mix": 1,
-          "code": "\nfn fx(uv: vec2f) -> vec4f {\n    let raw = src(uv);\n    let px = 1./u.res.y;\n    let p = (uv-.5)*vec2f(u.res.x/u.res.y,1.);\n    let clock = u.time*P(6u);\n    let q = p-vec2f(P(2u),P(3u))-P(5u)*vec2f(.21*cos(.77*clock),.092*sin(clock));\n    let a = P(8u)+.062*P(5u)*sin(clock*.62);\n    let local = vec2f(dot(q,vec2f(cos(a),sin(a))),dot(q,vec2f(-sin(a),cos(a))));\n    let d = abs(local)-vec2f(P(4u),1.)*P(1u)*.5;\n    let dist = max(d.x,d.y);\n    let mask = P(0u)*(1.-smoothstep(-px,px,dist));\n    let grain = hash21(floor(uv*u.res))-.5;\n    let horizon = p.y-P(9u)+.019*noise2(vec2f(6.*p.x,1.))+.004*noise2(vec2f(29.*p.x,2.));\n    var sky = mix(vec3f(.71,.78,.91),vec3f(.41,.37,.38),uv.y);\n    sky += .09*(noise2(p*4.+vec2f(.055*clock,0.))-.5);\n    if (horizon > -px && P(7u) > 0.) {\n        let z = .32/(.033+max(0.,horizon));\n        let g = vec2f(p.x*z,z-.13*clock);\n        let v = noise2(g*6.)*.54+noise2(g*17.)*.28+noise2(g*62.)*.18;\n        let cliff = mix(vec3f(.012,.009,.012),vec3f(.128,.153,.071),smoothstep(.31,.89,v));\n        sky = mix(sky,cliff*(.59+.41*noise2(g*177.))+.004*min(z,10.),smoothstep(-px,px,horizon));\n    }\n    let light = max(raw.r,max(raw.g,raw.b));\n    let coverage = smoothstep(.004,.103,light);\n    let air = mix(sky,raw.rgb,coverage);\n    let detail = abs(luma(src(uv+texel()).rgb)-luma(src(uv-texel()).rgb));\n    let shadow = clamp(coverage*(.37+.62*smoothstep(.018,.49,light))+1.8*detail,0.,1.);\n    let negative = mix(sky*.84,vec3f(.003,.002,.006),shadow);\n    let xray = mix(vec3f(.004,.008,.026),vec3f(.42,.9,1.),.46*shadow+min(.76,3.*detail));\n    let scan = mix(negative,xray,P(10u));\n    var col = mix(mix(raw.rgb,air,P(11u)),scan,mask);\n    let border = P(0u)*(1.-smoothstep(px*.35,px*1.35,abs(dist)));\n    col = mix(col,vec3f(.015),.84*border);\n    return vec4f(col+grain*.023,1.);\n}"
+          "code": "\nfn fx(uv: vec2f) -> vec4f {\n    let raw = src(uv);\n    let px = 1./u.res.y;\n    let p = (uv-.5)*vec2f(u.res.x/u.res.y,1.);\n    let clock = u.time*P(6u);\n    let q = p-vec2f(P(2u),P(3u))-P(5u)*vec2f(.24*cos(.91*clock+1.16),.092*sin(clock));\n    let a = P(8u)+.062*P(5u)*sin(clock*.62);\n    let local = vec2f(dot(q,vec2f(cos(a),sin(a))),dot(q,vec2f(-sin(a),cos(a))));\n    let d = abs(local)-vec2f(P(4u),1.)*P(1u)*.5;\n    let dist = max(d.x,d.y);\n    let mask = P(0u)*(1.-smoothstep(-px,px,dist));\n    let grain = hash21(floor(uv*u.res))-.5;\n    let horizon = p.y-P(9u)+.019*noise2(vec2f(6.*p.x,1.))+.004*noise2(vec2f(29.*p.x,2.));\n    var sky = mix(vec3f(.71,.78,.91),vec3f(.41,.37,.38),uv.y);\n    sky += .09*(noise2(p*4.+vec2f(.055*clock,0.))-.5);\n    if (horizon > -px && P(7u) > 0.) {\n        let z = .32/(.033+max(0.,horizon));\n        let g = vec2f(p.x*z*2.,z*2.4-.13*clock);\n        let v = noise2(g*6.)*.54+noise2(g*17.)*.28+noise2(g*62.)*.18;\n        let cliff = mix(vec3f(.005,.004,.006),vec3f(.068,.068,.031),smoothstep(.31,.89,v));\n        sky = mix(sky,cliff*(.59+.41*noise2(g*177.))+.0009*min(z,10.),smoothstep(-px,px,horizon));\n    }\n    let light = max(raw.r,max(raw.g,raw.b));\n    let coverage = smoothstep(.001,.036,light);\n    let air = mix(sky,raw.rgb*vec3f(.86,.87,.9),coverage);\n    let detail = abs(luma(src(uv+texel()).rgb)-luma(src(uv-texel()).rgb));\n    let shadow = clamp(coverage*(.37+.62*smoothstep(.018,.49,light))+1.8*detail,0.,1.);\n    let negative = mix(sky*.84,vec3f(.003,.002,.006),shadow);\n    let xray = mix(vec3f(.004,.008,.026),vec3f(.42,.9,1.),.46*shadow+min(.76,3.*detail));\n    let scan = mix(negative,xray,P(10u));\n    var col = mix(mix(raw.rgb,air,P(11u)),scan,mask);\n    let border = P(0u)*(1.-smoothstep(px*.35,px*1.35,abs(dist)));\n    col = mix(col,vec3f(.015),.84*border);\n    return vec4f(col+grain*.023,1.);\n}"
         }
       ]
     },

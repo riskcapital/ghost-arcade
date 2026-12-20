@@ -52,7 +52,7 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     let p = mix(qa,qb,t);
     let z = motion*(.91*sin(.42*p.x+.24*p.y-clock)+.6*cos(.52*p.y+clock*.67));
     let pulse = pow(.5+.5*cos(.65*p.x+.43*p.y-clock*3.2),9.);
-    let rad = .0038+.004*pulse;
+    let rad = .0026+.003*pulse;
     s.p = vec3f(.156*p.x,.156*p.y,z+.14*low*sin(p.x));
     s.radius = rad;
     s.glow = mix(cool,warm,pulse)*(.093+.81*pulse+.28*high);
@@ -91,7 +91,7 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     let p = qa;
     let z = motion*(.91*sin(.42*p.x+.24*p.y-clock)+.6*cos(.52*p.y+clock*.67));
     let pulse = pow(.5+.5*cos(.65*p.x+.43*p.y-clock*3.2),9.);
-    let rad = .013+.033*pulse+.009*r;
+    let rad = .008+.019*pulse+.006*r;
     s.p = vec3f(.156*p.x,.156*p.y,z+.14*low*sin(p.x));
     s.p.y -= rad*cos(t*PI);
     s.radius = rad*max(0.,sin(PI*t));

@@ -29,9 +29,9 @@ fn mesh0(index: u32) -> BlockState {
     let shine = pow(.5+.5*cos(4.*slot-z*2.+clock*3.),6.);
     let fade = smoothstep(0.,.1,min(f,1.-f));
     b.center = vec3f(radius*cos(a),radius*sin(a),z);
-    b.rotation = vec3f(.35+detail*.48*sin(z+slot*4.),.17*sin(slot*8.),a-PI*.5);
-    b.size = vec3f(.35,.32+detail*(.28+.46*ridge)+.28*low,.49)*fade*1.000;
-    b.glow = mix(warm,cool,ridge*.28)*(.035+.19*ridge+shine*(.52+high));
+    b.rotation = vec3f(.35+detail*.48*sin(z+slot*4.),.34*sin(slot*4.+clock),a-PI*.5);
+    b.size = vec3f(.35,.32+detail*(.28+.46*ridge)+.28*low,.49)*fade*0.860;
+    b.glow = mix(warm,cool,.53+.46*cos(4.*slot+z*.72))*(.019+.14*ridge+shine*(.62+high));
     b.center = vec3f(0.,1.1,0.)+b.center*param(0u);
     b.size *= param(0u);
     }
@@ -60,13 +60,13 @@ fn mesh1(index: u32) -> BlockState {
     let slot = side*TAU/16.;
     let a = slot+clock*.18+motion*(.47*z+.45*sin(z*.87-clock))+.19634954;
     let ridge = .5+.5*cos(8.*slot+z*1.45-clock);
-    let radius = .97+.26*low+.21*ridge+.24;
+    let radius = .97+.26*low+.21*ridge-.108+.18*cos(z*2.+slot*4.);
     let shine = pow(.5+.5*cos(4.*slot-z*2.+clock*3.),6.);
     let fade = smoothstep(0.,.1,min(f,1.-f));
-    b.center = vec3f(radius*cos(a),radius*sin(a),z+.16);
-    b.rotation = vec3f(.35+detail*.48*sin(z+slot*4.),.17*sin(slot*8.),a-PI*.5);
-    b.size = vec3f(.35,.32+detail*(.28+.46*ridge)+.28*low,.49)*fade*0.770;
-    b.glow = mix(cool,warm,ridge*.22)*(.035+.19*ridge+shine*(.52+high));
+    b.center = vec3f(radius*cos(a),radius*sin(a),z+.223);
+    b.rotation = vec3f(.35+detail*.48*sin(z+slot*4.),.34*sin(slot*4.+clock),a-PI*.5);
+    b.size = vec3f(.35,.32+detail*(.28+.46*ridge)+.28*low,.49)*fade*0.720;
+    b.glow = mix(cool,warm,ridge*.22)*(.019+.14*ridge+shine*(.62+high));
     b.center = vec3f(0.,1.1,0.)+b.center*param(0u);
     b.size *= param(0u);
     }
@@ -99,9 +99,9 @@ fn mesh2(index: u32) -> BlockState {
     let shine = pow(.5+.5*cos(4.*slot-z*2.+clock*3.),6.);
     let fade = smoothstep(0.,.1,min(f,1.-f));
     b.center = vec3f(radius*cos(a),radius*sin(a),z);
-    b.rotation = vec3f(.35+detail*.48*sin(z+slot*4.),.17*sin(slot*8.),a-PI*.5);
-    b.size = vec3f(.35,.32+detail*(.28+.46*ridge)+.28*low,.49)*fade*1.045;
-    b.glow = vec3f(1.,.62,.19)*(.035+.19*ridge+shine*(.52+high));
+    b.rotation = vec3f(.35+detail*.48*sin(z+slot*4.),.34*sin(slot*4.+clock),a-PI*.5);
+    b.size = vec3f(.35,.32+detail*(.28+.46*ridge)+.28*low,.49)*fade*1.028;
+    b.glow = vec3f(1.,.62,.19)*(.019+.14*ridge+shine*(.62+high));
     b.center = vec3f(0.,1.1,0.)+b.center*param(0u);
     b.size *= param(0u);
     }

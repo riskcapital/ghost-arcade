@@ -10,6 +10,7 @@ vi.mock('./api', () => ({
   listBundles: async () => ({ root: '/systems', bundles: [...disk].map(([id, files]) => ({ id, files })) as StoredBundle[] }),
   readBundle: async (id: string) => ({ id, files: disk.get(id) }),
   saveBundle: async (id: string, files: BundleFiles) => { disk.set(id, { ...files }); },
+  checkFxInCore: async () => ({ ok: true, diagnostics: [] }),
   validateInCore: async () => ({ ok: true, diagnostics: [] }),
 }));
 
@@ -53,6 +54,12 @@ it('installs the Block Passages with their pictures, replacing pictureless draft
   // A Vesper someone saved with their own picture.
   disk.set('geo-vesper', { manifest: '{}', mesh: '', thumbnail: 'data:image/jpeg;base64,AAAA' });
   await installFeaturedSpecters();
+  const lichen = get(apparitionSystems).find(s => s.id === 'lichen-negative')!;
+  expect(lichen.issues).toEqual([]);
+  expect(lichen.def!.paramSchema).toEqual(expect.arrayContaining([
+    expect.objectContaining({ key: 'plate', kind: 'toggle' }),
+    expect.objectContaining({ key: 'landscape', kind: 'toggle' }),
+  ]));
   for (const id of ['geo-suture', 'geo-fault-choir']) {
     const system = get(apparitionSystems).find((s) => s.id === id)!;
     expect(system.issues, id).toEqual([]);

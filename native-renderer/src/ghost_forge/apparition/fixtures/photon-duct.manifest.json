@@ -48,6 +48,26 @@
         "clearcoat": 0.28,
         "glow": 2.9
       }
+    },
+    {
+      "name": "Photon Duct",
+      "kind": "strip",
+      "maxStrips": 432,
+      "steps": 12,
+      "lanes": 8,
+      "count": 432,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          0.002,
+          0.0012,
+          0.005
+        ],
+        "metallic": 0.05,
+        "roughness": 0.21,
+        "clearcoat": 0.28,
+        "glow": 4.6
+      }
     }
   ],
   "motion": {

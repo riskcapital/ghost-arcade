@@ -21,13 +21,26 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     let delta = abs(x+.64*sin(w*.7));
     let basePoint = vec3f(x*.89,w*.86,1.23);
     let rock = noise3(basePoint)*.52+noise3(basePoint*2.44)*.25+noise3(basePoint*6.74)*.13;
-    let seam = abs(noise3(basePoint*1.4));
+    // F2 - F1 forms long cracks through the strata. Evaluate once per row sample.
+    let p = basePoint*1.26;
+    let cell = vec3f(floor(p.x),floor(p.y),0.);
+    var first = 9.;
+    var second = 9.;
+    for (var j=0u;j<9u;j++) {
+        let site = cell+vec3f(f32(j%3u)-1.,f32(j/3u)-1.,0.);
+        let off = vec3f(hash31(site),hash31(site+vec3f(0.,0.,7.)),0.);
+        let diff = site+off-vec3f(p.x,p.y,0.);
+        let sq = dot(diff,diff);
+        second = min(second,max(first,sq));
+        first = min(first,sq);
+    }
+    let seam = 1.-smoothstep(.0,.165,sqrt(second)-sqrt(first));
     let ridge = smoothstep(.32,3.2,delta)*(.49+.51*abs(sin(x*1.42+rock*2.+w*.37)));
-    let h = -.83+(.82+motion*1.9+low*.46)*ridge+rock*(.57+detail)-detail*.32*seam;
+    let h = -.83+(.82+motion*1.9+low*.46)*ridge+rock*(.57+detail)-detail*.24*seam;
     let wave = pow(.5+.5*sin(w*1.6+clock*4.-x*.42),9.);
     s.p = vec3f(x,h,z);
     s.radius = .031;
-    s.glow = mix(cool,warm,smoothstep(.01,1.71,h+wave*.52))*(.07+.34*ridge+wave*(.39+.43*high))*(.18+.82*smoothstep(-14.,-1.,z));
+    s.glow = mix(cool,warm,smoothstep(.01,1.71,h+wave*.52))*(.07+.34*ridge+.29*seam+wave*(.39+.43*high))*(.18+.82*smoothstep(-14.,-1.,z));
     s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
     s.radius *= param(0u);
     }
@@ -52,13 +65,26 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     let delta = abs(x+.64*sin(w*.7));
     let basePoint = vec3f(x*.89,w*.86,1.23);
     let rock = noise3(basePoint)*.52+noise3(basePoint*2.44)*.25+noise3(basePoint*6.74)*.13;
-    let seam = abs(noise3(basePoint*1.4));
+    // F2 - F1 forms long cracks through the strata. Evaluate once per row sample.
+    let p = basePoint*1.26;
+    let cell = vec3f(floor(p.x),floor(p.y),0.);
+    var first = 9.;
+    var second = 9.;
+    for (var j=0u;j<9u;j++) {
+        let site = cell+vec3f(f32(j%3u)-1.,f32(j/3u)-1.,0.);
+        let off = vec3f(hash31(site),hash31(site+vec3f(0.,0.,7.)),0.);
+        let diff = site+off-vec3f(p.x,p.y,0.);
+        let sq = dot(diff,diff);
+        second = min(second,max(first,sq));
+        first = min(first,sq);
+    }
+    let seam = 1.-smoothstep(.0,.165,sqrt(second)-sqrt(first));
     let ridge = smoothstep(.32,3.2,delta)*(.49+.51*abs(sin(x*1.42+rock*2.+w*.37)));
-    let h = -.83+(.82+motion*1.9+low*.46)*ridge+rock*(.57+detail)-detail*.32*seam;
+    let h = -.83+(.82+motion*1.9+low*.46)*ridge+rock*(.57+detail)-detail*.24*seam;
     let wave = pow(.5+.5*sin(w*1.6+clock*4.-x*.42),9.);
     s.p = vec3f(x,h+.027,z);
     s.radius = .006;
-    s.glow = mix(cool,warm,smoothstep(.01,1.71,h+wave*.52))*(.07+.34*ridge+wave*(.39+.43*high))*(.18+.82*smoothstep(-14.,-1.,z));
+    s.glow = mix(cool,warm,smoothstep(.01,1.71,h+wave*.52))*(.07+.34*ridge+.29*seam+wave*(.39+.43*high))*(.18+.82*smoothstep(-14.,-1.,z));
     s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
     s.radius *= param(0u);
     }
