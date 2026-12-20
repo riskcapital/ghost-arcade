@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 1,
+  "id": "fault-jewel",
+  "label": "Fault Jewel",
+  "author": "",
+  "description": "An exploding geode cut along the eight faces of an octahedron. Thin gilded splinters hang where the heavy shards have left.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Fault Jewel",
+      "kind": "blocks",
+      "maxStrips": 2880,
+      "steps": 1,
+      "lanes": 1,
+      "count": 2880,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.187,
+          0.1511,
+          0.3345
+        ],
+        "metallic": 0.61,
+        "roughness": 0.17,
+        "clearcoat": 0.28,
+        "glow": 1.24,
+        "finish": "iridescent",
+        "finishAmount": 0.72
+      }
+    },
+    {
+      "name": "Fault Jewel",
+      "kind": "blocks",
+      "maxStrips": 17280,
+      "steps": 1,
+      "lanes": 1,
+      "count": 17280,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          0.8592,
+          0.4936,
+          0.1542
+        ],
+        "metallic": 0.61,
+        "roughness": 0.17,
+        "clearcoat": 0.28,
+        "glow": 1.4,
+        "finish": "iridescent",
+        "finishAmount": 0.72
+      }
+    },
+    {
+      "name": "Fault Jewel",
+      "kind": "blocks",
+      "maxStrips": 2880,
+      "steps": 1,
+      "lanes": 1,
+      "count": 2880,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0111,
+          0.0041,
+          0.0478
+        ],
+        "metallic": 0.61,
+        "roughness": 0.17,
+        "clearcoat": 0.28,
+        "glow": 1.1,
+        "finish": "iridescent",
+        "finishAmount": 0.72
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.35,
+      "max": 2,
+      "step": 0.00825,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "cleavage",
+      "label": "Cleavage",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.52
+    },
+    {
+      "kind": "slider",
+      "key": "shear",
+      "label": "Shear",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.58
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.37
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.87
+    },
+    {
+      "kind": "color",
+      "key": "pigmentA",
+      "label": "Pigment A",
+      "group": "Color",
+      "default": [
+        39,
+        253,
+        191
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "pigmentB",
+      "label": "Pigment B",
+      "group": "Color",
+      "default": [
+        255,
+        58,
+        159
+      ]
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 4.66,
+      "height": 0.46,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 37,
+      "focus": 4.682648823048767,
+      "fStop": 4
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 8
+    },
+    "lights": [
+      {
+        "position": [
+          -2.4,
+          4.2,
+          2.1
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1090,
+        "angle": 1.04,
+        "softness": 2.3
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          1,
+          0.03847274632019464,
+          0.35374090009662945
+        ],
+        "intensity": 1250,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.077,
+      "exposure": 1,
+      "ssr": 0.85,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.001,
+      "dispersion": 0.003,
+      "vignette": 0.22,
+      "shutter": 0
+    }
+  }
+}

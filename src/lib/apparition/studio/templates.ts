@@ -5,6 +5,7 @@
 import { inkDefs } from '../../forge/ink';
 import { INK_BRANCHES } from './inkNodes';
 import { PARTICLE_LOOKS } from './particleTemplates';
+import { studySeries } from './fieldStudies';
 import { materialSeries } from './materialSeries';
 import { cityscapes } from './cityscape';
 import { type ApparitionGraph, type GraphNode, type GraphWire, type ParamValue } from './graph';
@@ -301,6 +302,7 @@ export function inkGraph(id: string, values: Record<string, unknown> = {}): Appa
 }
 
 const materials = materialSeries(buildGraph);
+const studies = studySeries(buildGraph);
 export const GRAPH_TEMPLATES: GraphTemplate[] = [
   {
     id: 'halo', label: 'Anchored Halo', description: 'Ribbons rooted on the glass core, curling outward with the bass.',
@@ -458,6 +460,7 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
   },
   ...GOO_SPECTERS,
   ...materials,
+  ...studies,
   ...cityscapes(buildGraph),
   ...PASSAGE_SPECTERS,
   ...GOO_TEMPLATES,
@@ -470,7 +473,7 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
 ];
 
 /** The featured Specters (featured.ts): template ids, in the order they install into the library. */
-export const FEATURED_SPECTERS = [...materials.map(t => t.id), 'goo-milk', 'goo-chrome', 'goo-reliquary', 'goo-paint-splash', 'goo-pastel-vortex', 'attractor-loom', 'geo-suture', 'geo-fault-choir', 'geo-vesper', 'particles-pigment', 'particles-innerLight', 'particles-atoms'] as const;
+export const FEATURED_SPECTERS = [...studies.map(t => t.id), ...materials.map(t => t.id), 'goo-milk', 'goo-chrome', 'goo-reliquary', 'goo-paint-splash', 'goo-pastel-vortex', 'attractor-loom', 'geo-suture', 'geo-fault-choir', 'geo-vesper', 'particles-pigment', 'particles-innerLight', 'particles-atoms'] as const;
 /** Each featured Specter's design version: raise it to update the library's copy. */
 export const FEATURED_VERSIONS: Record<string, number> = {
   'phase-estate': 3, 'coal-bloom': 4, 'verdant-echo': 2, 'black-iris': 2, 'vitreous': 2, 'nerve-garden': 2,

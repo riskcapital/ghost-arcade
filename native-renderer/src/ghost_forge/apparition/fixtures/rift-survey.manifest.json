@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 1,
+  "id": "rift-survey",
+  "label": "Rift Survey",
+  "author": "",
+  "description": "Travel between two eroded ridgelines. The valley runs forward under a moving topographic survey and the bass lifts its fault lines.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Rift Survey",
+      "kind": "strip",
+      "maxStrips": 364,
+      "steps": 160,
+      "lanes": 5,
+      "count": 364,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          0.0026,
+          0.0161,
+          0.0179
+        ],
+        "metallic": 0.19,
+        "roughness": 0.58,
+        "clearcoat": 0.28,
+        "glow": 0.53
+      }
+    },
+    {
+      "name": "Rift Survey",
+      "kind": "strip",
+      "maxStrips": 91,
+      "steps": 160,
+      "lanes": 5,
+      "count": 91,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          0.002,
+          0.0012,
+          0.005
+        ],
+        "metallic": 0.29,
+        "roughness": 0.38,
+        "clearcoat": 0.28,
+        "glow": 2.75
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.35,
+      "max": 2,
+      "step": 0.00825,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "erosion",
+      "label": "Erosion",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.52
+    },
+    {
+      "kind": "slider",
+      "key": "relief",
+      "label": "Relief",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.58
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.76
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.87
+    },
+    {
+      "kind": "color",
+      "key": "pigmentA",
+      "label": "Pigment A",
+      "group": "Color",
+      "default": [
+        38,
+        170,
+        165
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "pigmentB",
+      "label": "Pigment B",
+      "group": "Color",
+      "default": [
+        255,
+        108,
+        41
+      ]
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 2.48,
+      "height": 0.31,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 23,
+      "focus": 2.49929990197255,
+      "fStop": 12
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 8
+    },
+    "lights": [
+      {
+        "position": [
+          -2.4,
+          4.2,
+          2.1
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1090,
+        "angle": 1.04,
+        "softness": 2.3
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          1,
+          0.15105804687051058,
+          0.017936433339950233
+        ],
+        "intensity": 1250,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.078,
+      "exposure": 1,
+      "ssr": 0.85,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.001,
+      "dispersion": 0.003,
+      "vignette": 0.22,
+      "shutter": 0
+    }
+  }
+}

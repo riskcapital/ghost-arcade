@@ -1,0 +1,377 @@
+{
+  "schemaVersion": 1,
+  "id": "lichen-negative",
+  "label": "Lichen Negative",
+  "author": "",
+  "description": "A wind-torn herbarium of lichen, loose flax and vermilion roots. Move the photographic plate across the fibers or dissolve it into the sky.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Lichen Negative",
+      "kind": "strip",
+      "maxStrips": 1360,
+      "steps": 96,
+      "lanes": 4,
+      "count": 1360,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          0.2632,
+          0.2716,
+          0.3345
+        ],
+        "metallic": 0.12,
+        "roughness": 0.6,
+        "clearcoat": 0.28,
+        "glow": 0.34
+      }
+    },
+    {
+      "name": "Lichen Negative",
+      "kind": "strip",
+      "maxStrips": 1260,
+      "steps": 12,
+      "lanes": 6,
+      "count": 1260,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.006,
+          0.017,
+          0.0005
+        ],
+        "metallic": 0.08,
+        "roughness": 0.78,
+        "clearcoat": 0.28,
+        "glow": 0.49
+      }
+    },
+    {
+      "name": "Lichen Negative",
+      "kind": "strip",
+      "maxStrips": 114,
+      "steps": 96,
+      "lanes": 6,
+      "count": 114,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.2468,
+          0.009,
+          0.0002
+        ],
+        "metallic": 0.17,
+        "roughness": 0.38,
+        "clearcoat": 0.28,
+        "glow": 0.77
+      }
+    },
+    {
+      "name": "Lichen Negative",
+      "kind": "strip",
+      "maxStrips": 224,
+      "steps": 96,
+      "lanes": 4,
+      "count": 224,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          0.1166,
+          0.1166,
+          0.122
+        ],
+        "metallic": 0.22,
+        "roughness": 0.32,
+        "clearcoat": 0.28,
+        "glow": 0.23
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.35,
+      "max": 2,
+      "step": 0.00825,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "fray",
+      "label": "Fray",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.52
+    },
+    {
+      "kind": "slider",
+      "key": "crosswind",
+      "label": "Crosswind",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.58
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.48
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.87
+    },
+    {
+      "kind": "color",
+      "key": "pigmentA",
+      "label": "Pigment A",
+      "group": "Color",
+      "default": [
+        103,
+        151,
+        34
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "pigmentB",
+      "label": "Pigment B",
+      "group": "Color",
+      "default": [
+        255,
+        64,
+        12
+      ]
+    },
+    {
+      "kind": "toggle",
+      "key": "plate",
+      "label": "Plate",
+      "group": "Floating negative",
+      "default": true
+    },
+    {
+      "kind": "slider",
+      "key": "plateHeight",
+      "label": "Plate height",
+      "group": "Floating negative",
+      "min": 0.08,
+      "max": 1.4,
+      "step": 0.006599999999999999,
+      "default": 0.56
+    },
+    {
+      "kind": "slider",
+      "key": "plateX",
+      "label": "Plate X",
+      "group": "Floating negative",
+      "min": -1,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.185
+    },
+    {
+      "kind": "slider",
+      "key": "plateY",
+      "label": "Plate Y",
+      "group": "Floating negative",
+      "min": -0.7,
+      "max": 0.7,
+      "step": 0.006999999999999999,
+      "default": -0.083
+    },
+    {
+      "kind": "slider",
+      "key": "plateWidthRatio",
+      "label": "Plate width ratio",
+      "group": "Floating negative",
+      "min": 0.15,
+      "max": 2,
+      "step": 0.009250000000000001,
+      "default": 0.62
+    },
+    {
+      "kind": "slider",
+      "key": "floatDistance",
+      "label": "Float distance",
+      "group": "Floating negative",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.29
+    },
+    {
+      "kind": "slider",
+      "key": "floatSpeed",
+      "label": "Float speed",
+      "group": "Floating negative",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.49
+    },
+    {
+      "kind": "toggle",
+      "key": "landscape",
+      "label": "Landscape",
+      "group": "Landscape",
+      "default": true
+    },
+    {
+      "kind": "slider",
+      "key": "plateRotation",
+      "label": "Plate rotation",
+      "group": "Floating negative",
+      "min": -3.14,
+      "max": 3.14,
+      "step": 0.031400000000000004,
+      "default": 0
+    },
+    {
+      "kind": "slider",
+      "key": "horizon",
+      "label": "Horizon",
+      "group": "Landscape",
+      "min": -0.48,
+      "max": 0.52,
+      "step": 0.005,
+      "default": 0.286
+    },
+    {
+      "kind": "slider",
+      "key": "inkToXRay",
+      "label": "Ink to X-ray",
+      "group": "Floating negative",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0
+    },
+    {
+      "kind": "toggle",
+      "key": "paperSky",
+      "label": "Paper sky",
+      "group": "Landscape",
+      "default": true
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 4.08,
+      "height": 0,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 41,
+      "focus": 4.08,
+      "fStop": 6
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 8
+    },
+    "lights": [
+      {
+        "position": [
+          -2.4,
+          4.2,
+          2.1
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 810,
+        "angle": 1.04,
+        "softness": 2.3
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.907547199521614,
+          0.8831797376727453,
+          0.8199637053235279
+        ],
+        "intensity": 740,
+        "angle": 0.47
+      }
+    ],
+    "post": {
+      "passes": [
+        {
+          "kind": "custom",
+          "params": [
+            "$plate",
+            "$plateHeight",
+            "$plateX",
+            "$plateY",
+            "$plateWidthRatio",
+            "$floatDistance",
+            "$floatSpeed",
+            "$landscape",
+            "$plateRotation",
+            "$horizon",
+            "$inkToXRay",
+            "$paperSky"
+          ],
+          "mix": 1,
+          "code": "\nfn fx(uv: vec2f) -> vec4f {\n    let raw = src(uv);\n    let px = 1./u.res.y;\n    let p = (uv-.5)*vec2f(u.res.x/u.res.y,1.);\n    let clock = u.time*P(6u);\n    let q = p-vec2f(P(2u),P(3u))-P(5u)*vec2f(.21*cos(.77*clock),.092*sin(clock));\n    let a = P(8u)+.062*P(5u)*sin(clock*.62);\n    let local = vec2f(dot(q,vec2f(cos(a),sin(a))),dot(q,vec2f(-sin(a),cos(a))));\n    let d = abs(local)-vec2f(P(4u),1.)*P(1u)*.5;\n    let dist = max(d.x,d.y);\n    let mask = P(0u)*(1.-smoothstep(-px,px,dist));\n    let grain = hash21(floor(uv*u.res))-.5;\n    let horizon = p.y-P(9u)+.019*noise2(vec2f(6.*p.x,1.))+.004*noise2(vec2f(29.*p.x,2.));\n    var sky = mix(vec3f(.71,.78,.91),vec3f(.41,.37,.38),uv.y);\n    sky += .09*(noise2(p*4.+vec2f(.055*clock,0.))-.5);\n    if (horizon > -px && P(7u) > 0.) {\n        let z = .32/(.033+max(0.,horizon));\n        let g = vec2f(p.x*z,z-.13*clock);\n        let v = noise2(g*6.)*.54+noise2(g*17.)*.28+noise2(g*62.)*.18;\n        let cliff = mix(vec3f(.012,.009,.012),vec3f(.128,.153,.071),smoothstep(.31,.89,v));\n        sky = mix(sky,cliff*(.59+.41*noise2(g*177.))+.004*min(z,10.),smoothstep(-px,px,horizon));\n    }\n    let light = max(raw.r,max(raw.g,raw.b));\n    let coverage = smoothstep(.004,.103,light);\n    let air = mix(sky,raw.rgb,coverage);\n    let detail = abs(luma(src(uv+texel()).rgb)-luma(src(uv-texel()).rgb));\n    let shadow = clamp(coverage*(.37+.62*smoothstep(.018,.49,light))+1.8*detail,0.,1.);\n    let negative = mix(sky*.84,vec3f(.003,.002,.006),shadow);\n    let xray = mix(vec3f(.004,.008,.026),vec3f(.42,.9,1.),.46*shadow+min(.76,3.*detail));\n    let scan = mix(negative,xray,P(10u));\n    var col = mix(mix(raw.rgb,air,P(11u)),scan,mask);\n    let border = P(0u)*(1.-smoothstep(px*.35,px*1.35,abs(dist)));\n    col = mix(col,vec3f(.015),.84*border);\n    return vec4f(col+grain*.023,1.);\n}"
+        }
+      ]
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.012,
+      "exposure": 1,
+      "ssr": 0.85,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.001,
+      "dispersion": 0.003,
+      "vignette": 0,
+      "shutter": 0
+    }
+  }
+}

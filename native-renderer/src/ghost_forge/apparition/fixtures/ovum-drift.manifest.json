@@ -1,0 +1,223 @@
+{
+  "schemaVersion": 1,
+  "id": "ovum-drift",
+  "label": "Ovum Drift",
+  "author": "",
+  "description": "Swim between breathing blue organelles. Cilia comb the current and luminous meridians follow each change in pressure.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Ovum Drift",
+      "kind": "strip",
+      "maxStrips": 72,
+      "steps": 36,
+      "lanes": 33,
+      "count": 72,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0005,
+          0.0135,
+          0.0963
+        ],
+        "metallic": 0.36,
+        "roughness": 0.18,
+        "clearcoat": 0.28,
+        "glow": 2.7
+      }
+    },
+    {
+      "name": "Ovum Drift",
+      "kind": "strip",
+      "maxStrips": 936,
+      "steps": 48,
+      "lanes": 5,
+      "count": 936,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          0.0066,
+          0.1573,
+          0.3736
+        ],
+        "metallic": 0.38,
+        "roughness": 0.17,
+        "clearcoat": 0.28,
+        "glow": 1.9
+      }
+    },
+    {
+      "name": "Ovum Drift",
+      "kind": "strip",
+      "maxStrips": 1368,
+      "steps": 28,
+      "lanes": 4,
+      "count": 1368,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          0.0005,
+          0.0582,
+          0.1275
+        ],
+        "metallic": 0.18,
+        "roughness": 0.31,
+        "clearcoat": 0.28,
+        "glow": 2.3
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.35,
+      "max": 2,
+      "step": 0.00825,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "lobes",
+      "label": "Lobes",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.52
+    },
+    {
+      "kind": "slider",
+      "key": "current",
+      "label": "Current",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.58
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.59
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.87
+    },
+    {
+      "kind": "color",
+      "key": "pigmentA",
+      "label": "Pigment A",
+      "group": "Color",
+      "default": [
+        17,
+        125,
+        255
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "pigmentB",
+      "label": "Pigment B",
+      "group": "Color",
+      "default": [
+        99,
+        255,
+        210
+      ]
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 2.68,
+      "height": 0,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 29,
+      "focus": 2.68,
+      "fStop": 2.5
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 8
+    },
+    "lights": [
+      {
+        "position": [
+          -2.4,
+          4.2,
+          2.1
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1090,
+        "angle": 1.04,
+        "softness": 2.3
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.1247409453870513,
+          1,
+          0.6523701054108211
+        ],
+        "intensity": 1250,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.125,
+      "exposure": 1,
+      "ssr": 0.85,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.001,
+      "dispersion": 0.003,
+      "vignette": 0.22,
+      "shutter": 0
+    }
+  }
+}

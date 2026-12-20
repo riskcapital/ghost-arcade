@@ -211,6 +211,10 @@ fn studio_graphs_compile_to_valid_kernels() {
         };
     }
     let fixtures = [
+        fixture!("lichen-negative"), fixture!("spectral-bore"), fixture!("ovum-drift"),
+        fixture!("photon-duct"), fixture!("white-rot"), fixture!("synapse-lace"),
+        fixture!("ink-voltage"), fixture!("fault-jewel"), fixture!("fall-in"),
+        fixture!("rift-survey"),
         fixture!("material-legacy"), fixture!("verdant-echo"), fixture!("phase-estate"), fixture!("tidal-score"), fixture!("split-equinox"),
         fixture!("bias-loop"), fixture!("relay-vault"), fixture!("coal-bloom"),
         fixture!("black-iris"), fixture!("vitreous"), fixture!("nerve-garden"),
