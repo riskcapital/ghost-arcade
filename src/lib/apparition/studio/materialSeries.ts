@@ -4,7 +4,7 @@ import type { ParamValue } from './graph';
 type Settings = Record<string, ParamValue>;
 type Part = [string, string, Settings, Settings, string[]];
 type RGB = [number, number, number];
-type Phase = { layout: import('./phaseForms').PhaseLayout; shape: string; cut: string; burst: string; ground?: RGB };
+type Phase = { layout: import('./phaseForms').PhaseLayout; shape: string; cut: string; burst: string; ground?: RGB; look?: Partial<Record<'body' | 'accent' | 'wire', Settings>> };
 type Plate = {
   phase?: Phase;
   id: string; label: string; description: string; parts: Part[];
@@ -17,9 +17,9 @@ function district(id: string, label: string, description: string, phase: Phase,
   const layout = phase.layout;
   return { id, label, description, phase, camera, rim, floor: !!phase.ground,
     parts: [
-      ['body', 'phaseCells', { layout }, { finish: 'porcelain', albedo: body, metallic: .06, roughness: .24, glow: .52 }, []],
-      ['accent', 'phaseCells', { layout, part: 'accent' }, { albedo: accent, metallic: .32, roughness: .21, glow: 1.22 }, []],
-      ['wire', 'phaseCells', { layout, part: 'wire' }, { albedo: wire, metallic: .48, roughness: .24, glow: .85 }, ['gauge']],
+      ['body', 'phaseCells', { layout }, { finish: 'porcelain', albedo: body, metallic: .06, roughness: .24, glow: .52, ...phase.look?.body }, []],
+      ['accent', 'phaseCells', { layout, part: 'accent' }, { albedo: accent, metallic: .32, roughness: .21, glow: 1.22, ...phase.look?.accent }, []],
+      ['wire', 'phaseCells', { layout, part: 'wire' }, { albedo: wire, metallic: .48, roughness: .24, glow: .85, ...phase.look?.wire }, ['gauge']],
     ] };
 }
 const plates: Plate[] = [
@@ -30,10 +30,12 @@ const plates: Plate[] = [
       ['root', 'tip', 'lag', 'pull', 'curl', 'width', 'drive']]],
     camera: { distance: 4.05, lens: 36, targetY: 1.0, orbit: 0, height: 0.04, bloom: 0.045 }, rim: [198, 255, 111], floor: true,
   },
-  district('phase-estate', 'Phase Estate', 'Coral and bone porcelain multiply inside aubergine frames. Change Geometry to rebuild the district live.',
-    { layout: 'estate', shape: 'hexagon', cut: 'Subdivision', burst: 'Separation', ground: [176, 137, 159] },
-    [255, 231, 192], [255, 65, 38], [49, 12, 57], [255, 162, 111],
-    { distance: 4.24, height: 3.42, orbit: -.4, targetY: 1.1, lens: 36, fStop: 9, bloom: .035 }),
+  district('phase-estate', 'Phase Estate', 'Oxblood lacquer columns rise in tiers with burnished gold and ivory scaffolds. Each tier cracks into a twisting stack as a swell crosses the skyline. Change Geometry for triangles, squares, hexagons, rounds and more.',
+    { layout: 'estate', shape: 'hexagon', cut: 'Subdivision', burst: 'Separation', look: {
+      body: { finish: 'polished', finishAmount: .5, metallic: .1, roughness: .2, clearcoat: .85, glow: .08 },
+      accent: { finish: 'brushed', finishAmount: .5, metallic: .78, roughness: .3, glow: .7 } } },
+    [56, 5, 13], [232, 170, 92], [238, 226, 204], [255, 176, 118],
+    { distance: 5.7, height: .7, orbit: -.4, targetY: 1.3, lens: 36, fStop: 8, bloom: .045 }),
   district('tidal-score', 'Tidal Score', 'An undulating field of jade basalt. Two crossing wave fronts lift the columns through brass tracery.',
     { layout: 'tide', shape: 'hexagon', cut: 'Crest height', burst: 'Rail lift', ground: [12, 30, 31] },
     [18, 108, 93], [131, 255, 198], [255, 155, 54], [87, 255, 176],
@@ -52,10 +54,13 @@ const plates: Plate[] = [
     { distance: 2.68, height: 0, orbit: 0, targetY: 1.1, lens: 24, fStop: 6, bloom: .083 }),
   {
     id: 'coal-bloom', label: 'Coal Bloom',
-    description: 'Phosphor green and violet nuclei drift inside smoked pods. Bass expands the cores and treble ignites their satellites.',
-    parts: [['coal', 'phasePod', {}, { albedo: [23, 12, 40], metallic: .23, roughness: .23, glow: 5.7 },
-      ['core', 'spread', 'swarm', 'heat', 'balance', 'lime', 'violet', 'speed', 'drive']]],
-    camera: { distance: 3.87, height: .1, targetY: 1.1, lens: 36, orbit: -.13, fStop: 2.5, dolly: .12, bloom: .16 }, rim: [151, 52, 255],
+    description: 'Phosphor, cobalt and ultraviolet nuclei ride a braided stream round a heart of glossy goo. Bass swells the cores and every kick sends a wave along the stream.',
+    parts: [['coal', 'phasePod', {}, { albedo: [10, 16, 42], metallic: .23, roughness: .23, glow: 3.5 },
+      ['core', 'spread', 'swarm', 'heat', 'balance', 'lime', 'cobalt', 'violet', 'speed', 'drive']]],
+    goo: { finish: 'chrome', motion: 'vortex', count: 24, spread: 0.5, sizeMin: 0.025, sizeMax: 0.1,
+      colorA: [30, 190, 165], colorB: [64, 70, 240], flatten: 0.3, stretch: 1.05, merge: 0.11, vortexWidth: 0.72,
+      swirl: 0.8, flow: 0.8, speed: 0.5, splash: 1.4, tip: 0.06 },
+    camera: { distance: 4.5, height: .1, targetY: 1.1, lens: 36, orbit: -.13, fStop: 2.8, dolly: .12, bloom: .16 }, rim: [96, 104, 255],
   },
   {
     id: 'black-iris', label: 'Black Iris',

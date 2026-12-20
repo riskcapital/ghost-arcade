@@ -22,26 +22,33 @@ fn mesh0(index: u32) -> BlockState {
     let burst = param(2u);
     let cut = param(3u);
     
-    let cell = vec3f(f32(k%5u),f32(k/5u%5u),f32(k/25u))-vec3f(2.);
-    let square = abs(geometry-2.) < 0.5;
-    let stagger = select(vec3f(0.),vec3f(0.,.32*sin(cell.x*1.3+.9*cell.z+clock),f32(k%2u)*.49-.2),!square);
-    let split = smoothstep(.81,1.24,wave*.62+cut+r*.34-.22+beat*.32);
+    // Five tiers on each of 25 columns. Every tier is one tall prism that
+    // cracks into a 2x2x2 stack, the stack twists with height and the
+    // skyline breathes as a slow swell crosses the plan.
+    let cx = f32(k%5u)-2.;
+    let cz = f32(k/5u%5u)-2.;
+    let tier = f32(k/25u);
+    let column = k%25u;
+    let swell = sin(clock*.58+cx*.83+cz*.61);
+    let rise = 2.05+1.35*swell+1.15*hashU(column+417u)+beat*.7;
+    let grow = select(clamp(rise-tier,0.,1.),1.,tier<.5);
+    let ripple = .5+.5*sin(clock*1.7-(cx+cz)*.74+tier*.66);
+    let storey = .5;
+    let lift = tier*(storey+burst*(.05+.09*r)*(.4+ripple)*(1.+pressure));
+    let split = smoothstep(.9,1.25,wave*.55+cut+r*.3-.25+beat*.3);
+    let open = smoothstep(0.,.64,split);
     let child = vec3f(f32(d&1u),f32((d>>1u)&1u),f32(d>>2u))*2.-1.;
-    let turn = vec3f(.12*sin(clock),clock*.36,0.);
-    let push = normalize(cell+vec3f(.01))*burst*(.32+r)*pressure;
-    let pitch = select(vec3f(.308,.235,.335),vec3f(.29),square);
-    let socket = pitch*(cell+stagger)+push;
-    let unit = select(.369,.29,square);
-    // The first child starts as a whole tile. As it cracks, the other
-    // seven emerge at the same socket. Cubes keep the original octants.
-    let open = select(smoothstep(.0,.64,split),1.,square);
-    let scale3 = select(vec3f(1.,.61,1.),vec3f(1.),square);
     let intact = select(0.,1.,d==0u);
-    let extent = select(unit*mix(intact,.48*mix(1.,.32+.6*hashU(id+551u),split),open),unit,wire);
-    let local = select(child*scale3*(unit*.245*open*(1.+split*(.66+r))),vec3f(0.),wire);
-    let pos = rot3(socket+local,turn);
-    let dims = scale3*extent;
-    let visible = select((r<.76), (r>.23),wire);
+    let whole = vec3f(.18,storey*.92*grow,.18);
+    let share = mix(intact,.47*mix(1.,.38+.55*hashU(id+551u),split),open);
+    let local = select(child*whole*.26*open*(1.+split*(.55+r)),vec3f(0.),wire);
+    let twist = (tier*.19+.06*cz)*(.35+.65*ripple)*(.6+burst)+clock*.05;
+    let spin = vec3f(0.,clock*.09+.3,0.);
+    let socket = vec3f(cx*.33,lift+whole.y*.5-1.12,cz*.33);
+    let pos = rot3(socket+rotY(local,twist),spin);
+    let turn = vec3f(0.,twist+spin.y,0.);
+    let dims = whole*select(share,1.,wire);
+    let visible = select(grow>.02,(grow>.02)&&(r>.58),wire);
     let accent = hashU(k+99u)<.39;
     let show = visible && (wire || accent == false);
     let scale = param(1u);
@@ -72,26 +79,33 @@ fn mesh1(index: u32) -> BlockState {
     let burst = param(2u);
     let cut = param(3u);
     
-    let cell = vec3f(f32(k%5u),f32(k/5u%5u),f32(k/25u))-vec3f(2.);
-    let square = abs(geometry-2.) < 0.5;
-    let stagger = select(vec3f(0.),vec3f(0.,.32*sin(cell.x*1.3+.9*cell.z+clock),f32(k%2u)*.49-.2),!square);
-    let split = smoothstep(.81,1.24,wave*.62+cut+r*.34-.22+beat*.32);
+    // Five tiers on each of 25 columns. Every tier is one tall prism that
+    // cracks into a 2x2x2 stack, the stack twists with height and the
+    // skyline breathes as a slow swell crosses the plan.
+    let cx = f32(k%5u)-2.;
+    let cz = f32(k/5u%5u)-2.;
+    let tier = f32(k/25u);
+    let column = k%25u;
+    let swell = sin(clock*.58+cx*.83+cz*.61);
+    let rise = 2.05+1.35*swell+1.15*hashU(column+417u)+beat*.7;
+    let grow = select(clamp(rise-tier,0.,1.),1.,tier<.5);
+    let ripple = .5+.5*sin(clock*1.7-(cx+cz)*.74+tier*.66);
+    let storey = .5;
+    let lift = tier*(storey+burst*(.05+.09*r)*(.4+ripple)*(1.+pressure));
+    let split = smoothstep(.9,1.25,wave*.55+cut+r*.3-.25+beat*.3);
+    let open = smoothstep(0.,.64,split);
     let child = vec3f(f32(d&1u),f32((d>>1u)&1u),f32(d>>2u))*2.-1.;
-    let turn = vec3f(.12*sin(clock),clock*.36,0.);
-    let push = normalize(cell+vec3f(.01))*burst*(.32+r)*pressure;
-    let pitch = select(vec3f(.308,.235,.335),vec3f(.29),square);
-    let socket = pitch*(cell+stagger)+push;
-    let unit = select(.369,.29,square);
-    // The first child starts as a whole tile. As it cracks, the other
-    // seven emerge at the same socket. Cubes keep the original octants.
-    let open = select(smoothstep(.0,.64,split),1.,square);
-    let scale3 = select(vec3f(1.,.61,1.),vec3f(1.),square);
     let intact = select(0.,1.,d==0u);
-    let extent = select(unit*mix(intact,.48*mix(1.,.32+.6*hashU(id+551u),split),open),unit,wire);
-    let local = select(child*scale3*(unit*.245*open*(1.+split*(.66+r))),vec3f(0.),wire);
-    let pos = rot3(socket+local,turn);
-    let dims = scale3*extent;
-    let visible = select((r<.76), (r>.23),wire);
+    let whole = vec3f(.18,storey*.92*grow,.18);
+    let share = mix(intact,.47*mix(1.,.38+.55*hashU(id+551u),split),open);
+    let local = select(child*whole*.26*open*(1.+split*(.55+r)),vec3f(0.),wire);
+    let twist = (tier*.19+.06*cz)*(.35+.65*ripple)*(.6+burst)+clock*.05;
+    let spin = vec3f(0.,clock*.09+.3,0.);
+    let socket = vec3f(cx*.33,lift+whole.y*.5-1.12,cz*.33);
+    let pos = rot3(socket+rotY(local,twist),spin);
+    let turn = vec3f(0.,twist+spin.y,0.);
+    let dims = whole*select(share,1.,wire);
+    let visible = select(grow>.02,(grow>.02)&&(r>.58),wire);
     let accent = hashU(k+99u)<.39;
     let show = visible && (wire || accent == true);
     let scale = param(1u);
@@ -122,26 +136,33 @@ fn mesh2(index: u32) -> BlockState {
     let burst = param(2u);
     let cut = param(3u);
     
-    let cell = vec3f(f32(k%5u),f32(k/5u%5u),f32(k/25u))-vec3f(2.);
-    let square = abs(geometry-2.) < 0.5;
-    let stagger = select(vec3f(0.),vec3f(0.,.32*sin(cell.x*1.3+.9*cell.z+clock),f32(k%2u)*.49-.2),!square);
-    let split = smoothstep(.81,1.24,wave*.62+cut+r*.34-.22+beat*.32);
+    // Five tiers on each of 25 columns. Every tier is one tall prism that
+    // cracks into a 2x2x2 stack, the stack twists with height and the
+    // skyline breathes as a slow swell crosses the plan.
+    let cx = f32(k%5u)-2.;
+    let cz = f32(k/5u%5u)-2.;
+    let tier = f32(k/25u);
+    let column = k%25u;
+    let swell = sin(clock*.58+cx*.83+cz*.61);
+    let rise = 2.05+1.35*swell+1.15*hashU(column+417u)+beat*.7;
+    let grow = select(clamp(rise-tier,0.,1.),1.,tier<.5);
+    let ripple = .5+.5*sin(clock*1.7-(cx+cz)*.74+tier*.66);
+    let storey = .5;
+    let lift = tier*(storey+burst*(.05+.09*r)*(.4+ripple)*(1.+pressure));
+    let split = smoothstep(.9,1.25,wave*.55+cut+r*.3-.25+beat*.3);
+    let open = smoothstep(0.,.64,split);
     let child = vec3f(f32(d&1u),f32((d>>1u)&1u),f32(d>>2u))*2.-1.;
-    let turn = vec3f(.12*sin(clock),clock*.36,0.);
-    let push = normalize(cell+vec3f(.01))*burst*(.32+r)*pressure;
-    let pitch = select(vec3f(.308,.235,.335),vec3f(.29),square);
-    let socket = pitch*(cell+stagger)+push;
-    let unit = select(.369,.29,square);
-    // The first child starts as a whole tile. As it cracks, the other
-    // seven emerge at the same socket. Cubes keep the original octants.
-    let open = select(smoothstep(.0,.64,split),1.,square);
-    let scale3 = select(vec3f(1.,.61,1.),vec3f(1.),square);
     let intact = select(0.,1.,d==0u);
-    let extent = select(unit*mix(intact,.48*mix(1.,.32+.6*hashU(id+551u),split),open),unit,wire);
-    let local = select(child*scale3*(unit*.245*open*(1.+split*(.66+r))),vec3f(0.),wire);
-    let pos = rot3(socket+local,turn);
-    let dims = scale3*extent;
-    let visible = select((r<.76), (r>.23),wire);
+    let whole = vec3f(.18,storey*.92*grow,.18);
+    let share = mix(intact,.47*mix(1.,.38+.55*hashU(id+551u),split),open);
+    let local = select(child*whole*.26*open*(1.+split*(.55+r)),vec3f(0.),wire);
+    let twist = (tier*.19+.06*cz)*(.35+.65*ripple)*(.6+burst)+clock*.05;
+    let spin = vec3f(0.,clock*.09+.3,0.);
+    let socket = vec3f(cx*.33,lift+whole.y*.5-1.12,cz*.33);
+    let pos = rot3(socket+rotY(local,twist),spin);
+    let turn = vec3f(0.,twist+spin.y,0.);
+    let dims = whole*select(share,1.,wire);
+    let visible = select(grow>.02,(grow>.02)&&(r>.58),wire);
     let accent = hashU(k+99u)<.39;
     let show = visible && (wire || accent == false);
     let scale = param(1u);

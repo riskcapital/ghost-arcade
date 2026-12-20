@@ -8,30 +8,39 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     // Lantern Colony (coal)
     {
     let k = strip/13u;
-    let moon = strip%13u!=0u;
-    let clock = u.phase*param(7u);
+    let j = strip%13u;
+    let moon = j!=0u;
+    let clock = u.phase*param(8u);
     let r = hashU(k+31u);
     let seed = hashU(strip+783u);
-    let drive = param(8u);
+    let drive = param(9u);
     let pressure = drive*(.62*u.strain+.27*kick());
-    let a = f32(k)*2.399963+clock*.32;
-    let w = sin(a*3.-clock*1.65);
-    let axis = vec3f(cos(a),sin(a),sin(a*2.+clock));
-    let orbit = param(1u)*(.38+sqrt((f32(k)+.5)/f32(21u))*.93+.12*w+.13*pressure);
-    let home = vec3f(0.,1.1,0.)+axis*vec3f(1.25,.79,.65)*orbit;
-    let radius = 0.223*(.42+.76*r*r+.14*pressure);
-    let phi = f32(strip)*2.399963+clock*(.52+r);
-    let tilt = 2.*hashU(strip+351u)-1.;
-    let belt = sqrt(max(0.,1.-tilt*tilt));
-    let offset = vec3f(cos(phi)*belt,tilt,sin(phi)*belt)*radius*(1.26+seed*1.05+pressure);
-    let size = radius*select(1.,(.052+.27*seed*seed)*param(2u),moon);
-    s.root = home+select(vec3f(0.),offset,moon);
+    // A conveyor round a trefoil facing the camera. Pods braid round the
+    // line and their moons trail behind them in spiral wakes.
+    let lag = select(0.,f32(j)*(.0095+.0045*seed),moon);
+    let ride = fract(f32(k)/f32(40u)+r*.012+clock*.034)-lag;
+    let a = TAU*ride;
+    let lobe = 1.+.42*cos(3.*a);
+    let reach = param(1u)*(1.+.1*pressure);
+    let knotP = vec3f(lobe*cos(2.*a),.6*lobe*sin(2.*a),.5*sin(3.*a))*reach;
+    let swell = pow(.5+.5*sin(TAU*ride*3.-clock*2.3),6.)*(.45+pressure);
+    let radius = 0.1*(.42+.76*r*r+.14*pressure)*(1.+.3*swell);
+    let away = normalize(vec3f(knotP.x,knotP.y,0.)+vec3f(.0001,0.,0.));
+    let theta = r*TAU+a*2.+clock*.4+select(0.,f32(j)*.95+clock*1.2,moon);
+    let tube = reach*(.04+.1*r)*(1.+.9*swell)+select(0.,radius*(.75+.09*f32(j)),moon);
+    let home = vec3f(0.,1.1,0.)+knotP+(away*cos(theta)+vec3f(0.,0.,sin(theta)))*tube;
+    let fade = 1.-f32(j)/14.;
+    let hot = clamp(param(0u)+.15*pressure+.12*swell,.05,.95);
+    let size = radius*select(.45+.55*hot,(.06+.26*seed*seed)*fade*param(2u),moon);
+    s.root = home;
     s.p = s.root-vec3f(0.,cos(t*PI)*size,0.);
     s.radius = size*max(0.,sin(t*PI));
-    let heat = smoothstep(.15,1.15,param(3u)+.38*w+.23*seed+pressure*.61);
-    let tint = select(paramColor(6u),paramColor(5u),hashU(strip+217u)<param(4u));
-    s.flat = -3.-clamp(param(0u)+.15*pressure+.08*w,0.,1.);
-    s.glow = tint*(.085+.78*heat+drive*u.audio.w*select(.14,.84,moon));
+    let heat = smoothstep(.15,1.15,param(3u)+.42*swell+.23*seed+pressure*.61-.12);
+    let hue = fract(ride+param(4u)*(r-.5))*3.;
+    let blend = smoothstep(0.,1.,fract(hue));
+    let tint = select(select(mix(paramColor(7u),paramColor(5u),blend),mix(paramColor(6u),paramColor(7u),blend),hue<2.),mix(paramColor(5u),paramColor(6u),blend),hue<1.);
+    s.flat = -2.;
+    s.glow = tint*(.12+.88*heat+drive*u.audio.w*select(.14,.84,moon));
     }
     return s;
 }

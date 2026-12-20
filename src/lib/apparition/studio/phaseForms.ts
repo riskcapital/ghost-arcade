@@ -24,27 +24,34 @@ const menu: NodeDef = {
 // A layout defines the socket, orientation, dimensions, visibility and
 // subdivision of one cell. Emit only the selected choreography per graph.
 const layouts = {
-  estate: { label: 'Estate', count: 125, code: `
-    let cell = vec3f(f32(k%5u),f32(k/5u%5u),f32(k/25u))-vec3f(2.);
-    let square = abs(geometry-2.) < 0.5;
-    let stagger = select(vec3f(0.),vec3f(0.,.32*sin(cell.x*1.3+.9*cell.z+clock),f32(k%2u)*.49-.2),!square);
-    let split = smoothstep(.81,1.24,wave*.62+cut+r*.34-.22+beat*.32);
+  estate: { label: 'Colonnade', count: 125, code: `
+    // Five tiers on each of 25 columns. Every tier is one tall prism that
+    // cracks into a 2x2x2 stack, the stack twists with height and the
+    // skyline breathes as a slow swell crosses the plan.
+    let cx = f32(k%5u)-2.;
+    let cz = f32(k/5u%5u)-2.;
+    let tier = f32(k/25u);
+    let column = k%25u;
+    let swell = sin(clock*.58+cx*.83+cz*.61);
+    let rise = 2.05+1.35*swell+1.15*hashU(column+417u)+beat*.7;
+    let grow = select(clamp(rise-tier,0.,1.),1.,tier<.5);
+    let ripple = .5+.5*sin(clock*1.7-(cx+cz)*.74+tier*.66);
+    let storey = .5;
+    let lift = tier*(storey+burst*(.05+.09*r)*(.4+ripple)*(1.+pressure));
+    let split = smoothstep(.9,1.25,wave*.55+cut+r*.3-.25+beat*.3);
+    let open = smoothstep(0.,.64,split);
     let child = vec3f(f32(d&1u),f32((d>>1u)&1u),f32(d>>2u))*2.-1.;
-    let turn = vec3f(.12*sin(clock),clock*.36,0.);
-    let push = normalize(cell+vec3f(.01))*burst*(.32+r)*pressure;
-    let pitch = select(vec3f(.308,.235,.335),vec3f(.29),square);
-    let socket = pitch*(cell+stagger)+push;
-    let unit = select(.369,.29,square);
-    // The first child starts as a whole tile. As it cracks, the other
-    // seven emerge at the same socket. Cubes keep the original octants.
-    let open = select(smoothstep(.0,.64,split),1.,square);
-    let scale3 = select(vec3f(1.,.61,1.),vec3f(1.),square);
     let intact = select(0.,1.,d==0u);
-    let extent = select(unit*mix(intact,.48*mix(1.,.32+.6*hashU(id+551u),split),open),unit,wire);
-    let local = select(child*scale3*(unit*.245*open*(1.+split*(.66+r))),vec3f(0.),wire);
-    let pos = rot3(socket+local,turn);
-    let dims = scale3*extent;
-    let visible = select((r<.76), (r>.23),wire);` },
+    let whole = vec3f(.18,storey*.92*grow,.18);
+    let share = mix(intact,.47*mix(1.,.38+.55*hashU(id+551u),split),open);
+    let local = select(child*whole*.26*open*(1.+split*(.55+r)),vec3f(0.),wire);
+    let twist = (tier*.19+.06*cz)*(.35+.65*ripple)*(.6+burst)+clock*.05;
+    let spin = vec3f(0.,clock*.09+.3,0.);
+    let socket = vec3f(cx*.33,lift+whole.y*.5-1.12,cz*.33);
+    let pos = rot3(socket+rotY(local,twist),spin);
+    let turn = vec3f(0.,twist+spin.y,0.);
+    let dims = whole*select(share,1.,wire);
+    let visible = select(grow>.02,(grow>.02)&&(r>.58),wire);` },
   tide: { label: 'Tidal field', count: 391, code: `
     let x = f32(k%23u)-11.;
     let z = f32(k/23u)-8.;
@@ -144,42 +151,52 @@ const cells: NodeDef = {
 
 const pods: NodeDef = {
   type: 'phasePod', label: 'Lantern Colony', family: 'form',
-  description: 'An undulating colony of seed pods and their moons. Each shell encloses a hot nucleus with its own ignition timing.',
+  description: 'Seed pods ride a slow braided stream round a three-lobed knot, each trailing a spiral wake of moons. Bass swells every core and a kick sends a wave along the stream.',
   inputs: [], outputs: [{ key: 'out', label: 'Pods', type: 'strands' }],
   params: [
-    { key: 'count', label: 'Colonies', kind: 'int', min: 1, max: 48, step: 1, default: 21 },
-    knob('size', 'Pod radius', .04, .42, .223), knob('core', 'Nucleus radius', 0, 1, .37),
-    knob('spread', 'Orbit', .12, 1.8, .82), knob('swarm', 'Satellites', 0, 1, .81),
-    knob('heat', 'Ignition', 0, 1, .61), knob('balance', 'Green fraction', 0, 1, .45),
-    { key: 'lime', label: 'Phosphor', kind: 'color', default: [91, 255, 38] },
-    { key: 'violet', label: 'Ultraviolet', kind: 'color', default: [157, 35, 255] }, speed, drive,
+    { key: 'count', label: 'Colonies', kind: 'int', min: 1, max: 48, step: 1, default: 40 },
+    knob('size', 'Pod radius', .04, .42, .1), knob('core', 'Core size', 0, 1, .45),
+    knob('spread', 'Stream size', .12, 1.8, .86), knob('swarm', 'Satellites', 0, 1, .81),
+    knob('heat', 'Ignition', 0, 1, .61), knob('balance', 'Color scatter', 0, 1, .35),
+    { key: 'lime', label: 'Phosphor', kind: 'color', default: [34, 236, 150] },
+    { key: 'cobalt', label: 'Cobalt', kind: 'color', default: [38, 118, 255] },
+    { key: 'violet', label: 'Ultraviolet', kind: 'color', default: [146, 58, 255] }, speed, drive,
   ],
   shape: c => ({ kind: 'strip', maxStrips: Number(c.v('count'))*13, steps: 24, lanes: 29 }),
   strand: c => `let k = strip/13u;
-    let moon = strip%13u!=0u;
+    let j = strip%13u;
+    let moon = j!=0u;
     let clock = u.phase*${c.n('speed')};
     let r = hashU(k+31u);
     let seed = hashU(strip+783u);
     let drive = ${c.n('drive')};
     let pressure = drive*(.62*u.strain+.27*kick());
-    let a = f32(k)*2.399963+clock*.32;
-    let w = sin(a*3.-clock*1.65);
-    let axis = vec3f(cos(a),sin(a),sin(a*2.+clock));
-    let orbit = ${c.n('spread')}*(.38+sqrt((f32(k)+.5)/f32(${Number(c.v('count'))}u))*.93+.12*w+.13*pressure);
-    let home = vec3f(0.,1.1,0.)+axis*vec3f(1.25,.79,.65)*orbit;
-    let radius = ${c.n('size')}*(.42+.76*r*r+.14*pressure);
-    let phi = f32(strip)*2.399963+clock*(.52+r);
-    let tilt = 2.*hashU(strip+351u)-1.;
-    let belt = sqrt(max(0.,1.-tilt*tilt));
-    let offset = vec3f(cos(phi)*belt,tilt,sin(phi)*belt)*radius*(1.26+seed*1.05+pressure);
-    let size = radius*select(1.,(.052+.27*seed*seed)*${c.n('swarm')},moon);
-    s.root = home+select(vec3f(0.),offset,moon);
+    // A conveyor round a trefoil facing the camera. Pods braid round the
+    // line and their moons trail behind them in spiral wakes.
+    let lag = select(0.,f32(j)*(.0095+.0045*seed),moon);
+    let ride = fract(f32(k)/f32(${Number(c.v('count'))}u)+r*.012+clock*.034)-lag;
+    let a = TAU*ride;
+    let lobe = 1.+.42*cos(3.*a);
+    let reach = ${c.n('spread')}*(1.+.1*pressure);
+    let knotP = vec3f(lobe*cos(2.*a),.6*lobe*sin(2.*a),.5*sin(3.*a))*reach;
+    let swell = pow(.5+.5*sin(TAU*ride*3.-clock*2.3),6.)*(.45+pressure);
+    let radius = ${c.n('size')}*(.42+.76*r*r+.14*pressure)*(1.+.3*swell);
+    let away = normalize(vec3f(knotP.x,knotP.y,0.)+vec3f(.0001,0.,0.));
+    let theta = r*TAU+a*2.+clock*.4+select(0.,f32(j)*.95+clock*1.2,moon);
+    let tube = reach*(.04+.1*r)*(1.+.9*swell)+select(0.,radius*(.75+.09*f32(j)),moon);
+    let home = vec3f(0.,1.1,0.)+knotP+(away*cos(theta)+vec3f(0.,0.,sin(theta)))*tube;
+    let fade = 1.-f32(j)/14.;
+    let hot = clamp(${c.n('core')}+.15*pressure+.12*swell,.05,.95);
+    let size = radius*select(.45+.55*hot,(.06+.26*seed*seed)*fade*${c.n('swarm')},moon);
+    s.root = home;
     s.p = s.root-vec3f(0.,cos(t*PI)*size,0.);
     s.radius = size*max(0.,sin(t*PI));
-    let heat = smoothstep(.15,1.15,${c.n('heat')}+.38*w+.23*seed+pressure*.61);
-    let tint = select(${c.col('violet')},${c.col('lime')},hashU(strip+217u)<${c.n('balance')});
-    s.flat = -3.-clamp(${c.n('core')}+.15*pressure+.08*w,0.,1.);
-    s.glow = tint*(.085+.78*heat+drive*u.audio.w*select(.14,.84,moon));`,
+    let heat = smoothstep(.15,1.15,${c.n('heat')}+.42*swell+.23*seed+pressure*.61-.12);
+    let hue = fract(ride+${c.n('balance')}*(r-.5))*3.;
+    let blend = smoothstep(0.,1.,fract(hue));
+    let tint = select(select(mix(${c.col('violet')},${c.col('lime')},blend),mix(${c.col('cobalt')},${c.col('violet')},blend),hue<2.),mix(${c.col('lime')},${c.col('cobalt')},blend),hue<1.);
+    s.flat = -2.;
+    s.glow = tint*(.12+.88*heat+drive*u.audio.w*select(.14,.84,moon));`,
 };
 
 export const PHASE_FORMS = [menu, cells, pods];

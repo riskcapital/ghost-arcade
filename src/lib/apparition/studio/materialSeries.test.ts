@@ -19,7 +19,7 @@ describe('material series', () => {
     expect(manifest.meshes.length).toBeGreaterThan(0);
     expect(manifest.controls.length).toBeGreaterThanOrEqual(6);
     expect(result.files!.mesh).toContain('u.audio');
-    if (['black-iris', 'vitreous'].includes(template.id)) expect(manifest.stage.goo).toBeDefined();
+    if (['black-iris', 'vitreous', 'coal-bloom'].includes(template.id)) expect(manifest.stage.goo).toBeDefined();
     if (template.id === 'phase-estate') expect(manifest.meshes.map(m => m.maxStrips)).toEqual([8000, 8000, 6000]);
   });
 
@@ -44,12 +44,21 @@ describe('material series', () => {
     expect(manifest.meshes[2].maxStrips % 48).toBe(0);
   });
 
-  it('publishes the nucleus and both pigments on Coal Bloom', () => {
+  it('publishes the core and all three pigments on Coal Bloom, with Goo in the default scene', () => {
     const graph = autoControls(plates.find(p => p.id === 'coal-bloom')!.make());
     const { bundle, files } = compileGraph(graph);
     const controls = bundle!.manifest.controls;
-    expect(controls.map(c => c.label)).toEqual(expect.arrayContaining(['Nucleus radius', 'Phosphor', 'Ultraviolet']));
-    expect(files!.mesh).toContain('s.flat = -3.');
+    expect(controls.map(c => c.label)).toEqual(expect.arrayContaining(['Core size', 'Phosphor', 'Cobalt', 'Ultraviolet']));
+    expect(files!.mesh).toContain('s.flat = -2.');
+    expect(files!.mesh).toContain('knotP');
+    expect(bundle!.manifest.stage.goo).toMatchObject({ finish: 'chrome', motion: 'vortex' });
+  });
+
+  it('stands Phase Estate as columns with no floor', () => {
+    const graph = plates.find(p => p.id === 'phase-estate')!.make();
+    expect(graph.nodes.some(n => n.type === 'stageSurface')).toBe(false);
+    expect(graph.nodes.filter(n => n.type === 'phaseCells').every(n => n.values.layout === 'estate')).toBe(true);
+    expect(compileGraph(autoControls(graph)).files!.mesh).toContain('let storey');
   });
 
   it('evaluates a real mocap clip and clears per-fiber memory on seek', async () => {

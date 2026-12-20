@@ -471,6 +471,7 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
 export const FEATURED_SPECTERS = [...materials.map(t => t.id), 'goo-milk', 'goo-chrome', 'goo-reliquary', 'goo-paint-splash', 'goo-pastel-vortex', 'attractor-loom', 'geo-suture', 'geo-fault-choir', 'geo-vesper', 'particles-pigment', 'particles-innerLight', 'particles-atoms'] as const;
 /** Each featured Specter's design version: raise it to update the library's copy. */
 export const FEATURED_VERSIONS: Record<string, number> = {
-  'phase-estate': 2, 'coal-bloom': 2,
+  'phase-estate': 3, 'coal-bloom': 3, 'verdant-echo': 2, 'black-iris': 2, 'vitreous': 2, 'nerve-garden': 2,
+  'split-equinox': 2, 'relay-vault': 2, 'bias-loop': 2, 'tidal-score': 2,
   'goo-milk': 2, 'goo-chrome': 2, 'goo-reliquary': 2, 'goo-paint-splash': 2, 'goo-pastel-vortex': 2,
 };

@@ -3,7 +3,7 @@
   "id": "coal-bloom",
   "label": "Coal Bloom",
   "author": "",
-  "description": "Phosphor green and violet nuclei drift inside smoked pods. Bass expands the cores and treble ignites their satellites.",
+  "description": "Phosphor, cobalt and ultraviolet nuclei ride a braided stream round a heart of glossy goo. Bass swells the cores and every kick sends a wave along the stream.",
   "category": "Studio",
   "tags": [
     "studio"
@@ -12,21 +12,21 @@
     {
       "name": "Lantern Colony",
       "kind": "strip",
-      "maxStrips": 273,
+      "maxStrips": 520,
       "steps": 24,
       "lanes": 29,
-      "count": 273,
+      "count": 520,
       "castsShadow": true,
       "material": {
         "albedo": [
-          0.005,
-          0.0012,
-          0.017
+          0.0008,
+          0.0023,
+          0.0189
         ],
         "metallic": 0.23,
         "roughness": 0.23,
         "clearcoat": 0.3,
-        "glow": 5.7
+        "glow": 3.5
       }
     }
   ],
@@ -41,22 +41,22 @@
     {
       "key": "node_lcktdr",
       "group": "Lantern Colony",
-      "label": "Nucleus radius",
+      "label": "Core size",
       "kind": "slider",
       "min": 0,
       "max": 1,
       "step": 0.01,
-      "default": 0.37
+      "default": 0.45
     },
     {
       "key": "node_9rt7b3",
       "group": "Lantern Colony",
-      "label": "Orbit",
+      "label": "Stream size",
       "kind": "slider",
       "min": 0.12,
       "max": 1.8,
       "step": 0.01,
-      "default": 0.82
+      "default": 0.86
     },
     {
       "key": "node_1xy65hm",
@@ -81,12 +81,12 @@
     {
       "key": "node_17zvwbq",
       "group": "Lantern Colony",
-      "label": "Green fraction",
+      "label": "Color scatter",
       "kind": "slider",
       "min": 0,
       "max": 1,
       "step": 0.01,
-      "default": 0.45
+      "default": 0.35
     },
     {
       "key": "node_1obwxxd",
@@ -94,9 +94,20 @@
       "label": "Phosphor",
       "kind": "color",
       "default": [
-        91,
-        255,
-        38
+        34,
+        236,
+        150
+      ]
+    },
+    {
+      "key": "node_uz0vsj",
+      "group": "Lantern Colony",
+      "label": "Cobalt",
+      "kind": "color",
+      "default": [
+        38,
+        118,
+        255
       ]
     },
     {
@@ -105,8 +116,8 @@
       "label": "Ultraviolet",
       "kind": "color",
       "default": [
-        157,
-        35,
+        146,
+        58,
         255
       ]
     },
@@ -135,7 +146,7 @@
   "stage": {
     "camera": {
       "orbit": -0.13,
-      "distance": 3.87,
+      "distance": 4.5,
       "height": 0.1,
       "target": [
         0,
@@ -143,8 +154,8 @@
         0
       ],
       "lens": 36,
-      "focus": 3.8712917740723185,
-      "fStop": 2.5,
+      "focus": 4.501110973970759,
+      "fStop": 2.8,
       "dolly": 0.12,
       "dollyPeriod": 24
     },
@@ -178,14 +189,93 @@
           -2.3
         ],
         "color": [
-          0.3157627437363971,
-          0.030256518852388652,
+          0.11657577617857154,
+          0.1390224537347025,
           1
         ],
         "intensity": 1540,
         "angle": 0.47
       }
     ],
+    "goo": {
+      "finish": "chrome",
+      "motion": "vortex",
+      "background": "stage",
+      "centre": "none",
+      "centreFinish": "auto",
+      "colorA": [
+        0.009,
+        0.5234,
+        0.3838
+      ],
+      "colorB": [
+        0.0478,
+        0.0582,
+        0.8751
+      ],
+      "beadColor": [
+        0.0582,
+        0.3838,
+        0.4647
+      ],
+      "backdropTop": [
+        0.5234,
+        0.586,
+        0.687
+      ],
+      "backdropLow": [
+        0.1011,
+        0.1275,
+        0.1905
+      ],
+      "centreColor": [
+        1,
+        1,
+        1
+      ],
+      "center": [
+        0,
+        1.04,
+        0
+      ],
+      "floor": false,
+      "swirl": 0.8,
+      "swirlScale": 1.6,
+      "count": 24,
+      "sizeMin": 0.025,
+      "sizeMax": 0.1,
+      "spread": 0.5,
+      "flow": 0.8,
+      "flowScale": 1.3,
+      "speed": 0.5,
+      "cohesion": 0.9,
+      "merge": 0.11,
+      "stretch": 1.05,
+      "wobble": 0.6,
+      "gravity": 0,
+      "drag": 0.9,
+      "splash": 1.4,
+      "react": 0.88,
+      "roughness": 0.065,
+      "glow": 0,
+      "ior": 1.33,
+      "pictureMix": 0,
+      "pictureScale": 1,
+      "seed": 7,
+      "flatten": 0.3,
+      "beads": 0,
+      "beadMetal": 0.5,
+      "backdrop": 1,
+      "tip": 0.06,
+      "beadSize": 1.3,
+      "beadVariety": 0,
+      "vortexWidth": 0.72,
+      "centreSize": 0.55,
+      "centreHeight": 0,
+      "centreSpin": 0.3,
+      "centreReact": 0.8,
+      "centreGlow": 0
+    },
     "fog": {
       "density": 0.008
     },
