@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "material-legacy",
+  "label": "Material Legacy",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Division Cells",
+      "kind": "blocks",
+      "maxStrips": 1000,
+      "steps": 1,
+      "lanes": 1,
+      "count": 1000,
+      "castsShadow": true,
+      "material": {}
+    },
+    {
+      "name": "Thermal Beads",
+      "kind": "strip",
+      "maxStrips": 288,
+      "steps": 18,
+      "lanes": 21,
+      "count": 288,
+      "castsShadow": true,
+      "material": {}
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}

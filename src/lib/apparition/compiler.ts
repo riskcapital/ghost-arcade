@@ -155,12 +155,17 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
   for (const node of graph.nodes) {
     if (!CONTROL_NODE_TYPES.has(node.type)) continue;
     const v = node.values;
-    const name = String(v.name ?? 'Control').slice(0, 40) || 'Control';
+    const name = String(v.name ?? (node.type === 'phaseGeometry' ? 'Geometry' : 'Control')).slice(0, 40) || 'Control';
     const group = String(v.group ?? 'Controls').slice(0, 24) || 'Controls';
     const key = controlKey(name, taken);
     slots.set(node.id, controls.length);
     controlKeys.set(node.id, key);
-    if (node.type === 'colorControl') {
+    if (node.type === 'phaseGeometry') {
+      const menu = NODE_BY_TYPE.get(node.type)!.params.find(p => p.key === 'default')!;
+      const options = menu.options!;
+      const value = options.find(o => o.value === v.default)?.value ?? String(menu.default);
+      controls.push({ kind: 'select', key, label: name, group, options, default: value });
+    } else if (node.type === 'colorControl') {
       const c = Array.isArray(v.default) ? (v.default as number[]) : [255, 160, 60];
       controls.push({ kind: 'color', key, label: name, group, default: [c[0], c[1], c[2]].map((x) => Math.round(Math.min(255, Math.max(0, x)))) as [number, number, number] });
     } else {
@@ -512,6 +517,12 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
   const strips = meshes.map((m, i) => ({ m, i })).filter((x) => x.m.shape.kind === 'strip');
   const blocks = meshes.map((m, i) => ({ m, i })).filter((x) => x.m.shape.kind === 'blocks');
   let entries = '';
+  const profiles = blocks.map(({ m, i }) => {
+    const form = m.chain[0];
+    const profile = defs.get(form.id)?.prism?.(ctx(form));
+    return profile ? `    if (u.meshIndex == ${i}u) { return ${profile}; }\n` : '';
+  }).join('');
+  if (profiles) entries += `fn prismProfile(index: u32) -> vec2f {\n${profiles}    return vec2f(0.0);\n}\n`;
   if (strips.length) {
     entries += strips.length === 1
       ? `fn weave(strip: u32, t: f32) -> Strand {\n    let s = mesh${strips[0].i}(strip, t);\n    return Strand(s.p, s.radius, s.glow, s.flat);\n}\n`

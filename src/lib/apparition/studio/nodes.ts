@@ -24,6 +24,8 @@ import type { SigArg, SignalSlot } from '../signals';
 import { SOUND_NODES } from './soundNodes';
 import { FX_NODES } from './fxNodes';
 import { FORM_NODES } from './formNodes';
+import { PHASE_FORMS } from './phaseForms';
+import { MATERIAL_FORMS } from './materialForms';
 import { MEDIA_NODES, type MediaKind } from './mediaNodes';
 
 export interface ParamDef {
@@ -116,6 +118,8 @@ export interface NodeDef {
   strand?(c: EmitContext): string;
   /** Block-mesh code (emitter or deformer). */
   block?(c: EmitContext): string;
+  /** Optional regular prism profile (side count and wire radius in metres). */
+  prism?(c: EmitContext): string;
   /** A field's distance at `v`, as a WGSL expression (or function body with `return`). `fields` gives the input fields' function names. */
   field?(c: EmitContext, fields: Record<string, string>): string;
   /** A signal output as a WGSL expression. */
@@ -176,6 +180,8 @@ const stripShape = (c: EmitContext): MeshShape => ({ kind: 'strip', maxStrips: N
 
 // ── Forms & Emitters ───────────────────────────────────────────────────
 const forms: NodeDef[] = [
+  ...MATERIAL_FORMS,
+  ...PHASE_FORMS,
 
   {
     type: 'ribbonArray', label: 'Ribbon / Cable Array', family: 'form',
@@ -1632,7 +1638,7 @@ const worlds: NodeDef[] = [
 export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, ...FORM_NODES, ...MEDIA_NODES, output, reroute, subBlock];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 /** Nodes that become a parameter slot (an inspector control). */
-export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc']);
+export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc', 'phaseGeometry']);
 
 export const FAMILY_LABELS: Record<Family, string> = {
   ink: 'Ink Worlds',

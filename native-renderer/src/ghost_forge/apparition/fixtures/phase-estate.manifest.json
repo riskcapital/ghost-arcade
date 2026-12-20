@@ -1,0 +1,289 @@
+{
+  "schemaVersion": 1,
+  "id": "phase-estate",
+  "label": "Phase Estate",
+  "author": "",
+  "description": "Coral and bone porcelain multiply inside aubergine frames. Change Geometry to rebuild the district live.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Phase Cells",
+      "kind": "blocks",
+      "maxStrips": 8000,
+      "steps": 1,
+      "lanes": 1,
+      "count": 8000,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          0.8046,
+          0.5356
+        ],
+        "metallic": 0.06,
+        "roughness": 0.24,
+        "clearcoat": 0.3,
+        "glow": 0.52,
+        "finish": "porcelain",
+        "finishAmount": 0.65,
+        "coatingColor": [
+          1,
+          1,
+          1
+        ],
+        "lightReach": 0.5
+      }
+    },
+    {
+      "name": "Phase Cells",
+      "kind": "blocks",
+      "maxStrips": 8000,
+      "steps": 1,
+      "lanes": 1,
+      "count": 8000,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          0.0494,
+          0.0152
+        ],
+        "metallic": 0.32,
+        "roughness": 0.21,
+        "clearcoat": 0.3,
+        "glow": 1.22
+      }
+    },
+    {
+      "name": "Phase Cells",
+      "kind": "blocks",
+      "maxStrips": 6000,
+      "steps": 1,
+      "lanes": 1,
+      "count": 6000,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0265,
+          0.0012,
+          0.037
+        ],
+        "metallic": 0.48,
+        "roughness": 0.24,
+        "clearcoat": 0.3,
+        "glow": 0.85
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "select",
+      "key": "geometry",
+      "label": "Geometry",
+      "group": "Shape",
+      "options": [
+        {
+          "value": "hexagon",
+          "label": "Hexagons"
+        },
+        {
+          "value": "circle",
+          "label": "Circles"
+        },
+        {
+          "value": "cube",
+          "label": "Cubes"
+        },
+        {
+          "value": "triangle",
+          "label": "Triangles"
+        },
+        {
+          "value": "pentagon",
+          "label": "Pentagons"
+        },
+        {
+          "value": "octagon",
+          "label": "Octagons"
+        }
+      ],
+      "default": "hexagon"
+    },
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.3,
+      "max": 2,
+      "step": 0.0085,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "separation",
+      "label": "Separation",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.22
+    },
+    {
+      "kind": "slider",
+      "key": "subdivision",
+      "label": "Subdivision",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.42
+    },
+    {
+      "kind": "slider",
+      "key": "spacing",
+      "label": "Spacing",
+      "group": "Shape",
+      "min": 0,
+      "max": 0.8,
+      "step": 0.004,
+      "default": 0.07
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.52
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.85
+    },
+    {
+      "key": "node_11u4x51",
+      "group": "Phase Cells",
+      "label": "Rail radius (mm)",
+      "kind": "slider",
+      "min": 0.5,
+      "max": 12,
+      "step": 0.01,
+      "default": 2.4
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": -0.4,
+      "distance": 4.24,
+      "height": 3.42,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 36,
+      "focus": 5.447384693593799,
+      "fStop": 9
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 5
+    },
+    "lights": [
+      {
+        "position": [
+          -2.6,
+          4.3,
+          2.7
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1250,
+        "angle": 0.88,
+        "softness": 2.2
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          1,
+          0.36859092219748707,
+          0.16044351072534352
+        ],
+        "intensity": 1540,
+        "angle": 0.47
+      }
+    ],
+    "surfaces": [
+      {
+        "shape": "plane",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          24,
+          1,
+          24
+        ],
+        "spin": 0,
+        "material": {
+          "albedo": [
+            0.4423,
+            0.2549,
+            0.3537
+          ],
+          "metallic": 0.13,
+          "roughness": 0.34,
+          "clearcoat": 0.9,
+          "glow": 0
+        }
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.035,
+      "exposure": 1,
+      "ssr": 0.85,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.002,
+      "dispersion": 0.003,
+      "vignette": 0.25,
+      "shutter": 0
+    }
+  }
+}

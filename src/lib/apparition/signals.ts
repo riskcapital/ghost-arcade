@@ -56,7 +56,7 @@ export type SignalSlot =
   /** Seconds since start. */
   | { kind: 'time' }
   /** One coordinate of a dancer loop's joint (index = joint * 3 + axis), metres, in time with the song. */
-  | { kind: 'joint'; dancer: string; index: number };
+  | { kind: 'joint'; dancer: string; index: number; lag?: number };
 
 /** A binding in a manifest: this setting follows that slot. */
 export interface SigRef {
@@ -233,6 +233,7 @@ export class SignalRuntime {
       this.raw.fill(0);
     }
     const t = inputs.time();
+    const seek = t < this.lastTime || t - this.lastTime > 0.5;
     const dt = Number.isFinite(this.lastTime) ? Math.min(0.25, Math.max(0, t - this.lastTime)) : 1 / 60;
     this.lastTime = t;
     const v = this.values;
@@ -314,8 +315,12 @@ export class SignalRuntime {
           v[i] = t;
           break;
         case 'joint': {
-          const x = jointReader ? jointReader(s.dancer, s.index, inputs.time()) : NaN;
-          if (Number.isFinite(x)) v[i] = x;
+          const x = jointReader ? jointReader(s.dancer, s.index, t) : NaN;
+          if (Number.isFinite(x)) {
+            // The first valid pose seeds every fiber, including after transport seeks.
+            v[i] = s.lag && !seek && !this.armed[i] ? x + (v[i] - x) * Math.exp(-dt / s.lag) : x;
+            this.armed[i] = 0;
+          }
           break;
         }
       }
@@ -430,7 +435,9 @@ export function normalizeSlots(raw: unknown): SignalSlot[] {
       case 'time':
         return { kind: 'time' };
       case 'joint':
-        return typeof s.dancer === 'string' && Number.isInteger(s.index) && s.index >= 0 && s.index < 54 ? { kind: 'joint', dancer: s.dancer.slice(0, 64), index: s.index } : { kind: 'math', op: 'add', args: [0, 0] };
+        return typeof s.dancer === 'string' && Number.isInteger(s.index) && s.index >= 0 && s.index < 54
+          ? { kind: 'joint', dancer: s.dancer.slice(0, 64), index: s.index, ...(num(s.lag) > 0 ? { lag: Math.min(2, s.lag) } : {}) }
+          : { kind: 'math', op: 'add', args: [0, 0] };
       default:
         return { kind: 'math', op: 'add', args: [0, 0] };
     }

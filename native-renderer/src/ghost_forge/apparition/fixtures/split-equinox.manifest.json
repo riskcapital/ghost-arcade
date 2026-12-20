@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 1,
+  "id": "split-equinox",
+  "label": "Split Equinox",
+  "author": "",
+  "description": "Four inclined rings of triangular counterweights. Off-axis teeth extend in opposing waves.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Phase Cells",
+      "kind": "blocks",
+      "maxStrips": 1248,
+      "steps": 1,
+      "lanes": 1,
+      "count": 1248,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.924,
+          0.3489,
+          0.0189
+        ],
+        "metallic": 0.06,
+        "roughness": 0.24,
+        "clearcoat": 0.3,
+        "glow": 0.52,
+        "finish": "porcelain",
+        "finishAmount": 0.65,
+        "coatingColor": [
+          1,
+          1,
+          1
+        ],
+        "lightReach": 0.5
+      }
+    },
+    {
+      "name": "Phase Cells",
+      "kind": "blocks",
+      "maxStrips": 1248,
+      "steps": 1,
+      "lanes": 1,
+      "count": 1248,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0697,
+          0.5356,
+          1
+        ],
+        "metallic": 0.32,
+        "roughness": 0.21,
+        "clearcoat": 0.3,
+        "glow": 1.22
+      }
+    },
+    {
+      "name": "Phase Cells",
+      "kind": "blocks",
+      "maxStrips": 7488,
+      "steps": 1,
+      "lanes": 1,
+      "count": 7488,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.8751,
+          0.7227,
+          0.4762
+        ],
+        "metallic": 0.48,
+        "roughness": 0.24,
+        "clearcoat": 0.3,
+        "glow": 0.85
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "select",
+      "key": "geometry",
+      "label": "Geometry",
+      "group": "Shape",
+      "options": [
+        {
+          "value": "hexagon",
+          "label": "Hexagons"
+        },
+        {
+          "value": "circle",
+          "label": "Circles"
+        },
+        {
+          "value": "cube",
+          "label": "Cubes"
+        },
+        {
+          "value": "triangle",
+          "label": "Triangles"
+        },
+        {
+          "value": "pentagon",
+          "label": "Pentagons"
+        },
+        {
+          "value": "octagon",
+          "label": "Octagons"
+        }
+      ],
+      "default": "triangle"
+    },
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.3,
+      "max": 2,
+      "step": 0.0085,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "eccentricity",
+      "label": "Eccentricity",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.22
+    },
+    {
+      "kind": "slider",
+      "key": "toothLength",
+      "label": "Tooth length",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.54
+    },
+    {
+      "kind": "slider",
+      "key": "spacing",
+      "label": "Spacing",
+      "group": "Shape",
+      "min": 0,
+      "max": 0.8,
+      "step": 0.004,
+      "default": 0.07
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.52
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.85
+    },
+    {
+      "key": "node_11u4x51",
+      "group": "Phase Cells",
+      "label": "Rail radius (mm)",
+      "kind": "slider",
+      "min": 0.5,
+      "max": 12,
+      "step": 0.01,
+      "default": 2.4
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.05,
+      "distance": 4.86,
+      "height": 0.64,
+      "target": [
+        0,
+        1.04,
+        0
+      ],
+      "lens": 35,
+      "focus": 4.901958792156458,
+      "fStop": 5
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 5
+    },
+    "lights": [
+      {
+        "position": [
+          -2.6,
+          4.3,
+          2.7
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1250,
+        "angle": 0.88,
+        "softness": 2.2
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.02201299491933654,
+          0.3837746464879752,
+          1
+        ],
+        "intensity": 1540,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.081,
+      "exposure": 1,
+      "ssr": 0.85,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.002,
+      "dispersion": 0.003,
+      "vignette": 0.25,
+      "shutter": 0
+    }
+  }
+}

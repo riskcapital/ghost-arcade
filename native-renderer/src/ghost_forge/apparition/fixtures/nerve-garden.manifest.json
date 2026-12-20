@@ -1,0 +1,213 @@
+{
+  "schemaVersion": 1,
+  "id": "nerve-garden",
+  "label": "Nerve Garden",
+  "author": "",
+  "description": "A silver drawing folds through a thicket of bone-white roots. Snare hits send thin glints along every contour.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Folded Orbits",
+      "kind": "strip",
+      "maxStrips": 27,
+      "steps": 144,
+      "lanes": 9,
+      "count": 27,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.687,
+          0.7593,
+          0.9158
+        ],
+        "metallic": 1,
+        "roughness": 0.115,
+        "clearcoat": 0.48,
+        "glow": 2.1
+      }
+    },
+    {
+      "name": "Folded Orbits",
+      "kind": "strip",
+      "maxStrips": 810,
+      "steps": 48,
+      "lanes": 5,
+      "count": 810,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.3066,
+          0.3297,
+          0.148
+        ],
+        "metallic": 0.12,
+        "roughness": 0.51,
+        "clearcoat": 0.3,
+        "glow": 1.4
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "key": "node_bcse9",
+      "group": "Folded Orbits",
+      "label": "Thickness (mm)",
+      "kind": "slider",
+      "min": 0.3,
+      "max": 160,
+      "step": 0.1,
+      "default": 5.5
+    },
+    {
+      "key": "node_ufifa1",
+      "group": "Folded Orbits",
+      "label": "Spread",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.42
+    },
+    {
+      "key": "node_oezlfm",
+      "group": "Folded Orbits",
+      "label": "Traveling light",
+      "kind": "color",
+      "default": [
+        255,
+        237,
+        211
+      ]
+    },
+    {
+      "key": "node_v6m287",
+      "group": "Folded Orbits",
+      "label": "Charge",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.74
+    },
+    {
+      "key": "node_sabifc",
+      "group": "Folded Orbits",
+      "label": "Speed",
+      "kind": "slider",
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.26
+    },
+    {
+      "key": "node_1jo5qnn",
+      "group": "Folded Orbits",
+      "label": "Audio response",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.85
+    },
+    {
+      "key": "node_14dijbu",
+      "group": "Folded Orbits 2",
+      "label": "Reach",
+      "kind": "slider",
+      "min": 0.12,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.92
+    },
+    {
+      "key": "node_z7qlwg",
+      "group": "Folded Orbits 2",
+      "label": "Fray",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.61
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.05,
+      "distance": 4.02,
+      "height": 0.15,
+      "target": [
+        0,
+        1.04,
+        0
+      ],
+      "lens": 38,
+      "focus": 4.022797534055125,
+      "fStop": 3.8,
+      "drift": 0.09
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 5
+    },
+    "lights": [
+      {
+        "position": [
+          -2.6,
+          4.3,
+          2.7
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1250,
+        "angle": 0.88,
+        "softness": 2.2
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.7372047873606051,
+          0.9658146535031301,
+          0.6253447208024265
+        ],
+        "intensity": 1540,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.13,
+      "exposure": 1,
+      "ssr": 0.85,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.002,
+      "dispersion": 0.003,
+      "vignette": 0.25,
+      "shutter": 0
+    }
+  }
+}

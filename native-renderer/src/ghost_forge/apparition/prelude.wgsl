@@ -36,7 +36,7 @@ struct Strand {
     position: vec3f,
     radius: f32,
     emission: vec3f,
-    // 0 round tube, 1 flat foil ribbon
+    // 0 round tube, 1 flat foil ribbon, -2 sphere with polar angle PI*t
     flatness: f32,
 };
 

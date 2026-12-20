@@ -1,0 +1,1515 @@
+{
+  "schemaVersion": 1,
+  "id": "verdant-echo",
+  "label": "Verdant Echo",
+  "author": "",
+  "description": "A dance drawn in lime and malachite. Fast hands leave a fan of lagging silk. Choose a loop or Live body in Motion Silk.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Motion Silk",
+      "kind": "strip",
+      "maxStrips": 768,
+      "steps": 64,
+      "lanes": 6,
+      "count": 768,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0029,
+          0.3204,
+          0.0915
+        ],
+        "metallic": 0.08,
+        "roughness": 0.55,
+        "clearcoat": 0.3,
+        "glow": 0.95,
+        "finish": "velvet",
+        "finishAmount": 0.65,
+        "coatingColor": [
+          0.325,
+          1,
+          0.1062
+        ]
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "key": "node_165czje",
+      "group": "Motion Silk",
+      "label": "Brush width",
+      "kind": "slider",
+      "min": 0.01,
+      "max": 0.52,
+      "step": 0.01,
+      "default": 0.21
+    },
+    {
+      "key": "node_1ew2o5i",
+      "group": "Motion Silk",
+      "label": "Pose memory",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.82
+    },
+    {
+      "key": "node_i7lzv3",
+      "group": "Motion Silk",
+      "label": "Pull apart",
+      "kind": "slider",
+      "min": 0,
+      "max": 1.6,
+      "step": 0.01,
+      "default": 0.54
+    },
+    {
+      "key": "node_1nud44e",
+      "group": "Motion Silk",
+      "label": "Combing",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.7
+    },
+    {
+      "key": "node_1fp8woi",
+      "group": "Motion Silk",
+      "label": "Audio response",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.85
+    },
+    {
+      "key": "node_cgbn18",
+      "group": "Motion Silk",
+      "label": "Root",
+      "kind": "color",
+      "default": [
+        4,
+        93,
+        70
+      ]
+    },
+    {
+      "key": "node_3zf5uj",
+      "group": "Motion Silk",
+      "label": "Blade",
+      "kind": "color",
+      "default": [
+        160,
+        255,
+        25
+      ]
+    }
+  ],
+  "looks": [],
+  "signals": [
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 0,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 1,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 2,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 3,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 4,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 5,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 6,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 7,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 8,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 9,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 10,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 11,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 12,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 13,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 14,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 15,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 16,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 17,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 18,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 19,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 20,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 21,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 22,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 23,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 24,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 25,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 26,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 27,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 28,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 29,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 30,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 31,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 32,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 33,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 34,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 35,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 36,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 37,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 38,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 39,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 40,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 41,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 42,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 43,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 44,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 45,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 46,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 47,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 48,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 49,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 50,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 51,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 52,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 53,
+      "lag": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 0,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 1,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 2,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 3,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 4,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 5,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 6,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 7,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 8,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 9,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 10,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 11,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 12,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 13,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 14,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 15,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 16,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 17,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 18,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 19,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 20,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 21,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 22,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 23,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 24,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 25,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 26,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 27,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 28,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 29,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 30,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 31,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 32,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 33,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 34,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 35,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 36,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 37,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 38,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 39,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 40,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 41,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 42,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 43,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 44,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 45,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 46,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 47,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 48,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 49,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 50,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 51,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 52,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 53,
+      "lag": 0.07
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 0,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 1,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 2,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 3,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 4,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 5,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 6,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 7,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 8,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 9,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 10,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 11,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 12,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 13,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 14,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 15,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 16,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 17,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 18,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 19,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 20,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 21,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 22,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 23,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 24,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 25,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 26,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 27,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 28,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 29,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 30,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 31,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 32,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 33,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 34,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 35,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 36,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 37,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 38,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 39,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 40,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 41,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 42,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 43,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 44,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 45,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 46,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 47,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 48,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 49,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 50,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 51,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 52,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 53,
+      "lag": 0.22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 0,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 1,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 2,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 3,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 4,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 5,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 6,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 7,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 8,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 9,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 10,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 11,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 12,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 13,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 14,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 15,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 16,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 17,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 18,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 19,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 20,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 21,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 22,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 23,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 24,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 25,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 26,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 27,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 28,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 29,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 30,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 31,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 32,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 33,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 34,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 35,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 36,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 37,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 38,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 39,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 40,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 41,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 42,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 43,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 44,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 45,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 46,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 47,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 48,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 49,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 50,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 51,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 52,
+      "lag": 0.54
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-waack",
+      "index": 53,
+      "lag": 0.54
+    }
+  ],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 4.05,
+      "height": 0.04,
+      "target": [
+        0,
+        1,
+        0
+      ],
+      "lens": 36,
+      "focus": 4.050197526047341,
+      "fStop": 3.8
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 5
+    },
+    "lights": [
+      {
+        "position": [
+          -2.6,
+          4.3,
+          2.7
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1250,
+        "angle": 0.88,
+        "softness": 2.2
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.5731588750675233,
+          1,
+          0.16044351072534352
+        ],
+        "intensity": 1540,
+        "angle": 0.47
+      }
+    ],
+    "surfaces": [
+      {
+        "shape": "plane",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          24,
+          1,
+          24
+        ],
+        "spin": 0,
+        "material": {
+          "albedo": [
+            0.0005,
+            0.0012,
+            0.0017
+          ],
+          "metallic": 0.13,
+          "roughness": 0.34,
+          "clearcoat": 0.9,
+          "glow": 0
+        }
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.045,
+      "exposure": 1,
+      "ssr": 0.85,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.002,
+      "dispersion": 0.003,
+      "vignette": 0.25,
+      "shutter": 0
+    }
+  }
+}

@@ -211,6 +211,9 @@ fn studio_graphs_compile_to_valid_kernels() {
         };
     }
     let fixtures = [
+        fixture!("material-legacy"), fixture!("verdant-echo"), fixture!("phase-estate"), fixture!("tidal-score"), fixture!("split-equinox"),
+        fixture!("bias-loop"), fixture!("relay-vault"), fixture!("coal-bloom"),
+        fixture!("black-iris"), fixture!("vitreous"), fixture!("nerve-garden"),
         fixture!("anchored-halo"), fixture!("parting-wall"), fixture!("hanging-garden"), fixture!("pelagic-observatory"),
         fixture!("strange-attractor"), fixture!("alchemical-sanctuary"), fixture!("silver-spillway"),
         fixture!("wild-archetype-0"), fixture!("wild-archetype-1"), fixture!("wild-archetype-2"), fixture!("wild-archetype-3"),

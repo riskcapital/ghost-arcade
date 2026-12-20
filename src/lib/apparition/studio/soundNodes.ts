@@ -12,6 +12,8 @@ import { DANCER_OPTIONS } from '../../dancer/dancerField';
 import { dancerBody, dancerSpec } from '../../dancer/dancerField';
 import { DEFAULT_DANCER } from '../../dancer/catalog';
 import { SIGNAL_DEFS } from '../../mediapipe/signals';
+import { mediaPipeSource } from '../../mediapipe/mediaPipeSource';
+import { trackedPose } from './trackedPose';
 import { KINECT_SIGNALS } from '../../kinect/kinectSignals';
 import { IPAD_SENSORS } from '../../control/ipadSensors';
 import { setDancerJointReader, setDancerSignalReader, type SignalFeel } from '../signals';
@@ -173,9 +175,12 @@ const jointCache = new Map<string, { t: number; joints: number[][] }>();
 export function dancerJoint(dancer: string, index: number, time: number): number {
   let hit = jointCache.get(dancer);
   if (!hit || hit.t !== time) {
-    const body = dancerBody(dancerSpec({ dancer, tempo: 'beat' }, 'world'), time, 16 / 9);
-    if (!body) return NaN;
-    hit = { t: time, joints: body.joints.map((p) => [p[0], p[1], p[2]]) };
+    const live = dancer === 'tracked-body';
+    const tracked = live && mediaPipeSource.isRunning()
+      ? trackedPose(mediaPipeSource.getLastFrame().pose, mediaPipeSource.isMirrored()) : null;
+    const joints = tracked ?? dancerBody(dancerSpec({ dancer: live ? 'aist-waack' : dancer, tempo: 'beat' }, 'world'), time, 16 / 9)?.joints;
+    if (!joints) return NaN;
+    hit = { t: time, joints };
     jointCache.set(dancer, hit);
   }
   return hit.joints[Math.floor(index / 3)]?.[index % 3] ?? NaN;

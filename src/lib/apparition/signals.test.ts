@@ -154,10 +154,16 @@ describe('the signal bus', () => {
     expect(restSignals(slots).length).toBe(256);
   });
 
-  it('existing templates compile without the bus (they look the same)', () => {
+  it('only templates with joint-driven geometry require the joint bus', () => {
     for (const t of GRAPH_TEMPLATES) {
-      const r = compileGraph(t.make());
+      const graph = t.make();
+      const r = compileGraph(graph);
       expect(r.issues, t.id).toEqual([]);
+      if (graph.nodes.some(n => n.type === 'poseSilk')) {
+        expect(r.bundle!.manifest.signals?.every(s => s.kind === 'joint'), t.id).toBe(true);
+        expect(r.files!.mesh, t.id).toMatch(/\bsig\(/);
+        continue;
+      }
       expect(r.bundle!.manifest.signals, t.id).toBeUndefined();
       expect(r.files!.mesh, t.id).not.toMatch(/\bsig\(/);
     }

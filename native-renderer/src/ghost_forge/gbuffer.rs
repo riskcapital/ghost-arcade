@@ -1054,7 +1054,21 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     // Non-model draws (data room caps) tint their glow by the vertex colour
     // (0 = untinted); a model's vertex colour is its albedo, above.
     let tint = select(select(vec3f(1.),vec3f(0.),mode==45), in.color.rgb, mode < 0 && any(in.color != vec4f(0.0)));
-    color += draw.emissive_metal.rgb * tint + glow;
+    // Luminous polar strips use uv.y = -128. The impact parameter of
+    // the viewing ray gives the optical path through a smaller hot sphere.
+    let radiance = draw.emissive_metal.rgb * tint;
+    if (mode < 0 && abs(in.uv.y+128.) < .01 && in.uv.x > .09 && in.uv.x < .66) {
+        let impact = max(0., 1.-n_v*n_v);
+        let core = impact / (in.uv.x*in.uv.x);
+        let depth = sqrt(max(0.,1.-core));
+        let haze = exp(-4.7*impact);
+        let hot = exp(-5.*core);
+        let power = max(radiance.r,max(radiance.g,radiance.b));
+        color = color*.36 + radiance*(.74*depth + .28*haze + .26*exp(-1.4*core))
+              + vec3f(.44*power*hot) + glow;
+    } else {
+        color += radiance + glow;
+    }
     if (mode == 41 || mode == 42) {
         let absorption=smoothstep(6.,37.,length(in.world-frame.cam_pos.xyz));
         let mist=mix(vec3f(.004,.046,.1),vec3f(.005,.001,.02),draw.look2.w);

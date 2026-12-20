@@ -134,10 +134,19 @@ fn apparition_strip(@builtin(workgroup_id) apparition_group: vec3u, @builtin(loc
     for (var j = 0u; j < lanes; j++) {{
         let a = f32(j) * TAU / f32(lanes - 1u);
         let offset = side * cos(a) + binormal * (sin(a) * thin);
-        let n = normalize(side * (cos(a) * thin) + binormal * sin(a));
+        var n = normalize(side * (cos(a) * thin) + binormal * sin(a));
+        // Polar strips are circular but their normals turn toward each pole.
+        // Keep the normal of every existing tube and foil unchanged.
+        let nucleus = s.flatness <= -3.0 && s.flatness >= -4.0;
+        if (s.flatness == -2.0 || nucleus) {{
+            n = n * sin(PI * t) - tangent * cos(PI * t);
+        }}
         let uv = vec2f(f32(j) / lane_count, t);
         let at = p + offset * radius;
-        apparition_vertices[(k * APPARITION_ROWS + row) * lanes + j] = Vertex(at, apparition_uv(uv), n, apparition_shade(at, n, uv, glow));
+        // Reserved polar UV tag. The low half carries the core radius.
+        var packed = apparition_uv(uv);
+        if (nucleus) {{ packed = 0xd8000000u | apparition_half(0.1+0.55*(-s.flatness-3.0)); }}
+        apparition_vertices[(k * APPARITION_ROWS + row) * lanes + j] = Vertex(at, packed, n, apparition_shade(at, n, uv, glow));
     }}
 }}
 "#
@@ -155,6 +164,10 @@ fn apparition_blocks(@builtin(global_invocation_id) apparition_id: vec3u) {
     let c = select(vec3f(0.0), b.center, ok);
     let r = select(vec3f(0.0), b.rotation, ok);
     let glow = select(vec3f(0.0), b.emission, ok && all(abs(b.emission) < vec3f(1e4)));
+    // PRISM_DISPATCH
+    apparition_box(k, c, half, r, glow, mat3x3f(vec3f(1.,0.,0.), vec3f(0.,1.,0.), vec3f(0.,0.,1.)));
+}
+fn apparition_box(k:u32, c:vec3f, half:vec3f, r:vec3f, glow:vec3f, basis:mat3x3f) {
     for (var f = 0u; f < 6u; f++) {
         let axis = f / 2u;
         let sgn = select(-1.0, 1.0, f % 2u == 1u);
@@ -164,9 +177,9 @@ fn apparition_blocks(@builtin(global_invocation_id) apparition_id: vec3u) {
         for (var q = 0u; q < 4u; q++) {
             let s = vec2f(select(-1.0, 1.0, (q & 1u) == 1u), select(-1.0, 1.0, (q & 2u) == 2u));
             let local = (n + ta * s.x + tb * s.y) * half;
-            let at = c + rot3(local, r);
+            let at = c + rot3(basis * local, r);
             let uv = s * 0.5 + 0.5;
-            apparition_vertices[k * 24u + f * 4u + q] = Vertex(at, apparition_uv(uv), rot3(n, r), apparition_shade(at, rot3(n, r), uv, glow));
+            apparition_vertices[k * 24u + f * 4u + q] = Vertex(at, apparition_uv(uv), rot3(basis * n, r), apparition_shade(at, rot3(basis * n, r), uv, glow));
         }
     }
 }
@@ -331,9 +344,9 @@ fn assemble(mesh: &str, field: &str, kind: MeshKind, steps: u32) -> (String, Reg
     let engine_line = lines(&source);
     // A mesh may shade itself: `fn surface(p, n, uv, glow) -> vec3f` sets each
     // vertex's glow and turns on its uvs. Without it, uvs stay 0 (as before).
+    // Half floats by hand (pack2x16float needs a capability not every device has).
+    source.push_str("fn apparition_half(x: f32) -> u32 { let b = bitcast<u32>(clamp(x, -60000.0, 60000.0)); let s = (b >> 16u) & 0x8000u; let e = i32((b >> 23u) & 0xffu) - 112; if (e <= 0) { return s; } return s | (u32(min(e, 30)) << 10u) | ((b >> 13u) & 0x3ffu); }\n");
     if has_function(mesh, "surface") {
-        // Half floats by hand (pack2x16float needs a capability not every device has).
-        source.push_str("fn apparition_half(x: f32) -> u32 { let b = bitcast<u32>(clamp(x, -60000.0, 60000.0)); let s = (b >> 16u) & 0x8000u; let e = i32((b >> 23u) & 0xffu) - 112; if (e <= 0) { return s; } return s | (u32(min(e, 30)) << 10u) | ((b >> 13u) & 0x3ffu); }\n");
         source.push_str("fn apparition_uv(uv: vec2f) -> u32 { return apparition_half(uv.x) | (apparition_half(uv.y) << 16u); }\n");
         source.push_str("fn apparition_shade(p: vec3f, n: vec3f, uv: vec2f, glow: vec3f) -> u32 { let c = surface(p, n, uv, glow); return packColor(select(glow, c, all(abs(c) < vec3f(1e4)))); }\n");
     } else {
@@ -342,6 +355,15 @@ fn assemble(mesh: &str, field: &str, kind: MeshKind, steps: u32) -> (String, Reg
     }
     match kind {
         MeshKind::Strip => source.push_str(&strip_entry(steps + 1)),
+        MeshKind::Blocks if has_function(mesh, "prismProfile") => {
+            source.push_str(include_str!("prism.wgsl"));
+            source.push_str(&BLOCKS_ENTRY.replace("// PRISM_DISPATCH", r#"
+    let profile = prismProfile(k);
+    if (profile.x >= 3. && all(abs(profile) < vec2f(100.))) {
+        apparition_prism(k, profile, c, half, r, glow);
+        return;
+    }"#));
+        }
         MeshKind::Blocks => source.push_str(BLOCKS_ENTRY),
         MeshKind::Sdf => source.push_str(&sdf_entry(steps)),
         MeshKind::Sim => source.push_str(SIM_ENTRY),

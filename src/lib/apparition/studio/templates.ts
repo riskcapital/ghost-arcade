@@ -5,6 +5,7 @@
 import { inkDefs } from '../../forge/ink';
 import { INK_BRANCHES } from './inkNodes';
 import { PARTICLE_LOOKS } from './particleTemplates';
+import { materialSeries } from './materialSeries';
 import { type ApparitionGraph, type GraphNode, type GraphWire, type ParamValue } from './graph';
 import { mercurialDef, mercurialLooks, SPECIES_OPTIONS } from '../../forge/mercurial';
 import { NODE_BY_TYPE, defaultValues, inputPins } from './nodes';
@@ -298,6 +299,7 @@ export function inkGraph(id: string, values: Record<string, unknown> = {}): Appa
   return buildGraph('ink-' + id.slice(6), def.label + ' Remix', specs, links, def.description);
 }
 
+const materials = materialSeries(buildGraph);
 export const GRAPH_TEMPLATES: GraphTemplate[] = [
   {
     id: 'halo', label: 'Anchored Halo', description: 'Ribbons rooted on the glass core, curling outward with the bass.',
@@ -454,6 +456,7 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
     ], 'Molten liquid gold over glass framed by a torus-knot vortex, brutalist monolith ring, and velvet GPU cloth.'),
   },
   ...GOO_SPECTERS,
+  ...materials,
   ...PASSAGE_SPECTERS,
   ...GOO_TEMPLATES,
   // The particle looks: built only when chosen (particleTemplates.ts).
@@ -465,8 +468,9 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
 ];
 
 /** The featured Specters (featured.ts): template ids, in the order they install into the library. */
-export const FEATURED_SPECTERS = ['goo-milk', 'goo-chrome', 'goo-reliquary', 'goo-paint-splash', 'goo-pastel-vortex', 'attractor-loom', 'geo-suture', 'geo-fault-choir', 'geo-vesper', 'particles-pigment', 'particles-innerLight', 'particles-atoms'] as const;
+export const FEATURED_SPECTERS = [...materials.map(t => t.id), 'goo-milk', 'goo-chrome', 'goo-reliquary', 'goo-paint-splash', 'goo-pastel-vortex', 'attractor-loom', 'geo-suture', 'geo-fault-choir', 'geo-vesper', 'particles-pigment', 'particles-innerLight', 'particles-atoms'] as const;
 /** Each featured Specter's design version: raise it to update the library's copy. */
 export const FEATURED_VERSIONS: Record<string, number> = {
+  'phase-estate': 2, 'coal-bloom': 2,
   'goo-milk': 2, 'goo-chrome': 2, 'goo-reliquary': 2, 'goo-paint-splash': 2, 'goo-pastel-vortex': 2,
 };

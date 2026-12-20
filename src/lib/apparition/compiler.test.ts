@@ -128,7 +128,11 @@ describe('the Apparition Studio compiler', () => {
   });
 
   it('compiles every template and graphs that use every node, fast', () => {
-    const graphs = [...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, swarmKit, mediaKit, ...wildMixFixtures];
+    // Existing projects can still contain both first-edition material forms.
+    const legacy = buildGraph('material-legacy', 'Material Legacy', [
+      ['cells', 'splitLattice'], ['stream', 'emberStream'], ['out', 'output'],
+    ], [['cells', 'out.forms'], ['stream', 'out.forms']]);
+    const graphs = [legacy, ...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, swarmKit, mediaKit, ...wildMixFixtures];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
     // A sub-block is a fold of other blocks (subBlocks.ts has its own tests).
     expect(NODE_DEFS.filter((d) => !used.has(d.type) && d.type !== 'subBlock').map((d) => d.type)).toEqual([]);
