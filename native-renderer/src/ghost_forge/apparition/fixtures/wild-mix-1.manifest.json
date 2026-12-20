@@ -10,71 +10,75 @@
   ],
   "meshes": [
     {
-      "name": "Fault Slabs",
-      "kind": "blocks",
-      "maxStrips": 242,
-      "steps": 1,
-      "lanes": 1,
-      "count": 242,
+      "name": "Ribbon / Cable Array",
+      "kind": "strip",
+      "maxStrips": 180,
+      "steps": 96,
+      "lanes": 9,
+      "count": 180,
       "castsShadow": true,
       "material": {
         "albedo": [
-          0.0658,
-          0.0619,
-          0.0582
+          0.8434,
+          0.8122,
+          0.7667
         ],
-        "metallic": 0.15,
-        "roughness": 0.439,
-        "clearcoat": 0.1,
-        "glow": 8,
+        "metallic": 0.2,
+        "roughness": 0.204,
+        "clearcoat": 0.8,
+        "glow": 2,
         "finish": {
-          "iridescence": 0,
-          "filmThicknessNm": 450,
+          "iridescence": 0.55,
+          "filmThicknessNm": 380,
           "anisotropy": 0,
           "sss": 0,
-          "sheen": 0,
-          "microPattern": "stone",
-          "microStrength": 0.5,
-          "microScale": 90
+          "sheen": 0.4
         }
       }
     },
     {
-      "name": "Gimbal Rings",
+      "name": "Golden Whorl Blades",
       "kind": "strip",
-      "maxStrips": 7,
-      "steps": 144,
+      "maxStrips": 30,
+      "steps": 96,
       "lanes": 9,
-      "count": 7,
+      "count": 30,
       "castsShadow": true,
       "material": {
         "albedo": [
-          0.68,
-          0.2428,
-          0.1166
+          0.8434,
+          0.8122,
+          0.7667
         ],
-        "metallic": 1,
-        "roughness": 0.196,
-        "clearcoat": 0.15,
-        "glow": 4,
+        "metallic": 0.2,
+        "roughness": 0.315,
+        "clearcoat": 0.8,
+        "glow": 2,
         "finish": {
-          "iridescence": 0,
-          "filmThicknessNm": 450,
+          "iridescence": 0.55,
+          "filmThicknessNm": 380,
           "anisotropy": 0,
           "sss": 0,
-          "sheen": 0,
-          "microPattern": "hammered",
-          "microStrength": 0.5,
-          "microScale": 90
+          "sheen": 0.4
         }
       }
     }
   ],
+  "glass": {
+    "enabled": true,
+    "core": "fold",
+    "ior": 1.526,
+    "dispersion": 0.016,
+    "frost": 0.035,
+    "rotation": 0.4,
+    "evolution": 0.6,
+    "backdrop": "black"
+  },
   "motion": {
     "speed": 1,
-    "pressure": 0.501,
-    "fracture": 0.673,
-    "memory": 0.6,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
     "regrowth": 0.5
   },
   "controls": [],
@@ -82,11 +86,11 @@
   "signals": [
     {
       "kind": "source",
-      "source": "onset:hat",
+      "source": "dancer:cmu-90-30/bounce",
       "feel": {
-        "smooth": 0.3,
-        "punch": 0.63,
-        "threshold": 0.04,
+        "smooth": 0.1,
+        "punch": 0.44,
+        "threshold": 0,
         "beatLock": 0
       }
     },
@@ -102,41 +106,119 @@
       "kind": "map",
       "of": 0,
       "range": [
-        618.175,
-        2845.833
+        0.913,
+        1
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "clock:bars/4",
+      "feel": {
+        "smooth": 0.37,
+        "punch": 0.43,
+        "threshold": 0,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 3,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "map",
+      "of": 3,
+      "range": [
+        -0.022,
+        5.075
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "dancer:cmu-90-30/kick",
+      "feel": {
+        "smooth": 0.1,
+        "punch": 0.44,
+        "threshold": 0,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 6,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "map",
+      "of": 6,
+      "range": [
+        34.465,
+        70.272
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "motion:swell",
+      "feel": {
+        "smooth": 0.46,
+        "punch": 0.3,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 9,
+      "range": [
+        0,
+        1
+      ]
+    },
+    {
+      "kind": "map",
+      "of": 9,
+      "range": [
+        0.08,
+        0.412
       ]
     }
   ],
   "stage": {
     "camera": {
-      "orbit": 0.231,
-      "distance": 4.477,
-      "height": 0.498,
+      "orbit": 0.062,
+      "distance": 3.779,
+      "height": 0.378,
       "target": [
         0,
-        1.05,
+        0.85,
         0
       ],
-      "lens": 39.413,
-      "focus": 4.9,
-      "fStop": 4
+      "lens": {
+        "$sig": 8
+      },
+      "focus": 3.2,
+      "fStop": 3.2
     },
     "lights": [
       {
         "position": [
-          -2.636,
-          4.29,
-          1.156
+          -2.366,
+          3.334,
+          1.79
         ],
         "color": [
           0.8433697303921693,
           0.8751375823652049,
           1
         ],
-        "intensity": {
-          "$sig": 2
-        },
-        "angle": 0.489
+        "intensity": 993.05,
+        "angle": 0.483
       },
       {
         "position": [
@@ -149,33 +231,112 @@
           0.40982573843632336,
           0.1904628788224093
         ],
-        "intensity": 1880.056,
+        "intensity": 1584.339,
         "angle": 0.47
-      },
-      {
-        "position": [
-          0,
-          1.05,
-          0
-        ],
-        "color": [
-          0.6523701054108211,
-          1,
-          0.1904628788224093
-        ],
-        "intensity": 809.824,
-        "angle": 1.5,
-        "lamp": {
-          "radius": 0.119,
-          "glow": 70.777
-        }
       }
     ],
+    "goo": {
+      "finish": "milk",
+      "motion": "cloud",
+      "background": "stage",
+      "centre": "sphere",
+      "centreFinish": "auto",
+      "colorA": [
+        0.9158,
+        0.1062,
+        0.4205
+      ],
+      "colorB": [
+        0.0619,
+        0.3112,
+        1
+      ],
+      "beadColor": [
+        0.0582,
+        0.3838,
+        0.4647
+      ],
+      "backdropTop": [
+        0.5234,
+        0.586,
+        0.687
+      ],
+      "backdropLow": [
+        0.1011,
+        0.1275,
+        0.1905
+      ],
+      "centreColor": [
+        1,
+        1,
+        1
+      ],
+      "center": [
+        0,
+        1.2,
+        0
+      ],
+      "floor": true,
+      "swirl": 0.6,
+      "swirlScale": 1.6,
+      "count": 45,
+      "sizeMin": 0.05,
+      "sizeMax": {
+        "$sig": 11
+      },
+      "spread": 0.8163446290418506,
+      "flow": 1.2,
+      "flowScale": 1.3,
+      "speed": 1,
+      "cohesion": 0.9,
+      "merge": 0.12,
+      "stretch": 0.35,
+      "wobble": 0.6,
+      "gravity": 0,
+      "drag": 0.9,
+      "splash": 3,
+      "react": 0.6,
+      "roughness": 0.08,
+      "glow": 0,
+      "ior": 1.33,
+      "pictureMix": 0,
+      "pictureScale": 1,
+      "seed": 7,
+      "flatten": 0,
+      "beads": 0,
+      "beadMetal": 0.5,
+      "backdrop": 1,
+      "tip": 0.12,
+      "beadSize": 1.3,
+      "beadVariety": 0,
+      "vortexWidth": 1,
+      "centreSize": 0.35,
+      "centreHeight": -0.1,
+      "centreSpin": 0,
+      "centreReact": 0.8,
+      "centreGlow": 0
+    },
+    "post": {
+      "passes": [
+        {
+          "kind": "feedback",
+          "params": [
+            0.9494120584707707,
+            0.19561372049152853,
+            0.008452038606628775,
+            0.08269013259559871,
+            0.03580771959386766,
+            1
+          ],
+          "mix": 0.9653224752750247
+        }
+      ]
+    },
     "fog": {
-      "density": 0.006
+      "density": 0.022
     },
     "optics": {
-      "bloom": 0.023,
+      "bloom": 0.02,
       "exposure": 1
     }
   }

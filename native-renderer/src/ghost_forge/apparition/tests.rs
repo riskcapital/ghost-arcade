@@ -223,7 +223,7 @@ fn studio_graphs_compile_to_valid_kernels() {
         fixture!("sound-kit-1"), fixture!("picture-kit-1"), fixture!("swarm-kit-1"), fixture!("media-kit-1"),
         fixture!("wild-mix-0"), fixture!("wild-mix-1"), fixture!("wild-mix-2"), fixture!("wild-mix-3"),
         fixture!("wild-mix-4"), fixture!("wild-mix-5"), fixture!("wild-mix-6"), fixture!("wild-mix-7"),
-        fixture!("glow-chase-spiral"), fixture!("glow-chase-lanes"), fixture!("glow-chase-star"), fixture!("glow-chase-scatter"),
+        fixture!("glow-chase-spiral"), fixture!("glow-chase-lanes"), fixture!("glow-chase-star"), fixture!("glow-chase-scatter"), fixture!("nocturne-borough"),
     ];
     for (id, manifest, mesh, field) in fixtures {
         let manifest: Value = serde_json::from_str(manifest).unwrap();

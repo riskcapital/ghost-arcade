@@ -313,4 +313,91 @@ function chaseCode(c: EmitContext, id: string, where: string, glow: string, stra
     ${glow} = ${glow}*${c.n('unlit')}+hue*(total+flick*(.25+light))+own*${c.n('glass')}*ripple*.4;${strands ? `
     if (lit > .3 && s.flat <= -3.) { s.flat = -2.; }` : ''}`;
 }
-export const PHASE_FORMS = [menu, cells, pods, chase];
+const TIERS = 5;
+const WINDOWS = 16;
+
+/** A night city of tiered phase towers that grows, cracks and rebuilds; the window pass lights its floors. */
+const city: NodeDef = {
+  type: 'phaseCity', label: 'Phase City', family: 'form',
+  description: 'An abstract city of tiered towers running into the distance. Towers swell and settle, tiers slide and twist, and whole lots sink and rebuild as new shapes. The Windows pass puts lit floors on every tier: connect a Glow Chase to run lights through them.',
+  inputs: [], outputs: [{ key: 'out', label: 'City', type: 'blocks' }],
+  params: [
+    { key: 'part', label: 'Pass', kind: 'select', default: 'mass', options: [
+      { value: 'mass', label: 'Towers' }, { value: 'windows', label: 'Windows' }] },
+    { key: 'cols', label: 'Lots across', kind: 'int', min: 4, max: 16, step: 1, default: 14, pin: false },
+    { key: 'rows', label: 'Lots deep', kind: 'int', min: 4, max: 12, step: 1, default: 12, pin: false },
+    knob('pitch', 'Lot size (m)', .3, 1.2, .56), knob('height', 'Skyline height (m)', .3, 6, 2.8),
+    knob('downtown', 'Downtown', 0, 1, .7), knob('setback', 'Setbacks', 0, 1, .45),
+    knob('twist', 'Twist', 0, 1, .35), knob('slide', 'Sliding tiers', 0, 1, .4),
+    knob('rebuild', 'Rebuild rate', 0, 1, .35), knob('lit', 'Windows lit', 0, 1, .42),
+    knob('flicker', 'Flicker', 0, 1, .3),
+    { key: 'warm', label: 'Window warm', kind: 'color', default: [255, 178, 104] },
+    { key: 'cool', label: 'Window cool', kind: 'color', default: [96, 168, 255] },
+    knob('coolShare', 'Cool windows', 0, 1, .35), speed, drive,
+  ],
+  shape: c => {
+    const lots = Number(c.v('cols'))*Number(c.v('rows'));
+    return { kind: 'blocks', maxStrips: lots*TIERS*(c.v('part') === 'windows' ? WINDOWS : 1), steps: 1, lanes: 1 };
+  },
+  block: c => {
+    const cols = Math.max(1, Math.round(Number(c.v('cols'))));
+    const windows = c.v('part') === 'windows';
+    return `let per = ${windows ? WINDOWS : 1}u;
+    let cell = index/per;
+    let w = index%per;
+    let lot = cell/${TIERS}u;
+    let tier = f32(cell%${TIERS}u);
+    let cx = f32(lot%${cols}u);
+    let cz = f32(lot/${cols}u);
+    let clock = u.phase*${c.n('speed')};
+    let beat = ${c.n('drive')}*(.5*u.strain+.35*kick());
+    // Avenues every fourth lot; the grid runs away from the camera.
+    let pitch = ${c.n('pitch')};
+    let x = (cx-${((cols-1)/2).toFixed(2)})*pitch+(floor(cx/4.)-${(Math.floor((cols-1)/4)/2).toFixed(2)})*pitch*.55;
+    let z = .9-cz*pitch-floor(cz/4.)*pitch*.55;
+    // Each lot lives through cycles: rise, stand, sink, rebuild as another shape.
+    let life = clock*(.02+.09*${c.n('rebuild')})+hashU(lot+71u);
+    let era = u32(floor(life));
+    let age = fract(life);
+    let form = hashU(lot*7u+era*131u+3u);
+    let standing = smoothstep(0.,.16,age)*(1.-smoothstep(.86,1.,age));
+    let core = exp(-(x*x/9.+(z+5.5)*(z+5.5)/26.));
+    let reach = ${c.n('height')}*(.16+.84*mix(.45,core,${c.n('downtown')}))*(.35+.9*form*form);
+    let swell = 1.+.12*sin(clock*.7+form*6.283)+.14*beat;
+    let tiers = ${TIERS}.*clamp(reach*swell/${c.n('height')},.2,1.)*standing;
+    let grow = clamp(tiers-tier,0.,1.);
+    let storey = reach/${TIERS}.;
+    let foot = pitch*(.5+.32*hashU(lot*13u+era*7u))*(1.-${c.n('setback')}*.42*tier/${TIERS}.);
+    let ripple = sin(clock*1.3-cz*.5+tier*.9+form*4.);
+    let shift = vec3f(cos(form*9.+tier),0.,sin(form*7.+tier*1.3))*${c.n('slide')}*foot*.22*ripple;
+    let turn = (tier*.13*(form-.5)+.05*ripple)*${c.n('twist')}*3.;
+    let base = vec3f(x,tier*storey,z)+shift;
+    let size = vec3f(foot,storey*grow*.94,foot*(.8+.4*hashU(lot+5u+era)));
+    let show = grow>.01;${windows ? `
+    // Two floors of two panes per face per tier; most are dark, some lit.
+    let face = f32(w%4u);
+    let level = f32((w/4u)%2u);
+    let pane = f32(w/8u);
+    let normal = vec3f(cos(face*PI*.5),0.,sin(face*PI*.5));
+    let span = select(size.z,size.x,(w%2u)==1u);
+    let depth = select(size.x,size.z,(w%2u)==1u);
+    let along = vec3f(-normal.z,0.,normal.x);
+    let local = normal*(depth*.5+.004)+along*span*(pane-.5)*.46+vec3f(0.,size.y*(.3+.42*level),0.);
+    b.center = base+rotY(local,turn);
+    b.rotation = vec3f(0.,turn-face*PI*.5,0.);
+    b.size = select(vec3f(0.),vec3f(.012,size.y*.2,span*.38),show);
+    let shift2 = u32(floor(clock*.06+hashU(index+19u)*7.));
+    let on = hashU(index*3u+shift2*977u+era*61u)<${c.n('lit')};
+    let flick = select(1.,step(.4,hashU(index+u32(u.time*9.))),hashU(index+u32(u.time*.7)*31u)<${c.n('flicker')}*.08);
+    let tone = mix(${c.col('warm')},${c.col('cool')},step(1.-${c.n('coolShare')},hashU(lot*17u+w%8u)));
+    b.glow = tone*select(.0,.85,on)*flick*grow;` : `
+    b.center = base;
+    b.rotation = vec3f(0.,turn,0.);
+    b.size = select(vec3f(0.),size,show);
+    b.glow = vec3f(.006,.008,.014)*(.3+beat);`}
+    b.center.y += b.size.y*.5;
+    b.root = b.center;`;
+  },
+};
+
+export const PHASE_FORMS = [menu, cells, pods, chase, city];

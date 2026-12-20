@@ -1,0 +1,290 @@
+{
+  "schemaVersion": 1,
+  "id": "nocturne-borough",
+  "label": "Nocturne Borough",
+  "author": "",
+  "description": "A borough of tiered towers runs into the haze over a dark wet street. Towers swell, tiers slide and twist, whole lots sink and rebuild as new shapes. Lit floors chase through the windows and every beat pulses up from the street.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Phase City",
+      "kind": "blocks",
+      "maxStrips": 840,
+      "steps": 1,
+      "lanes": 1,
+      "count": 840,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0026,
+          0.0033,
+          0.0072
+        ],
+        "metallic": 0.45,
+        "roughness": 0.3,
+        "clearcoat": 0.6,
+        "glow": 1.5
+      }
+    },
+    {
+      "name": "Phase City",
+      "kind": "blocks",
+      "maxStrips": 13440,
+      "steps": 1,
+      "lanes": 1,
+      "count": 13440,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0023,
+          0.0029,
+          0.0066
+        ],
+        "metallic": 0.7,
+        "roughness": 0.06,
+        "clearcoat": 1,
+        "glow": 3.6
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "skylineHeight",
+      "label": "Skyline height",
+      "group": "Shape",
+      "min": 0.3,
+      "max": 6,
+      "step": 0.0285,
+      "default": 3.6
+    },
+    {
+      "kind": "slider",
+      "key": "downtown",
+      "label": "Downtown",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.7
+    },
+    {
+      "kind": "slider",
+      "key": "twist",
+      "label": "Twist",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.35
+    },
+    {
+      "kind": "slider",
+      "key": "slidingTiers",
+      "label": "Sliding tiers",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.4
+    },
+    {
+      "kind": "slider",
+      "key": "rebuildRate",
+      "label": "Rebuild rate",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.35
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.5
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.85
+    },
+    {
+      "key": "node_lvxjwt",
+      "group": "Phase City 2",
+      "label": "Windows lit",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.22
+    },
+    {
+      "key": "node_1ebcs1r",
+      "group": "Phase City 2",
+      "label": "Window warm",
+      "kind": "color",
+      "default": [
+        255,
+        178,
+        104
+      ]
+    },
+    {
+      "key": "node_i3t5lr",
+      "group": "Phase City 2",
+      "label": "Window cool",
+      "kind": "color",
+      "default": [
+        96,
+        168,
+        255
+      ]
+    },
+    {
+      "key": "node_o31ozu",
+      "group": "Glow Chase",
+      "label": "Steps per beat",
+      "kind": "slider",
+      "min": 0.25,
+      "max": 8,
+      "step": 0.01,
+      "default": 4
+    },
+    {
+      "key": "node_ionwfd",
+      "group": "Glow Chase",
+      "label": "Wave strength",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.55
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.32,
+      "distance": 7.2,
+      "height": 1.5,
+      "target": [
+        0,
+        0.95,
+        0
+      ],
+      "lens": 30,
+      "focus": 7.354590403278758,
+      "fStop": 6,
+      "orbitSpeed": 0.025,
+      "dolly": 0.7,
+      "dollyPeriod": 48,
+      "drift": 0.12
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 0
+    },
+    "lights": [
+      {
+        "position": [
+          3.5,
+          6.5,
+          -6
+        ],
+        "color": [
+          0.40982573843632336,
+          0.5234431552143247,
+          1
+        ],
+        "intensity": 420,
+        "angle": 1.1,
+        "softness": 3
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.1904628788224093,
+          0.3111804990579844,
+          1
+        ],
+        "intensity": 900,
+        "angle": 0.47
+      }
+    ],
+    "surfaces": [
+      {
+        "shape": "plane",
+        "position": [
+          0,
+          0,
+          -6
+        ],
+        "scale": [
+          40,
+          1,
+          40
+        ],
+        "spin": 0,
+        "material": {
+          "albedo": [
+            0.0004,
+            0.0005,
+            0.001
+          ],
+          "metallic": 0.5,
+          "roughness": 0.14,
+          "clearcoat": 1,
+          "glow": 0
+        }
+      }
+    ],
+    "fog": {
+      "density": 0.1
+    },
+    "optics": {
+      "bloom": 0.14,
+      "exposure": 1,
+      "background": "color",
+      "backgroundColor": [
+        9,
+        11,
+        22
+      ],
+      "ssr": 0.9,
+      "taa": true,
+      "caustics": "auto",
+      "causticStrength": 1.25,
+      "streak": 0.008,
+      "dispersion": 0.003,
+      "vignette": 0.3,
+      "shutter": 0
+    }
+  }
+}

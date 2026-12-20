@@ -23,16 +23,16 @@ fn mesh0(index: u32) -> BlockState {
     let burst = param(2u);
     let cut = param(3u);
     
-    let x = f32(k%23u)-11.;
-    let z = f32(k/23u)-8.;
-    let location = vec3f(x*.142,0.,(z+.5*f32(k%2u))*.162);
-    let crest = sin(4.*location.x+2.3*location.z-clock*2.+sin(clock+location.z*4.));
-    let echo = cos(7.*length(location-vec3f(.45*sin(clock),0.,0.))-clock*3.);
-    let height = .18+(.54+.3*crest+.21*echo)*(.62+cut*.61+beat*.62);
-    let pos = location + vec3f(0.,height*.5-.59+select(0.,burst*(.25+wave),wire),0.);
-    let dims = vec3f(.178,height+.022,.178);
-    let turn = vec3f(0.,.523599,0.);
-    let visible = select((r>.09), (r<.33),wire);
+    let ring = f32(k/39u);
+    let dir = select(-1.,1.,k/39u%2u==0u);
+    let a = TAU*f32(k%39u)/39.+clock*dir*(.21+ring*.11);
+    let lift = .36*sin(clock+ring*1.7)+ring*.77-.85+clock*.32;
+    let radius = .34+ring*.22+burst*.26*cos(a*3.-clock)+beat*.11;
+    let pos = rotY(vec3f(radius*cos(a),radius*sin(a),.07*sin(5.*a+clock)),lift);
+    let turn = vec3f(.24*sin(clock*2.+a*4.),lift,a-PI*.5);
+    let dim = .047+.026*ring;
+    let dims = vec3f(dim,.08+cut*(.14+.11*cos(6.*a+clock*dir))+.14*pressure,dim);
+    let visible = select((r<.78),(r>.62),wire);
     let accent = hashU(k+99u)<.39;
     let show = visible && (wire || accent == false);
     let scale = param(1u);
@@ -63,16 +63,16 @@ fn mesh1(index: u32) -> BlockState {
     let burst = param(2u);
     let cut = param(3u);
     
-    let x = f32(k%23u)-11.;
-    let z = f32(k/23u)-8.;
-    let location = vec3f(x*.142,0.,(z+.5*f32(k%2u))*.162);
-    let crest = sin(4.*location.x+2.3*location.z-clock*2.+sin(clock+location.z*4.));
-    let echo = cos(7.*length(location-vec3f(.45*sin(clock),0.,0.))-clock*3.);
-    let height = .18+(.54+.3*crest+.21*echo)*(.62+cut*.61+beat*.62);
-    let pos = location + vec3f(0.,height*.5-.59+select(0.,burst*(.25+wave),wire),0.);
-    let dims = vec3f(.178,height+.022,.178);
-    let turn = vec3f(0.,.523599,0.);
-    let visible = select((r>.09), (r<.33),wire);
+    let ring = f32(k/39u);
+    let dir = select(-1.,1.,k/39u%2u==0u);
+    let a = TAU*f32(k%39u)/39.+clock*dir*(.21+ring*.11);
+    let lift = .36*sin(clock+ring*1.7)+ring*.77-.85+clock*.32;
+    let radius = .34+ring*.22+burst*.26*cos(a*3.-clock)+beat*.11;
+    let pos = rotY(vec3f(radius*cos(a),radius*sin(a),.07*sin(5.*a+clock)),lift);
+    let turn = vec3f(.24*sin(clock*2.+a*4.),lift,a-PI*.5);
+    let dim = .047+.026*ring;
+    let dims = vec3f(dim,.08+cut*(.14+.11*cos(6.*a+clock*dir))+.14*pressure,dim);
+    let visible = select((r<.78),(r>.62),wire);
     let accent = hashU(k+99u)<.39;
     let show = visible && (wire || accent == true);
     let scale = param(1u);
@@ -103,16 +103,16 @@ fn mesh2(index: u32) -> BlockState {
     let burst = param(2u);
     let cut = param(3u);
     
-    let x = f32(k%23u)-11.;
-    let z = f32(k/23u)-8.;
-    let location = vec3f(x*.142,0.,(z+.5*f32(k%2u))*.162);
-    let crest = sin(4.*location.x+2.3*location.z-clock*2.+sin(clock+location.z*4.));
-    let echo = cos(7.*length(location-vec3f(.45*sin(clock),0.,0.))-clock*3.);
-    let height = .18+(.54+.3*crest+.21*echo)*(.62+cut*.61+beat*.62);
-    let pos = location + vec3f(0.,height*.5-.59+select(0.,burst*(.25+wave),wire),0.);
-    let dims = vec3f(.178,height+.022,.178);
-    let turn = vec3f(0.,.523599,0.);
-    let visible = select((r>.09), (r<.33),wire);
+    let ring = f32(k/39u);
+    let dir = select(-1.,1.,k/39u%2u==0u);
+    let a = TAU*f32(k%39u)/39.+clock*dir*(.21+ring*.11);
+    let lift = .36*sin(clock+ring*1.7)+ring*.77-.85+clock*.32;
+    let radius = .34+ring*.22+burst*.26*cos(a*3.-clock)+beat*.11;
+    let pos = rotY(vec3f(radius*cos(a),radius*sin(a),.07*sin(5.*a+clock)),lift);
+    let turn = vec3f(.24*sin(clock*2.+a*4.),lift,a-PI*.5);
+    let dim = .047+.026*ring;
+    let dims = vec3f(dim,.08+cut*(.14+.11*cos(6.*a+clock*dir))+.14*pressure,dim);
+    let visible = select((r<.78),(r>.62),wire);
     let accent = hashU(k+99u)<.39;
     let show = visible && (wire || accent == false);
     let scale = param(1u);
@@ -138,9 +138,9 @@ fn mesh3(index: u32) -> BlockState {
     // Scatter (scatter1)
     {
     let home = (vec3f(cos(hashU(index * 3u + 4u) * TAU), 0.0, sin(hashU(index * 3u + 4u) * TAU)) * (1.0 + (hashU(index * 5u + 6u) - 0.5) * 0.25) * 0.656866 + vec3f(0.0, 0.9 + (hashU(index * 7u + 8u) - 0.5) * 0.3, 0.0));
-    b.center = mix(home, b.center, 0.926561);
+    b.center = mix(home, b.center, sig(5u));
     b.size *= 1.347984;
-    b.rotation += vec3f(hashU(index * 17u), hashU(index * 19u + 1u), hashU(index * 23u + 2u)) * TAU + vec3f(0.0, u.time * sig(5u), 0.0);
+    b.rotation += vec3f(hashU(index * 17u), hashU(index * 19u + 1u), hashU(index * 23u + 2u)) * TAU + vec3f(0.0, u.time * 0.6, 0.0);
     }
     return b;
 }

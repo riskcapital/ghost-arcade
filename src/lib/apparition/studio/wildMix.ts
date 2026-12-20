@@ -130,7 +130,7 @@ function particleBase(rand: Rand, seed: number): ApparitionGraph {
 }
 
 const GOO_TEMPLATES = GRAPH_TEMPLATES.filter((t) => t.id.startsWith('goo-'));
-const SERIES_TEMPLATES = GRAPH_TEMPLATES.filter((t) => (SERIES_IDS as readonly string[]).includes(t.id));
+const SERIES_TEMPLATES = GRAPH_TEMPLATES.filter((t) => (SERIES_IDS as readonly string[]).includes(t.id) || t.id === 'nocturne-borough');
 
 function base(rand: Rand, intensity: 'low' | 'medium' | 'wild', seed: number): { g: ApparitionGraph; kind: string } {
   const kind = pick(rand, ['ink', 'ink', 'particles', 'particles', 'goo', 'specter', 'world', 'sculpture', 'sdf', 'sdf', 'series'] as const);

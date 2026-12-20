@@ -3,82 +3,91 @@
 struct StrandState { p: vec3f, root: vec3f, dir: vec3f, radius: f32, glow: vec3f, flat: f32 };
 struct BlockState { center: vec3f, size: vec3f, rotation: vec3f, glow: vec3f, root: vec3f };
 
-fn mesh0(index: u32) -> BlockState {
-    let strip = index;
-    let t = 0.0;
-    var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));
-    // Fault Slabs (slabs)
+fn mesh0(strip: u32, t: f32) -> StrandState {
+    var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(0.0), 0.0);
+    // Ribbon / Cable Array (ribbons)
     {
-    let lanes = 22u;
-    let rings = max(1.0, ceil(f32(u.stripCount) / f32(lanes)));
-    let ri = f32(index / lanes);
-    let h = (ri + 0.5) / rings;
-    let shift = 0.488 * select(0.0, 0.5, (index / lanes) % 2u == 1u) + 0.15 * hashU(index / lanes + 40u);
-    let a = (f32(index % lanes) + shift) / f32(lanes) * TAU;
-    let r = 0.582 * (0.45 + 0.55 * abs(h * 2.0 - 1.0));
-    let ringH = 1.924 / rings;
-    b.center = vec3f(cos(a) * r, 0.08 + (ri + 0.5) * ringH, sin(a) * r);
-    b.size = vec3f(TAU * r / f32(lanes) * (1.0 - 0.066), ringH * (1.0 - 0.066), 0.102);
-    b.rotation = vec3f(0.0, 1.5707963 - a, 0.0);
-    b.root = b.center;
+    let k = f32(strip);
+    let n = max(f32(u.stripCount), 1.0);
+    let f = (k + 0.5) / n;
+    let spread = 0.62;
+    let y0 = f * 2.0 - 1.0;
+    let ring = sqrt(max(0.0, 1.0 - y0 * y0));
+    let a = k * 2.39996323;
+    s.dir = vec3f(cos(a) * ring, y0, sin(a) * ring);
+    s.root = vec3f(0.0, 0.9, 0.0) + s.dir * spread;
+    s.p = s.root + s.dir * t * 1.06;
+    s.radius = 4.228 * 0.001;
+    s.flat = 0.406;
     }
-    // Tectonic Shatter & Cleave (crack)
+    // SDF Surface Anchor (anchor)
     {
-    let away = normalize(b.center - vec3f(0.0, 0.9, 0.0) + vec3f(1e-4));
-    let crack = u.released * 0.162;
-    b.center += away * crack * (0.3 + hashU(index));
-    b.rotation += vec3f(hashU(index + 1u), hashU(index + 2u), hashU(index + 3u)) * crack * 0.26 * 6.0;
+    let moved = (anchorToField(s.root) - s.root) * sig(2u);
+    s.p += moved;
+    s.root += moved;
+    s.dir = normalize(mix(s.dir, fieldNormal(s.root), sig(2u)));
     }
-    // Counter-Rotate (spin)
+    // Curl Noise Flow (curl)
     {
-    let dirSign = select(1.0, -1.0, (index % 2u) == 1u);
-    let turn = u.phase * 0.04 * dirSign * (1.0 + 0.4 * hashU(index + 5u));
-    b.center = vec3f(0.0, 0.9, 0.0) + rotY(b.center - vec3f(0.0, 0.9, 0.0), turn);
-    b.rotation.y += turn;
+    s.p += curl3(s.p * 1.6 + vec3f(0.0, u.phase * 0.2, 0.0)) * (u.audio.y * 1.0) * t;
     }
-    // Emission Tint (hot)
+    // Twist (twist)
     {
-    b.glow += vec3f(0.4936, 1.0, 0.0017) * mix(0.0, 0.35, clamp(((u.audio.y * 1.0) - 0.0) / max(1.0 - 0.0, 1e-5), 0.0, 1.0));
+    s.p = rotY(s.p, 1.145 * s.p.y);
     }
-    return b;
+    // Taper & Thickness (taper)
+    {
+    s.radius *= 1.0 * mix(1.0, 0.185, t);
+    }
+    // Inner Reveal Glow (pulse)
+    {
+    s.glow += vec3f(0.4936, 1.0, 0.0017) * exp(-abs(t - fract(u.phase * 0.25 + hashU(strip + 3u))) * 22.0) * 0.88;
+    }
+    return s;
 }
 
 fn mesh1(strip: u32, t: f32) -> StrandState {
     var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(0.0), 0.0);
-    // Gimbal Rings (b_rings)
+    // Golden Whorl Blades (b_blades)
     {
     let k = f32(strip);
-    let a = TAU * t;
-    let r = 0.415 + k * 0.071;
-    let dirSign = select(1.0, -1.0, (strip % 2u) == 1u);
-    let spin = u.phase * 0.656 * (1.0 + 0.13 * k) * dirSign;
-    let tilt = 0.763 * (0.35 + 0.65 * hashU(strip + 4u)) * sin(u.phase * 0.21 + k);
-    var q = vec3f(cos(a) * r, 0.0, sin(a) * r);
-    q = rotY(rotX(rotY(q, spin), tilt), k * 0.9);
-    s.root = vec3f(0.0, 0.9, 0.0);
-    s.dir = normalize(q + vec3f(1e-4));
-    s.p = vec3f(0.0, 0.9, 0.0) + q;
-    s.radius = 75.825 * 0.0005;
+    let f = (k + 0.5) / max(f32(u.stripCount), 1.0);
+    let a = k * 2.39996323;
+    let lift = mix(0.101, 0.767, sqrt(f));
+    s.dir = vec3f(cos(a) * sin(1.5707963 - lift), cos(1.5707963 - lift), sin(a) * sin(1.5707963 - lift));
+    s.root = vec3f(0.0, 0.9, 0.0) + vec3f(0.0, -0.22 * (1.0 - f), 0.0);
+    let out = vec3f(cos(a), 0.0, sin(a));
+    s.p = s.root + s.dir * t * 0.616 * (0.55 + 0.45 * f) - out * 0.433 * t * t * 0.25 * 0.616;
+    s.radius = 40.199 * 0.0005 * pow(sin(PI * clamp(t, 0.01, 0.99)), 0.7) * (0.6 + 0.4 * f);
     s.flat = 1.0;
+    }
+    // Curl Noise Flow (b_curl)
+    {
+    s.p += curl3(s.p * 1.2 + vec3f(0.0, u.phase * 0.15, 0.0)) * 0.035 * t;
+    }
+    // Counter-Rotate (b_turn)
+    {
+    let dirSign = select(1.0, -1.0, (strip % 2u) == 1u);
+    let turn = u.phase * 0.092 * dirSign * (1.0 + 0.2 * hashU(strip + 5u));
+    s.p = vec3f(0.0, 0.9, 0.0) + rotY(s.p - vec3f(0.0, 0.9, 0.0), turn);
+    s.root = vec3f(0.0, 0.9, 0.0) + rotY(s.root - vec3f(0.0, 0.9, 0.0), turn);
+    s.dir = rotY(s.dir, turn);
     }
     // Inner Reveal Glow (b_pulse)
     {
-    s.glow += vec3f(0.4936, 1.0, 0.0017) * exp(-abs(t - fract(u.phase * 0.488 + hashU(strip + 3u))) * 52.0) * 0.561;
+    s.glow += vec3f(0.4936, 1.0, 0.0017) * exp(-abs(t - fract(u.phase * 0.18 + hashU(strip + 3u))) * 15.0) * mix(0.2, 1.6, clamp(((u.audio.y * 1.0) - 0.0) / max(1.0 - 0.0, 1e-5), 0.0, 1.0));
     }
     // Move / Scale / Turn (b_place)
     {
-    s.p = rotY(s.p * 0.456, 0.0) + vec3f(-1.349, -0.124, -1.166);
-    s.root = rotY(s.root * 0.456, 0.0) + vec3f(-1.349, -0.124, -1.166);
-    s.radius *= 0.456;
+    s.p = rotY(s.p * 0.353, sig(5u)) + vec3f(1.227, -0.013, -1.049);
+    s.root = rotY(s.root * 0.353, sig(5u)) + vec3f(1.227, -0.013, -1.049);
+    s.radius *= 0.353;
     }
     return s;
 }
 
 fn weave(strip: u32, t: f32) -> Strand {
-    let s = mesh1(strip, t);
+    var s = mesh0(strip, t);
+    if (u.meshIndex == 1u) { s = mesh1(strip, t); }
     return Strand(s.p, s.radius, s.glow, s.flat);
-}
-fn block(index: u32) -> Block {
-    let b = mesh0(index);
-    return Block(b.center, b.size, b.rotation, b.glow);
 }

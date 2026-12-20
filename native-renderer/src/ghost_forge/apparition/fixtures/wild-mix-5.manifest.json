@@ -12,16 +12,16 @@
     {
       "name": "Phase Cells",
       "kind": "blocks",
-      "maxStrips": 3128,
+      "maxStrips": 1248,
       "steps": 1,
       "lanes": 1,
-      "count": 3128,
+      "count": 1248,
       "castsShadow": true,
       "material": {
         "albedo": [
-          0.0029,
-          0.1511,
-          0.1087
+          0.924,
+          0.3489,
+          0.0189
         ],
         "metallic": 0.06,
         "roughness": 0.24,
@@ -42,16 +42,16 @@
     {
       "name": "Phase Cells",
       "kind": "blocks",
-      "maxStrips": 3128,
+      "maxStrips": 1248,
       "steps": 1,
       "lanes": 1,
-      "count": 3128,
+      "count": 1248,
       "castsShadow": true,
       "material": {
         "albedo": [
-          0.231,
-          1,
-          0.5732
+          0.0697,
+          0.5356,
+          1
         ],
         "metallic": 0.32,
         "roughness": 0.21,
@@ -62,16 +62,16 @@
     {
       "name": "Phase Cells",
       "kind": "blocks",
-      "maxStrips": 18768,
+      "maxStrips": 7488,
       "steps": 1,
       "lanes": 1,
-      "count": 18768,
+      "count": 7488,
       "castsShadow": true,
       "material": {
         "albedo": [
-          1,
-          0.3345,
-          0.0329
+          0.8751,
+          0.7227,
+          0.4762
         ],
         "metallic": 0.48,
         "roughness": 0.24,
@@ -139,7 +139,7 @@
           "label": "Octagons"
         }
       ],
-      "default": "hexagon"
+      "default": "triangle"
     },
     {
       "kind": "slider",
@@ -153,8 +153,8 @@
     },
     {
       "kind": "slider",
-      "key": "railLift",
-      "label": "Rail lift",
+      "key": "eccentricity",
+      "label": "Eccentricity",
       "group": "Shape",
       "min": 0,
       "max": 1,
@@ -163,8 +163,8 @@
     },
     {
       "kind": "slider",
-      "key": "crestHeight",
-      "label": "Crest height",
+      "key": "toothLength",
+      "label": "Tooth length",
       "group": "Shape",
       "min": 0,
       "max": 1,
@@ -262,24 +262,24 @@
       "kind": "map",
       "of": 3,
       "range": [
-        -0.272,
-        5.56
+        0.854,
+        1
       ]
     }
   ],
   "stage": {
     "camera": {
-      "orbit": -0.42,
-      "distance": 3.64,
-      "height": 2.02,
+      "orbit": 0.05,
+      "distance": 4.86,
+      "height": 0.64,
       "target": [
         0,
-        1.03,
+        1.04,
         0
       ],
-      "lens": 34,
-      "focus": 4.16293165929973,
-      "fStop": 4
+      "lens": 35,
+      "focus": 4.901958792156458,
+      "fStop": 5
     },
     "environment": {
       "kind": "studio",
@@ -311,46 +311,19 @@
           -2.3
         ],
         "color": [
-          0.09387586652557776,
-          1,
-          0.4423229488192018
+          0.02201299491933654,
+          0.3837746464879752,
+          1
         ],
         "intensity": 1540,
         "angle": 0.47
-      }
-    ],
-    "surfaces": [
-      {
-        "shape": "plane",
-        "position": [
-          0,
-          0,
-          0
-        ],
-        "scale": [
-          24,
-          1,
-          24
-        ],
-        "spin": 0,
-        "material": {
-          "albedo": [
-            0.0012,
-            0.009,
-            0.0097
-          ],
-          "metallic": 0.13,
-          "roughness": 0.34,
-          "clearcoat": 0.9,
-          "glow": 0
-        }
       }
     ],
     "fog": {
       "density": 0.008
     },
     "optics": {
-      "bloom": 0.064,
+      "bloom": 0.081,
       "exposure": 1,
       "ssr": 0.85,
       "taa": true,

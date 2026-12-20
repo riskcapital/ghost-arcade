@@ -6,6 +6,7 @@ import { inkDefs } from '../../forge/ink';
 import { INK_BRANCHES } from './inkNodes';
 import { PARTICLE_LOOKS } from './particleTemplates';
 import { materialSeries } from './materialSeries';
+import { cityscapes } from './cityscape';
 import { type ApparitionGraph, type GraphNode, type GraphWire, type ParamValue } from './graph';
 import { mercurialDef, mercurialLooks, SPECIES_OPTIONS } from '../../forge/mercurial';
 import { NODE_BY_TYPE, defaultValues, inputPins } from './nodes';
@@ -457,6 +458,7 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
   },
   ...GOO_SPECTERS,
   ...materials,
+  ...cityscapes(buildGraph),
   ...PASSAGE_SPECTERS,
   ...GOO_TEMPLATES,
   // The particle looks: built only when chosen (particleTemplates.ts).
