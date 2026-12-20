@@ -15,22 +15,22 @@ fn mesh0(index: u32) -> BlockState {
     let d = id % 1u;
     let geometry = 0.0;
     let r = hashU(k+131u);
-    let clock = u.phase*0.52;
+    let sp = 0.52;
     let beat = 0.85*(.48*u.strain+.34*kick());
-    let wave = .5+.5*cos(clock*1.9+f32(k%5u)*.61+f32(k/5u%5u)*1.08+f32(k/25u)*.48+r);
+    let wave = .5+.5*cos(loopSpin(sp*1.9)+f32(k%5u)*.61+f32(k/5u%5u)*1.08+f32(k/25u)*.48+r);
     let pressure = min(1.,wave*.72+beat);
     let burst = 0.22;
     let cut = 0.54;
     
     let ring = f32(k/39u);
     let dir = select(-1.,1.,k/39u%2u==0u);
-    let a = TAU*f32(k%39u)/39.+clock*dir*(.21+ring*.11);
-    let lift = .36*sin(clock+ring*1.7)+ring*.77-.85+clock*.32;
-    let radius = .34+ring*.22+burst*.26*cos(a*3.-clock)+beat*.11;
-    let pos = rotY(vec3f(radius*cos(a),radius*sin(a),.07*sin(5.*a+clock)),lift);
-    let turn = vec3f(.24*sin(clock*2.+a*4.),lift,a-PI*.5);
+    let a = TAU*f32(k%39u)/39.+loopSpin(sp*dir*(.21+ring*.11));
+    let lift = .36*sin(loopSpin(sp)+ring*1.7)+ring*.77-.85+loopSpin(sp*.32);
+    let radius = .34+ring*.22+burst*.26*cos(a*3.-loopSpin(sp))+beat*.11;
+    let pos = rotY(vec3f(radius*cos(a),radius*sin(a),.07*sin(5.*a+loopSpin(sp))),lift);
+    let turn = vec3f(.24*sin(loopSpin(sp*2.)+a*4.),lift,a-PI*.5);
     let dim = .047+.026*ring;
-    let dims = vec3f(dim,.08+cut*(.14+.11*cos(6.*a+clock*dir))+.14*pressure,dim);
+    let dims = vec3f(dim,.08+cut*(.14+.11*cos(6.*a+loopSpin(sp*dir)))+.14*pressure,dim);
     let visible = select((r<.78),(r>.62),wire);
     let accent = hashU(k+99u)<.39;
     let show = visible && (wire || accent == false);
@@ -48,9 +48,13 @@ fn mesh0(index: u32) -> BlockState {
     let count = max(u.stripCount/per,1u);
     let tempo = select(120.,u.transients.w,u.transients.w>30.);
     let raw = u.time*tempo/60.;
-    let beats = select(raw,round(raw-u.transients.z)+u.transients.z,u.transients.w>30.);
-    let steps = beats*1.0;
+    let rate = 1.0;
+    // Inside a Perfect Loop the beats and steps run a whole number per loop.
+    let beats = select(select(raw,round(raw-u.transients.z)+u.transients.z,u.transients.w>30.),loopBeats(tempo/60.),loopOn());
+    let steps = select(beats*rate,loopBeats(tempo/60.*rate),loopOn());
+    let perLoop = select(0.,round(tempo/60.*rate*u.loopInfo.x),loopOn());
     let head = floor(steps);
+    let wrapSteps = u32(perLoop);
     let ease = steps-head;
     let trail = max(2.5,.05);
     let heads = u32(clamp(round(1.0),1.,4.));
@@ -66,7 +70,8 @@ fn mesh0(index: u32) -> BlockState {
     for (var h = 0u; h < 4u; h++) {
       if (h >= heads) { break; }
       for (var i = 0u; i < 13u; i++) {
-        let n = u32(max(head-f32(i),0.));
+        // Inside a loop the step count wraps to the loop's own steps (integer arithmetic, so it is exact).
+        let n = select(u32(max(head-f32(i),0.)),(u32(head)%wrapSteps+wrapSteps*4u-i%wrapSteps)%wrapSteps,wrapSteps>0u);
         var at = 0u;
         if (routeId == 0u) { at = (n + h*span) % count; } else if (routeId == 1u) { at = (n*3u + h%3u + (h/3u)*span) % count; } else if (routeId == 2u) { at = (n*hop + h*span) % count; } else if (routeId == 3u) { at = u32(hashU(n*2654435761u + h*977u + 41u)*f32(count)) % count; }
         let age = f32(i)+ease;
@@ -87,16 +92,19 @@ fn mesh0(index: u32) -> BlockState {
     if (sourceId == 2u) { dist = f32((e+count-u32(head)%count)%count)/f32(count)*reach; }
     let ring = exp(-pow((dist-front)/(.06+.04*reach),2.))*exp(-dist*0.9);
     let ripple = 0.8*(.35+u.audio.y)*(1.+kick())*ring;
-    let bar = floor(beats/4.);
-    let flare = select(0.,1.,hashU(u32(bar)*31u+7u)<0.35);
-    let spot = vec3f(hashU(u32(bar)+3u)-.5,hashU(u32(bar)+9u)-.5,hashU(u32(bar)+17u)-.5)*vec3f(2.4,1.4,1.)+vec3f(0.,1.1,0.);
+    // Bars as whole numbers; inside a loop they wrap to the loop's own bars.
+    let beatI = u32(max(floor(beats),0.));
+    let barsPerLoop = u32(max(floor(perLoop/max(rate,.001)/4.),0.));
+    let barI = select(beatI/4u,(beatI/4u)%max(barsPerLoop,1u),barsPerLoop>0u);
+    let flare = select(0.,1.,hashU(barI*31u+7u)<0.35);
+    let spot = vec3f(hashU(barI+3u)-.5,hashU(barI+9u)-.5,hashU(barI+17u)-.5)*vec3f(2.4,1.4,1.)+vec3f(0.,1.1,0.);
     let cluster = flare*exp(-dot(b.center-spot,b.center-spot)/.18)*exp(-fract(beats/4.)*3.);
     // The wave lights a sphere only near its crest; elsewhere the glass catches it.
     let lit = (light*1.2+cluster*1.4+max(ripple-.28,0.)*2.2)*select(1.,.45,sub!=0u);
-    let flick = step(1.-0.5*u.audio.w*1.6,hashU(index*31u+u32(u.time*24.)))*min(lit,1.);
+    let flick = step(1.-0.5*u.audio.w*1.6,hashU(index*31u+u32(max(loopTime(),0.)*24.)))*min(lit,1.);
     let total = lit;
     let peak = max(b.glow.x,max(b.glow.y,b.glow.z));
-    let mixT = .5+.5*cos(travel*.37+beats*.11);
+    let mixT = .5+.5*cos(travel*.37);
     let tone = mix(vec3f(0.017, 0.7969, 0.4098),vec3f(0.2674, 0.0582, 1.0),mixT);
     let own = select(tone,b.glow/max(peak,.02),peak>.02);
     let hue = mix(tone,own,0.65);
@@ -112,18 +120,18 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     let k = strip/13u;
     let j = strip%13u;
     let moon = j!=0u;
-    let clock = u.phase*0.52;
+    let sp = 0.52;
     let r = hashU(k+31u);
     let seed = hashU(strip+783u);
     let drive = 0.85;
     let pressure = drive*(.62*u.strain+.27*kick());
     let ride = f32(k)/f32(21u);
-    let a = f32(k)*2.399963+clock*.32;
-    let swell = .5+.5*sin(a*3.-clock*1.65);
-    let axis = vec3f(cos(a),sin(a),sin(a*2.+clock));
+    let a = f32(k)*2.399963+loopSpin(sp*.32);
+    let swell = .5+.5*sin(a*3.-loopSpin(sp*1.65));
+    let axis = vec3f(cos(a),sin(a),sin(a*2.+loopSpin(sp)));
     let orbit = 0.82*(.38+sqrt((f32(k)+.5)/f32(21u))*.93+.12*(2.*swell-1.)+.13*pressure);
     let radius = 0.2*(.42+.76*r*r+.14*pressure);
-    let phi = f32(strip)*2.399963+clock*(.52+r);
+    let phi = f32(strip)*2.399963+loopSpin(sp*(.52+r));
     let tilt = 2.*hashU(strip+351u)-1.;
     let belt = sqrt(max(0.,1.-tilt*tilt));
     let home = vec3f(0.,1.1,0.)+axis*vec3f(1.25,.79,.65)*orbit
@@ -149,9 +157,13 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     let count = max(u.stripCount/per,1u);
     let tempo = select(120.,u.transients.w,u.transients.w>30.);
     let raw = u.time*tempo/60.;
-    let beats = select(raw,round(raw-u.transients.z)+u.transients.z,u.transients.w>30.);
-    let steps = beats*1.0;
+    let rate = 1.0;
+    // Inside a Perfect Loop the beats and steps run a whole number per loop.
+    let beats = select(select(raw,round(raw-u.transients.z)+u.transients.z,u.transients.w>30.),loopBeats(tempo/60.),loopOn());
+    let steps = select(beats*rate,loopBeats(tempo/60.*rate),loopOn());
+    let perLoop = select(0.,round(tempo/60.*rate*u.loopInfo.x),loopOn());
     let head = floor(steps);
+    let wrapSteps = u32(perLoop);
     let ease = steps-head;
     let trail = max(2.5,.05);
     let heads = u32(clamp(round(1.0),1.,4.));
@@ -167,7 +179,8 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     for (var h = 0u; h < 4u; h++) {
       if (h >= heads) { break; }
       for (var i = 0u; i < 13u; i++) {
-        let n = u32(max(head-f32(i),0.));
+        // Inside a loop the step count wraps to the loop's own steps (integer arithmetic, so it is exact).
+        let n = select(u32(max(head-f32(i),0.)),(u32(head)%wrapSteps+wrapSteps*4u-i%wrapSteps)%wrapSteps,wrapSteps>0u);
         var at = 0u;
         if (routeId == 0u) { at = (n + h*span) % count; } else if (routeId == 1u) { at = (n*3u + h%3u + (h/3u)*span) % count; } else if (routeId == 2u) { at = (n*hop + h*span) % count; } else if (routeId == 3u) { at = u32(hashU(n*2654435761u + h*977u + 41u)*f32(count)) % count; }
         let age = f32(i)+ease;
@@ -188,16 +201,19 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     if (sourceId == 2u) { dist = f32((e+count-u32(head)%count)%count)/f32(count)*reach; }
     let ring = exp(-pow((dist-front)/(.06+.04*reach),2.))*exp(-dist*0.9);
     let ripple = sig(1u)*(.35+u.audio.y)*(1.+kick())*ring;
-    let bar = floor(beats/4.);
-    let flare = select(0.,1.,hashU(u32(bar)*31u+7u)<0.35);
-    let spot = vec3f(hashU(u32(bar)+3u)-.5,hashU(u32(bar)+9u)-.5,hashU(u32(bar)+17u)-.5)*vec3f(2.4,1.4,1.)+vec3f(0.,1.1,0.);
+    // Bars as whole numbers; inside a loop they wrap to the loop's own bars.
+    let beatI = u32(max(floor(beats),0.));
+    let barsPerLoop = u32(max(floor(perLoop/max(rate,.001)/4.),0.));
+    let barI = select(beatI/4u,(beatI/4u)%max(barsPerLoop,1u),barsPerLoop>0u);
+    let flare = select(0.,1.,hashU(barI*31u+7u)<0.35);
+    let spot = vec3f(hashU(barI+3u)-.5,hashU(barI+9u)-.5,hashU(barI+17u)-.5)*vec3f(2.4,1.4,1.)+vec3f(0.,1.1,0.);
     let cluster = flare*exp(-dot(s.root-spot,s.root-spot)/.18)*exp(-fract(beats/4.)*3.);
     // The wave lights a sphere only near its crest; elsewhere the glass catches it.
     let lit = (light*1.2+cluster*1.4+max(ripple-.28,0.)*2.2)*select(1.,.45,sub!=0u);
-    let flick = step(1.-0.5*u.audio.w*1.6,hashU(strip*31u+u32(u.time*24.)))*min(lit,1.);
+    let flick = step(1.-0.5*u.audio.w*1.6,hashU(strip*31u+u32(max(loopTime(),0.)*24.)))*min(lit,1.);
     let total = lit;
     let peak = max(s.glow.x,max(s.glow.y,s.glow.z));
-    let mixT = .5+.5*cos(travel*.37+beats*.11);
+    let mixT = .5+.5*cos(travel*.37);
     let tone = mix(vec3f(0.017, 0.7969, 0.4098),vec3f(0.2674, 0.0582, 1.0),mixT);
     let own = select(tone,s.glow/max(peak,.02),peak>.02);
     let hue = mix(tone,own,0.65);

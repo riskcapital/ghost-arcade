@@ -30,6 +30,8 @@ use validate::MeshKind;
 
 /// Meshes one system may draw (each its own kernel).
 pub(crate) const MAX_MESHES: usize = 8;
+/// A mesh's reach (m) unless it declares a larger `span`.
+pub(crate) const DEFAULT_SPAN: f32 = 60.0;
 /// Vertices one mesh may hold (a 100,000-block scatter is 2.4 million).
 pub(crate) const MAX_VERTICES: u64 = 2_400_000;
 pub(crate) const MAX_STEPS: u32 = 192;
@@ -42,7 +44,7 @@ pub(crate) const SDF_MAX_RES: u32 = 64;
 pub(crate) const PARAM_SLOTS: usize = 64;
 /// The signal bus's live values (`u.signals`, read with `sig(i)`).
 pub(crate) const SIGNAL_SLOTS: usize = 256;
-const UNIFORM_WORDS: usize = 12 + 4 * 3 + 4 * 4 + 4 * PARAM_SLOTS + SIGNAL_SLOTS;
+const UNIFORM_WORDS: usize = 12 + 4 * 3 + 4 * 4 + 4 * PARAM_SLOTS + SIGNAL_SLOTS + 4;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MeshSpec {
@@ -55,6 +57,9 @@ pub(crate) struct MeshSpec {
     pub lanes: u32,
     pub material: Material,
     pub shadow: bool,
+    /// How far the mesh may reach (m): 60 for a sculpture, more for a world
+    /// (a city to the horizon) that declares its own `span`.
+    pub span: f32,
 }
 
 impl MeshSpec {
@@ -130,7 +135,8 @@ impl MeshSpec {
             finish: super::layer::finish(m, super::gbuffer::Finish::NONE),
         };
         let shadow = v.get("shadow").and_then(Value::as_bool).unwrap_or(true);
-        Self { kind: MeshKind::Strip, capacity: 1, count: 1, steps: 1, lanes: 1, material, shadow }
+        let span = v.get("span").and_then(Value::as_f64).filter(|x| x.is_finite()).map_or(DEFAULT_SPAN, |x| (x as f32).clamp(DEFAULT_SPAN, 2000.0));
+        Self { kind: MeshKind::Strip, capacity: 1, count: 1, steps: 1, lanes: 1, material, shadow, span }
     }
 
     fn shape(&self) -> (MeshKind, u32, u32, u32) {
@@ -383,7 +389,7 @@ impl Kernel {
 
 /// The uniform block (`ApparitionUniforms` in prelude.wgsl).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn uniforms(spec: &Spec, motion: [f32; 4], time: f32, dt: f32, core: [f32; 4], mesh_index: u32, mesh: &MeshSpec, frame: u32) -> [u32; UNIFORM_WORDS] {
+pub(crate) fn uniforms(spec: &Spec, motion: [f32; 4], time: f32, dt: f32, core: [f32; 4], mesh_index: u32, mesh: &MeshSpec, frame: u32, looping: [f32; 4]) -> [u32; UNIFORM_WORDS] {
     let mut w = [0u32; UNIFORM_WORDS];
     let f = |x: f32| x.to_bits();
     w[..12].copy_from_slice(&[
@@ -396,9 +402,12 @@ pub(crate) fn uniforms(spec: &Spec, motion: [f32; 4], time: f32, dt: f32, core: 
             w[12 + i * 4 + k] = f(v[k]);
         }
     }
-    let at = UNIFORM_WORDS - SIGNAL_SLOTS;
+    let at = UNIFORM_WORDS - SIGNAL_SLOTS - 4;
     for (dst, x) in w[at..].iter_mut().zip(spec.signals.iter()) {
         *dst = f(*x);
+    }
+    for k in 0..4 {
+        w[UNIFORM_WORDS - 4 + k] = f(looping[k]);
     }
     w
 }
@@ -421,6 +430,30 @@ pub(crate) struct Runtime {
 impl Runtime {
     /// Compile on a change, then run every mesh's kernel for this frame.
     pub(crate) fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, spec: &Spec, time: f32, core: [f32; 4]) {
+        self.update_looped(device, queue, encoder, spec, time, core, 0.0);
+    }
+
+    /// The same, inside a Perfect Loop export of `loop_period` seconds: time
+    /// wraps to the loop, the phase follows it directly, and the kernels'
+    /// `spin`/`cycles` snap to whole turns per loop.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn update_looped(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, spec: &Spec, time: f32, core: [f32; 4], loop_period: f32) {
+        let looping = loop_period > 0.0 && loop_period.is_finite();
+        let time = if looping { super::loop_time(time, loop_period) } else { time };
+        self.run(device, queue, encoder, spec, time, core, loop_period);
+    }
+
+    /// One frame at a given time within the loop, unwrapped (the seam test
+    /// evaluates `t = L` itself against `t = 0`).
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn update_at_loop_time(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, spec: &Spec, loop_time: f32, core: [f32; 4], loop_period: f32) {
+        self.run(device, queue, encoder, spec, loop_time, core, loop_period);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, spec: &Spec, time: f32, core: [f32; 4], loop_period: f32) {
+        let looping = loop_period > 0.0 && loop_period.is_finite();
         let key = spec.key();
         if self.key != Some(key) && self.failed != Some(key) {
             match self.build(device, spec) {
@@ -439,7 +472,13 @@ impl Runtime {
         self.last_time = Some(time);
         self.frame = self.frame.wrapping_add(1);
         let [speed, pressure, fracture, memory, regrowth] = spec.motion;
-        let motion = self.history.advance(time, speed, pressure, fracture, memory, regrowth);
+        let motion = if looping {
+            // No memory inside a loop: the phase is time itself and the strain is held.
+            [time * speed, pressure, fracture, regrowth]
+        } else {
+            self.history.advance(time, speed, pressure, fracture, memory, regrowth)
+        };
+        let looped = if looping { [loop_period, time, speed, 0.0] } else { [0.0; 4] };
         let frame = self.frame;
         for (i, kernel) in self.kernels.iter_mut().enumerate() {
             // A failed new shape keeps the old kernels: their own sizes, with the new counts.
@@ -449,7 +488,7 @@ impl Runtime {
                 shape.material = live.material;
                 shape.shadow = live.shadow;
             }
-            let words = uniforms(spec, motion, time, dt, core, i as u32, &shape, frame);
+            let words = uniforms(spec, motion, time, dt, core, i as u32, &shape, frame, looped);
             kernel.spec.material = shape.material;
             kernel.spec.shadow = shape.shadow;
             kernel.dispatch(queue, encoder, &words, shape.count, MESH_TIMING.get(i).copied().unwrap_or("apparition-mesh"));

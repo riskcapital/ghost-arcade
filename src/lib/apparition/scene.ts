@@ -452,6 +452,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
         kind: m.kind, strips: m.maxStrips, steps: m.steps, lanes: m.lanes,
         count: Math.min(m.maxStrips, Math.max(0, count)),
         shadow: m.castsShadow,
+        ...(m.span ? { span: m.span } : {}),
         material: {
           albedo: resolve<unknown>(m.material.albedo, [0.7, 0.72, 0.75]),
           metallic: num(m.material.metallic, 1), roughness: num(m.material.roughness, 0.12),

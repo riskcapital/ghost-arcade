@@ -101,6 +101,8 @@ export interface MeshDecl {
   material: MeshMaterial;
   /** SDF surfaces: the grid's half extent around (0, 0.9, 0), metres. */
   extent?: number;
+  /** How far a world-scale mesh may reach (m, default 60): the core's test render rejects meshes wider than this. */
+  span?: number;
 }
 
 export interface GlassDecl {
@@ -378,6 +380,8 @@ export interface ApparitionManifest {
   looks: ApparitionLook[];
   stage: StageDecl;
   capabilities?: ApparitionCapability[];
+  /** 'exact' when every moving term snaps to a Perfect Loop period (studio/loopSafe.ts). */
+  loop?: 'exact';
   /** The signal bus's slots (signals.ts): live numbers settings follow through `{ "$sig": slot }`. */
   signals?: SignalSlot[];
 }
@@ -532,6 +536,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
       kind, maxStrips, steps, lanes, count,
       ...(kind === 'sdf' ? { extent: isNum(m.extent) ? Math.min(6, Math.max(0.2, m.extent)) : 1.25 } : {}),
       castsShadow: m.castsShadow !== false,
+      ...(isNum(m.span) && m.span > 60 ? { span: Math.min(2000, m.span) } : {}),
       material: {
         albedo: mat.albedo, metallic: mat.metallic, roughness: mat.roughness, clearcoat: mat.clearcoat, glow: mat.glow,
         ...(finish ? { finish } : {}),
@@ -591,6 +596,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
       category: typeof raw.category === 'string' && raw.category ? raw.category.slice(0, 32) : 'Custom',
       tags: Array.isArray(raw.tags) ? raw.tags.filter((t: unknown) => typeof t === 'string').slice(0, 12) : [],
       meshes, glass, motion, controls, looks, stage, capabilities,
+      ...(raw.loop === 'exact' ? { loop: 'exact' as const } : {}),
       ...(signalCount ? { signals: normalizeSlots(raw.signals) } : {}),
     },
   };

@@ -1235,7 +1235,7 @@ impl ForgeLayer {
         self.apparition.resize_with(specs.len(), Default::default);
         for (runtime, spec) in self.apparition.iter_mut().zip(specs) {
             let core = self.matter.as_ref().map_or([0.; 4], |m| m.mill_anchor());
-            runtime.update(device, queue, encoder, spec, time, core);
+            runtime.update_looped(device, queue, encoder, spec, time, core, desc.loop_period);
             if let Some(err) = runtime.error.take() {
                 self.splat_error = Some(err);
             }

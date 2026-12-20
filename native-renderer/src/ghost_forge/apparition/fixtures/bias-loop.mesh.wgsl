@@ -15,19 +15,21 @@ fn mesh0(index: u32) -> BlockState {
     let d = id % 1u;
     let geometry = param(0u);
     let r = hashU(k+131u);
-    let clock = u.phase*param(5u);
+    let sp = param(5u);
     let beat = param(6u)*(.48*u.strain+.34*kick());
-    let wave = .5+.5*cos(clock*1.9+f32(k%5u)*.61+f32(k/5u%5u)*1.08+f32(k/25u)*.48+r);
+    let wave = .5+.5*cos(loopSpin(sp*1.9)+f32(k%5u)*.61+f32(k/5u%5u)*1.08+f32(k/25u)*.48+r);
     let pressure = min(1.,wave*.72+beat);
     let burst = param(2u);
     let cut = param(3u);
     
-    let a = TAU*f32(k)/64.+clock*.45;
+    // The twist turns at half the ring's rate: one shared slow turn keeps both whole per loop.
+    let slow = loopSpin(sp*.225);
+    let a = TAU*f32(k)/64.+2.*slow;
     let row = select(1.,0.,k>=128u);
-    let tilt = a*.5+clock*.77;
+    let tilt = TAU*f32(k)/128.+slow+loopSpin(sp*.77);
     let w = row*(.154+burst*.22);
-    let radius = .84+w*cos(tilt)+.09*cos(a*3.+clock);
-    let pos = vec3f(radius*cos(a),w*sin(tilt)+.28*sin(a*2.+clock),radius*sin(a));
+    let radius = .84+w*cos(tilt)+.09*cos(a*3.+loopSpin(sp));
+    let pos = vec3f(radius*cos(a),w*sin(tilt)+.28*sin(a*2.+loopSpin(sp)),radius*sin(a));
     let turn = vec3f(PI*.5,-a,0.);
     let dim = .105+cut*.11+.04*beat;
     let dims = vec3f(dim,.046+.025*wave,dim);
@@ -55,19 +57,21 @@ fn mesh1(index: u32) -> BlockState {
     let d = id % 1u;
     let geometry = param(0u);
     let r = hashU(k+131u);
-    let clock = u.phase*param(5u);
+    let sp = param(5u);
     let beat = param(6u)*(.48*u.strain+.34*kick());
-    let wave = .5+.5*cos(clock*1.9+f32(k%5u)*.61+f32(k/5u%5u)*1.08+f32(k/25u)*.48+r);
+    let wave = .5+.5*cos(loopSpin(sp*1.9)+f32(k%5u)*.61+f32(k/5u%5u)*1.08+f32(k/25u)*.48+r);
     let pressure = min(1.,wave*.72+beat);
     let burst = param(2u);
     let cut = param(3u);
     
-    let a = TAU*f32(k)/64.+clock*.45;
+    // The twist turns at half the ring's rate: one shared slow turn keeps both whole per loop.
+    let slow = loopSpin(sp*.225);
+    let a = TAU*f32(k)/64.+2.*slow;
     let row = select(1.,0.,k>=128u);
-    let tilt = a*.5+clock*.77;
+    let tilt = TAU*f32(k)/128.+slow+loopSpin(sp*.77);
     let w = row*(.154+burst*.22);
-    let radius = .84+w*cos(tilt)+.09*cos(a*3.+clock);
-    let pos = vec3f(radius*cos(a),w*sin(tilt)+.28*sin(a*2.+clock),radius*sin(a));
+    let radius = .84+w*cos(tilt)+.09*cos(a*3.+loopSpin(sp));
+    let pos = vec3f(radius*cos(a),w*sin(tilt)+.28*sin(a*2.+loopSpin(sp)),radius*sin(a));
     let turn = vec3f(PI*.5,-a,0.);
     let dim = .105+cut*.11+.04*beat;
     let dims = vec3f(dim,.046+.025*wave,dim);
@@ -95,19 +99,21 @@ fn mesh2(index: u32) -> BlockState {
     let d = id % 1u;
     let geometry = param(0u);
     let r = hashU(k+131u);
-    let clock = u.phase*param(5u);
+    let sp = param(5u);
     let beat = param(6u)*(.48*u.strain+.34*kick());
-    let wave = .5+.5*cos(clock*1.9+f32(k%5u)*.61+f32(k/5u%5u)*1.08+f32(k/25u)*.48+r);
+    let wave = .5+.5*cos(loopSpin(sp*1.9)+f32(k%5u)*.61+f32(k/5u%5u)*1.08+f32(k/25u)*.48+r);
     let pressure = min(1.,wave*.72+beat);
     let burst = param(2u);
     let cut = param(3u);
     
-    let a = TAU*f32(k)/64.+clock*.45;
+    // The twist turns at half the ring's rate: one shared slow turn keeps both whole per loop.
+    let slow = loopSpin(sp*.225);
+    let a = TAU*f32(k)/64.+2.*slow;
     let row = select(1.,0.,k>=128u);
-    let tilt = a*.5+clock*.77;
+    let tilt = TAU*f32(k)/128.+slow+loopSpin(sp*.77);
     let w = row*(.154+burst*.22);
-    let radius = .84+w*cos(tilt)+.09*cos(a*3.+clock);
-    let pos = vec3f(radius*cos(a),w*sin(tilt)+.28*sin(a*2.+clock),radius*sin(a));
+    let radius = .84+w*cos(tilt)+.09*cos(a*3.+loopSpin(sp));
+    let pos = vec3f(radius*cos(a),w*sin(tilt)+.28*sin(a*2.+loopSpin(sp)),radius*sin(a));
     let turn = vec3f(PI*.5,-a,0.);
     let dim = .105+cut*.11+.04*beat;
     let dims = vec3f(dim,.046+.025*wave,dim);

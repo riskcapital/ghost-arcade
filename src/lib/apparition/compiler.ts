@@ -17,6 +17,7 @@ import { STAGE_CONTROL_KEYS, PARAM_SLOTS, MAX_MESHES, MAX_MESH_VERTICES, MAX_VER
 import { PARTICLE_BUDGET, mergeField } from './studio/particleNodes';
 import { flattenGraph } from './studio/graphPasses';
 import { compatible, type ApparitionGraph, type GraphNode, type ParamValue, type PortType } from './studio/graph';
+import { exactLoopGraph } from './studio/loopSafe';
 import { CONTROL_NODE_TYPES, NODE_BY_TYPE, inputPins, type EmitContext, type FieldAccess, type HostContext, type MeshShape, type NodeDef } from './studio/nodes';
 import { SIGNAL_SLOTS, type SigArg, type SigRef, type SignalSlot } from './signals';
 
@@ -784,6 +785,8 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const manifest = {
     schemaVersion: 1,
     ...(capabilities.length ? { capabilities } : {}),
+    // Every node on loop-safe time: the Render to video Perfect Loop can be exact.
+    ...(exactLoopGraph(graph) ? { loop: 'exact' as const } : {}),
     id: graph.id,
     label: graph.label,
     author: '',
@@ -793,7 +796,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
     meshes: meshes.map((m) => ({
       name: m.name, kind: m.shape.kind, maxStrips: m.shape.maxStrips, steps: m.shape.steps, lanes: m.shape.lanes,
       ...(m.shape.kind === 'sdf' ? { extent: m.shape.extent ?? 1.25 } : {}),
-      count: binding(m.chain[0], 'count')?.control.key ?? m.shape.maxStrips, castsShadow: m.shape.castsShadow ?? true, material: m.material,
+      count: binding(m.chain[0], 'count')?.control.key ?? m.shape.maxStrips, castsShadow: m.shape.castsShadow ?? true, ...(m.shape.span ? { span: Math.ceil(m.shape.span) } : {}), material: m.material,
     })),
     ...(glassNode?.def.glass ? { glass: glassNode.def.glass(ctx(glassNode.node)) } : {}),
     motion,
