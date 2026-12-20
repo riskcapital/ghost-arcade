@@ -18,6 +18,7 @@ import { NODE_BY_TYPE, defaultValues, inputPins } from './nodes';
 import { inkGraph } from './templates';
 import { GRAPH_TEMPLATES } from './templates';
 import { recipeGraph } from './recipes';
+import { SERIES_IDS } from './materialSeries';
 import { randomParticles } from './particleTemplates';
 import { DEFAULT_SDF } from './fxNodes';
 import { DANCER_SIGNALS } from './soundNodes';
@@ -129,13 +130,15 @@ function particleBase(rand: Rand, seed: number): ApparitionGraph {
 }
 
 const GOO_TEMPLATES = GRAPH_TEMPLATES.filter((t) => t.id.startsWith('goo-'));
+const SERIES_TEMPLATES = GRAPH_TEMPLATES.filter((t) => (SERIES_IDS as readonly string[]).includes(t.id));
 
 function base(rand: Rand, intensity: 'low' | 'medium' | 'wild', seed: number): { g: ApparitionGraph; kind: string } {
-  const kind = pick(rand, ['ink', 'ink', 'particles', 'particles', 'goo', 'specter', 'world', 'sculpture', 'sdf', 'sdf'] as const);
+  const kind = pick(rand, ['ink', 'ink', 'particles', 'particles', 'goo', 'specter', 'world', 'sculpture', 'sdf', 'sdf', 'series'] as const);
   switch (kind) {
     case 'ink': return { g: inkBase(rand), kind };
     case 'particles': return { g: particleBase(rand, seed), kind };
     case 'goo': return { g: pick(rand, GOO_TEMPLATES).make(), kind };
+    case 'series': return { g: pick(rand, SERIES_TEMPLATES).make(), kind };
     case 'specter': return { g: recipeGraph(rand, intensity, seed), kind };
     case 'world': return { g: randomGraph(seed, pick(rand, ['wild', 'ocean', 'space'] as const)), kind };
     case 'sculpture': return { g: randomGraph(seed, 'sculpture'), kind };

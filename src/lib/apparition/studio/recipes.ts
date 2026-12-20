@@ -180,6 +180,43 @@ const MOTIFS: Motif[] = [
       tail: `${x}pulse`,
     }),
     camera: (r) => ({ distance: r.range(3.4, 4.2, 3.8), lens: r.range(42, 60, 50), height: r.range(0.1, 0.6, 0.3), targetY: 0.9, fStop: 2.8, focus: 3.8 }),
+  },  {
+    // Coal Bloom's family: dark glass pods that a Glow Chase lights on the beat.
+    id: 'lantern', label: 'Lantern',
+    surfaces: ['obsidian', 'oilslick', 'slate'],
+    build: (r, p, x) => {
+      const stream = r.chance(0.35);
+      return {
+        specs: [
+          [`${x}pods`, 'phasePod', { layout: stream ? 'stream' : 'cloud', count: stream ? r.int(28, 44, 36) : r.int(14, 30, 21), size: stream ? r.range(0.07, 0.13, 0.1) : r.range(0.14, 0.26, 0.2),
+            spread: r.range(0.6, 1, 0.82), swarm: r.range(0.4, 1, 0.8), balance: r.range(0, 0.8, 0.35), speed: r.range(0.25, 0.8, 0.5) }],
+          [`${x}chase`, 'glowChase', { per: 13, route: r.pick(['spiral', 'lanes', 'star', 'star', 'scatter']), rate: r.pick([0.5, 1, 1, 2]), heads: r.int(1, 3, 1),
+            trail: r.range(1, 6, 2.5), branch: r.range(0, 0.6, 0.2), burst: r.range(0, 0.8, 0.35), source: r.pick(['centre', 'floor', 'chain']),
+            wave: r.range(0.4, 1.4, 0.9), falloff: r.range(0.2, 1.2, 0.6), sparkle: r.range(0.2, 0.9, 0.5), glass: r.range(0.2, 0.7, 0.4),
+            own: r.range(0.3, 0.9, 0.6), colorA: p.glow, colorB: p.rim }],
+        ],
+        links: [[`${x}pods`, `${x}chase.in`]],
+        tail: `${x}chase`,
+      };
+    },
+    camera: (r) => ({ distance: r.range(3.6, 4.4, 3.9), lens: r.range(34, 42, 36), height: r.range(0, 0.4, 0.1), targetY: 1.1, fStop: 2.8, focus: 3.9 }),
+  },
+  {
+    // The phase series' cells: a formation of prisms with a chaser running through them.
+    id: 'district', label: 'District',
+    surfaces: ['porcelain', 'gold', 'obsidian', 'pearl', 'copper'],
+    build: (r, p, x) => ({
+      specs: [
+        [`${x}cells`, 'phaseCells', { layout: r.pick(['estate', 'tide', 'equinox', 'loop']), geometry: r.int(0, 5, 0), burst: r.range(0, 0.6, 0.22),
+          cut: r.range(0.2, 0.7, 0.45), gap: r.range(0, 0.2, 0.07), speed: r.range(0.2, 0.8, 0.5) }],
+        [`${x}chase`, 'glowChase', { route: r.pick(['spiral', 'lanes', 'star', 'scatter']), per: 8, rate: r.pick([1, 2, 4]), heads: r.int(1, 4, 2),
+          trail: r.range(2, 10, 5), branch: r.range(0, 0.5, 0.2), burst: r.range(0, 0.6, 0.3), source: r.pick(['centre', 'floor', 'chain']),
+          wave: r.range(0.3, 1.2, 0.7), unlit: r.range(0.3, 1, 0.6), own: 0, colorA: p.glow, colorB: p.lamp }],
+      ],
+      links: [[`${x}cells`, `${x}chase.in`]],
+      tail: `${x}chase`,
+    }),
+    camera: (r) => ({ distance: r.range(4.6, 6, 5.3), lens: r.range(32, 42, 36), height: r.range(0.4, 2, 1), targetY: 1.2, fStop: 5, focus: 5.3 }),
   },
 ];
 

@@ -151,30 +151,30 @@ const cells: NodeDef = {
 
 const pods: NodeDef = {
   type: 'phasePod', label: 'Lantern Colony', family: 'form',
-  description: 'Seed pods ride a slow braided stream round a three-lobed knot, each trailing a spiral wake of moons. Bass swells every core and a kick sends a wave along the stream.',
+  description: 'A colony of seed pods and their moons: a drifting cloud or a braided stream round a three-lobed knot. Glass shells stay dark until a Glow Chase lights them; Lanterns glow on their own.',
   inputs: [], outputs: [{ key: 'out', label: 'Pods', type: 'strands' }],
   params: [
-    { key: 'count', label: 'Colonies', kind: 'int', min: 1, max: 48, step: 1, default: 40 },
-    knob('size', 'Pod radius', .04, .42, .1), knob('core', 'Core size', 0, 1, .45),
-    knob('spread', 'Stream size', .12, 1.8, .86), knob('swarm', 'Satellites', 0, 1, .81),
+    { key: 'layout', label: 'Formation', kind: 'select', default: 'cloud', options: [
+      { value: 'cloud', label: 'Drifting cloud' }, { value: 'stream', label: 'Braided stream' }] },
+    { key: 'shell', label: 'Shells', kind: 'select', default: 'glass', options: [
+      { value: 'glass', label: 'Dark glass' }, { value: 'lantern', label: 'Lanterns' }] },
+    { key: 'count', label: 'Colonies', kind: 'int', min: 1, max: 48, step: 1, default: 21 },
+    knob('size', 'Pod radius', .04, .42, .2), knob('core', 'Core size', 0, 1, .45),
+    knob('spread', 'Spread', .12, 1.8, .82), knob('swarm', 'Satellites', 0, 1, .81),
     knob('heat', 'Ignition', 0, 1, .61), knob('balance', 'Color scatter', 0, 1, .35),
     { key: 'lime', label: 'Phosphor', kind: 'color', default: [34, 236, 150] },
     { key: 'cobalt', label: 'Cobalt', kind: 'color', default: [38, 118, 255] },
     { key: 'violet', label: 'Ultraviolet', kind: 'color', default: [146, 58, 255] }, speed, drive,
   ],
   shape: c => ({ kind: 'strip', maxStrips: Number(c.v('count'))*13, steps: 24, lanes: 29 }),
-  strand: c => `let k = strip/13u;
-    let j = strip%13u;
-    let moon = j!=0u;
-    let clock = u.phase*${c.n('speed')};
-    let r = hashU(k+31u);
-    let seed = hashU(strip+783u);
-    let drive = ${c.n('drive')};
-    let pressure = drive*(.62*u.strain+.27*kick());
-    // A conveyor round a trefoil facing the camera. Pods braid round the
-    // line and their moons trail behind them in spiral wakes.
+  strand: c => {
+    const count = `${Number(c.v('count'))}u`;
+    const stream = c.v('layout') === 'stream';
+    // Cloud: golden-angle homes, each moon on its own belt round its pod.
+    // Stream: pods braid round a trefoil facing the camera, moons trail behind.
+    const place = stream ? `
     let lag = select(0.,f32(j)*(.0095+.0045*seed),moon);
-    let ride = fract(f32(k)/f32(${Number(c.v('count'))}u)+r*.012+clock*.034)-lag;
+    let ride = fract(f32(k)/f32(${count})+r*.012+clock*.034)-lag;
     let a = TAU*ride;
     let lobe = 1.+.42*cos(3.*a);
     let reach = ${c.n('spread')}*(1.+.1*pressure);
@@ -185,9 +185,29 @@ const pods: NodeDef = {
     let theta = r*TAU+a*2.+clock*.4+select(0.,f32(j)*.95+clock*1.2,moon);
     let tube = reach*(.04+.1*r)*(1.+.9*swell)+select(0.,radius*(.75+.09*f32(j)),moon);
     let home = vec3f(0.,1.1,0.)+knotP+(away*cos(theta)+vec3f(0.,0.,sin(theta)))*tube;
-    let fade = 1.-f32(j)/14.;
+    let fade = 1.-f32(j)/14.;` : `
+    let ride = f32(k)/f32(${count});
+    let a = f32(k)*2.399963+clock*.32;
+    let swell = .5+.5*sin(a*3.-clock*1.65);
+    let axis = vec3f(cos(a),sin(a),sin(a*2.+clock));
+    let orbit = ${c.n('spread')}*(.38+sqrt((f32(k)+.5)/f32(${count}))*.93+.12*(2.*swell-1.)+.13*pressure);
+    let radius = ${c.n('size')}*(.42+.76*r*r+.14*pressure);
+    let phi = f32(strip)*2.399963+clock*(.52+r);
+    let tilt = 2.*hashU(strip+351u)-1.;
+    let belt = sqrt(max(0.,1.-tilt*tilt));
+    let home = vec3f(0.,1.1,0.)+axis*vec3f(1.25,.79,.65)*orbit
+      +select(vec3f(0.),vec3f(cos(phi)*belt,tilt,sin(phi)*belt)*radius*(1.26+seed*1.05+pressure),moon);
+    let fade = 1.;`;
+    return `let k = strip/13u;
+    let j = strip%13u;
+    let moon = j!=0u;
+    let clock = u.phase*${c.n('speed')};
+    let r = hashU(k+31u);
+    let seed = hashU(strip+783u);
+    let drive = ${c.n('drive')};
+    let pressure = drive*(.62*u.strain+.27*kick());${place}
     let hot = clamp(${c.n('core')}+.15*pressure+.12*swell,.05,.95);
-    let size = radius*select(.45+.55*hot,(.06+.26*seed*seed)*fade*${c.n('swarm')},moon);
+    let size = radius*select(${stream ? '.45+.55*hot' : '1.'},(.06+.26*seed*seed)*fade*${c.n('swarm')},moon);
     s.root = home;
     s.p = s.root-vec3f(0.,cos(t*PI)*size,0.);
     s.radius = size*max(0.,sin(t*PI));
@@ -195,8 +215,102 @@ const pods: NodeDef = {
     let hue = fract(ride+${c.n('balance')}*(r-.5))*3.;
     let blend = smoothstep(0.,1.,fract(hue));
     let tint = select(select(mix(${c.col('violet')},${c.col('lime')},blend),mix(${c.col('cobalt')},${c.col('violet')},blend),hue<2.),mix(${c.col('lime')},${c.col('cobalt')},blend),hue<1.);
-    s.flat = -2.;
-    s.glow = tint*(.12+.88*heat+drive*u.audio.w*select(.14,.84,moon));`,
+    s.flat = ${c.v('shell') === 'lantern' ? '-2.' : '-3.-hot'};
+    s.glow = tint*(.12+.88*heat+drive*u.audio.w*select(.14,.84,moon));`;
+  },
 };
 
-export const PHASE_FORMS = [menu, cells, pods];
+/** Route of a chaser: which element the light reaches at step n (head h). */
+const routes: Record<string, { label: string; code: string }> = {
+  spiral: { label: 'In order', code: 'let at = (n + h*span) % count;' },
+  lanes: { label: 'Three lanes', code: 'let at = (n*3u + h%3u + (h/3u)*span) % count;' },
+  star: { label: 'Star hops', code: 'let at = (n*hop + h*span) % count;' },
+  scatter: { label: 'Scatter', code: 'let at = u32(hashU(n*2654435761u + h*977u + 41u)*f32(count)) % count;' },
+};
+
+const chase: NodeDef = {
+  type: 'glowChase', label: 'Glow Chase', family: 'look',
+  description: 'Light that travels element by element on the beat, with comet trails, branches and cluster bursts, plus waves that ripple out on every beat with the bass. Unlit glass catches the waves. Works on pods, spheres, strands and blocks.',
+  inputs: [{ key: 'in', label: 'Mesh', type: 'geo' }], outputs: [{ key: 'out', label: 'Mesh', type: 'geo' }],
+  params: [
+    { key: 'route', label: 'Route', kind: 'select', default: 'spiral',
+      options: Object.entries(routes).map(([value, r]) => ({ value, label: r.label })) },
+    { key: 'per', label: 'Strips per element', kind: 'int', min: 1, max: 64, step: 1, default: 1, pin: false },
+    knob('rate', 'Steps per beat', .25, 8, 1), knob('heads', 'Chasers', 1, 4, 1),
+    knob('trail', 'Trail length', 0, 12, 2.5), knob('branch', 'Branch chance', 0, 1, .2),
+    knob('burst', 'Burst chance', 0, 1, .35), knob('gain', 'Chase brightness', 0, 3, 1.2),
+    { key: 'source', label: 'Wave source', kind: 'select', default: 'centre', options: [
+      { value: 'centre', label: 'Center' }, { value: 'floor', label: 'From below' }, { value: 'chain', label: 'Along the route' }] },
+    knob('wave', 'Wave strength', 0, 2, .8), knob('reach', 'Wave reach (m)', .2, 4, 1.8),
+    knob('falloff', 'Wave falloff', 0, 4, .9), knob('sparkle', 'Sparkle', 0, 1, .5),
+    knob('glass', 'Glass catch', 0, 1, .35), knob('unlit', 'Unlit glow', 0, 1, .1),
+    knob('own', 'Own color', 0, 1, .65),
+    { key: 'colorA', label: 'Travel color A', kind: 'color', default: [40, 230, 170] },
+    { key: 'colorB', label: 'Travel color B', kind: 'color', default: [140, 70, 255] },
+  ],
+  strand: c => chaseCode(c, 'strip', 's.root', 's.glow', true),
+  block: c => chaseCode(c, 'index', 'b.center', 'b.glow', false),
+};
+
+function chaseCode(c: EmitContext, id: string, where: string, glow: string, strands: boolean): string {
+  const route = routes[String(c.v('route'))] ?? routes.spiral;
+  const per = Math.max(1, Math.round(Number(c.v('per')) || 1));
+  const wave = c.v('source') === 'floor' ? `max(0.,${where}.y-.05)` : c.v('source') === 'chain'
+    ? `f32((e+count-u32(head)%count)%count)/f32(count)*reach` : `length(${where}-vec3f(0.,1.1,0.))`;
+  // Each element looks back over the last steps of every chaser: the head
+  // ignites as the step begins and hands its light back down the trail.
+  return `let per = ${per}u;
+    let e = ${id}/per;
+    let sub = ${id}%per;
+    let count = max(u.stripCount/per,1u);
+    let tempo = select(120.,u.transients.w,u.transients.w>30.);
+    let raw = u.time*tempo/60.;
+    let beats = select(raw,round(raw-u.transients.z)+u.transients.z,u.transients.w>30.);
+    let steps = beats*${c.n('rate')};
+    let head = floor(steps);
+    let ease = steps-head;
+    let trail = max(${c.n('trail')},.05);
+    let heads = u32(clamp(round(${c.n('heads')}),1.,4.));
+    let span = max(count/heads,1u);
+    let hop = max(u32(round(f32(count)*.382))|1u,2u);
+    let branch = ${c.n('branch')};
+    var light = 0.;
+    var travel = 0.;
+    for (var h = 0u; h < 4u; h++) {
+      if (h >= heads) { break; }
+      for (var i = 0u; i < 13u; i++) {
+        let n = u32(max(head-f32(i),0.));
+        ${route.code}
+        let age = f32(i)+ease;
+        let level = select(exp(-(age-1.)/trail)*step(f32(i),trail+1.),smoothstep(0.,.3,ease),i==0u);
+        let mine = select(0.,level,at==e);
+        // A branch leaves the route at a hashed step and runs the other way.
+        let split = select(0.,1.,hashU(n*7919u+h*13u+5u)<branch && i>0u);
+        let back = (at+count*4u-(i%count))%count;
+        let fork = split*select(0.,.8*exp(-f32(i)/(trail+1.)),back==e);
+        light = max(light,max(mine,fork));
+        travel = select(travel,f32(n)+f32(h)*3.,mine+fork>.001 && i==0u);
+      }
+    }
+    let reach = ${c.n('reach')};
+    let front = fract(beats)*reach;
+    let dist = ${wave};
+    let ring = exp(-pow((dist-front)/(.06+.04*reach),2.))*exp(-dist*${c.n('falloff')});
+    let ripple = ${c.n('wave')}*(.35+u.audio.y)*(1.+kick())*ring;
+    let bar = floor(beats/4.);
+    let flare = select(0.,1.,hashU(u32(bar)*31u+7u)<${c.n('burst')});
+    let spot = vec3f(hashU(u32(bar)+3u)-.5,hashU(u32(bar)+9u)-.5,hashU(u32(bar)+17u)-.5)*vec3f(2.4,1.4,1.)+vec3f(0.,1.1,0.);
+    let cluster = flare*exp(-dot(${where}-spot,${where}-spot)/.18)*exp(-fract(beats/4.)*3.);
+    // The wave lights a sphere only near its crest; elsewhere the glass catches it.
+    let lit = (light*${c.n('gain')}+cluster*1.4+max(ripple-.28,0.)*2.2)*select(1.,.45,sub!=0u);
+    let flick = step(1.-${c.n('sparkle')}*u.audio.w*1.6,hashU(${id}*31u+u32(u.time*24.)))*min(lit,1.);
+    let total = lit;
+    let peak = max(${glow}.x,max(${glow}.y,${glow}.z));
+    let mixT = .5+.5*cos(travel*.37+beats*.11);
+    let tone = mix(${c.col('colorA')},${c.col('colorB')},mixT);
+    let own = select(tone,${glow}/max(peak,.02),peak>.02);
+    let hue = mix(tone,own,${c.n('own')});
+    ${glow} = ${glow}*${c.n('unlit')}+hue*(total+flick*(.25+light))+own*${c.n('glass')}*ripple*.4;${strands ? `
+    if (lit > .3 && s.flat <= -3.) { s.flat = -2.; }` : ''}`;
+}
+export const PHASE_FORMS = [menu, cells, pods, chase];

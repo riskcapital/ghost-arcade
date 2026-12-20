@@ -9,6 +9,8 @@ type Plate = {
   phase?: Phase;
   id: string; label: string; description: string; parts: Part[];
   camera: Settings; rim: [number, number, number]; goo?: Settings; floor?: boolean;
+  /** A Glow Chase on the first part, between its form and its dressing. */
+  chase?: [Settings, string[]];
 };
 
 const silver: Settings = { albedo: [215, 225, 245], metallic: 1, roughness: 0.115, clearcoat: 0.48, glow: 1.1 };
@@ -54,13 +56,12 @@ const plates: Plate[] = [
     { distance: 2.68, height: 0, orbit: 0, targetY: 1.1, lens: 24, fStop: 6, bloom: .083 }),
   {
     id: 'coal-bloom', label: 'Coal Bloom',
-    description: 'Phosphor, cobalt and ultraviolet nuclei ride a braided stream round a heart of glossy goo. Bass swells the cores and every kick sends a wave along the stream.',
-    parts: [['coal', 'phasePod', {}, { albedo: [10, 16, 42], metallic: .23, roughness: .23, glow: 3.5 },
-      ['core', 'spread', 'swarm', 'heat', 'balance', 'lime', 'cobalt', 'violet', 'speed', 'drive']]],
-    goo: { finish: 'chrome', motion: 'vortex', count: 24, spread: 0.5, sizeMin: 0.025, sizeMax: 0.1,
-      colorA: [30, 190, 165], colorB: [64, 70, 240], flatten: 0.3, stretch: 1.05, merge: 0.11, vortexWidth: 0.72,
-      swirl: 0.8, flow: 0.8, speed: 0.5, splash: 1.4, tip: 0.06 },
-    camera: { distance: 4.5, height: .1, targetY: 1.1, lens: 36, orbit: -.13, fStop: 2.8, dolly: .12, bloom: .16 }, rim: [96, 104, 255],
+    description: 'Dark glass pods drift in a cloud. A light hops from pod to pod on the beat, trailing a comet tail, forking and flaring in clusters, while every beat sends a wave through the glass with the bass.',
+    parts: [['coal', 'phasePod', {}, { albedo: [10, 16, 42], metallic: .23, roughness: .23, glow: 3.2 },
+      ['core', 'swarm', 'lime', 'cobalt', 'violet', 'drive']]],
+    chase: [{ per: 13, route: 'star', rate: 1, heads: 1, trail: 2.5, branch: .25, burst: .35, gain: 1.25, source: 'centre', wave: 1, reach: 1.9,
+      falloff: .5, sparkle: .5, glass: .4, unlit: .12, own: .6 }, ['rate', 'trail', 'branch', 'wave']],
+    camera: { distance: 3.87, height: .1, targetY: 1.1, lens: 36, orbit: -.13, fStop: 2.5, dolly: .12, bloom: .16 }, rim: [96, 104, 255],
   },
   {
     id: 'black-iris', label: 'Black Iris',
@@ -98,14 +99,21 @@ const plates: Plate[] = [
   },
 ];
 
+/** The two new series (material and phase), in plate order. */
+export const SERIES_IDS = plates.map(p => p.id);
+
 export function materialSeries(build: typeof buildGraph): GraphTemplate[] {
-  return plates.map(({ id, label, description, parts, camera, rim, goo, floor, phase }) => ({
+  return plates.map(({ id, label, description, parts, camera, rim, goo, floor, phase, chase }) => ({
     id, label, description, make: () => {
       const specs: Parameters<typeof build>[2] = [];
       const links: Parameters<typeof build>[3] = [];
       for (const [name, type, settings, material] of parts) {
         specs.push([name, type, settings], [name+'Finish', 'pbrMetal', material], [name+'Dress', 'dressForm']);
-        links.push([name, name+'Dress.in'], [name+'Finish', name+'Dress.material'], [name+'Dress', 'out.forms']);
+        links.push([name+'Finish', name+'Dress.material'], [name+'Dress', 'out.forms']);
+        if (chase && name === parts[0][0]) {
+          specs.push(['chase', 'glowChase', chase[0]]);
+          links.push([name, 'chase.in'], ['chase', name+'Dress.in']);
+        } else links.push([name, name+'Dress.in']);
       }
       if (phase) {
         specs.push(['geometry', 'phaseGeometry', { default: phase.shape }]);
@@ -138,6 +146,7 @@ export function materialSeries(build: typeof buildGraph): GraphTemplate[] {
       for (const [name, , , , keys] of parts) {
         graph.nodes.find(n => n.id === name)!.layerControls = Object.fromEntries(keys.map(k => [k, { mode: 'pin' }]));
       }
+      if (chase) graph.nodes.find(n => n.id === 'chase')!.layerControls = Object.fromEntries(chase[1].map(k => [k, { mode: 'pin' }]));
       return graph;
     },
   }));

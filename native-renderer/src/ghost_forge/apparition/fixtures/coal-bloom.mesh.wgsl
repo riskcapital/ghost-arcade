@@ -10,37 +10,90 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     let k = strip/13u;
     let j = strip%13u;
     let moon = j!=0u;
-    let clock = u.phase*param(8u);
+    let clock = u.phase*0.52;
     let r = hashU(k+31u);
     let seed = hashU(strip+783u);
-    let drive = param(9u);
+    let drive = param(5u);
     let pressure = drive*(.62*u.strain+.27*kick());
-    // A conveyor round a trefoil facing the camera. Pods braid round the
-    // line and their moons trail behind them in spiral wakes.
-    let lag = select(0.,f32(j)*(.0095+.0045*seed),moon);
-    let ride = fract(f32(k)/f32(40u)+r*.012+clock*.034)-lag;
-    let a = TAU*ride;
-    let lobe = 1.+.42*cos(3.*a);
-    let reach = param(1u)*(1.+.1*pressure);
-    let knotP = vec3f(lobe*cos(2.*a),.6*lobe*sin(2.*a),.5*sin(3.*a))*reach;
-    let swell = pow(.5+.5*sin(TAU*ride*3.-clock*2.3),6.)*(.45+pressure);
-    let radius = 0.1*(.42+.76*r*r+.14*pressure)*(1.+.3*swell);
-    let away = normalize(vec3f(knotP.x,knotP.y,0.)+vec3f(.0001,0.,0.));
-    let theta = r*TAU+a*2.+clock*.4+select(0.,f32(j)*.95+clock*1.2,moon);
-    let tube = reach*(.04+.1*r)*(1.+.9*swell)+select(0.,radius*(.75+.09*f32(j)),moon);
-    let home = vec3f(0.,1.1,0.)+knotP+(away*cos(theta)+vec3f(0.,0.,sin(theta)))*tube;
-    let fade = 1.-f32(j)/14.;
+    let ride = f32(k)/f32(21u);
+    let a = f32(k)*2.399963+clock*.32;
+    let swell = .5+.5*sin(a*3.-clock*1.65);
+    let axis = vec3f(cos(a),sin(a),sin(a*2.+clock));
+    let orbit = 0.82*(.38+sqrt((f32(k)+.5)/f32(21u))*.93+.12*(2.*swell-1.)+.13*pressure);
+    let radius = 0.2*(.42+.76*r*r+.14*pressure);
+    let phi = f32(strip)*2.399963+clock*(.52+r);
+    let tilt = 2.*hashU(strip+351u)-1.;
+    let belt = sqrt(max(0.,1.-tilt*tilt));
+    let home = vec3f(0.,1.1,0.)+axis*vec3f(1.25,.79,.65)*orbit
+      +select(vec3f(0.),vec3f(cos(phi)*belt,tilt,sin(phi)*belt)*radius*(1.26+seed*1.05+pressure),moon);
+    let fade = 1.;
     let hot = clamp(param(0u)+.15*pressure+.12*swell,.05,.95);
-    let size = radius*select(.45+.55*hot,(.06+.26*seed*seed)*fade*param(2u),moon);
+    let size = radius*select(1.,(.06+.26*seed*seed)*fade*param(1u),moon);
     s.root = home;
     s.p = s.root-vec3f(0.,cos(t*PI)*size,0.);
     s.radius = size*max(0.,sin(t*PI));
-    let heat = smoothstep(.15,1.15,param(3u)+.42*swell+.23*seed+pressure*.61-.12);
-    let hue = fract(ride+param(4u)*(r-.5))*3.;
+    let heat = smoothstep(.15,1.15,0.61+.42*swell+.23*seed+pressure*.61-.12);
+    let hue = fract(ride+0.35*(r-.5))*3.;
     let blend = smoothstep(0.,1.,fract(hue));
-    let tint = select(select(mix(paramColor(7u),paramColor(5u),blend),mix(paramColor(6u),paramColor(7u),blend),hue<2.),mix(paramColor(5u),paramColor(6u),blend),hue<1.);
-    s.flat = -2.;
+    let tint = select(select(mix(paramColor(4u),paramColor(2u),blend),mix(paramColor(3u),paramColor(4u),blend),hue<2.),mix(paramColor(2u),paramColor(3u),blend),hue<1.);
+    s.flat = -3.-hot;
     s.glow = tint*(.12+.88*heat+drive*u.audio.w*select(.14,.84,moon));
+    }
+    // Glow Chase (chase)
+    {
+    let per = 13u;
+    let e = strip/per;
+    let sub = strip%per;
+    let count = max(u.stripCount/per,1u);
+    let tempo = select(120.,u.transients.w,u.transients.w>30.);
+    let raw = u.time*tempo/60.;
+    let beats = select(raw,round(raw-u.transients.z)+u.transients.z,u.transients.w>30.);
+    let steps = beats*param(6u);
+    let head = floor(steps);
+    let ease = steps-head;
+    let trail = max(param(7u),.05);
+    let heads = u32(clamp(round(1.0),1.,4.));
+    let span = max(count/heads,1u);
+    let hop = max(u32(round(f32(count)*.382))|1u,2u);
+    let branch = param(8u);
+    var light = 0.;
+    var travel = 0.;
+    for (var h = 0u; h < 4u; h++) {
+      if (h >= heads) { break; }
+      for (var i = 0u; i < 13u; i++) {
+        let n = u32(max(head-f32(i),0.));
+        let at = (n*hop + h*span) % count;
+        let age = f32(i)+ease;
+        let level = select(exp(-(age-1.)/trail)*step(f32(i),trail+1.),smoothstep(0.,.3,ease),i==0u);
+        let mine = select(0.,level,at==e);
+        // A branch leaves the route at a hashed step and runs the other way.
+        let split = select(0.,1.,hashU(n*7919u+h*13u+5u)<branch && i>0u);
+        let back = (at+count*4u-(i%count))%count;
+        let fork = split*select(0.,.8*exp(-f32(i)/(trail+1.)),back==e);
+        light = max(light,max(mine,fork));
+        travel = select(travel,f32(n)+f32(h)*3.,mine+fork>.001 && i==0u);
+      }
+    }
+    let reach = 1.9;
+    let front = fract(beats)*reach;
+    let dist = length(s.root-vec3f(0.,1.1,0.));
+    let ring = exp(-pow((dist-front)/(.06+.04*reach),2.))*exp(-dist*0.5);
+    let ripple = param(9u)*(.35+u.audio.y)*(1.+kick())*ring;
+    let bar = floor(beats/4.);
+    let flare = select(0.,1.,hashU(u32(bar)*31u+7u)<0.35);
+    let spot = vec3f(hashU(u32(bar)+3u)-.5,hashU(u32(bar)+9u)-.5,hashU(u32(bar)+17u)-.5)*vec3f(2.4,1.4,1.)+vec3f(0.,1.1,0.);
+    let cluster = flare*exp(-dot(s.root-spot,s.root-spot)/.18)*exp(-fract(beats/4.)*3.);
+    // The wave lights a sphere only near its crest; elsewhere the glass catches it.
+    let lit = (light*1.25+cluster*1.4+max(ripple-.28,0.)*2.2)*select(1.,.45,sub!=0u);
+    let flick = step(1.-0.5*u.audio.w*1.6,hashU(strip*31u+u32(u.time*24.)))*min(lit,1.);
+    let total = lit;
+    let peak = max(s.glow.x,max(s.glow.y,s.glow.z));
+    let mixT = .5+.5*cos(travel*.37+beats*.11);
+    let tone = mix(vec3f(0.017, 0.7969, 0.4098),vec3f(0.2674, 0.0582, 1.0),mixT);
+    let own = select(tone,s.glow/max(peak,.02),peak>.02);
+    let hue = mix(tone,own,0.6);
+    s.glow = s.glow*0.12+hue*(total+flick*(.25+light))+own*0.4*ripple*.4;
+    if (lit > .3 && s.flat <= -3.) { s.flat = -2.; }
     }
     return s;
 }

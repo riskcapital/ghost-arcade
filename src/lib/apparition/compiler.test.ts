@@ -113,6 +113,13 @@ const mediaKit = buildGraph('media-kit-1', 'Media Kit 1', [
   ['word.shape', 'sc.in'], ['sc', 'out.meshA'], ['metal', 'out.materialA'], ['model', 'out.media'], ['key', 'out.lights'], ['bs.bass', 'model.scale'],
 ]);
 
+/** Glow Chase on blocks (the Phase Cells path), every route and wave source, so the core checks those kernels too. */
+const chaseFixtures = (['spiral', 'lanes', 'star', 'scatter'] as const).map((route, i) => buildGraph(`glow-chase-${route}`, `Glow Chase ${route}`, [
+  ['cells', 'phaseCells', { layout: ['estate', 'tide', 'equinox', 'vault'][i] }], ['chase', 'glowChase', { route, per: 8, source: ['centre', 'floor', 'chain', 'centre'][i] }],
+  ['pods', 'phasePod', { layout: i % 2 ? 'stream' : 'cloud', shell: i === 3 ? 'lantern' : 'glass' }], ['podChase', 'glowChase', { route, per: 13 }],
+  ['metal', 'pbrMetal'], ['glass', 'pbrMetal', { glow: 4 }], ['bs', 'beatStems'], ['out', 'output'],
+], [['cells', 'chase.in'], ['chase', 'out.meshA'], ['metal', 'out.materialA'], ['pods', 'podChase.in'], ['podChase', 'out.meshB'], ['glass', 'out.materialB'], ['bs.kick', 'podChase.wave']]));
+
 /** Wild mix draws: cross-family graphs, so their kernels and effect code are checked by the core's tests too. */
 const wildMixFixtures = [3, 11, 19, 27, 35, 43, 51, 59].map((seed, i) => ({ ...randomize(null, { mode: 'surprise', set: 'mix', seed, intensity: 'wild' }).graph!, id: `wild-mix-${i}` }));
 
@@ -132,7 +139,7 @@ describe('the Apparition Studio compiler', () => {
     const legacy = buildGraph('material-legacy', 'Material Legacy', [
       ['cells', 'splitLattice'], ['stream', 'emberStream'], ['out', 'output'],
     ], [['cells', 'out.forms'], ['stream', 'out.forms']]);
-    const graphs = [legacy, ...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, swarmKit, mediaKit, ...wildMixFixtures];
+    const graphs = [legacy, ...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, swarmKit, mediaKit, ...chaseFixtures, ...wildMixFixtures];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
     // A sub-block is a fold of other blocks (subBlocks.ts has its own tests).
     expect(NODE_DEFS.filter((d) => !used.has(d.type) && d.type !== 'subBlock').map((d) => d.type)).toEqual([]);

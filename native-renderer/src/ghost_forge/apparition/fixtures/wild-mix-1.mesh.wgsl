@@ -3,87 +3,82 @@
 struct StrandState { p: vec3f, root: vec3f, dir: vec3f, radius: f32, glow: vec3f, flat: f32 };
 struct BlockState { center: vec3f, size: vec3f, rotation: vec3f, glow: vec3f, root: vec3f };
 
-fn mesh0(strip: u32, t: f32) -> StrandState {
-    var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(0.0), 0.0);
-    // Arch Strings (strings)
+fn mesh0(index: u32) -> BlockState {
+    let strip = index;
+    let t = 0.0;
+    var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));
+    // Fault Slabs (slabs)
     {
-    let banks = max(1u, u32(4.0));
-    let perBank = max(1u, u.stripCount / banks);
-    let b = f32(strip % banks);
-    let i = f32(strip / banks);
-    let x = (i / max(1.0, f32(perBank) - 1.0) - 0.5) * sig(2u);
-    let z = (b - (f32(banks) - 1.0) * 0.5) * 0.202;
-    let top = 1.906 - 0.464 * x * x;
-    s.root = vec3f(x, 0.05, z);
-    s.dir = vec3f(0.0, 1.0, 0.0);
-    s.p = mix(s.root, vec3f(x, top, z), t) + vec3f(0.0, 0.0, 0.03 * sin(PI * t));
-    s.radius = 2.101 * 0.001;
+    let lanes = 22u;
+    let rings = max(1.0, ceil(f32(u.stripCount) / f32(lanes)));
+    let ri = f32(index / lanes);
+    let h = (ri + 0.5) / rings;
+    let shift = 0.488 * select(0.0, 0.5, (index / lanes) % 2u == 1u) + 0.15 * hashU(index / lanes + 40u);
+    let a = (f32(index % lanes) + shift) / f32(lanes) * TAU;
+    let r = 0.582 * (0.45 + 0.55 * abs(h * 2.0 - 1.0));
+    let ringH = 1.924 / rings;
+    b.center = vec3f(cos(a) * r, 0.08 + (ri + 0.5) * ringH, sin(a) * r);
+    b.size = vec3f(TAU * r / f32(lanes) * (1.0 - 0.066), ringH * (1.0 - 0.066), 0.102);
+    b.rotation = vec3f(0.0, 1.5707963 - a, 0.0);
+    b.root = b.center;
     }
-    // Pluck (pluck)
+    // Tectonic Shatter & Cleave (crack)
     {
-    let side = normalize(cross(s.dir, vec3f(0.0, 0.0, 1.0)) + vec3f(1e-4, 0.0, 0.0));
-    let hit = max(kick(), 0.0) * 1.0 * (0.6 + 0.4 * hashU(strip + 61u));
-    s.p += side * sin(round(3.0) * PI * t) * sin(u.time * 12.88 + f32(strip)) * hit * 0.074;
-    s.glow += vec3f(0.9, 0.75, 0.5) * hit * 0.08 * sin(PI * t);
+    let away = normalize(b.center - vec3f(0.0, 0.9, 0.0) + vec3f(1e-4));
+    let crack = u.released * 0.162;
+    b.center += away * crack * (0.3 + hashU(index));
+    b.rotation += vec3f(hashU(index + 1u), hashU(index + 2u), hashU(index + 3u)) * crack * 0.26 * 6.0;
     }
-    // Standing-Wave Harmonics (ring)
+    // Counter-Rotate (spin)
     {
-    let side = normalize(cross(s.dir, vec3f(0.0, 0.0, 1.0)) + vec3f(1e-4, 0.0, 0.0));
-    s.p += side * sin(round(4.0) * PI * t) * sin(u.phase * 1.304 + f32(strip) * 0.37) * 0.017;
+    let dirSign = select(1.0, -1.0, (index % 2u) == 1u);
+    let turn = u.phase * 0.04 * dirSign * (1.0 + 0.4 * hashU(index + 5u));
+    b.center = vec3f(0.0, 0.9, 0.0) + rotY(b.center - vec3f(0.0, 0.9, 0.0), turn);
+    b.rotation.y += turn;
     }
-    // Inner Reveal Glow (pulse)
+    // Emission Tint (hot)
     {
-    s.glow += vec3f(0.4936, 1.0, 0.0017) * exp(-abs(t - fract(u.phase * 0.221 + hashU(strip + 3u))) * 23.0) * 0.427;
+    b.glow += vec3f(0.4936, 1.0, 0.0017) * mix(0.0, 0.35, clamp(((u.audio.y * 1.0) - 0.0) / max(1.0 - 0.0, 1e-5), 0.0, 1.0));
     }
-    return s;
+    return b;
 }
 
 fn mesh1(strip: u32, t: f32) -> StrandState {
     var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(0.0), 0.0);
-    // Peeling Foils (b_foils)
+    // Gimbal Rings (b_rings)
     {
     let k = f32(strip);
-    let n = max(f32(u.stripCount), 1.0);
-    let y0 = 1.0 - 2.0 * (k + 0.5) / n;
-    let ring = sqrt(max(0.0, 1.0 - y0 * y0));
-    let a = k * 2.39996323;
-    let normal = vec3f(cos(a) * ring, y0, sin(a) * ring);
-    let fam = f32(strip % max(1u, u32(6.0)));
-    let side = normalize(cross(normal, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4, 0.0, 0.0));
-    let yaw = (fam / max(1.0, 6.0) - 0.5) * 1.4;
-    let along = rotY(side, yaw);
-    let bendA = 0.655 * t * t * (0.7 + 0.6 * hashU(strip + 9u));
-    s.dir = normalize(normal * cos(bendA) + along * sin(bendA));
-    s.root = vec3f(0.0, 0.9, 0.0) + normal * 0.48;
-    s.p = s.root + (normal * t * (1.0 - 0.3 * abs(bendA)) + along * 0.45 * bendA * t) * 1.004;
-    let wire = hashU(strip + 31u) < 0.703;
-    s.radius = select(14.0 * 0.001 * pow(sin(PI * clamp(t, 0.02, 0.98)), 0.5), 0.0012, wire);
-    s.flat = select(1.0, 0.0, wire);
-    if (hashU(strip + 77u) < 0.107) { s.glow += vec3f(0.4936, 1.0, 0.0017) * 0.8; }
-    }
-    // Curl Noise Flow (b_curl)
-    {
-    s.p += curl3(s.p * 1.797 + vec3f(0.0, u.phase * 0.126, 0.0)) * (u.audio.y * 1.0) * t;
-    }
-    // Kick Burst (b_burst)
-    {
-    s.p += s.dir * kick() * 0.03 * t;
+    let a = TAU * t;
+    let r = 0.415 + k * 0.071;
+    let dirSign = select(1.0, -1.0, (strip % 2u) == 1u);
+    let spin = u.phase * 0.656 * (1.0 + 0.13 * k) * dirSign;
+    let tilt = 0.763 * (0.35 + 0.65 * hashU(strip + 4u)) * sin(u.phase * 0.21 + k);
+    var q = vec3f(cos(a) * r, 0.0, sin(a) * r);
+    q = rotY(rotX(rotY(q, spin), tilt), k * 0.9);
+    s.root = vec3f(0.0, 0.9, 0.0);
+    s.dir = normalize(q + vec3f(1e-4));
+    s.p = vec3f(0.0, 0.9, 0.0) + q;
+    s.radius = 75.825 * 0.0005;
+    s.flat = 1.0;
     }
     // Inner Reveal Glow (b_pulse)
     {
-    s.glow += vec3f(0.4936, 1.0, 0.0017) * exp(-abs(t - fract(u.phase * 0.334 + hashU(strip + 3u))) * 35.0) * 0.697;
+    s.glow += vec3f(0.4936, 1.0, 0.0017) * exp(-abs(t - fract(u.phase * 0.488 + hashU(strip + 3u))) * 52.0) * 0.561;
     }
     // Move / Scale / Turn (b_place)
     {
-    s.p = rotY(s.p * 0.432, 0.0) + vec3f(-1.397, -0.096, -0.868);
-    s.root = rotY(s.root * 0.432, 0.0) + vec3f(-1.397, -0.096, -0.868);
-    s.radius *= 0.432;
+    s.p = rotY(s.p * 0.456, 0.0) + vec3f(-1.349, -0.124, -1.166);
+    s.root = rotY(s.root * 0.456, 0.0) + vec3f(-1.349, -0.124, -1.166);
+    s.radius *= 0.456;
     }
     return s;
 }
 
 fn weave(strip: u32, t: f32) -> Strand {
-    var s = mesh0(strip, t);
-    if (u.meshIndex == 1u) { s = mesh1(strip, t); }
+    let s = mesh1(strip, t);
     return Strand(s.p, s.radius, s.glow, s.flat);
+}
+fn block(index: u32) -> Block {
+    let b = mesh0(index);
+    return Block(b.center, b.size, b.rotation, b.glow);
 }

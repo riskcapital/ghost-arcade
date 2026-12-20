@@ -19,7 +19,7 @@ describe('material series', () => {
     expect(manifest.meshes.length).toBeGreaterThan(0);
     expect(manifest.controls.length).toBeGreaterThanOrEqual(6);
     expect(result.files!.mesh).toContain('u.audio');
-    if (['black-iris', 'vitreous', 'coal-bloom'].includes(template.id)) expect(manifest.stage.goo).toBeDefined();
+    if (['black-iris', 'vitreous'].includes(template.id)) expect(manifest.stage.goo).toBeDefined();
     if (template.id === 'phase-estate') expect(manifest.meshes.map(m => m.maxStrips)).toEqual([8000, 8000, 6000]);
   });
 
@@ -44,14 +44,17 @@ describe('material series', () => {
     expect(manifest.meshes[2].maxStrips % 48).toBe(0);
   });
 
-  it('publishes the core and all three pigments on Coal Bloom, with Goo in the default scene', () => {
+  it('builds Coal Bloom as dark glass pods lit by an editable Glow Chase', () => {
     const graph = autoControls(plates.find(p => p.id === 'coal-bloom')!.make());
+    const chase = graph.nodes.find(n => n.type === 'glowChase')!;
+    expect(chase.values).toMatchObject({ per: 13, route: 'star' });
+    expect(graph.wires.some(w => w.from.node === 'coal' && w.to.node === chase.id)).toBe(true);
     const { bundle, files } = compileGraph(graph);
-    const controls = bundle!.manifest.controls;
-    expect(controls.map(c => c.label)).toEqual(expect.arrayContaining(['Core size', 'Phosphor', 'Cobalt', 'Ultraviolet']));
-    expect(files!.mesh).toContain('s.flat = -2.');
-    expect(files!.mesh).toContain('knotP');
-    expect(bundle!.manifest.stage.goo).toMatchObject({ finish: 'chrome', motion: 'vortex' });
+    const labels = bundle!.manifest.controls.map(c => c.label);
+    expect(labels).toEqual(expect.arrayContaining(['Core size', 'Phosphor', 'Cobalt', 'Ultraviolet', 'Steps per beat', 'Trail length', 'Branch chance', 'Wave strength']));
+    expect(files!.mesh).toContain('s.flat = -3.-hot');
+    expect(files!.mesh).toContain('if (lit > .3 && s.flat <= -3.) { s.flat = -2.; }');
+    expect(bundle!.manifest.stage.goo).toBeUndefined();
   });
 
   it('stands Phase Estate as columns with no floor', () => {

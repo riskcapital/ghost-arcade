@@ -75,7 +75,7 @@ export function aspectOf(node: GraphNode): Lock | null {
   const out = def.outputs[0]?.type;
   if (out === 'camera') return 'camera';
   if (out === 'light' || out === 'smoke' || out === 'fluid') return 'lighting';
-  if (out === 'material' || out === 'glass' || node.type === 'glowPulse' || node.type === 'emissionTint') return 'material';
+  if (out === 'material' || out === 'glass' || node.type === 'glowPulse' || node.type === 'glowChase' || node.type === 'emissionTint') return 'material';
   if (['expose', 'colorControl', 'midiCc', 'audioBands', 'kickSnare', 'beatEnvelope', 'touch'].includes(node.type))
     return 'bindings';
   if (def.family === 'ink') {
@@ -89,8 +89,8 @@ export function aspectOf(node: GraphNode): Lock | null {
   return null;
 }
 
-const STRAND_FORMS = ['petals', 'helix', 'catenary', 'ribbonArray', 'mirrorOrbs', 'peelFoils', 'whorl', 'gimbalRings', 'archStrings', 'needles'];
-const BLOCK_FORMS = ['blockRing', 'blockGrid', 'faultSlabs'];
+const STRAND_FORMS = ['petals', 'helix', 'catenary', 'ribbonArray', 'mirrorOrbs', 'peelFoils', 'whorl', 'gimbalRings', 'archStrings', 'needles', 'orbitFold', 'emberStream', 'phasePod'];
+const BLOCK_FORMS = ['blockRing', 'blockGrid', 'faultSlabs', 'phaseCells', 'splitLattice'];
 const GESTURES = ['standingWave', 'radialWave', 'twist', 'bend', 'curl', 'pluck', 'counterRotate'];
 
 /** Upstream closure of a node (it included). */
@@ -256,7 +256,7 @@ function mutateGraph(base: ApparitionGraph, rand: () => number, opts: Required<P
   if (!similar && opts.intensity !== 'low' && !branch) {
     const moves: Array<() => boolean> = [];
     if (!locks.has('bindings')) moves.push(() => wireSound(g, rand), () => rewireSound(g, rand));
-    if (!locks.has('material')) moves.push(() => swapMaterial(g, rand));
+    if (!locks.has('material')) moves.push(() => swapMaterial(g, rand), () => swapLook(g, rand));
     moves.push(() => addEffect(g, rand), () => swapEffect(g, rand));
     const count = opts.intensity === 'wild' ? 2 : 1;
     for (let i = 0, done = 0; i < 8 && done < count; i++) if (pick(rand, moves)()) done++;
@@ -305,6 +305,20 @@ function swapMaterial(g: ApparitionGraph, rand: () => number): boolean {
     const n = pick(rand, mats);
     swapType(next, n, MATERIALS.find((t) => t !== n.type)!);
     perturb(next, rand, (m) => m === n, 0.6, 0.5);
+    return true;
+  });
+}
+
+const LOOKS = ['glowPulse', 'glowChase'];
+/** Trade a glow pulse for a Glow Chase (or back): the light travels instead of breathing. */
+function swapLook(g: ApparitionGraph, rand: () => number): boolean {
+  return attempt(g, (next) => {
+    const looks = next.nodes.filter((n) => LOOKS.includes(n.type));
+    if (!looks.length) return false;
+    const n = pick(rand, looks);
+    swapType(next, n, LOOKS.find((t) => t !== n.type)!);
+    if (n.type === 'glowChase') n.values.route = pick(rand, ['spiral', 'lanes', 'star', 'scatter']);
+    perturb(next, rand, (m) => m === n, 0.5, 0.35);
     return true;
   });
 }

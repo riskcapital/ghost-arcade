@@ -81,6 +81,7 @@ export function suggestions(g: ApparitionGraph, selected: GraphNode | null, wire
       insert('vortex', 'Swirl into a vortex', edge);
       insert('curl', 'Let the tips drift', edge);
       insert('glowPulse', 'Run light along the form', edge);
+      insert('glowChase', 'Chase light piece by piece on the beat', edge);
     } else if (!edge) {
       const dest = [output, ...g.nodes].find(n => NODE_BY_TYPE.get(n.type)?.inputs.some(p =>
         compatible(source.type, p.type) && (p.multi || free(n.id, p.key)))) ?? output;

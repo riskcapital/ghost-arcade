@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "id": "glow-chase-spiral",
+  "label": "Glow Chase spiral",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Phase Cells",
+      "kind": "blocks",
+      "maxStrips": 8000,
+      "steps": 1,
+      "lanes": 1,
+      "count": 8000,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.4878,
+          0.5114,
+          0.5605
+        ],
+        "metallic": 1,
+        "roughness": 0.1,
+        "clearcoat": 0.3,
+        "glow": 4
+      }
+    },
+    {
+      "name": "Lantern Colony",
+      "kind": "strip",
+      "maxStrips": 273,
+      "steps": 24,
+      "lanes": 29,
+      "count": 273,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.4878,
+          0.5114,
+          0.5605
+        ],
+        "metallic": 1,
+        "roughness": 0.1,
+        "clearcoat": 0.3,
+        "glow": 4
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "signals": [
+    {
+      "kind": "source",
+      "source": "onset:kick",
+      "feel": {
+        "smooth": 0.25,
+        "punch": 0.3,
+        "threshold": 0.04,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 0,
+      "range": [
+        0,
+        1
+      ]
+    }
+  ],
+  "stage": {
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}
