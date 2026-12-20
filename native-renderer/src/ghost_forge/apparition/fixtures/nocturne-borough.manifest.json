@@ -17,6 +17,7 @@
       "lanes": 1,
       "count": 25,
       "castsShadow": false,
+      "span": 500,
       "material": {
         "albedo": "$floorColour",
         "metallic": 0.5,
@@ -33,6 +34,7 @@
       "lanes": 1,
       "count": 48400,
       "castsShadow": true,
+      "span": 716,
       "material": {
         "albedo": [
           0.0026,
@@ -53,6 +55,7 @@
       "lanes": 1,
       "count": 14720,
       "castsShadow": true,
+      "span": 147,
       "material": {
         "albedo": [
           0.0026,
@@ -73,6 +76,7 @@
       "lanes": 1,
       "count": 21760,
       "castsShadow": false,
+      "span": 147,
       "material": {
         "albedo": [
           0.0023,
@@ -93,6 +97,7 @@
       "lanes": 1,
       "count": 6120,
       "castsShadow": false,
+      "span": 147,
       "material": {
         "albedo": [
           0.586,
@@ -113,6 +118,7 @@
       "lanes": 1,
       "count": 2048,
       "castsShadow": false,
+      "span": 147,
       "material": {
         "albedo": [
           0.1905,
@@ -133,6 +139,7 @@
       "lanes": 1,
       "count": 4096,
       "castsShadow": true,
+      "span": 147,
       "material": {
         "albedo": [
           0.0037,

@@ -30,6 +30,8 @@ use validate::MeshKind;
 
 /// Meshes one system may draw (each its own kernel).
 pub(crate) const MAX_MESHES: usize = 8;
+/// A mesh's reach (m) unless it declares a larger `span`.
+pub(crate) const DEFAULT_SPAN: f32 = 60.0;
 /// Vertices one mesh may hold (a 100,000-block scatter is 2.4 million).
 pub(crate) const MAX_VERTICES: u64 = 2_400_000;
 pub(crate) const MAX_STEPS: u32 = 192;
@@ -55,6 +57,9 @@ pub(crate) struct MeshSpec {
     pub lanes: u32,
     pub material: Material,
     pub shadow: bool,
+    /// How far the mesh may reach (m): 60 for a sculpture, more for a world
+    /// (a city to the horizon) that declares its own `span`.
+    pub span: f32,
 }
 
 impl MeshSpec {
@@ -130,7 +135,8 @@ impl MeshSpec {
             finish: super::layer::finish(m, super::gbuffer::Finish::NONE),
         };
         let shadow = v.get("shadow").and_then(Value::as_bool).unwrap_or(true);
-        Self { kind: MeshKind::Strip, capacity: 1, count: 1, steps: 1, lanes: 1, material, shadow }
+        let span = v.get("span").and_then(Value::as_f64).filter(|x| x.is_finite()).map_or(DEFAULT_SPAN, |x| (x as f32).clamp(DEFAULT_SPAN, 2000.0));
+        Self { kind: MeshKind::Strip, capacity: 1, count: 1, steps: 1, lanes: 1, material, shadow, span }
     }
 
     fn shape(&self) -> (MeshKind, u32, u32, u32) {

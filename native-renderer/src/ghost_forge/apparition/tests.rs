@@ -141,20 +141,20 @@ fn the_test_render_reads_back_real_geometry() {
     ]));
     let sources = check_spec(&spec).unwrap();
     let reports = test_render(&gpu.device, &gpu.queue, &spec, &sources).unwrap();
-    assert!(judge(&reports).is_empty(), "{reports:?}");
+    assert!(judge(&reports, &[]).is_empty(), "{reports:?}");
     let ribbons = &reports[0];
     assert_eq!(ribbons.vertices, 140 * 97 * 9);
     assert!(ribbons.finite && ribbons.max[1] > 0.8 && ribbons.min[1] < 0.8, "{ribbons:?}");
     // A kernel that writes nothing visible fails the test.
     let flat = producer("fn weave(strip: u32, t: f32) -> Strand { return Strand(vec3f(0.0), 0.0, vec3f(0.0), 0.0); }", "", json!([{ "kind": "strip", "strips": 8, "steps": 16 }]));
     let reports = test_render(&gpu.device, &gpu.queue, &flat, &check_spec(&flat).unwrap()).unwrap();
-    assert!(judge(&reports)[0].message.contains("nothing visible"));
+    assert!(judge(&reports, &[])[0].message.contains("nothing visible"));
     let bricks = producer(BRICK_MESH, BRICK_FIELD, json!([{ "kind": "blocks", "strips": 2400, "count": 704 }]));
     let mut bricks = bricks;
     bricks.params[0] = [32., 0., 0., 0.];
     bricks.params[1] = [22., 0., 0., 0.];
     let reports = test_render(&gpu.device, &gpu.queue, &bricks, &check_spec(&bricks).unwrap()).unwrap();
-    assert!(judge(&reports).is_empty(), "{reports:?}");
+    assert!(judge(&reports, &[]).is_empty(), "{reports:?}");
     assert!(reports[0].max[0] - reports[0].min[0] > 3.0);
 }
 
@@ -271,5 +271,30 @@ fn sdf_surfaces_simulations_and_scatters_run_on_the_gpu() {
         assert!(runtime.error.is_none(), "{id}: {:?}", runtime.error);
         assert!(runtime.live(), "{id}");
         assert!(pollster::block_on(scope.pop()).is_none(), "{id}: validation errors");
+    }
+}
+
+/// City drafts (Random Borough rolls, the template, the largest city) pass the
+/// same validation and GPU test render Studio's New layer and Save run: a city
+/// running to the horizon declares its span, so it is not judged as a 4 m
+/// sculpture. Written by src/lib/apparition/studio/layerReady.test.ts.
+#[test]
+fn city_drafts_pass_the_layer_test_render() {
+    let Some(gpu) = gpu() else { return };
+    let drafts: Vec<serde_json::Value> = serde_json::from_str(include_str!("fixtures/layer-ready.json")).unwrap();
+    assert!(drafts.len() >= 27);
+    for d in drafts {
+        let name = d["name"].as_str().unwrap().to_string();
+        let spec = Spec::parse(&d["producer"]);
+        let sources = check_spec(&spec).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let reports = test_render(&gpu.device, &gpu.queue, &spec, &sources).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let spans: Vec<f32> = spec.meshes.iter().map(|m| m.span).collect();
+        if !name.starts_with("series-") {
+            assert!(spans.iter().all(|s| *s > DEFAULT_SPAN), "{name}: {spans:?}");
+        }
+        let diagnostics = judge(&reports, &spans);
+        assert!(diagnostics.is_empty(), "{name}: {diagnostics:?}");
+        // Without its declared span the city would be rejected: the check still bites.
+        assert!(!judge(&reports, &[]).is_empty() || reports.iter().all(|r| (0..3).all(|k| r.max[k] - r.min[k] <= DEFAULT_SPAN)), "{name}");
     }
 }

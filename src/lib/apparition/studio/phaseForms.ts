@@ -536,6 +536,16 @@ function cityHelpers(c: EmitContext): { id: string; code: string } {
   return { id, code: source.replace(/__ID__/g, id) };
 }
 
+/** How far a pass of the city can reach at the largest lot size (m), so the core's
+ *  test render takes a city running to the horizon for what it is. */
+export function citySpan(plan: ReturnType<typeof cityPlan>, part: string): number {
+  const pitch = 1.2; // the Lot size control's maximum
+  const core = 2 * (1.6 + Math.max(plan.cols, plan.rows) * pitch * 1.6) + 20;
+  if (part === 'ground') return 5 * 96 + 20;
+  if (part === 'sprawl') return plan.sprawl * pitch * 1.3 * 1.6 + core + 20;
+  return core;
+}
+
 /** A night city of phase towers: archetypes per district that morph in waves, outline frames, rooftop blocks, bridges and landmark towers. */
 const city: NodeDef = {
   type: 'phaseCity', label: 'Phase City', family: 'form',
@@ -574,7 +584,7 @@ const city: NodeDef = {
   shape: c => {
     const plan = cityPlan(String(c.v('size')), String(c.v('sprawl')));
     const part = String(c.v('part'));
-    return { kind: 'blocks', maxStrips: plan.strips[part] ?? plan.strips.mass, steps: 1, lanes: 1, castsShadow: part === 'mass' || part === 'landmarks' || part === 'sprawl' };
+    return { kind: 'blocks', maxStrips: plan.strips[part] ?? plan.strips.mass, steps: 1, lanes: 1, castsShadow: part === 'mass' || part === 'landmarks' || part === 'sprawl', span: citySpan(plan, part) };
   },
   prism: c => c.v('part') === 'landmarks' ? `vec2f(cityShape_${cityHelpers(c).id}(index/8u), 0.)` : '',
   helpers: c => cityHelpers(c).code,

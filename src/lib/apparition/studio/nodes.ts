@@ -88,6 +88,8 @@ export interface MeshShape {
   kind: 'strip' | 'blocks' | 'sdf' | 'sim';
   /** False for thin or glowing parts that need not cast shadows (saves the shadow pass). */
   castsShadow?: boolean;
+  /** World-scale forms: how far the mesh may reach (m) at its largest settings; the core's test allows it. */
+  span?: number;
   /** SDF surfaces: the grid's half extent, metres. */
   extent?: number;
   maxStrips: number;

@@ -101,6 +101,8 @@ export interface MeshDecl {
   material: MeshMaterial;
   /** SDF surfaces: the grid's half extent around (0, 0.9, 0), metres. */
   extent?: number;
+  /** How far a world-scale mesh may reach (m, default 60): the core's test render rejects meshes wider than this. */
+  span?: number;
 }
 
 export interface GlassDecl {
@@ -532,6 +534,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
       kind, maxStrips, steps, lanes, count,
       ...(kind === 'sdf' ? { extent: isNum(m.extent) ? Math.min(6, Math.max(0.2, m.extent)) : 1.25 } : {}),
       castsShadow: m.castsShadow !== false,
+      ...(isNum(m.span) && m.span > 60 ? { span: Math.min(2000, m.span) } : {}),
       material: {
         albedo: mat.albedo, metallic: mat.metallic, roughness: mat.roughness, clearcoat: mat.clearcoat, glow: mat.glow,
         ...(finish ? { finish } : {}),

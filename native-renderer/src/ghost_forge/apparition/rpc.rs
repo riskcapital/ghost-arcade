@@ -142,7 +142,7 @@ pub(crate) fn test_render_full(device: &wgpu::Device, queue: &wgpu::Queue, spec:
 }
 
 /// What the test found wrong, as diagnostics.
-pub(crate) fn judge(reports: &[MeshReport]) -> Vec<Diagnostic> {
+pub(crate) fn judge(reports: &[MeshReport], spans: &[f32]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for (i, r) in reports.iter().enumerate() {
         let name = format!("mesh {}", i + 1);
@@ -155,7 +155,7 @@ pub(crate) fn judge(reports: &[MeshReport]) -> Vec<Diagnostic> {
         let extent = (0..3).map(|k| r.max[k] - r.min[k]).fold(0f32, f32::max);
         if r.at_origin > 0.98 || extent < 1e-4 {
             out.push(Diagnostic { file: "mesh.wgsl".into(), line: 0, column: 0, message: format!("{name} draws nothing visible: every point is in the same place") });
-        } else if extent > 60. {
+        } else if extent > spans.get(i).copied().unwrap_or(super::DEFAULT_SPAN).max(super::DEFAULT_SPAN) {
             out.push(Diagnostic { file: "mesh.wgsl".into(), line: 0, column: 0, message: format!("{name} spans {extent:.0} m; the stage is about 4 m across") });
         }
     }
@@ -236,7 +236,7 @@ impl crate::App {
         } else {
             test_render(&renderer.device, &renderer.queue, &spec, &sources)
         };
-        test_reply(reports)
+        test_reply(reports, &spec.meshes.iter().map(|m| m.span).collect::<Vec<_>>())
     }
 
     /// `apparition_validate` with `test: true`: the kernels and the GPU
@@ -260,22 +260,23 @@ impl crate::App {
         let Some(renderer) = self.renderer.as_ref() else { return false };
         let prepared = prepare_test(&renderer.device, &renderer.queue, &spec, &sources);
         let device = renderer.device.clone();
+        let spans: Vec<f32> = spec.meshes.iter().map(|m| m.span).collect();
         let tx = self.response_tx.clone();
         let id = req.id;
         std::thread::spawn(move || {
             let reports = prepared.and_then(|prepared| finish_test(&device, prepared, std::time::Instant::now() + TEST_DEADLINE));
             if id != 0 {
-                let _ = tx.send(crate::ipc_frames::Reply::result(id, Ok(test_reply(reports)), Vec::new()));
+                let _ = tx.send(crate::ipc_frames::Reply::result(id, Ok(test_reply(reports, &spans)), Vec::new()));
             }
         });
         true
     }
 }
 
-fn test_reply(reports: Result<Vec<MeshReport>, String>) -> Value {
+fn test_reply(reports: Result<Vec<MeshReport>, String>, spans: &[f32]) -> Value {
     match reports {
         Ok(reports) => {
-            let diagnostics = judge(&reports);
+            let diagnostics = judge(&reports, spans);
             json!({ "ok": diagnostics.is_empty(), "diagnostics": diagnostics, "tested": true, "meshes": reports })
         }
         Err(message) => json!({ "ok": false, "diagnostics": [Diagnostic { file: "mesh.wgsl".into(), line: 0, column: 0, message }], "tested": true }),
