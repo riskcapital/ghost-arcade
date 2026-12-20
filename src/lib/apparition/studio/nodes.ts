@@ -1018,7 +1018,7 @@ const looks: NodeDef[] = [
         } : {}),
         ...(c.v('background') && c.v('background') !== 'scene' ? { background: String(c.v('background')) as 'color' | 'none' } : {}),
         ...(c.v('background') === 'color' ? { backgroundColor: c.v('backgroundColor') as [number, number, number] } : {}),
-        ssr: Number(c.v('ssr')),
+        ssr: c.m('ssr') as number,
         taa: !!c.v('taa'),
         caustics: String(c.v('caustics')) as 'off' | 'auto' | 'floor' | 'full',
         causticStrength: Number(c.v('causticStrength')),
@@ -1031,8 +1031,9 @@ const looks: NodeDef[] = [
         // Only what differs from the studio haze, so existing scenes keep their manifests.
         const fog: NonNullable<StageDecl['fog']> = {};
         if (Number(c.v('mist')) > 0) fog.mist = Number(c.v('mist'));
-        if (Number(c.v('fogReach')) !== 7) fog.far = Number(c.v('fogReach'));
-        if (Number(c.v('fogScale')) !== 1) fog.scale = Number(c.v('fogScale'));
+        const reach = c.m('fogReach'), thick = c.m('fogScale');
+        if (reach !== 7) fog.far = reach as number;
+        if (thick !== 1) fog.scale = thick as number;
         if (Number(c.v('fogGlow')) !== 0.001) fog.ambient = Number(c.v('fogGlow'));
         if (Number(c.v('fogLift')) !== 0.1) fog.falloff = Number(c.v('fogLift'));
         const col = c.v('fogColor') as number[];
@@ -1157,11 +1158,13 @@ const looks: NodeDef[] = [
     ],
     camera: (c) => {
       const out: Record<string, number> = Object.fromEntries(
-        ['orbit', 'distance', 'height', 'targetY', 'lens', 'focus', 'fStop', 'bloom', 'exposure'].map((k) => [k, c.s(k)]),
+        ['orbit', 'lens', 'focus', 'fStop', 'bloom', 'exposure'].map((k) => [k, c.s(k)]),
       );
-      const orbitSpeed = Number(c.v('orbitSpeed'));
-      const dolly = Number(c.v('dolly'));
-      const drift = Number(c.v('drift'));
+      // Placement and motion may follow a layer control (`$key`).
+      for (const k of ['distance', 'height', 'targetY']) out[k] = c.m(k) as number;
+      const orbitSpeed = c.m('orbitSpeed') as number;
+      const dolly = c.m('dolly') as number;
+      const drift = c.m('drift') as number;
       if (orbitSpeed) out.orbitSpeed = orbitSpeed;
       if (dolly) { out.dolly = dolly; out.dollyPeriod = Number(c.v('dollyPeriod')); }
       if (drift) out.drift = drift;
@@ -1330,6 +1333,21 @@ const signals: NodeDef[] = [
     inputs: [], outputs: [{ key: 'out', label: 'Color', type: 'color' }],
     params: [{ key: 'name', label: 'Name', kind: 'text', default: 'Color' }, { key: 'group', label: 'Group', kind: 'text', default: 'Color' }, color('default', 'Default', [255, 160, 60])],
     signal: (c) => `paramColor(${c.slot()}u)`,
+  },
+  {
+    type: 'menuControl', label: 'Menu Control', family: 'signal',
+    description: 'A menu on the layer. Its output is the chosen entry\'s number (0 for the first): wire it into a setting that picks by number.',
+    inputs: [], outputs: [scalarOut('out', 'Choice')],
+    params: [{ key: 'name', label: 'Name', kind: 'text', default: 'Choice' }, { key: 'group', label: 'Group', kind: 'text', default: 'Controls' },
+      { key: 'options', label: 'Entries (value=Label|…)', kind: 'text', default: 'a=First|b=Second' }, { key: 'default', label: 'Default value', kind: 'text', default: 'a' }],
+    signal: (c) => `param(${c.slot()}u)`,
+  },
+  {
+    type: 'toggleControl', label: 'Toggle Control', family: 'signal',
+    description: 'An on/off switch on the layer: 1 when on, 0 when off.',
+    inputs: [], outputs: [scalarOut('out', 'On')],
+    params: [{ key: 'name', label: 'Name', kind: 'text', default: 'On' }, { key: 'group', label: 'Group', kind: 'text', default: 'Controls' }, toggle('default', 'On by default', true)],
+    signal: (c) => `param(${c.slot()}u)`,
   },
   {
     type: 'midiCc', label: 'MIDI / OSC Control', family: 'signal',
@@ -1653,7 +1671,7 @@ const worlds: NodeDef[] = [
 export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, ...FORM_NODES, ...MEDIA_NODES, output, reroute, subBlock];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 /** Nodes that become a parameter slot (an inspector control). */
-export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc', 'phaseGeometry']);
+export const CONTROL_NODE_TYPES = new Set(['expose', 'colorControl', 'midiCc', 'phaseGeometry', 'menuControl', 'toggleControl']);
 
 export const FAMILY_LABELS: Record<Family, string> = {
   ink: 'Ink Worlds',

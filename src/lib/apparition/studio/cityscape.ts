@@ -15,7 +15,7 @@ type RGB = [number, number, number];
 export interface CityWorld {
   id: string; label: string; description: string;
   city: Settings;
-  mass: Settings; glass: Settings; frame: Settings; crown: Settings; landmark: Settings;
+  floor: Settings; mass: Settings; glass: Settings; frame: Settings; crown: Settings; landmark: Settings;
   windowChase: Settings; frameChase: Settings;
   sky: Settings; haze: number; moon: Settings; rim: RGB; camera: Settings;
 }
@@ -23,9 +23,10 @@ export interface CityWorld {
 export const NOCTURNE: CityWorld = {
   id: 'nocturne-borough', label: 'Nocturne Borough',
   description: 'A whole city of phase towers runs to the horizon and fades into the haze. Districts morph between slabs, twisting cores, ziggurats, clustered cells and spires in rolling waves; outline frames assemble and dissolve; blocks perch on the roofs. Lit floors stream through the windows and every beat pulses up from the street.',
-  city: { size: 'city', sprawl: 'endless', world: 'ground', gap: 1.2, boroughs: .6, rivers: .5, layout: 'grid', shapes: 'mixed', pitch: .56, height: 3.6, downtown: .7, slabs: .6, twisters: .35, ziggurats: .3, clusters: .45, spires: .25,
+  city: { size: 'city', sprawl: 'endless', world: 'ground', coreWidth: 1, coreDepth: 1, sprawlWidth: 1, sprawlDepth: 1, downtowns: 4, floor: 1, bay: 1, gap: 1.2, boroughs: .6, rivers: .5, layout: 'grid', shapes: 'mixed', pitch: .56, height: 3.6, downtown: .7, slabs: .6, twisters: .35, ziggurats: .3, clusters: .45, spires: .25,
     twist: .35, slide: .4, rebuild: .35, wave: .5, frameShare: .6, crowns: .3, bridges: .2, landmarks: .5, lit: .22, flicker: .3, farLights: .5, frameGlow: .5,
     warm: [255, 178, 104], cool: [96, 168, 255], accent: [120, 255, 230], coolShare: .25, seed: 7, speed: .5, drive: .85 },
+  floor: { albedo: [7, 8, 11], metallic: .5, roughness: .16, clearcoat: 1, glow: 0 },
   mass: { albedo: [17, 19, 27], metallic: .45, roughness: .3, clearcoat: .6, glow: 1.5 },
   glass: { albedo: [16, 18, 26], metallic: .7, roughness: .06, clearcoat: 1, glow: 3.6 },
   frame: { albedo: [200, 210, 225], metallic: .9, roughness: .2, clearcoat: .4, glow: 2.4 },
@@ -44,14 +45,81 @@ export const NOCTURNE: CityWorld = {
   camera: { distance: 11, height: 4, targetY: -.4, orbit: .3, lens: 26, fStop: 9, bloom: .14, orbitSpeed: .02, dolly: 1.2, dollyPeriod: 60, drift: .1 },
 };
 
-const PASSES = [['sprawl', 'sprawl', 'mass'], ['towers', 'mass', 'mass'], ['windows', 'windows', 'glass'], ['frames', 'frames', 'frame'], ['crowns', 'crowns', 'crown'], ['landmarks', 'landmarks', 'landmark']] as const;
+const PASSES = [['ground', 'ground', 'floor'], ['sprawl', 'sprawl', 'mass'], ['towers', 'mass', 'mass'], ['windows', 'windows', 'glass'], ['frames', 'frames', 'frame'], ['crowns', 'crowns', 'crown'], ['landmarks', 'landmarks', 'landmark']] as const;
+const CITY_NODES = PASSES.map(([id]) => id);
+const LAYOUT_MENU = 'grid=Grid|radial=Radial|river=River cut|islands=Islands|terraces=Terraces|canyon=Canyon';
+const SHAPE_MENU = 'mixed=Mixed per district|hexagon=Hexagons|triangle=Triangles|square=Squares|round=Rounds|pentagon=Pentagons|octagon=Octagons';
+const PALETTE_MENU = 'own=Own colours|nocturne=Nocturne|neon=Night neon|dusk=Dusk|mono=Monochrome|ice=Ice|ember=Ember';
+const ROUTE_MENU = 'spiral=In order|lanes=Three lanes|star=Star hops|scatter=Scatter';
+const SOURCE_MENU = 'centre=Center|floor=From below|chain=Along the route';
 
-/** Settings every pass shares, published once as layer controls. */
-const SHARED: [string, string, string, number, number][] = [
-  ['height', 'Skyline height', 'Shape', .3, 8], ['downtown', 'Downtown', 'Shape', 0, 1], ['twist', 'Twist', 'Shape', 0, 1],
-  ['slide', 'Sliding tiers', 'Shape', 0, 1], ['rebuild', 'Rebuild rate', 'Shape', 0, 1], ['wave', 'Morph wave', 'Shape', 0, 1],
-  ['speed', 'Speed', 'Motion', -2, 2], ['drive', 'Audio response', 'Motion', 0, 2],
+type Control =
+  | { kind: 'num'; name: string; group: string; to: string[]; min: number; max: number; value: (w: CityWorld) => number }
+  | { kind: 'menu'; name: string; group: string; to: string[]; options: string; value: (w: CityWorld) => string }
+  | { kind: 'toggle'; name: string; group: string; to: string[]; value: (w: CityWorld) => boolean }
+  | { kind: 'color'; name: string; group: string; to: string[]; value: (w: CityWorld) => RGB };
+const city = (key: string) => CITY_NODES.map(id => `${id}.${key}`);
+const num = (name: string, group: string, to: string[], min: number, max: number, value: (w: CityWorld) => number): Control => ({ kind: 'num', name, group, to, min, max, value });
+const c = (key: string) => (w: CityWorld) => Number(w.city[key]);
+
+/** Every setting a city can take, on its layer: City, World, Buildings, Motion, Windows, Look, Camera. */
+const CONTROLS: Control[] = [
+  num('City width', 'City', city('coreWidth'), 0, 1, c('coreWidth')),
+  num('City depth', 'City', city('coreDepth'), 0, 1, c('coreDepth')),
+  num('Sprawl width', 'City', city('sprawlWidth'), 0, 1, c('sprawlWidth')),
+  num('Sprawl depth', 'City', city('sprawlDepth'), 0, 1, c('sprawlDepth')),
+  num('Lot size', 'City', city('pitch'), .3, 1.2, c('pitch')),
+  num('Skyline height', 'City', city('height'), .3, 8, c('height')),
+  num('Downtown', 'City', city('downtown'), 0, 1, c('downtown')),
+  num('Outer downtowns', 'City', city('downtowns'), 0, 4, c('downtowns')),
+  num('Outer downtown height', 'City', city('boroughs'), 0, 1, c('boroughs')),
+  { kind: 'menu', name: 'World', group: 'World', to: city('worldPick'), options: 'ground=On the ground|space=Up and down in space', value: w => String(w.city.world) },
+  num('Space between', 'World', city('gap'), 0, 6, c('gap')),
+  { kind: 'toggle', name: 'Floor', group: 'World', to: city('floor'), value: w => Number(w.city.floor) > .5 },
+  { kind: 'color', name: 'Floor colour', group: 'World', to: ['groundFinish.albedo'], value: w => w.floor.albedo as RGB },
+  { kind: 'toggle', name: 'Bay in front', group: 'World', to: city('bay'), value: w => Number(w.city.bay) > .5 },
+  num('Rivers', 'World', city('rivers'), 0, 1, c('rivers')),
+  { kind: 'menu', name: 'Layout', group: 'World', to: city('layoutPick'), options: LAYOUT_MENU, value: w => String(w.city.layout) },
+  num('Slabs', 'Buildings', city('slabs'), 0, 1, c('slabs')),
+  num('Twisting cores', 'Buildings', city('twisters'), 0, 1, c('twisters')),
+  num('Ziggurats', 'Buildings', city('ziggurats'), 0, 1, c('ziggurats')),
+  num('Clustered cells', 'Buildings', city('clusters'), 0, 1, c('clusters')),
+  num('Spires', 'Buildings', city('spires'), 0, 1, c('spires')),
+  num('Outline frames', 'Buildings', city('frameShare'), 0, 1, c('frameShare')),
+  num('Rooftop blocks', 'Buildings', city('crowns'), 0, 1, c('crowns')),
+  num('Bridges', 'Buildings', city('bridges'), 0, 1, c('bridges')),
+  num('Landmarks', 'Buildings', city('landmarks'), 0, 1, c('landmarks')),
+  { kind: 'menu', name: 'Landmark shapes', group: 'Buildings', to: city('shapePick'), options: SHAPE_MENU, value: w => String(w.city.shapes) },
+  num('Speed', 'Motion', city('speed'), -2, 2, c('speed')),
+  num('Rebuild rate', 'Motion', city('rebuild'), 0, 1, c('rebuild')),
+  num('Morph wave', 'Motion', city('wave'), 0, 1, c('wave')),
+  num('Twist', 'Motion', city('twist'), 0, 1, c('twist')),
+  num('Sliding tiers', 'Motion', city('slide'), 0, 1, c('slide')),
+  num('Audio response', 'Motion', city('drive'), 0, 2, c('drive')),
+  num('Windows lit', 'Windows', city('lit'), 0, 1, c('lit')),
+  { kind: 'color', name: 'Window warm', group: 'Windows', to: city('warm'), value: w => w.city.warm as RGB },
+  { kind: 'color', name: 'Window cool', group: 'Windows', to: city('cool'), value: w => w.city.cool as RGB },
+  num('Cool windows', 'Windows', city('coolShare'), 0, 1, c('coolShare')),
+  num('Flicker', 'Windows', city('flicker'), 0, 1, c('flicker')),
+  { kind: 'menu', name: 'Chase style', group: 'Windows', to: ['windowsChase.routePick'], options: ROUTE_MENU, value: w => String(w.windowChase.route) },
+  num('Steps per beat', 'Windows', ['windowsChase.rate'], .25, 8, w => Number(w.windowChase.rate)),
+  num('Chase wave', 'Windows', ['windowsChase.wave'], 0, 2, w => Number(w.windowChase.wave)),
+  { kind: 'menu', name: 'Wave source', group: 'Windows', to: ['windowsChase.sourcePick'], options: SOURCE_MENU, value: w => String(w.windowChase.source) },
+  { kind: 'menu', name: 'Palette', group: 'Look', to: city('palette'), options: PALETTE_MENU, value: () => 'own' },
+  { kind: 'color', name: 'Accent', group: 'Look', to: city('accent'), value: w => w.city.accent as RGB },
+  num('Distant lights', 'Look', city('farLights'), 0, 1, c('farLights')),
+  num('Frame glow', 'Look', city('frameGlow'), 0, 2, c('frameGlow')),
+  num('Haze reach', 'Look', ['sky.fogReach'], 20, 200, w => Number(w.sky.fogReach)),
+  num('Haze thickness', 'Look', ['sky.fogScale'], 0, 30, w => Number(w.sky.fogScale)),
+  num('Reflections', 'Look', ['sky.ssr'], 0, 1, w => Number(w.sky.ssr ?? 0)),
+  num('Camera height', 'Camera', ['cam.height'], -2, 4, w => Number(w.camera.height)),
+  num('Camera distance', 'Camera', ['cam.distance'], .5, 12, w => Number(w.camera.distance)),
+  num('Look at height', 'Camera', ['cam.targetY'], -3, 3, w => Number(w.camera.targetY)),
+  num('Camera speed', 'Camera', ['cam.orbitSpeed'], -.3, .3, w => Number(w.camera.orbitSpeed ?? 0)),
+  num('Dolly', 'Camera', ['cam.dolly'], 0, 3, w => Number(w.camera.dolly ?? 0)),
+  num('Drift', 'Camera', ['cam.drift'], 0, 1, w => Number(w.camera.drift ?? 0)),
 ];
+export const CITY_CONTROL_COUNT = CONTROLS.length;
 
 export function cityGraph(build: typeof buildGraph, w: CityWorld) {
   const specs: Parameters<typeof build>[2] = [];
@@ -72,13 +140,18 @@ export function cityGraph(build: typeof buildGraph, w: CityWorld) {
     ['sky', 'environment', w.sky], ['out', 'output'],
   );
   links.push(['moon', 'out.lights'], ['rim', 'out.lights'], ['haze', 'out.smoke'], ['cam', 'out.camera'], ['sky', 'out.environment']);
-  for (const [key, name, group, min, max] of SHARED) {
-    specs.push([key, 'expose', { name, group, min, max, default: Number(w.city[key]) }]);
-    for (const [id] of PASSES) links.push([key, `${id}.${key}`]);
-  }
+  CONTROLS.forEach((ctl, i) => {
+    const id = `ctl${i}`;
+    if (ctl.kind === 'num') specs.push([id, 'expose', { name: ctl.name, group: ctl.group, min: ctl.min, max: ctl.max, default: Math.min(ctl.max, Math.max(ctl.min, ctl.value(w))) }]);
+    else if (ctl.kind === 'menu') specs.push([id, 'menuControl', { name: ctl.name, group: ctl.group, options: ctl.options, default: ctl.value(w) }]);
+    else if (ctl.kind === 'toggle') specs.push([id, 'toggleControl', { name: ctl.name, group: ctl.group, default: ctl.value(w) }]);
+    else specs.push([id, 'colorControl', { name: ctl.name, group: ctl.group, default: ctl.value(w) }]);
+    for (const to of ctl.to) links.push([id, to]);
+  });
   const graph = build(w.id, w.label, specs, links, w.description);
-  graph.nodes.find(n => n.id === 'windows')!.layerControls = { lit: { mode: 'pin' }, warm: { mode: 'pin' }, cool: { mode: 'pin' } };
-  graph.nodes.find(n => n.id === 'windowsChase')!.layerControls = { rate: { mode: 'pin' } };
+  // The panel is the groups above: no automatic surface controls on top.
+  const hide = { mode: 'hide' as const };
+  for (const [id] of PASSES) graph.nodes.find(n => n.id === id + 'Finish')!.layerControls = { albedo: hide, roughness: hide, metallic: hide, glow: hide, iridescence: hide };
   return graph;
 }
 
@@ -143,7 +216,8 @@ export function randomCity(r: Roll, seed: number): CityWorld {
     description: `Random city: ${p.name.toLowerCase()}, ${air.name.toLowerCase()}, ${layout} layout, ${path.name.toLowerCase()} camera.`,
     city: {
       size: r.pick(['district', 'city', 'city', 'megacity']), sprawl: r.pick(['boroughs', 'metropolis', 'metropolis', 'endless']), world: space ? 'space' : 'ground',
-      gap: r.range(.4, 4, 1.4), boroughs: r.range(.2, 1, .6), rivers: r.range(0, 1, .5), layout, shapes: r.pick(['mixed', 'mixed', 'hexagon', 'triangle', 'square', 'round', 'pentagon', 'octagon']),
+      gap: r.range(.4, 4, 1.4), boroughs: r.range(.2, 1, .6), rivers: r.range(0, 1, .5), layout,
+      coreWidth: 1, coreDepth: 1, sprawlWidth: r.range(.5, 1, .9), sprawlDepth: r.range(.5, 1, 1), downtowns: r.int(0, 4, 3), floor: 1, bay: r.chance(.7) ? 1 : 0, shapes: r.pick(['mixed', 'mixed', 'hexagon', 'triangle', 'square', 'round', 'pentagon', 'octagon']),
       pitch: r.range(.45, .75, .56), height: r.range(2, 7, 3.8), downtown: r.range(.2, 1, .7),
       slabs: mix[0], twisters: mix[1], ziggurats: mix[2], clusters: mix[3], spires: mix[4],
       twist: r.range(0, 1, .4), slide: r.range(0, 1, .45), rebuild: r.range(.1, .9, .4), wave: r.range(.2, 1, .6),
@@ -151,6 +225,7 @@ export function randomCity(r: Roll, seed: number): CityWorld {
       lit: r.range(.1, .42, .22), flicker: r.range(0, .7, .3), farLights: r.range(.2, 1, .5), frameGlow: r.range(.2, 1.2, .5),
       warm: p.warm, cool: p.cool, accent: p.accent, coolShare: r.range(0, .7, .3), seed: r.int(0, 999), speed: r.range(.25, 1, .5), drive: r.range(.5, 1.4, .85),
     },
+    floor: { albedo: [7, 8, 11], metallic: .5, roughness: r.range(.08, .3, .16), clearcoat: 1, glow: 0 },
     mass: { albedo: p.mass, metallic: .45, roughness: r.range(.2, .45, .3), clearcoat: .6, glow: 1.5 },
     glass: { albedo: [16, 18, 26], metallic: .7, roughness: .06, clearcoat: 1, glow: r.range(2.8, 4.4, 3.6) },
     frame: { albedo: [200, 210, 225], metallic: .9, roughness: .2, clearcoat: .4, glow: r.range(1.6, 3.2, 2.4) },

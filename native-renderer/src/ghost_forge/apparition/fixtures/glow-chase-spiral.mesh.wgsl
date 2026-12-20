@@ -74,13 +74,18 @@ fn mesh0(index: u32) -> BlockState {
     let span = max(count/heads,1u);
     let hop = max(u32(round(f32(count)*.382))|1u,2u);
     let branch = 0.2;
+    let routePick = -1.0;
+    let routeId = u32(select(0.,clamp(round(routePick),0.,3.),routePick>-.5));
+    let sourcePick = -1.0;
+    let sourceId = u32(select(0.,clamp(round(sourcePick),0.,2.),sourcePick>-.5));
     var light = 0.;
     var travel = 0.;
     for (var h = 0u; h < 4u; h++) {
       if (h >= heads) { break; }
       for (var i = 0u; i < 13u; i++) {
         let n = u32(max(head-f32(i),0.));
-        let at = (n + h*span) % count;
+        var at = 0u;
+        if (routeId == 0u) { at = (n + h*span) % count; } else if (routeId == 1u) { at = (n*3u + h%3u + (h/3u)*span) % count; } else if (routeId == 2u) { at = (n*hop + h*span) % count; } else if (routeId == 3u) { at = u32(hashU(n*2654435761u + h*977u + 41u)*f32(count)) % count; }
         let age = f32(i)+ease;
         let level = select(exp(-(age-1.)/trail)*step(f32(i),trail+1.),smoothstep(0.,.3,ease),i==0u);
         let mine = select(0.,level,at==e);
@@ -94,7 +99,9 @@ fn mesh0(index: u32) -> BlockState {
     }
     let reach = 1.8;
     let front = fract(beats)*reach;
-    let dist = length(b.center-vec3f(0.,1.1,0.));
+    var dist = length(b.center-vec3f(0.,1.1,0.));
+    if (sourceId == 1u) { dist = max(0.,b.center.y-.05); }
+    if (sourceId == 2u) { dist = f32((e+count-u32(head)%count)%count)/f32(count)*reach; }
     let ring = exp(-pow((dist-front)/(.06+.04*reach),2.))*exp(-dist*0.9);
     let ripple = 0.8*(.35+u.audio.y)*(1.+kick())*ring;
     let bar = floor(beats/4.);
@@ -168,13 +175,18 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     let span = max(count/heads,1u);
     let hop = max(u32(round(f32(count)*.382))|1u,2u);
     let branch = 0.2;
+    let routePick = -1.0;
+    let routeId = u32(select(0.,clamp(round(routePick),0.,3.),routePick>-.5));
+    let sourcePick = -1.0;
+    let sourceId = u32(select(0.,clamp(round(sourcePick),0.,2.),sourcePick>-.5));
     var light = 0.;
     var travel = 0.;
     for (var h = 0u; h < 4u; h++) {
       if (h >= heads) { break; }
       for (var i = 0u; i < 13u; i++) {
         let n = u32(max(head-f32(i),0.));
-        let at = (n + h*span) % count;
+        var at = 0u;
+        if (routeId == 0u) { at = (n + h*span) % count; } else if (routeId == 1u) { at = (n*3u + h%3u + (h/3u)*span) % count; } else if (routeId == 2u) { at = (n*hop + h*span) % count; } else if (routeId == 3u) { at = u32(hashU(n*2654435761u + h*977u + 41u)*f32(count)) % count; }
         let age = f32(i)+ease;
         let level = select(exp(-(age-1.)/trail)*step(f32(i),trail+1.),smoothstep(0.,.3,ease),i==0u);
         let mine = select(0.,level,at==e);
@@ -188,7 +200,9 @@ fn mesh1(strip: u32, t: f32) -> StrandState {
     }
     let reach = 1.8;
     let front = fract(beats)*reach;
-    let dist = length(s.root-vec3f(0.,1.1,0.));
+    var dist = length(s.root-vec3f(0.,1.1,0.));
+    if (sourceId == 1u) { dist = max(0.,s.root.y-.05); }
+    if (sourceId == 2u) { dist = f32((e+count-u32(head)%count)%count)/f32(count)*reach; }
     let ring = exp(-pow((dist-front)/(.06+.04*reach),2.))*exp(-dist*0.9);
     let ripple = sig(1u)*(.35+u.audio.y)*(1.+kick())*ring;
     let bar = floor(beats/4.);
