@@ -45,7 +45,7 @@ export type ApparitionShaderId = typeof APPARITION_SHADER_IDS[number];
  * (specters/specterMigration.ts). Plan for the rest:
  * notes/dev-notes/PLAN-gpu-shaders-become-specters-2026-12-20.md.
  */
-export const UPGRADED_SPECTER_IDS = ['planet', 'volumetric-balls', 'particle-field', 'gravity-wells', 'ink-cloud', 'smoke-3d'] as const;
+export const UPGRADED_SPECTER_IDS = ['planet', 'volumetric-balls', 'particle-field', 'gravity-wells', 'ink-cloud', 'smoke-3d', 'flythrough'] as const;
 
 const UPGRADED = new Set<string>(UPGRADED_SPECTER_IDS);
 

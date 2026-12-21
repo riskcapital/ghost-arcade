@@ -37,7 +37,8 @@ import {
   particleFieldControls, particleFieldDefaults, gravityWellsDefaults, PARTICLE_FIELD_LOOKS, GRAVITY_WELLS_LOOKS, randomParticleField, randomGravityWells,
 } from '$lib/forge/particleFieldScene';
 import { WebGPUPixelParticlesShader, pixelParticlesParamSchema, pixelParticlesParamDefaults } from './shaders/webgpuPixelParticlesShader';
-import { WebGPUFlythroughShader, flythroughParamSchema, flythroughParamDefaults } from './shaders/webgpuFlythroughShader';
+import { WebGPUFlythroughShader } from './shaders/webgpuFlythroughShader';
+import { flythroughControls, flythroughDefaults, FLYTHROUGH_LOOKS, randomFlythrough } from '$lib/forge/flythroughScene';
 import { WebGPUPointCloudFXShader, pointCloudFXParamSchema, pointCloudFXParamDefaults } from './shaders/webgpuPointCloudFXShader';
 import { WebGPUParticleFieldShader, particleFieldParamDefaults } from './shaders/webgpuParticleFieldShader';
 import { WebGPUVolumetricSpheresShader } from './shaders/webgpuVolumetricSpheresShader';
@@ -95,10 +96,17 @@ const PIXEL_PARTICLES_DEF: GpuShaderDef = {
 const FLYTHROUGH_DEF: GpuShaderDef = {
   id: 'flythrough',
   label: 'Flythrough',
-  description: 'Endless tunnel of the source image / video: replicated into N slabs along Z, with the camera continuously flying through them. Particles swirl under curl-noise flow. Toggle between billboard points and worm-stroke topology for two distinct looks.',
-  category: 'Source-driven',
-  paramSchema: flythroughParamSchema,
-  defaultParams: flythroughParamDefaults,
+  description: 'An endless lit tunnel through your picture or video: its pixels become grains with real depth, stacked into slabs that fly past the lens and wrap, with slabs of glowing haze between them and a key light whose beam crosses the tunnel. Strokes trail into the depth like motion lines; points can be soft or lit. Swirling flow, music surges and Perfect Loop.',
+  // A Specter on Apparition 3D layers (forge/apparition.ts UPGRADED_SPECTER_IDS),
+  // drawn by the engine's particle field in picture mode with a tunnel
+  // (forge/flythroughScene.ts); the old WebGPU instrument stays as the
+  // browser fallback and reads the same keys.
+  category: APPARITION_CATEGORY,
+  paramSchema: flythroughControls,
+  defaultParams: flythroughDefaults,
+  looks: FLYTHROUGH_LOOKS,
+  random: randomFlythrough,
+  exactLoop: true,
   needsSource: true,
   create: (device, presentFormat) => new WebGPUFlythroughShader(device, presentFormat),
 };

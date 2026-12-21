@@ -240,6 +240,30 @@ pub(crate) struct FieldSpec {
     /// Draw the soft particles at half resolution and composite them over
     /// (a quarter of the fill for a dense cloud of puffs).
     pub(crate) soft_half: bool,
+    /// A flythrough: the grains and puffs drawn as `tunnel[0]` slabs one
+    /// behind another, `tunnel[1]` m apart down -z from the picture plane's
+    /// centre, sliding toward it at `tunnel[2]` m/s and wrapping (the
+    /// nearest slab past the lens comes back at the far end); grains trail
+    /// `tunnel[3]` m into the tunnel. `tunnel2`: stroke steps per grain (1 =
+    /// a point), mirror the picture (0/1), music boost of the travel, unused.
+    /// Zero slabs: off.
+    pub(crate) tunnel: [f32; 4],
+    pub(crate) tunnel2: [f32; 4],
+}
+
+impl FieldSpec {
+    /// Copies of each grain drawn: slabs times stroke steps (1 without a tunnel).
+    pub(crate) fn tunnel_copies(&self) -> u32 {
+        if self.tunnel[0] < 0.5 {
+            return 1;
+        }
+        (self.tunnel[0].round() as u32).clamp(1, 8) * (self.tunnel2[0].round() as u32).clamp(1, 8)
+    }
+
+    /// Copies of each puff drawn: one a slab.
+    pub(crate) fn tunnel_slabs(&self) -> u32 {
+        if self.tunnel[0] < 0.5 { 1 } else { (self.tunnel[0].round() as u32).clamp(1, 8) }
+    }
 }
 
 impl Default for FieldSpec {
@@ -313,6 +337,8 @@ impl Default for FieldSpec {
             shock_gain: 1.0,
             ink: [[0.0; 4]; 4],
             soft_half: false,
+            tunnel: [0.0; 4],
+            tunnel2: [1.0, 0.0, 0.0, 0.0],
         }
     }
 }
@@ -324,7 +350,7 @@ struct FieldUniforms {
     r_splat: [u32; 4],
     r_mesh: [u32; 4],
     r_soft: [u32; 4],
-    v: [[f32; 4]; 56],
+    v: [[f32; 4]; 58],
     nuclei: [[f32; 4]; MAX_NUCLEI],
 }
 
@@ -1078,7 +1104,7 @@ impl FieldPass {
                 pass.set_bind_group(0, lit, &[]);
                 pass.set_bind_group(1, splat, &[]);
                 pass.set_pipeline(&self.compute["splat_depth"]);
-                dispatch_1d(&mut pass, s.splat.len() as u32);
+                dispatch_1d(&mut pass, s.splat.len() as u32 * s.tunnel_copies());
             }
             {
                 let slot = crate::pass_timing::slot("field-splat-color");
@@ -1089,7 +1115,7 @@ impl FieldPass {
                 pass.set_bind_group(0, lit, &[]);
                 pass.set_bind_group(1, splat, &[]);
                 pass.set_pipeline(&self.compute["splat_color"]);
-                dispatch_1d(&mut pass, s.splat.len() as u32);
+                dispatch_1d(&mut pass, s.splat.len() as u32 * s.tunnel_copies());
             }
             let mut pass = targets.begin_pass_timed(encoder, false, "field-resolve");
             pass.set_bind_group(0, lit, &[]);
@@ -1118,7 +1144,7 @@ impl FieldPass {
                 pass.set_bind_group(0, lit, &[]);
                 pass.set_bind_group(1, &frame.soft, &[]);
                 pass.set_pipeline(&self.soft_half);
-                pass.draw(0..4, s.soft.clone());
+                pass.draw(0..4, s.soft.start..s.soft.start + s.soft.len() as u32 * s.tunnel_slabs());
             }
             let group = crate::gpu_object_cache::bind_group(&f.device, Some("Field Soft Composite"), &self.composite_layout, &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&half.1) },
@@ -1157,7 +1183,7 @@ impl FieldPass {
             pass.set_bind_group(0, lit, &[]);
             pass.set_bind_group(1, &frame.soft, &[]);
             pass.set_pipeline(&self.soft);
-            pass.draw(0..4, s.soft.clone());
+            pass.draw(0..4, s.soft.start..s.soft.start + s.soft.len() as u32 * s.tunnel_slabs());
         }
     }
 }
@@ -1227,6 +1253,10 @@ pub(crate) struct ParticleField {
     /// The half-resolution soft target (`soft_half`), at the frame size it was made for.
     half: std::sync::Mutex<Option<(u32, u32, std::sync::Arc<(wgpu::Texture, wgpu::TextureView)>)>>,
     last_pulse: f32,
+    /// Flythrough: how far into the current slab the tunnel has slid (m),
+    /// and where it was when the loop started.
+    travel: f32,
+    travel_at_loop: f32,
     /// The state at the loop's start (position, velocity per particle).
     start: wgpu::Buffer,
     loop_start: f32,
@@ -1430,6 +1460,8 @@ impl ParticleField {
             screen: std::sync::Mutex::new(None),
             half: std::sync::Mutex::new(None),
             last_pulse: 0.0,
+            travel: 0.0,
+            travel_at_loop: 0.0,
             start,
             loop_start: 0.0,
             loop_on: false,
@@ -1565,6 +1597,7 @@ impl ParticleField {
         self.loop_period = period.max(0.0);
         self.loop_on = period > 0.0;
         self.loop_start = self.time;
+        self.travel_at_loop = self.travel;
         if self.loop_on {
             // Positions in the first half, velocities in the second.
             let n = u64::from(self.spec.count);
@@ -1594,6 +1627,19 @@ impl ParticleField {
         // A surge (rising edge) kicks outward once; it eases off on its own.
         let kick = (pulse - self.last_pulse).max(0.0);
         self.last_pulse = pulse;
+        // The flythrough slides on the field's own clock (the music's rate
+        // included); in an exact loop at a whole number of slabs a period.
+        let gap = s.tunnel[1].max(0.01);
+        let tunnel_speed = s.tunnel[2] * (1.0 + s.tunnel2[2] * swell);
+        if self.loop_on && self.loop_period > 0.0 {
+            let rate = super::loop_rate(s.tunnel[2] / gap, self.loop_period);
+            self.travel = (self.travel_at_loop + rate * gap * (self.time - self.loop_start)).rem_euclid(gap);
+        } else {
+            self.travel = (self.travel + tunnel_speed * dt).rem_euclid(gap);
+        }
+        let tunnel_v = if self.loop_on && self.loop_period > 0.0 { super::loop_rate(s.tunnel[2] / gap, self.loop_period) * gap } else { tunnel_speed };
+        // A mirrored picture reads its frame right to left.
+        let rect = if s.tunnel2[1] > 0.5 { [self.layer_rect[0] + self.layer_rect[2], self.layer_rect[1], -self.layer_rect[2], self.layer_rect[3]] } else { self.layer_rect };
         let voxel = s.volume_half * 2.0 / s.volume_res as f32;
         let corner = [s.volume_center[0] - s.volume_half, s.volume_center[1] - s.volume_half, s.volume_center[2] - s.volume_half];
         let mut curl = s.curl;
@@ -1658,7 +1704,7 @@ impl ParticleField {
                 [s.trace_distance, s.glass_shadow, s.core_intensity, s.cores as f32],
                 [s.core_color[0], s.core_color[1], s.core_color[2], s.core_size],
                 [self.loop_start, s.loop_blend, if self.loop_on { 1.0 } else { 0.0 }, s.spark_tint],
-                self.layer_rect,
+                rect,
                 s.deformation,
                 s.ramp[0],
                 s.ramp[1],
@@ -1677,6 +1723,8 @@ impl ParticleField {
                 s.ink[2],
                 // A hit (the surge's rising edge) respawns this share once.
                 [s.ink[3][0], s.ink[3][1], s.ink[3][2] * (kick * 3.0).min(1.0), s.ink[3][3]],
+                [if s.tunnel[0] < 0.5 { 0.0 } else { s.tunnel_slabs() as f32 }, gap, self.travel, s.tunnel[3]],
+                [(s.tunnel2[0].round()).clamp(1.0, 8.0), tunnel_v, 0.0, 0.0],
             ],
             nuclei,
         };
@@ -2124,6 +2172,36 @@ mod tests {
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         let out = bytemuck::cast_slice(&staging.slice(..).get_mapped_range().unwrap()).to_vec();
         out
+    }
+
+    /// A flythrough's slide snaps to a whole number of slabs a loop: a
+    /// period after the loop starts the tunnel stands where it started (the
+    /// slabs are copies of one another), though it flew on in between.
+    #[test]
+    fn a_flythrough_closes_its_flight_in_a_loop() {
+        let Some(gpu) = super::super::test_gpu_core_limits() else { return };
+        let forge = super::super::GhostForge::new(&gpu.device, &gpu.queue, 64, 64);
+        let mut init = FieldInit::default();
+        init.pos.push([0.0, 0.0, 0.0, 0.004]);
+        let spec = FieldSpec { count: 1, splat: 0..1, volume_res: 16, tunnel: [4.0, 2.0, 0.83, 0.1], tunnel2: [3.0, 0.0, 0.0, 0.0], ..FieldSpec::default() };
+        assert_eq!(spec.tunnel_copies(), 12);
+        let mut field = ParticleField::new(&gpu.device, &gpu.queue, forge.field_pass(), spec, init);
+        for _ in 0..37 {
+            field.update(&gpu.queue, 1.0 / 60.0);
+        }
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        field.mark_loop_start(&mut encoder, 4.0);
+        let start = field.travel;
+        let mut moved = 0.0f32;
+        for _ in 0..240 {
+            field.update(&gpu.queue, 1.0 / 60.0);
+            moved = moved.max((field.travel - start).abs());
+        }
+        assert!(moved > 0.5, "the tunnel never flew: {moved}");
+        let gap = (field.travel - start).abs();
+        assert!(gap.min(2.0 - gap) < 1e-3, "the flight did not close: {} vs {start}", field.travel);
+        // Off: no copies, no slide.
+        assert_eq!(FieldSpec::default().tunnel_copies(), 1);
     }
 
     /// After `mark_loop_start`, a period later every particle is exactly

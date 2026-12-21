@@ -63,8 +63,44 @@ struct Field {
     ink2: vec4f,       // emitters: wind force xyz, music shimmer
     ink3: vec4f,       // emitters: puff size at death (x spawn size), life fade on, vortex reach m (0 = swirl), puff edge falloff (0 = 3.2)
     ink4: vec4f,       // emitters: count, spawn jitter m, respawn share this frame (a hit), second octave frequency (0 = 2.13)
+    tunnel: vec4f,     // flythrough: slabs (0 off), slab spacing m, travel into the slab m, stroke length m
+    tunnel2: vec4f,    // flythrough: stroke steps, travel speed m/s, unused x2
     nuclei: array<vec4f, 48>,
 };
+
+/// A copy of a particle placed down the flythrough, and how much of it shows.
+struct Placed { p: vec4f, fade: f32 };
+
+/// Copies drawn of each grain: slabs x stroke steps (1 without a tunnel).
+fn tunnel_copies() -> u32 {
+    if (field.tunnel.x < 0.5) { return 1u; }
+    return u32(field.tunnel.x + 0.5) * max(u32(field.tunnel2.x + 0.5), 1u);
+}
+
+/// Copy `c` of a particle at `p` (its slab, then its step along a stroke):
+/// slab k sits (k + 0.5) spacings down -z less the travel, so as the travel
+/// wraps each slab lands where the one behind it was. The stack fades in at
+/// the far end and out past the lens, as the old tunnel did.
+fn tunnel_place(p: vec4f, c: u32) -> Placed {
+    if (field.tunnel.x < 0.5) { return Placed(p, 1.0); }
+    let slabs = u32(field.tunnel.x + 0.5);
+    let steps = max(u32(field.tunnel2.x + 0.5), 1u);
+    let gap = field.tunnel.y;
+    let k = c % slabs;
+    let s = c / slabs;
+    let d = (f32(k) + 0.5) * gap - field.tunnel.z;
+    var q = p.xyz - vec3f(0.0, 0.0, d);
+    var fade = 1.0;
+    if (steps > 1u) {
+        // A stroke trails into the tunnel and thins toward its tail.
+        let u = f32(s) / f32(steps - 1u);
+        q.z -= u * field.tunnel.w;
+        fade = 1.0 - 0.65 * u;
+    }
+    let t = clamp((field.layer.z - q.z + 0.5 * gap) / (f32(slabs) * gap), 0.0, 1.0);
+    fade *= smoothstep(0.0, 0.15, t) * (1.0 - smoothstep(0.85, 1.0, t));
+    return Placed(vec4f(q, p.w), fade);
+}
 
 /// Where well `k` is at time `t`: the orbits braid round the centre, every
 /// rate a whole harmonic of the loop.

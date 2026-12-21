@@ -2816,15 +2816,22 @@ impl crate::App {
             .and_then(|scene| scene.frame_slot.map(|slot| renderer.slots.slot(slot)))
             .map(|slot| slot.view("Forge Post Picture", 0, 1));
         // A particle field born from a layer: that layer's current frame.
-        layer.field_frame = desc.producers.iter().find_map(|p| match p {
+        let field_picture = desc.producers.iter().find_map(|p| match p {
             Producer::Field(d) => d.picture.as_deref(),
             _ => None,
-        })
-            .and_then(|id| id.strip_prefix("layer-frame:"))
-            .filter(|id| *id != graph_layer.layer_id)
-            .and_then(|id| self.scene_layers.get(id))
-            .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
-            .map(|(slot, rect)| (slot.view("Forge Field Layer", 0, 1), rect));
+        });
+        layer.field_frame = if field_picture == Some("input") {
+            // The layer's own picked source (Flythrough, Pixel Particles): its input frame.
+            self.source_frame_slots.get(&graph_layer.input_source_id)
+                .map(|&slot| (renderer.slots.slot(slot).view("Forge Field Input", 0, 1), [0.0, 0.0, 1.0, 1.0]))
+        } else {
+            field_picture
+                .and_then(|id| id.strip_prefix("layer-frame:"))
+                .filter(|id| *id != graph_layer.layer_id)
+                .and_then(|id| self.scene_layers.get(id))
+                .and_then(|scene| scene.frame_slot.map(|slot| (renderer.slots.slot(slot), scene.source_rect)))
+                .map(|(slot, rect)| (slot.view("Forge Field Layer", 0, 1), rect))
+        };
         // Live gobos: each picked layer's current frame (never this layer's
         // own: it would light itself with its last picture).
         layer.gobo_frames = desc.gobos.iter()

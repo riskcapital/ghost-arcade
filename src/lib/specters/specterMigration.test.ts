@@ -31,6 +31,7 @@ describe('GPU shaders that became Specters', () => {
       ['gravity-wells', { gravityWells: 2, burstDecay: 6 }, 'event-horizon', 'gravityWells', 1],
       ['ink-cloud', { emitterCount: 6, vortexEnabled: true }, 'sumi', 'buoyancy', -0.16],
       ['smoke-3d', { emitterCount: 2, gridSize: '64' }, 'incense', 'spawnY', -0.75],
+      ['flythrough', { topology: 'points', slabCount: 7 }, 'warp-drive', 'flySpeed', 2.6],
     ] as const) {
       const old = { id: 'f', type: 'gpu', gpuLayerContent: { shaderId: id, params } };
       const moved = migrateGpuSpecterLayer(old);
