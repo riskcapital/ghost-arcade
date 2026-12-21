@@ -1036,6 +1036,22 @@ describe('native renderer sync graph effect routing', () => {
     expect(sync.nativeGraphRouteForLayer(gpuLayer('pixel-particles', { source: null }))).toBeNull();
   });
 
+  it('draws a Flythrough with Apparition on its picked source, and the old graph without the engine', () => {
+    const source = { type: 'file', name: 'clip.png', url: 'file:///tmp/clip.png', mime: 'image/png' };
+    const sync = sourceDrivenSync('flythrough');
+    sync.nativeGraphReadyKinds = new Set(['flythrough', 'forge']);
+    const layer = { ...gpuLayer('flythrough', { source }), type: 'apparition' };
+    const route = sync.nativeGraphRouteForLayer(layer);
+    expect(route?.kind).toBe('forge');
+    expect(route?.inputSource?.uri).toContain('clip.png');
+    expect(sync.nativeGraphUsesSourceFrameInput(layer, route)).toBe(true);
+    // No source: still the Specter (an empty tunnel), with no input.
+    expect(sync.nativeGraphRouteForLayer({ ...layer, gpuLayerContent: { shaderId: 'flythrough', params: {} } })?.inputSource).toBeNull();
+    // A core without the Forge route keeps the old instrument.
+    const old = sourceDrivenSync('flythrough');
+    expect(old.nativeGraphRouteForLayer(layer)?.kind).toBe('flythrough');
+  });
+
   it('keeps procedural particle-field modes free of any input', () => {
     const particleField = sourceDrivenSync('particle-field');
     expect(

@@ -89,6 +89,22 @@ fn apparition_fx_stills() {
         .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/forge-stills"));
     std::fs::create_dir_all(&out_dir).unwrap();
     let only = std::env::var("GA_FX_ONLY").unwrap_or_default();
+    // A picture for fields born from one (`pictureSource`), as the layer's source frame.
+    let picture = std::env::var("GA_FX_PICTURE").ok().and_then(|p| image::open(p).ok()).map(|img| {
+        use wgpu::util::DeviceExt;
+        let rgba = img.to_rgba8();
+        let tex = gpu.device.create_texture_with_data(&gpu.queue, &wgpu::TextureDescriptor {
+            label: Some("FX Stills Picture"),
+            size: wgpu::Extent3d { width: rgba.width(), height: rgba.height(), depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        }, wgpu::util::TextureDataOrder::LayerMajor, &rgba);
+        tex.create_view(&Default::default())
+    });
     let mut files: Vec<_> = std::fs::read_dir(&frames_dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
     files.sort();
@@ -104,6 +120,7 @@ fn apparition_fx_stills() {
         let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let (out, view) = output(&gpu, width, height);
         let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
+        layer.field_frame = picture.as_ref().map(|v| (v.clone(), [0.0, 0.0, 1.0, 1.0]));
         let frames = doc["frames"].as_array().cloned().unwrap_or_default();
         let mut shot = 0;
         let mut last: Option<(ForgeSceneDesc, f32)> = None;

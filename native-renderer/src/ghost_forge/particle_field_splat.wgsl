@@ -41,11 +41,21 @@ fn project(p: vec4f) -> Projected {
     return out;
 }
 
+// Grain j of the dispatch: which particle, and which of its flythrough copies.
+fn grain_of(j: u32) -> vec2u {
+    let len = field.r_splat.y - field.r_splat.x;
+    return vec2u(field.r_splat.x + j % max(len, 1u), j / max(len, 1u));
+}
+
 @compute @workgroup_size(256)
 fn splat_depth(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
-    let i = field.r_splat.x + id.x + id.y * groups.x * 256u;
-    if (i >= field.r_splat.y) { return; }
-    let pr = project(pos[i]);
+    let j = id.x + id.y * groups.x * 256u;
+    if (j >= (field.r_splat.y - field.r_splat.x) * tunnel_copies()) { return; }
+    let g = grain_of(j);
+    let i = g.x;
+    let placed = tunnel_place(pos[i], g.y);
+    if (placed.fade <= 0.002) { return; }
+    let pr = project(placed.p);
     if (!pr.ok) { return; }
     let size = vec2i(frame.cam_params.yz);
     let key = bitcast<u32>(1.0 / pr.w);
@@ -66,9 +76,14 @@ fn splat_depth(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups
 
 @compute @workgroup_size(256)
 fn splat_color(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
-    let i = field.r_splat.x + id.x + id.y * groups.x * 256u;
-    if (i >= field.r_splat.y) { return; }
-    let p4 = pos[i];
+    let j = id.x + id.y * groups.x * 256u;
+    if (j >= (field.r_splat.y - field.r_splat.x) * tunnel_copies()) { return; }
+    let g = grain_of(j);
+    let i = g.x;
+    let tunnel = field.tunnel.x > 0.5;
+    let placed = tunnel_place(pos[i], g.y);
+    if (placed.fade <= 0.002) { return; }
+    let p4 = placed.p;
     let pr = project(p4);
     if (!pr.ok) { return; }
     let size = vec2i(frame.cam_params.yz);
@@ -84,19 +99,24 @@ fn splat_color(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups
     let v = vel[i];
     let uvw = vol_uvw(p4.xyz);
     var lit: vec4f;
-    if (any(uvw < vec3f(0.0)) || any(uvw > vec3f(1.0))) {
+    // Down a flythrough every slab is lit where it is, by the lights directly.
+    if (tunnel || any(uvw < vec3f(0.0)) || any(uvw > vec3f(1.0))) {
         lit = vec4f(light_matter(p4.xyz, vec3f(1.0), normalize(frame.cam_pos.xyz - p4.xyz), VolumeSample(vec4f(1.0, 1.0, 1.0, 0.0), vec3f(0.0), vec3f(0.0))), 0.0);
     } else {
         lit = textureSampleLevel(lit_tex, vsmp, uvw, 0.0);
     }
-    let albedo = base_color(i, seed, p4.xyz, v.xyz, v.w, lit.w);
+    let albedo = base_color(i, seed, pos[i].xyz, v.xyz, v.w, lit.w);
     let color = min(albedo * lit.rgb + spark_glow(seed, albedo), vec3f(64.0));
     // Screen motion against last frame (uv units, as the G-buffer stores).
-    let prev = frame.prev_view_proj * vec4f(p4.xyz - v.xyz * field.time.y, 1.0);
+    // A flythrough's slabs slide toward the lens as well.
+    let travel = select(vec3f(0.0), vec3f(0.0, 0.0, field.tunnel2.y), tunnel);
+    let prev = frame.prev_view_proj * vec4f(p4.xyz - (v.xyz + travel) * field.time.y, 1.0);
     let cur = frame.view_proj * vec4f(p4.xyz, 1.0);
     let motion = (cur.xy / cur.w - prev.xy / max(prev.w, 1e-4)) * vec2f(0.5, -0.5);
     let r = i32(min(ceil(pr.radius - 0.5), 3.0));
-    let base_w = field.look2.x * exp(-max(behind, 0.0) / max(thickness, 1e-4));
+    // Grains passing the lens fade rather than smear across the frame.
+    let show = placed.fade * select(1.0, smoothstep(0.06, 0.45, pr.w), tunnel);
+    let base_w = field.look2.x * show * exp(-max(behind, 0.0) / max(thickness, 1e-4));
     for (var y = -r; y <= r; y++) {
         for (var x = -r; x <= r; x++) {
             let q = c + vec2i(x, y);
@@ -110,7 +130,7 @@ fn splat_color(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups
             var w = base_w * cover;
             if (r > 0) {
                 let f = 1.0 / bitcast<f32>(max(atomicLoad(&dbuf[pix]), 1u));
-                w = field.look2.x * cover * exp(-max(pr.w - f, 0.0) / max(thickness, 1e-4));
+                w = field.look2.x * show * cover * exp(-max(pr.w - f, 0.0) / max(thickness, 1e-4));
             }
             let wf = w * W_FIX;
             if (wf < 1.0) { continue; }

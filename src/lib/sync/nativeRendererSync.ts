@@ -500,6 +500,10 @@ export function detachVideoElement(video: HTMLVideoElement): void {
   } catch { /* already detached */ }
 }
 
+
+/** Specters drawn from the layer's own picked source (its input frame, `pictureSource: 'input'`). */
+const SOURCE_DRIVEN_SPECTERS: ReadonlySet<string> = new Set(['flythrough']);
+
 export class NativeRendererSync {
   private running = false;
   private startupReady = false;
@@ -1845,6 +1849,7 @@ export class NativeRendererSync {
   private nativeGraphUsesSourceFrameInput(layer: Layer, route: NativeGraphLayerRoute): boolean {
     if (!route.inputSource) return false;
     if (route.kind === 'effect-pass') return true;
+    if (route.kind === 'forge' && SOURCE_DRIVEN_SPECTERS.has(String(layer.gpuLayerContent?.shaderId ?? '').toLowerCase())) return true;
     if (route.kind === 'flythrough' || route.kind === 'pixel-particles') return true;
     if (route.kind !== 'particle-field') return false;
     const mode = String(layer.gpuLayerContent?.params?.mode ?? '').trim().toLowerCase();
@@ -2382,7 +2387,10 @@ export class NativeRendererSync {
     // GPU shaders rebuilt as Specters (Planet, Volumetric Nodes): Apparition
     // draws them; a build without the engine keeps the old graph.
     if (isUpgradedSpecterId(normalizedShaderId) && apparitionAvailable() && this.supportsNativeGraphRoute('forge')) {
-      return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+      const route = this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+      // A source-driven Specter (Flythrough) reads its picked source as the layer's input.
+      const input = route && SOURCE_DRIVEN_SPECTERS.has(normalizedShaderId) ? this.nativeGraphSourceParamForLayer(layer) : null;
+      return route && input ? { ...route, inputSource: input } : route;
     }
     let kind: NativeGraphRouteKind | null = null;
     if (audioVoice) {

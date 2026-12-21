@@ -2824,3 +2824,17 @@ describe('3D Smoke projects from before it became a Specter', () => {
     });
   });
 });
+
+describe('Flythrough projects from before it became a Specter', () => {
+  it('reopens the old layer, the preset, the VJ clip and the Show block on the Specter, still on its source', async () => {
+    const old = { source: { type: 'media', mediaId: 'clip-7' }, topology: 'points', flySpeed: 1.6, slabCount: 6, tunnelDepth: 3, flowStrength: 0.9, mirrorX: true, fovDeg: 70, motionReactive: 1.2 };
+    await reopensOldSpecterProject('flythrough', old, { slabCount: 3 }, (scene) => {
+      const field = scene.producers.find((p: any) => p.kind === 'particleField');
+      expect(field.pictureSource).toBe('input');
+      expect(field.tunnel.slice(0, 3)).toEqual([6, 3, 1.6]);
+      expect(field.tunnel2.slice(0, 2)).toEqual([1, 1]);
+      expect(field.curl[0]).toBeCloseTo(0.9, 6);
+      expect(scene.camera.fovY).toBe(70);
+    });
+  });
+});

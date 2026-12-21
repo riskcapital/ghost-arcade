@@ -25,9 +25,13 @@ struct SoftOut {
 };
 
 @vertex
-fn vs_soft(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> SoftOut {
+fn vs_soft(@builtin(vertex_index) v: u32, @builtin(instance_index) inst: u32) -> SoftOut {
     var out: SoftOut;
-    let p = pos[i];
+    // Down a flythrough each puff is drawn once a slab (instances past the range).
+    let len = max(field.r_soft.y - field.r_soft.x, 1u);
+    let i = field.r_soft.x + (inst - field.r_soft.x) % len;
+    let placed = tunnel_place(pos[i], (inst - field.r_soft.x) / len);
+    let p = placed.p;
     let vv = vel[i];
     let seed = rnd(i * 7919u + 13u);
     let to_cam = frame.cam_pos.xyz - p.xyz;
@@ -40,7 +44,10 @@ fn vs_soft(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> So
         size = field.soft.x * mix(1.0, field.ink3.x, t) * (0.75 + 0.5 * seed);
         fade = smoothstep(0.0, 0.1, t) * (1.0 - smoothstep(0.7, 1.0, t));
     }
-    if (dist < frame.cam_pos.w + size * 0.2) {
+    fade *= placed.fade;
+    // Down a flythrough a puff near the lens would fill the frame: it thins out first.
+    if (field.tunnel.x > 0.5) { fade *= smoothstep(size * 2.0, size * 5.0, dist); }
+    if (dist < frame.cam_pos.w + size * 0.2 || fade <= 0.002) {
         out.clip = vec4f(2.0, 2.0, 2.0, 1.0);
         return out;
     }

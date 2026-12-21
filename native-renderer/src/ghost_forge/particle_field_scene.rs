@@ -309,7 +309,8 @@ pub(crate) struct FieldDesc {
     pub(crate) dye: Option<Dye>,
     pub(crate) modes: Modes,
     pub(crate) seed: u32,
-    /// `layer-frame:<id>`: the picture the field is born from and coloured by.
+    /// `layer-frame:<id>` (or `input`, the layer's own source): the picture
+    /// the field is born from and coloured by.
     pub(crate) picture: Option<String>,
     /// Flocking agents: the first this many join the neighbour grid.
     pub(crate) agents: u32,
@@ -411,6 +412,14 @@ impl FieldDesc {
             shock_gain: num(v, "shockGain", 0.0, 8.0, d.shock_gain),
             ink: std::array::from_fn(|k| vec4(v, ["ink", "ink2", "ink3", "ink4"][k], d.ink[k])),
             soft_half: v.get("softHalf").and_then(Value::as_bool).unwrap_or(false),
+            tunnel: {
+                let t = vec4(v, "tunnel", d.tunnel);
+                [t[0].round().clamp(0.0, 8.0), t[1].clamp(0.05, 64.0), t[2].clamp(-20.0, 20.0), t[3].clamp(0.0, 4.0)]
+            },
+            tunnel2: {
+                let t = vec4(v, "tunnel2", d.tunnel2);
+                [t[0].round().clamp(1.0, 8.0), t[1], t[2].clamp(0.0, 8.0), t[3]]
+            },
             ..d
         };
         // Ranges: spheres, meshes, wires and puffs in that order from the
@@ -442,7 +451,8 @@ impl FieldDesc {
             shares: { let s = vec4(d, "shares", [0.06, 0.4, 0.0, 0.0]); [s[0], s[1]] },
             emitters: num(d, "emitters", 0.0, 8.0, 0.0) as u32,
         });
-        let picture = v.get("pictureSource").and_then(Value::as_str).filter(|s| s.starts_with("layer-frame:")).map(str::to_string);
+        // A layer's frame, or `input`: the layer's own picked source (a Specter's media).
+        let picture = v.get("pictureSource").and_then(Value::as_str).filter(|s| s.starts_with("layer-frame:") || *s == "input").map(str::to_string);
         let skin = v.get("skin").and_then(Value::as_str).filter(|id| super::particle_field_skin::body(id).is_some()).map(str::to_string);
         Self { spec, start, morph, dye, modes, seed: num(v, "seed", 0.0, 1e9, 1.0) as u32, picture, agents, skin }
     }
