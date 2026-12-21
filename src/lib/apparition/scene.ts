@@ -7,7 +7,7 @@ import type { AudioMotion } from '../audio/audioMotion';
  * producer, like Molting Mill's) and the `apparition` producer carrying the
  * kernels and their packed params.
  */
-import { apparitionControls, apparitionFinish } from '../forge/apparitionLook';
+import { CLOTH_FINISHES, apparitionControls, apparitionFinish, clothFabricOf } from '../forge/apparitionLook';
 import { mercurialParams, SPECIES_OPTIONS } from '../forge/mercurial';
 import { plankton, thermocline } from '../forge/pelagic';
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
@@ -36,6 +36,8 @@ function roomControls(m?: ApparitionManifest): ParamControl[] {
   ];
 }
 const FABRICS = ['felt', 'corduroy', 'leather', 'denim'];
+/** Weave patterns the Weave size slider scales. */
+const WEAVES = [...FABRICS, 'plain', 'satin'];
 const ROOM_KEYS = roomControls().map((c) => c.key);
 
 function hasMirrorRoom(m: ApparitionManifest) {
@@ -85,10 +87,26 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
       options: [{ value: 'authored', label: 'As designed' }, { value: 'mirror', label: 'Mirror' }, ...menu.options] });
     const authored = manifest.meshes[i].material.finish;
     const fabric = typeof authored === 'string' ? authored : authored?.microPattern;
-    const showFabrics = fabric && FABRICS.includes(fabric) ? ['authored', ...FABRICS] : FABRICS;
+    const authoredCloth = typeof authored === 'string' ? !!clothFabricOf(authored) : Number(authored?.cloth ?? 0) > 0;
+    const weaves = [...FABRICS, ...CLOTH_FINISHES.filter(f => f !== 'cloth-velvet')];
+    const showFabrics = (fabric && FABRICS.includes(fabric)) || authoredCloth ? ['authored', ...weaves] : weaves;
     if (!manifest.controls.some(c => c.key === 'meshWeave' + i)) controls.push({
       kind: 'slider', group: menu.group, key: 'meshWeave' + i, label: 'Weave size' + which,
       min: 0.25, max: 4, step: 0.01, default: 1, showWhen: { [key]: showFabrics },
+    });
+    // The cloth model's adjustments, over the chosen fabric (1 = as made).
+    const showCloth = { [key]: authoredCloth ? ['authored', ...CLOTH_FINISHES] : CLOTH_FINISHES };
+    const clothSliders: Array<[string, string, number, number]> = [
+      ['meshSheen', 'Sheen', 0, 2], ['meshSheenSoftness', 'Sheen softness', 0.25, 2],
+      ['meshLightThrough', 'Light through', 0, 3], ['meshFuzz', 'Fuzz', 0, 2],
+    ];
+    for (const [base, label, min, max] of clothSliders) {
+      if (!manifest.controls.some(c => c.key === base + i)) controls.push({
+        kind: 'slider', group: menu.group, key: base + i, label: label + which, min, max, step: 0.01, default: 1, showWhen: showCloth,
+      });
+    }
+    if (!manifest.controls.some(c => c.key === 'meshSheenColor' + i)) controls.push({
+      kind: 'color', group: menu.group, key: 'meshSheenColor' + i, label: 'Sheen color' + which, default: [255, 255, 255], showWhen: showCloth,
     });
     if (!manifest.controls.some(c => c.key === 'meshFinishAmount' + i)) controls.push({
       kind: 'slider', group: menu.group, key: 'meshFinishAmount' + i, label: 'Finish amount' + which, min: 0, max: 1, step: 0.01,
@@ -454,8 +472,18 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
         ? { metallic: 1, roughness: 0.025, albedo: [0.95, 0.97, 1] }
         : finishOf(typeof finish === 'string' && finish !== 'authored'
           ? { ...m.material, finish, ...(typeof amount === 'number' ? { finishAmount: amount } : {}) } : m.material);
-      if (FABRICS.includes(String(surface.microPattern))) {
+      if (WEAVES.includes(String(surface.microPattern))) {
         surface.microScale = Number(surface.microScale ?? 16) / Math.max(0.25, n('meshWeave' + i, 1));
+      }
+      if (Number(surface.cloth) > 0) {
+        const unit = (v: number) => Math.min(1, Math.max(0, v));
+        surface.cloth = Math.min(1, Math.max(0.001, Number(surface.cloth) * n('meshSheen' + i, 1)));
+        surface.sheenRoughness = Math.min(1, Math.max(0.07, Number(surface.sheenRoughness ?? 0.6) * n('meshSheenSoftness' + i, 1)));
+        surface.translucency = unit(Number(surface.translucency ?? 0) * n('meshLightThrough' + i, 1));
+        surface.fuzz = unit(Number(surface.fuzz ?? 0) * n('meshFuzz' + i, 1));
+        // White leaves the fibres a lighter tone of the base color.
+        const tint = value('meshSheenColor' + i);
+        if (Array.isArray(tint) && tint.some((c) => Number(c) < 0.99)) surface.sheenColor = tint.map((c) => Math.min(1, Math.max(0, Number(c))));
       }
       let count = m.maxStrips;
       if (typeof m.count === 'number') count = m.count;
@@ -673,6 +701,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       const mat = c.material;
       producers.push({
         kind: 'cloth', position: c.position, size: c.size ?? [2, 2], cols: c.cols ?? 48, rows: c.rows ?? 48, pin: c.pin ?? 'top',
+        ...(c.lay === 'flat' ? { lay: 'flat' } : {}),
         wind: c.wind ?? [0, 0, 0], stretch: num(c.stretch, 0.05), bend: num(c.bend, 0.6),
         ...(c.spheres?.length ? { spheres: c.spheres } : {}),
         ...(mat ? {

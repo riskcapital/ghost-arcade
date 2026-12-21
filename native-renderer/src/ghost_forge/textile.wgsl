@@ -55,6 +55,38 @@ fn textile(kind: i32, q: vec2f, pixel: f32) -> Textile {
         return Textile(slope+vec2f(1.,-1.)*(.19*res*sin(2.*PI*bias)),
             face*(.88+.115*thread+.16*nap),pale*(.081+.055*thread),.79);
     }
+    if kind == 12 {
+        // Plain weave: warp over weft, then under, on a checker. Each yarn
+        // is round across and dips where it crosses; slubs swell it here
+        // and there along its length.
+        let yarn = q*7.;
+        let fine = 1.-smoothstep(.16,.56,pixel*7.);
+        let cell = floor(yarn);
+        let f = fract(yarn)-.5;
+        let over = fract((cell.x+cell.y)*.5) < .25;
+        let along = select(f.y, f.x, over);
+        let across = select(f.x, f.y, over);
+        let slub = 1.+.7*max(yarnNoise(vec2f(select(q.y, q.x, over)*.8, select(cell.x, cell.y, over)*7.3)), 0.)*fine;
+        let crown = cos(PI*across)*(.72+.28*cos(PI*along));
+        // Height gradient across and along the top yarn, then in (x, y).
+        let g = vec2f(-PI*sin(PI*across)*(.72+.28*cos(PI*along)), -.28*PI*sin(PI*along)*cos(PI*across));
+        return Textile(.06*vec2f(lint,fleck) + .2*fine*slub*select(g, g.yx, over),
+            (1.+.08*nap+.14*fleck)*(.8+.2*crown*fine), 0., .82);
+    }
+    if kind == 13 {
+        // Satin: long, smooth warp floats, a tie every fifth pick, offset
+        // by two from one end to the next.
+        // Each detail fades out on its own scale, before it can alias.
+        let yarn = q*vec2f(2.2, 11.);
+        let rows = 1.-smoothstep(.16,.56,pixel*11.);
+        let ties = 1.-smoothstep(.16,.56,pixel*11.)*.5-smoothstep(.16,.56,pixel*2.2)*.5;
+        let row = floor(yarn.y);
+        let f = fract(yarn.y)-.5;
+        let tie = fract(yarn.x+.4*row);
+        let dip = (1.-smoothstep(0.,.07,min(tie,1.-tie)))*ties*rows;
+        return Textile(vec2f(.5*dip*sign(.5-tie), -.35*rows*sin(2.*PI*f))+.02*vec2f(lint,fleck),
+            (1.+.04*nap+.05*fleck)*(1.-.22*dip), 0., .26);
+    }
     // Matted wool with fine, bent fibres crossing the direction of the nap.
     let fibre = yarnNoise(vec2f(.94*q.x,13.*q.y+1.8*nap+sin(q.x)));
     return Textile(slope,face, .052*smoothstep(.27,.49,fibre)*fuzz,.93);

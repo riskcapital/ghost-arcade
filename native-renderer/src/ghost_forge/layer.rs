@@ -251,6 +251,14 @@ pub(crate) fn finish(m: &Value, fallback: MaterialFinish) -> MaterialFinish {
         micro_strength: f(m, "microStrength", 0.0, 1.0, fallback.micro_strength),
         catcher: fallback.catcher,
         shadow_only: fallback.shadow_only,
+        cloth: f(m, "cloth", 0., 1., fallback.cloth),
+        sheen_color: m.get("sheenColor").map_or(fallback.sheen_color, |_| v3(m, "sheenColor", [-1.0; 3]).map(|c| c.clamp(0., 1.))),
+        sheen_roughness: f(m, "sheenRoughness", 0.07, 1., fallback.sheen_roughness),
+        translucency: f(m, "translucency", 0., 1., fallback.translucency),
+        translucency_color: m.get("translucencyColor").map_or(fallback.translucency_color, |_| v3(m, "translucencyColor", [1.0; 3]).map(|c| c.clamp(0., 1.))),
+        fuzz: f(m, "fuzz", 0., 1., fallback.fuzz),
+        wrap: f(m, "wrap", 0., 1., fallback.wrap),
+        cloth_roughness: f(m, "clothRoughness", 0., 1., fallback.cloth_roughness),
     }
 }
 
