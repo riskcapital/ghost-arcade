@@ -1609,21 +1609,26 @@ static SOFTWARE_GPU_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 pub(crate) fn test_gpu() -> Option<TestGpu> {
-    // GA_TEST_DEFAULT_LIMITS=1: run on the portable WebGPU default limits
-    // (the smallest a D3D12/Vulkan software adapter offers), to check a
-    // test or a pass does not lean on the Mac's larger ones.
-    if std::env::var("GA_TEST_DEFAULT_LIMITS").as_deref() == Ok("1") {
-        return test_gpu_with(|adapter| wgpu::Limits { max_texture_array_layers: adapter.limits().max_texture_array_layers, ..wgpu::Limits::default() });
+    // The render core's own limits (`gpu/device.rs` `core_device_limits`):
+    // what every layer meets in the app. GA_TEST_ADAPTER_LIMITS=1 runs on
+    // the adapter's full limits instead (look development only).
+    if std::env::var("GA_TEST_ADAPTER_LIMITS").as_deref() == Ok("1") {
+        return test_gpu_with(wgpu::Adapter::limits);
     }
-    test_gpu_with(wgpu::Adapter::limits)
+    test_gpu_core_limits()
 }
 
 /// A test device with the render core's own limits (`gpu/device.rs`:
 /// wgpu defaults, e.g. 8 storage buffers per stage), not the adapter's:
-/// what a layer meets in the app.
+/// what a layer meets in the app. GA_TEST_DEFAULT_LIMITS=1 keeps the buffer
+/// sizes at the portable defaults too (the smallest a D3D12/Vulkan software
+/// adapter offers).
 #[cfg(test)]
 pub(crate) fn test_gpu_core_limits() -> Option<TestGpu> {
-    test_gpu_with(|adapter| wgpu::Limits { max_texture_array_layers: adapter.limits().max_texture_array_layers, ..wgpu::Limits::default() })
+    if std::env::var("GA_TEST_DEFAULT_LIMITS").as_deref() == Ok("1") {
+        return test_gpu_with(|adapter| wgpu::Limits { max_texture_array_layers: adapter.limits().max_texture_array_layers, ..wgpu::Limits::default() });
+    }
+    test_gpu_with(|adapter| crate::gpu::core_device_limits(&adapter.limits(), 0))
 }
 
 #[cfg(test)]
