@@ -438,19 +438,10 @@ impl RenderState {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Ghost Render Core Device"),
                 required_features: requested_features,
-                required_limits: wgpu::Limits {
-                    // The shared slot array grows toward the device's limit.
-                    max_texture_array_layers: adapter_limits.max_texture_array_layers,
-                    max_binding_array_elements_per_shader_stage:
-                        if source_frame_mode == SourceFrameMode::PerSource { source_frame_bindings as u32 } else { 0 },
-                    // Large outputs (above 4K) need per-pixel storage past the
-                    // 128 MiB default; take what the adapter offers, up to 1 GiB.
-                    max_storage_buffer_binding_size: adapter_limits
-                        .max_storage_buffer_binding_size
-                        .clamp(wgpu::Limits::default().max_storage_buffer_binding_size, 1 << 30),
-                    max_buffer_size: adapter_limits.max_buffer_size.clamp(wgpu::Limits::default().max_buffer_size, 1 << 30),
-                    ..wgpu::Limits::default()
-                },
+                required_limits: core_device_limits(
+                    &adapter_limits,
+                    if source_frame_mode == SourceFrameMode::PerSource { source_frame_bindings as u32 } else { 0 },
+                ),
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 memory_hints: wgpu::MemoryHints::Performance,
                 trace: wgpu::Trace::Off,
@@ -1659,5 +1650,25 @@ mod tests {
         assert_eq!(super::format_adapter_luid(0, 0x0001_2345), "0000000000012345");
         // HighPart is signed in the Windows LUID; keep its bits as they are.
         assert_eq!(super::format_adapter_luid(-1, 0xdead_beef), "ffffffffdeadbeef");
+    }
+}
+
+/// The limits the render core asks its device for: the portable wgpu
+/// defaults (8 storage buffers a stage, for one), except the slot array and
+/// the buffer sizes, which grow toward what the adapter offers. Engine tests
+/// build their device from this too (`ghost_forge::test_gpu`), so a pass that
+/// leans on a Mac's larger limits fails in the tests, not in the app.
+pub(crate) fn core_device_limits(adapter_limits: &wgpu::Limits, slot_bindings: u32) -> wgpu::Limits {
+    wgpu::Limits {
+        // The shared slot array grows toward the device's limit.
+        max_texture_array_layers: adapter_limits.max_texture_array_layers,
+        max_binding_array_elements_per_shader_stage: slot_bindings,
+        // Large outputs (above 4K) need per-pixel storage past the
+        // 128 MiB default; take what the adapter offers, up to 1 GiB.
+        max_storage_buffer_binding_size: adapter_limits
+            .max_storage_buffer_binding_size
+            .clamp(wgpu::Limits::default().max_storage_buffer_binding_size, 1 << 30),
+        max_buffer_size: adapter_limits.max_buffer_size.clamp(wgpu::Limits::default().max_buffer_size, 1 << 30),
+        ..wgpu::Limits::default()
     }
 }

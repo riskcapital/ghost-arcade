@@ -406,15 +406,25 @@ struct Buffers {
     order: wgpu::Buffer,
     /// Lacquer, glass, chrome and lantern meshes, then the filaments.
     meshes: [GpuMesh; 5],
-    group: wgpu::BindGroup,
+    /// One bind group a kernel (`KERNELS`).
+    groups: Vec<wgpu::BindGroup>,
 }
 
+/// Each kernel and the bindings it uses. Every kernel has its own layout so
+/// no stage binds more than the render core's 8 storage buffers
+/// (`gpu/device.rs` asks for the wgpu defaults): shape writes all four
+/// node meshes and reads the sorted order and the node state, which is 8.
+const KERNELS: [(&str, &[u32]); 4] = [
+    ("place", &[0, 1, 2, 4, 5, 6]),
+    ("connect", &[0, 4, 7]),
+    ("shape", &[0, 3, 4, 5, 6, 8, 9, 10, 11]),
+    ("tubes", &[0, 4, 5, 7, 12]),
+];
+
 pub(crate) struct Engine {
-    layout: wgpu::BindGroupLayout,
-    place: wgpu::ComputePipeline,
-    connect: wgpu::ComputePipeline,
-    shape: wgpu::ComputePipeline,
-    tubes: wgpu::ComputePipeline,
+    /// Per kernel, in `KERNELS` order.
+    layouts: Vec<wgpu::BindGroupLayout>,
+    pipelines: Vec<wgpu::ComputePipeline>,
     controls: wgpu::Buffer,
     nodes: wgpu::Buffer,
     tints: wgpu::Buffer,
@@ -438,28 +448,31 @@ impl Engine {
             ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
             count: None,
         };
-        let read = wgpu::BufferBindingType::Storage { read_only: true };
-        let write = wgpu::BufferBindingType::Storage { read_only: false };
-        let mut entries = vec![entry(0, wgpu::BufferBindingType::Uniform), entry(1, read), entry(2, read), entry(3, read)];
-        entries.extend((4..=12).map(|b| entry(b, write)));
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("Volumetric Nodes"), entries: &entries });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("Volumetric Nodes"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let pipeline = |entry: &str| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("Volumetric Nodes"),
-            layout: Some(&pipeline_layout),
-            module: &module,
-            entry_point: Some(entry),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let ty = |binding: u32| match binding {
+            0 => wgpu::BufferBindingType::Uniform,
+            1..=3 => wgpu::BufferBindingType::Storage { read_only: true },
+            _ => wgpu::BufferBindingType::Storage { read_only: false },
+        };
+        let layouts: Vec<_> = KERNELS.iter().map(|(name, bindings)| {
+            let entries: Vec<_> = bindings.iter().map(|&b| entry(b, ty(b))).collect();
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(name), entries: &entries })
+        }).collect();
+        let pipelines = KERNELS.iter().zip(&layouts).map(|((name, _), layout)| {
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("Volumetric Nodes"), bind_group_layouts: &[Some(layout)], immediate_size: 0 });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Volumetric Nodes"),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some(name),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        }).collect();
         let rw = wgpu::BufferUsages::STORAGE;
         let n = u64::from(MAX_NODES);
         Self {
-            place: pipeline("place"),
-            connect: pipeline("connect"),
-            shape: pipeline("shape"),
-            tubes: pipeline("tubes"),
-            layout,
+            layouts,
+            pipelines,
             controls: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Volumetric Nodes controls"),
                 size: std::mem::size_of::<Controls>() as u64,
@@ -515,26 +528,23 @@ impl Engine {
             let homes = storage(device, "Node homes", u64::from(nodes_cap) * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
             let seeds = storage(device, "Node seeds", u64::from(nodes_cap) * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
             let order = storage(device, "Node order", u64::from(nodes_cap) * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Volumetric Nodes"),
-                layout: &self.layout,
-                entries: &[
-                    bind(0, &self.controls),
-                    bind(1, &homes),
-                    bind(2, &seeds),
-                    bind(3, &order),
-                    bind(4, &self.nodes),
-                    bind(5, &self.tints),
-                    bind(6, &self.spins),
-                    bind(7, &self.links),
-                    bind(8, &meshes[0].vertices),
-                    bind(9, &meshes[1].vertices),
-                    bind(10, &meshes[2].vertices),
-                    bind(11, &meshes[3].vertices),
-                    bind(12, &meshes[4].vertices),
-                ],
-            });
-            self.buffers = Some(Buffers { nodes_cap, link_cap, homes, seeds, order, meshes, group });
+            let buffer = |binding: u32| match binding {
+                0 => &self.controls,
+                1 => &homes,
+                2 => &seeds,
+                3 => &order,
+                4 => &self.nodes,
+                5 => &self.tints,
+                6 => &self.spins,
+                7 => &self.links,
+                b => &meshes[(b - 8) as usize].vertices,
+            };
+            let groups = KERNELS.iter().zip(&self.layouts).map(|((name, bindings), layout)| device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(name),
+                layout,
+                entries: &bindings.iter().map(|&b| bind(b, buffer(b))).collect::<Vec<_>>(),
+            })).collect();
+            self.buffers = Some(Buffers { nodes_cap, link_cap, homes, seeds, order, meshes, groups });
         }
         let b = self.buffers.as_mut().expect("node buffers");
         queue.write_buffer(&b.homes, 0, bytemuck::cast_slice(&field.homes));
@@ -588,18 +598,18 @@ impl Engine {
         };
         queue.write_buffer(&self.controls, 0, bytemuck::bytes_of(&controls));
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Volumetric Nodes"), timestamp_writes: None });
-        pass.set_bind_group(0, &b.group, &[]);
-        pass.set_pipeline(&self.place);
-        pass.dispatch_workgroups(self.count.div_ceil(64), 1, 1);
+        let mut run = |k: usize, groups: u32| {
+            pass.set_pipeline(&self.pipelines[k]);
+            pass.set_bind_group(0, &b.groups[k], &[]);
+            pass.dispatch_workgroups(groups, 1, 1);
+        };
+        run(0, self.count.div_ceil(64));
         if per > 0 {
-            pass.set_pipeline(&self.connect);
-            pass.dispatch_workgroups(self.count.div_ceil(64), 1, 1);
+            run(1, self.count.div_ceil(64));
         }
-        pass.set_pipeline(&self.shape);
-        pass.dispatch_workgroups(self.count, 1, 1);
+        run(2, self.count);
         if per > 0 {
-            pass.set_pipeline(&self.tubes);
-            pass.dispatch_workgroups(links_drawn.div_ceil(64), 1, 1);
+            run(3, links_drawn.div_ceil(64));
         }
         drop(pass);
         moved
@@ -675,6 +685,32 @@ mod tests {
             }
         }
         assert!(worst < 2e-3, "loop seam {worst}");
+    }
+
+    /// The app's device (8 storage buffers a stage, `gpu/device.rs`): every
+    /// kernel's layout, pipeline and bind group is valid and a frame runs
+    /// with links, all four materials and filaments.
+    #[test]
+    fn nodes_build_and_run_on_the_render_cores_limits() {
+        let Some(gpu) = super::super::test_gpu_core_limits() else { return };
+        assert_eq!(gpu.device.limits().max_storage_buffers_per_shader_stage, wgpu::Limits::default().max_storage_buffers_per_shader_stage);
+        for (name, bindings) in KERNELS {
+            let storage = bindings.iter().filter(|&&b| b != 0).count() as u32;
+            assert!(storage <= gpu.device.limits().max_storage_buffers_per_shader_stage, "{name} binds {storage} storage buffers");
+        }
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut engine = Engine::new(&gpu.device);
+        let p = Settings::parse(&serde_json::json!({ "count": 120, "glass": 0.3, "chrome": 0.2, "lanterns": 0.1, "connect": 2, "links": 4 }));
+        for k in 0..3 {
+            let mut e = gpu.device.create_command_encoder(&Default::default());
+            engine.update(&gpu.device, &gpu.queue, &mut e, &p, k as f32 / 60.0, 0.0, [0.0, 0.66, 3.7]);
+            gpu.queue.submit([e.finish()]);
+        }
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let scoped = pollster::block_on(scope.pop());
+        assert!(scoped.is_none(), "validation error: {scoped:?}");
+        assert!(gpu.errors.lock().unwrap().is_empty(), "GPU errors: {:?}", gpu.errors.lock().unwrap().first());
+        assert!(engine.buffers.as_ref().unwrap().meshes[4].index_count > 0, "filaments drawn");
     }
 
     #[test]
