@@ -32,11 +32,12 @@ import { forgeRoomParamSchema, ROOM_LOOKS } from '$lib/forge/forgeRoom';
 import { GHOST_GPU_QUALITY_PROFILES, type GhostGpuQualityTier } from './gpuCaps';
 import { WebGPUPlanet, prewarmWebGPUPlanet } from './shaders/webgpuPlanet';
 import { planetControls, planetDefaults, PLANET_LOOKS } from '$lib/forge/planetScene';
+import { volumetricNodesControls, volumetricNodesDefaults, VOLUMETRIC_NODES_LOOKS, randomVolumetricNodes } from '$lib/forge/volumetricNodesScene';
 import { WebGPUPixelParticlesShader, pixelParticlesParamSchema, pixelParticlesParamDefaults } from './shaders/webgpuPixelParticlesShader';
 import { WebGPUFlythroughShader, flythroughParamSchema, flythroughParamDefaults } from './shaders/webgpuFlythroughShader';
 import { WebGPUPointCloudFXShader, pointCloudFXParamSchema, pointCloudFXParamDefaults } from './shaders/webgpuPointCloudFXShader';
 import { WebGPUParticleFieldShader, particleFieldParamSchema, particleFieldParamDefaults } from './shaders/webgpuParticleFieldShader';
-import { WebGPUVolumetricSpheresShader, volumetricSpheresParamSchema, volumetricSpheresParamDefaults } from './shaders/webgpuVolumetricSpheresShader';
+import { WebGPUVolumetricSpheresShader } from './shaders/webgpuVolumetricSpheresShader';
 import { WebGPUInkCloudShader, inkCloudParamSchema, inkCloudParamDefaults } from './shaders/webgpuInkCloudShader';
 // Fluid Smoke removed from catalog — overlapped with Ink Cloud.
 // The shader file remains on disk for now as dead code; can clean up
@@ -164,10 +165,16 @@ const PARTICLE_FIELD_DEF: GpuShaderDef = {
 const VOLUMETRIC_BALLS_DEF: GpuShaderDef = {
   id: 'volumetric-balls',
   label: 'Volumetric Nodes',
-  description: 'A ray-traced node field in a real lit space. Pick the primitive — sphere, cube, rounded box, octahedron, capsule or torus, each solved analytically or by a bounded sphere trace. Neighbors found through a spatial hash grid connect as thin lines or semi-transparent cylinders that sort correctly through each other. A light-space opacity volume gives the key light genuine volumetric shafts that the nodes cast, land on the ground plane and fall across each other, with Henyey-Greenstein haze, GGX + clear-coat materials, environment reflections, contact AO and AgX.',
-  category: 'Generative',
-  paramSchema: volumetricSpheresParamSchema,
-  defaultParams: volumetricSpheresParamDefaults,
+  description: 'A field of glass, chrome, lacquer and glowing lantern nodes joined by light filaments, in a real lit room: a shadowed spot cuts beams through the haze, mist lies on a reflective floor and pulses chase along the filaments with the music. Spheres, boxes, octahedra, capsules or tori, in clusters, orbits, columns, caverns or lattices.',
+  // A Specter on Apparition 3D layers (forge/apparition.ts UPGRADED_SPECTER_IDS).
+  category: APPARITION_CATEGORY,
+  // Drawn by Apparition's nodes producer (forge/volumetricNodesScene.ts); the
+  // old ray-traced shader stays as the browser fallback and reads the same keys.
+  paramSchema: volumetricNodesControls,
+  defaultParams: volumetricNodesDefaults,
+  looks: VOLUMETRIC_NODES_LOOKS,
+  random: randomVolumetricNodes,
+  exactLoop: true,
   needsSource: false,
   create: (device, presentFormat) => new WebGPUVolumetricSpheresShader(device, presentFormat),
   // The real levers here are the node population, how deep the K-hit

@@ -27,6 +27,7 @@ pub(crate) mod interactive_stage;
 pub(crate) mod interactive_glass;
 pub(crate) mod goo;
 pub(crate) mod planet;
+pub(crate) mod nodes;
 pub(crate) mod layer;
 pub(crate) mod lighting;
 pub(crate) mod cavity;

@@ -15,6 +15,16 @@ describe('GPU shaders that became Specters', () => {
     expect(migrateGpuSpecterLayer(media)).toBe(media);
   });
 
+  it('moves an old Volumetric Nodes GPU layer the same way', () => {
+    const old = { id: 'n', type: 'gpu', gpuLayerContent: { shaderId: 'volumetric-balls', params: { layout: 'lattice', marchSteps: 96 } } };
+    const moved = migrateGpuSpecterLayer(old);
+    expect(moved).toMatchObject({ type: 'apparition', gpuLayerContent: { shaderId: 'volumetric-balls', params: { layout: 'lattice', marchSteps: 96 }, specterVersion: 1 } });
+    expect(migrateGpuSpecterLayer(moved)).toBe(moved);
+    expect(specterGroup('volumetric-balls')).toBe('apparition');
+    expect(specterCatalog().filter((s) => s.id === 'volumetric-balls')).toHaveLength(1);
+    expect(specterClip({ shaderId: 'volumetric-balls', lookId: 'neural-bloom' }).gpuLayerContent?.params?.lanternShare).toBe(0.45);
+  });
+
   it('lists Planet once, with the Apparition Specters', () => {
     expect(specterGroup('planet')).toBe('apparition');
     expect(specterCatalog().filter((s) => s.id === 'planet')).toHaveLength(1);

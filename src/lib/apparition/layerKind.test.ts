@@ -33,8 +33,8 @@ beforeAll(async () => {
 
 describe('Apparition 3D is its own layer kind', () => {
   it('sorts Forge Specters, Stages and Studio systems onto Apparition 3D, everything else onto GPU Shader', () => {
-    // Planet is a Specter now (rebuilt on Apparition), under its old id.
-    for (const id of ['forge-mill', 'forge-loom', 'forge-orrery', 'forge-bloom', 'forge-tectonic', 'forge-matter', 'apparition-stage', 'apparition:petal-drift-a1b2', 'planet'])
+    // Planet and Volumetric Nodes are Specters now (rebuilt on Apparition), under their old ids.
+    for (const id of ['forge-mill', 'forge-loom', 'forge-orrery', 'forge-bloom', 'forge-tectonic', 'forge-matter', 'apparition-stage', 'apparition:petal-drift-a1b2', 'planet', 'volumetric-balls'])
       expect(layerTypeForShader(id)).toBe('apparition');
     for (const id of ['particle-field', 'fluid-riders', 'depth-fx', 'smoke-3d'])
       expect(layerTypeForShader(id)).toBe('gpu');

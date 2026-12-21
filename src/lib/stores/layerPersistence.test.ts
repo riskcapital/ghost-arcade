@@ -2494,3 +2494,76 @@ describe('Planet projects from before it became a Specter', () => {
     expect(reopened.gpuLayerContent?.specterVersion).toBe(1);
   });
 });
+
+/**
+ * Volumetric Nodes became a Specter: a project saved with the ray-traced
+ * instrument on a GPU Shader layer, with a VJ clip and a Show block that name
+ * it, opens with the layer on Apparition 3D and everything else as saved.
+ */
+describe('Volumetric Nodes projects from before it became a Specter', () => {
+  it('reopens the old layer, its VJ clip and its Show block on the Specter', async () => {
+    const { nativeGraphParamsForLayer } = await import('../sync/native/graphs');
+    const { vjClipLauncher } = await import('./vjClipLauncher');
+    const { showTimeline } = await import('./showTimeline');
+    const { layerTypeForShader } = await import('../renderer/gpuShaderCatalog');
+    const old = { layout: 'lattice', sphereCount: 300, connectMode: 'line', maxLinks: 6, chaos: 0.9, colorA: [255, 0, 0], cameraZ: 5, rotateY: 45, marchSteps: 96, shadowRes: '80' };
+    const corners = { topLeft: { x: 10, y: 20 }, topRight: { x: 1900, y: 5 }, bottomRight: { x: 1880, y: 1070 }, bottomLeft: { x: 30, y: 1060 } };
+    const mask = { enabled: true, inverted: false, feather: 4, shapes: [{ points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }], closed: true }] };
+    const effects = [{ id: 'fx-1', type: 'brightness', enabled: true, params: { amount: 0.2 } }];
+    const paramAuto = { chaos: { mode: 'lfo', rate: 0.5, depth: 0.3 } };
+    const clip = { id: 'nodes-clip', type: 'gpu', name: 'Nodes', src: '', gpuLayerContent: { shaderId: 'volumetric-balls', params: { ...old, sphereCount: 120 } } };
+    const saved = JSON.parse(JSON.stringify({
+      version: '2.3.0',
+      project: {
+        id: 'nodes-era', name: 'Nodes era', width: 1920, height: 1080,
+        layers: [{
+          ...types.createLayer('legacy-nodes', 'Nodes', 'gpu'),
+          opacity: 0.7, blendMode: 'add', corners, mask, effects,
+          gpuLayerContent: { shaderId: 'volumetric-balls', params: old, lookId: 'none', paramAuto },
+        }],
+        showTimeline: { activeDoc: 'timeline', timeline: { layerTracks: [{ id: 'row-1', layerId: 'legacy-nodes', layerName: 'Nodes',
+          clips: [{ id: 'block-1', startTime: 4, duration: 8, media: { kind: 'layer', name: 'Nodes', src: '' } }] }] } },
+      },
+      vjClipLauncher: {
+        numLayers: 1, numColumns: 1, activeBlockId: 'main',
+        blocks: [{ id: 'main', name: 'Main', clipGrid: [[clip]], bankBClipGrid: [[null]] }],
+        layerStates: [{ opacity: 1, blendMode: 'normal', effects: [], activeColumn: 0, activeClip: clip }],
+      },
+    }));
+    const before = JSON.stringify(saved);
+    expect(layers.project.importProject(saved)).toBe(true);
+    // The file as read is untouched: it changes only when the person saves.
+    expect(JSON.stringify(saved)).toBe(before);
+    const loaded = get(layers.project).layers;
+    const layer = loaded.find((l) => l.id === 'legacy-nodes')!;
+    expect(layer.type).toBe('apparition');
+    expect(layer.opacity).toBe(0.7);
+    expect(layer.blendMode).toBe('add');
+    expect(layer.corners).toMatchObject(corners);
+    expect(layer.mask?.shapes).toHaveLength(1);
+    expect(layer.effects.map((e) => e.id)).toEqual(['fx-1']);
+    expect(layer.gpuLayerContent?.params).toMatchObject(old);
+    expect(layer.gpuLayerContent?.paramAuto).toMatchObject(paramAuto);
+    expect(layer.gpuLayerContent?.specterVersion).toBe(1);
+    // The core draws it as the Specter, from the old settings.
+    const scene = nativeGraphParamsForLayer(layer, 'forge', undefined, loaded).forge;
+    const nodes = scene.producers.find((p: any) => p.kind === 'nodes');
+    expect(nodes).toMatchObject({ layout: 4, count: 300, connect: 1, links: 6, chaos: 0.9, colorA: [1, 0, 0] });
+    expect(scene.camera.position[0]).toBeCloseTo(-5 * Math.cos(10 * Math.PI / 180) * Math.sin(45 * Math.PI / 180));
+    // The VJ clip keeps its content and fires on an Apparition 3D layer.
+    const vj = get(vjClipLauncher);
+    expect(vj.clipGrid[0][0]).toMatchObject({ type: 'gpu', gpuLayerContent: { shaderId: 'volumetric-balls', params: { sphereCount: 120 } } });
+    expect(layerTypeForShader(vj.clipGrid[0][0]!.gpuLayerContent?.shaderId)).toBe('apparition');
+    // The Timeline block still plays on the same layer (the show opens a microtask later).
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const row = get(showTimeline).layerTracks.find((t) => t.layerId === 'legacy-nodes')!;
+    expect(row.clips.map((c) => [c.id, c.startTime, c.duration])).toEqual([['block-1', 4, 8]]);
+    // Saved and opened again: the same layer, no second migration.
+    const again = JSON.parse(JSON.stringify(layers.project.exportProject()));
+    expect(layers.project.importProject(again)).toBe(true);
+    const reopened = get(layers.project).layers.find((l) => l.id === 'legacy-nodes')!;
+    expect(reopened.type).toBe('apparition');
+    expect(reopened.gpuLayerContent?.specterVersion).toBe(1);
+    expect(reopened.gpuLayerContent?.params).toMatchObject(old);
+  });
+});

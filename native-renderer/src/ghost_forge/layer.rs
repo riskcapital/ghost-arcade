@@ -113,6 +113,8 @@ pub(crate) enum Producer {
     Goo(Box<super::goo::Settings>),
     /// A world traced per pixel: surface, weather, air, rings, moons and sky (`planet.rs`).
     Planet(Box<super::planet::Settings>),
+    /// Volumetric Nodes: glass, chrome, lacquer and lantern nodes joined by filaments (`nodes.rs`).
+    Nodes(Box<super::nodes::Settings>),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
     /// shatters the cloud from `origin` (cloud units) and it springs back
     /// within `look.bar` seconds. `impulse_age` pins the time since the
@@ -365,6 +367,7 @@ impl Producer {
             "mercurial" => Producer::Mercurial(super::mercurial::Settings::parse(v)),
             "goo" => Producer::Goo(Box::new(super::goo::Settings::parse(v))),
             "planet" => Producer::Planet(Box::new(super::planet::Settings::parse(v))),
+            "nodes" => Producer::Nodes(Box::new(super::nodes::Settings::parse(v))),
             "loom" => Producer::Loom(super::loom::Settings {
                 speed: f(v,"speed",0.,3.,0.9), tension: f(v,"tension",0.,1.,0.2),
                 memory: f(v,"memory",0.,1.,0.45), audio: f(v,"audio",0.,4.,1.5),
@@ -1173,6 +1176,7 @@ pub(crate) struct ForgeLayer {
     interactive: Option<super::interactive_stage::Engine>,
     goo: Option<super::goo::Engine>,
     planet: Option<super::planet::Engine>,
+    nodes: Option<super::nodes::Engine>,
     /// The picture riding a goo: a layer's current frame (`gooSource`).
     pub(crate) goo_frame: Option<wgpu::TextureView>,
     /// The 2D passes over the finished picture, and the picture they may read (`post.picture`).
@@ -1309,6 +1313,7 @@ impl ForgeLayer {
             interactive: None,
             goo: None,
             planet: None,
+            nodes: None,
             goo_frame: None,
             post: None,
             post_picture: None,
@@ -2061,6 +2066,18 @@ impl ForgeLayer {
                 meshes.push(MeshDraw {mesh,model,prev_model:model,material,casts_shadow,look:None,texture:None});
             }
         } else { self.loom = None; }
+        // Volumetric Nodes: the field's meshes, and its camera when it spins about X or Z.
+        let mut nodes_camera = None;
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Nodes(p) = p { Some(p) } else { None }) {
+            let engine = self.nodes.get_or_insert_with(|| super::nodes::Engine::new(device));
+            let eye = loop_camera(desc.camera, desc.motion, desc.loop_camera, time, desc.loop_period).position;
+            if let Some((position, roll)) = engine.update(device, queue, encoder, p, time, desc.loop_period, eye) {
+                nodes_camera = Some(Camera { position, target: [0.0; 3], roll, ..desc.camera });
+            }
+            meshes.extend(engine.draws(p));
+        } else {
+            self.nodes = None;
+        }
         // Map Blocks: the camera and key are solved from the wall itself.
         let mut blocks_camera = None;
         let mut blocks_alpha = false;
@@ -2261,8 +2278,8 @@ impl ForgeLayer {
             self.prev_lamps = lamps;
             self.prev_time = time;
         }
-        let mut camera = blocks_camera.or(interactive_camera).or(mercurial_camera).or(creative_camera).unwrap_or_else(|| loop_camera(desc.camera, desc.motion, desc.loop_camera, time, desc.loop_period));
-        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && interactive_camera.is_none() && mercurial_camera.is_none() && creative_camera.is_none() && (desc.loop_period <= 0.0 || desc.loop_camera == LoopCamera::Scene)) {
+        let mut camera = blocks_camera.or(interactive_camera).or(mercurial_camera).or(creative_camera).or(nodes_camera).unwrap_or_else(|| loop_camera(desc.camera, desc.motion, desc.loop_camera, time, desc.loop_period));
+        if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && interactive_camera.is_none() && mercurial_camera.is_none() && creative_camera.is_none() && nodes_camera.is_none() && (desc.loop_period <= 0.0 || desc.loop_camera == LoopCamera::Scene)) {
             let lamps: Vec<[f32; 3]> = lights.iter().map(|l| l.position).collect();
             let dt = if self.prev.is_some() { frame_dt } else { 0.0 };
             camera = rig.apply(camera, time, &lamps, &mut self.rig_focus, dt);

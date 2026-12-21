@@ -464,6 +464,14 @@
     recordDiscreteAction();
   }
 
+  /** Random: a fresh setting over the defaults; the layer's effects stay. */
+  function applyRandom() {
+    if (!layerId || !shaderDef?.random) return;
+    project.updateGPULayerParams(layerId, { ...shaderDef.defaultParams, ...shaderDef.random() });
+    project.updateGPULayerContent(layerId, { lookId: 'random', lookLabel: 'Random' });
+    recordDiscreteAction();
+  }
+
   /** A pad drag: the pointer's place over the pad sets both its sliders. */
   function padTo(p: Extract<ParamControl, { kind: 'pad' }>, e: PointerEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -528,6 +536,9 @@
         {#each shaderDef.looks as look (look.id)}
           <button class="look-btn" onclick={() => applyLook(look)} title={look.label}>{look.label}</button>
         {/each}
+        {#if shaderDef.random}
+          <button class="look-btn" onclick={applyRandom} title="A new random setting">Random</button>
+        {/if}
       </div>
     {/if}
     <!-- Preset and loop export share one row of equal buttons. -->

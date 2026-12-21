@@ -196,6 +196,8 @@ export interface GpuShaderDef {
   /** One-click starting points: params to set and, optionally, the layer's
    *  whole effect stack (replaced) — shown as buttons above the controls. */
   looks?: GpuShaderLook[];
+  /** A fresh random setting (params over the defaults), offered beside the looks. */
+  random?: () => Record<string, unknown>;
   /** Convenience: derived from paramSchema by gpuShaderCatalog at
    *  registration time. Saves the runner from re-walking the
    *  schema every frame. */

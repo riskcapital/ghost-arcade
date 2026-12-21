@@ -1,5 +1,5 @@
 import { referencedMediaModels } from '$lib/apparition/studio/mediaSources';
-import { isApparitionShaderId as isBuiltinApparition } from '../forge/apparition';
+import { isApparitionShaderId as isBuiltinApparition, isUpgradedSpecterId } from '../forge/apparition';
 import { hasShaderContent } from '$lib/types';
 import { engineDate } from '../recording/renderClock';
 import { liveEmittersFor, liveSplatPointer } from '../control/liveEmitters';
@@ -2379,9 +2379,9 @@ export class NativeRendererSync {
       // A build without the engine draws nothing for them (the layer keeps its settings).
       return apparitionAvailable() && this.supportsNativeGraphRoute('forge') ? this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled) : null;
     }
-    // Planet: Apparition traces the world (forge/planetScene.ts); a build
-    // without the engine keeps the old single-pass graph.
-    if (normalizedShaderId === 'planet' && apparitionAvailable() && this.supportsNativeGraphRoute('forge')) {
+    // GPU shaders rebuilt as Specters (Planet, Volumetric Nodes): Apparition
+    // draws them; a build without the engine keeps the old graph.
+    if (isUpgradedSpecterId(normalizedShaderId) && apparitionAvailable() && this.supportsNativeGraphRoute('forge')) {
       return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
     }
     let kind: NativeGraphRouteKind | null = null;
