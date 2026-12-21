@@ -3,6 +3,8 @@ import type { GraphTemplate, buildGraph } from './templates';
 import type { MeshMaterial } from '../schema';
 import { clothFinish, type ClothFabric, type ClothWeave } from '../../forge/apparitionLook';
 
+import { textileWorlds } from './textileWorlds';
+
 type RGB = [number, number, number];
 /** The Cloth material node's settings over a fabric (1 = as made). */
 type Hand = {
@@ -22,12 +24,19 @@ type Cut = {
   /** A weave other than the fabric's own. */
   weave?: ClothWeave;
   hand?: Hand;
+  glow?: number;
+  shadow?: boolean;
+  span?: number;
   count: number;
   steps: number;
   lanes: number;
   pattern: string;
 };
-type Design = {
+type PerformanceControl =
+  | string
+  | { label: string; max: number; initial: number; toggle?: false }
+  | { label: string; toggle: true; initial: 0 | 1 };
+export type Design = {
   id: string;
   label: string;
   description: string;
@@ -36,6 +45,18 @@ type Design = {
   wind: string;
   distance: number;
   cuts: Cut[];
+  stage?: {
+    key: number;
+    rim: number;
+    rimColor: RGB;
+    haze: number;
+    exposure: number;
+    bloom: number;
+    lens?: number;
+    fly?: boolean;
+    speed: number;
+    macros: [PerformanceControl, PerformanceControl, PerformanceControl];
+  };
 };
 
 // Flounces and flyaways evaluate the same moving hem. The root samples
@@ -490,7 +511,7 @@ const robes: Design = {
   ],
 };
 
-const collection = [spiral, bloom, ribs, quilt, blades, robes];
+const collection = [spiral, bloom, ribs, quilt, blades, robes, ...textileWorlds];
 
 /** Weave depth: the dye shows the yarn at close range. */
 const DEPTH = 0.94;
@@ -506,7 +527,7 @@ function surface(cut: Cut): MeshMaterial {
     ...(cut.weave ? { pattern: cut.weave } : {}),
     ...(sheenColor ? { sheenColor: sheenColor.map((x) => Math.pow(x / 255, 2.2)) as RGB } : {}),
   });
-  return { ...base, finish: finish as MeshMaterial['finish'] };
+  return { ...base, glow: cut.glow ?? 0, finish: finish as MeshMaterial['finish'] };
 }
 const settings = (d: Design): ParamDef[] => [
   { key: 'span', label: 'Scale', kind: 'number', min: 0.4, max: 1.8, step: 0.01, default: 1 },
@@ -519,12 +540,23 @@ const settings = (d: Design): ParamDef[] => [
     min: -2,
     max: 2,
     step: 0.01,
-    default: d === robes ? 0.94 : 0.59,
+    default: d.stage?.speed ?? (d === robes ? 0.94 : 0.59),
   },
   { key: 'drive', label: 'Audio response', kind: 'number', min: 0, max: 2, step: 0.01, default: 0.94 },
   { key: 'cold', label: 'Ground dye', kind: 'color', default: d.dyes[0] },
   { key: 'hot', label: 'Second dye', kind: 'color', default: d.dyes[1] },
   { key: 'trim', label: 'Accent dye', kind: 'color', default: d.dyes[2] },
+  ...(d.stage?.macros.map(
+    (control, i): ParamDef => ({
+      key: 'performance' + i,
+      label: typeof control === 'string' ? control : control.label,
+      kind: 'number',
+      min: 0,
+      max: typeof control === 'string' || control.toggle ? 1 : control.max,
+      step: typeof control === 'string' ? 0.01 : 1,
+      default: typeof control === 'string' ? [0.68, 0.65, 0.72][i] : control.initial,
+    }),
+  ) ?? []),
 ];
 
 export const TEXTILE_NODES: NodeDef[] = collection.map((d): NodeDef => {
@@ -552,8 +584,15 @@ export const TEXTILE_NODES: NodeDef[] = collection.map((d): NodeDef => {
       ...settings(d),
     ],
     shape: (c) => {
-      const { count, steps, lanes } = cut(c.v('cut'));
-      return { kind: 'strip', maxStrips: count, steps, lanes, castsShadow: true };
+      const { count, steps, lanes, span, shadow = true } = cut(c.v('cut'));
+      return {
+        kind: 'strip',
+        maxStrips: count,
+        steps,
+        lanes,
+        castsShadow: shadow,
+        ...(d.stage?.fly ? { span: 128 } : span ? { span } : {}),
+      };
     },
     strand: (c) => `let clock = u.phase*${c.n('speed')};
     let detail = ${c.n('detail')};
@@ -566,8 +605,15 @@ export const TEXTILE_NODES: NodeDef[] = collection.map((d): NodeDef => {
     let id = f32(strip);
     let rand = hashU(strip+127u);
     let v = panelV;
-    let x = v*2.-1.;${cut(c.v('cut')).pattern}
-    s.p = vec3f(0.,1.1,0.)+s.p*${c.n('span')};
+    let x = v*2.-1.;${
+      d.stage
+        ? `
+    let macroA = ${c.n('performance0')};
+    let macroB = ${c.n('performance1')};
+    let macroC = ${c.n('performance2')};`
+        : ''
+    }${cut(c.v('cut')).pattern}
+    s.p = vec3f(0.,1.1,0.)+s.p*${d.stage?.fly ? `vec3f(${c.n('span')},${c.n('span')},1.)` : c.n('span')};
     s.root = vec3f(0.,1.1,0.);
     s.dir = normalize(s.p-s.root+vec3f(0.,.00001,0.));`,
   };
@@ -583,6 +629,13 @@ export function textileSeries(build: typeof buildGraph): GraphTemplate[] {
       const links: Parameters<typeof build>[3] = [];
       for (const p of settings(d)) {
         const color = p.kind === 'color';
+        // Like the city's floor switch, a layer checkbox drives a scalar
+        // socket so the same signal can also come from a graph or MIDI.
+        const macro = d.stage?.macros.find((_, i) => p.key === 'performance' + i);
+        if (macro && typeof macro !== 'string' && macro.toggle) {
+          specs.push([p.key, 'toggleControl', { name: p.label, group: 'Shape', default: Boolean(p.default) }]);
+          continue;
+        }
         specs.push([
           p.key,
           color ? 'colorControl' : 'expose',
@@ -590,6 +643,7 @@ export function textileSeries(build: typeof buildGraph): GraphTemplate[] {
             name: p.label,
             group: color ? 'Color' : ['speed', 'drive', 'wind'].includes(p.key) ? 'Motion' : 'Shape',
             default: p.default,
+            ...(p.step === 1 ? { step: 1 } : {}),
             ...(p.kind === 'number' ? { min: p.min!, max: p.max! } : {}),
           },
         ]);
@@ -620,17 +674,14 @@ export function textileSeries(build: typeof buildGraph): GraphTemplate[] {
                   albedo: [255, 255, 255],
                   depth: DEPTH,
                   pattern: cut.weave ?? 'fabric',
+                  ...(cut.glow ? { glow: cut.glow } : {}),
                   ...cut.hand,
                 },
               ],
           [part + 'Dress', 'dressForm'],
         );
         for (const p of settings(d)) links.push([p.key, part + '.' + p.key]);
-        links.push(
-          [part, part + 'Dress.in'],
-          [part + 'Mat', part + 'Dress.material'],
-          [part + 'Dress', 'out.forms'],
-        );
+        links.push([part, part + 'Dress.in'], [part + 'Mat', part + 'Dress.material'], [part + 'Dress', 'out.forms']);
       });
       specs.push(
         [
@@ -639,9 +690,9 @@ export function textileSeries(build: typeof buildGraph): GraphTemplate[] {
           {
             x: -2.55,
             y: d === bloom ? 3.1 : 4.25,
-            z: d === bloom ? 3.5 : 2.36,
+            z: d.stage?.fly ? 3.25 : d === bloom ? 3.5 : 2.36,
             angle: 1.25,
-            intensity: d === robes ? 372 : d === bloom ? 194 : d === quilt ? 170 : 211,
+            intensity: d.stage?.key ?? (d === robes ? 372 : d === bloom ? 194 : d === quilt ? 170 : 211),
             softness: 3.2,
             color: [255, 239, 220],
           },
@@ -650,8 +701,8 @@ export function textileSeries(build: typeof buildGraph): GraphTemplate[] {
           'rim',
           'rimLight',
           {
-            color: d === robes ? [91, 221, 255] : [255, 222, 199],
-            intensity: d === robes ? 550 : d === bloom ? 118 : 157,
+            color: d.stage?.rimColor ?? (d === robes ? [91, 221, 255] : [255, 222, 199]),
+            intensity: d.stage?.rim ?? (d === robes ? 550 : d === bloom ? 118 : 157),
           },
         ],
         [
@@ -660,18 +711,32 @@ export function textileSeries(build: typeof buildGraph): GraphTemplate[] {
           {
             distance: d.distance,
             orbit: 0,
-            lens: 36,
+            lens: d.stage?.lens ?? 36,
             targetY: 1.1,
             height: 0,
             focus: d.distance - 0.31,
-            fStop: 5.6,
-            bloom: 0.009,
-            exposure: d === robes ? 0.63 : 0.72,
+            fStop: d.stage?.fly ? 16 : d.stage ? 6.3 : 5.6,
+            bloom: d.stage?.bloom ?? 0.009,
+            exposure: d.stage?.exposure ?? (d === robes ? 0.63 : 0.72),
           },
         ],
-        ['env', 'environment', { kind: 'studio', vignette: 0.16, caustics: 'off', streak: 0 }],
+        [
+          'env',
+          'environment',
+          {
+            kind: 'studio',
+            vignette: 0.16,
+            caustics: 'off',
+            streak: 0,
+            ...(d.stage ? { ssr: 0, dispersion: 0.001 } : {}),
+          },
+        ],
         ['out', 'output'],
       );
+      if (d.stage) {
+        specs.push(['haze', 'smoke', { haze: d.stage.haze }]);
+        links.push(['haze', 'out.smoke']);
+      }
       links.push(['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera'], ['env', 'out.environment']);
       return build(d.id, d.label, specs, links, d.description);
     },

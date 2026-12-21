@@ -1,0 +1,385 @@
+{
+  "schemaVersion": 1,
+  "id": "shrine-of-air",
+  "label": "Shrine of Air",
+  "author": "",
+  "description": "Vermilion silk spirals around a faceless robe as the pleats unfold over a moonlit range of black felt.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Shrine of Air",
+      "kind": "strip",
+      "maxStrips": 12,
+      "steps": 104,
+      "lanes": 29,
+      "count": 12,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0,
+        "finish": {
+          "cloth": 0.26949999999999996,
+          "sheenRoughness": 0.7,
+          "fuzz": 0.3,
+          "wrap": 0.35,
+          "translucency": 0.25,
+          "microPattern": "plain",
+          "microStrength": 0.8676923076923077,
+          "microScale": 21.27659574468085,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Shrine of Air",
+      "kind": "strip",
+      "maxStrips": 72,
+      "steps": 96,
+      "lanes": 17,
+      "count": 72,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0,
+        "finish": {
+          "cloth": 0.56,
+          "sheenRoughness": 0.444,
+          "fuzz": 0.2,
+          "wrap": 0.041999999999999996,
+          "clothRoughness": 1,
+          "microPattern": "corduroy",
+          "microStrength": 1,
+          "microScale": 10.19108280254777,
+          "translucency": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Shrine of Air",
+      "kind": "strip",
+      "maxStrips": 102,
+      "steps": 192,
+      "lanes": 9,
+      "count": 102,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0.14,
+        "finish": {
+          "cloth": 0.3105,
+          "sheenRoughness": 0.3,
+          "translucency": 0.4,
+          "wrap": 0.3,
+          "anisotropy": 0.8690000000000001,
+          "clothRoughness": 0.4,
+          "microPattern": "plain",
+          "microStrength": 0.28923076923076924,
+          "microScale": 90,
+          "fuzz": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Shrine of Air",
+      "kind": "strip",
+      "maxStrips": 10,
+      "steps": 192,
+      "lanes": 14,
+      "count": 10,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0.27,
+        "finish": {
+          "cloth": 0.17600000000000002,
+          "sheenRoughness": 0.85,
+          "fuzz": 0.25200000000000006,
+          "wrap": 0.3,
+          "translucency": 0.0048,
+          "microPattern": "felt",
+          "microStrength": 1,
+          "microScale": 16,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Shrine of Air",
+      "kind": "strip",
+      "maxStrips": 52,
+      "steps": 174,
+      "lanes": 15,
+      "count": 52,
+      "castsShadow": false,
+      "span": 90,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0.86,
+        "finish": {
+          "cloth": 0.126,
+          "sheenRoughness": 0.3,
+          "translucency": 0.2,
+          "wrap": 0.2,
+          "anisotropy": 0.7,
+          "clothRoughness": 0.36,
+          "microPattern": "satin",
+          "microStrength": 0.36153846153846153,
+          "microScale": 48,
+          "fuzz": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.4,
+      "max": 1.8,
+      "step": 0.006999999999999999,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "unfurl",
+      "label": "Unfurl",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.54
+    },
+    {
+      "kind": "slider",
+      "key": "crosswind",
+      "label": "Crosswind",
+      "group": "Motion",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.65
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.99
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.94
+    },
+    {
+      "kind": "color",
+      "key": "groundDye",
+      "label": "Ground dye",
+      "group": "Color",
+      "default": [
+        7,
+        9,
+        29
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "secondDye",
+      "label": "Second dye",
+      "group": "Color",
+      "default": [
+        29,
+        100,
+        135
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "accentDye",
+      "label": "Accent dye",
+      "group": "Color",
+      "default": [
+        244,
+        36,
+        12
+      ]
+    },
+    {
+      "kind": "slider",
+      "key": "trainLength",
+      "label": "Train length",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.68
+    },
+    {
+      "kind": "slider",
+      "key": "sashLength",
+      "label": "Sash length",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.65
+    },
+    {
+      "kind": "slider",
+      "key": "sashCount",
+      "label": "Sash count",
+      "group": "Shape",
+      "min": 0,
+      "max": 96,
+      "step": 1,
+      "default": 18
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 5.76,
+      "height": 0,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 36,
+      "focus": 5.45,
+      "fStop": 6.3
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 8
+    },
+    "lights": [
+      {
+        "position": [
+          -2.55,
+          4.25,
+          2.36
+        ],
+        "color": [
+          1,
+          0.8671355375209047,
+          0.7226724536002546
+        ],
+        "intensity": 217,
+        "angle": 1.25,
+        "softness": 3.2
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.03423020656508195,
+          0.6320426176206414,
+          1
+        ],
+        "intensity": 946,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.007
+    },
+    "optics": {
+      "bloom": 0.037,
+      "exposure": 0.74,
+      "ssr": 0,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0,
+      "dispersion": 0.001,
+      "vignette": 0.16,
+      "shutter": 0
+    }
+  }
+}

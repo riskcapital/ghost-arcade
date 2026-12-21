@@ -182,7 +182,12 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
       let max = Number(v.max ?? 1);
       if (!(max > min)) [min, max] = [Math.min(min, max), Math.max(min, max) + 1];
       const def = Math.min(max, Math.max(min, Number(v.default ?? min)));
-      controls.push({ kind: 'slider', key, label: name, group, min, max, step: Math.max((max - min) / 200, 0.0001), default: def });
+      // A graph may explicitly step a count in whole items. Keep continuous
+      // controls at the usual 200 divisions if no increment was supplied.
+      const step = typeof v.step === 'number' && Number.isFinite(v.step) && v.step > 0
+        ? Math.min(max - min, v.step)
+        : Math.max((max - min) / 200, 0.0001);
+      controls.push({ kind: 'slider', key, label: name, group, min, max, step, default: def });
     }
   }
   if (controls.length > PARAM_SLOTS) issues.push({ message: `${controls.length} controls; a system can expose ${PARAM_SLOTS}` });

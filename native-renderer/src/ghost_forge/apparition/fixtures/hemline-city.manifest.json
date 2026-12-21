@@ -1,0 +1,466 @@
+{
+  "schemaVersion": 1,
+  "id": "hemline-city",
+  "label": "Hemline City",
+  "author": "",
+  "description": "Ride the zip down a boulevard of quilted high-rises. A silk eclipse pulls the sky into folds above the glowing windows.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Hemline City",
+      "kind": "strip",
+      "maxStrips": 180,
+      "steps": 48,
+      "lanes": 33,
+      "count": 180,
+      "castsShadow": true,
+      "span": 128,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0.17,
+        "finish": {
+          "cloth": 0.11699999999999999,
+          "sheenRoughness": 0.6,
+          "fuzz": 0.205,
+          "wrap": 0.2,
+          "anisotropy": 0.1,
+          "microPattern": "denim",
+          "microStrength": 1,
+          "microScale": 7.2727272727272725,
+          "translucency": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Hemline City",
+      "kind": "strip",
+      "maxStrips": 2160,
+      "steps": 48,
+      "lanes": 3,
+      "count": 2160,
+      "castsShadow": false,
+      "span": 128,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 4.42,
+        "finish": {
+          "cloth": 0.45,
+          "sheenRoughness": 0.3,
+          "translucency": 0.4,
+          "wrap": 0.3,
+          "anisotropy": 0.55,
+          "clothRoughness": 0.4,
+          "microPattern": "plain",
+          "microStrength": 0.28923076923076924,
+          "microScale": 90,
+          "fuzz": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Hemline City",
+      "kind": "strip",
+      "maxStrips": 21,
+      "steps": 192,
+      "lanes": 9,
+      "count": 21,
+      "castsShadow": true,
+      "span": 128,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0.16,
+        "finish": {
+          "cloth": 1,
+          "sheenRoughness": 0.3,
+          "fuzz": 0.2,
+          "wrap": 0.12,
+          "clothRoughness": 1,
+          "microPattern": "corduroy",
+          "microStrength": 1,
+          "microScale": 16,
+          "translucency": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Hemline City",
+      "kind": "strip",
+      "maxStrips": 216,
+      "steps": 20,
+      "lanes": 7,
+      "count": 216,
+      "castsShadow": true,
+      "span": 128,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 1.16,
+        "finish": {
+          "cloth": 0.3,
+          "sheenRoughness": 0.3,
+          "translucency": 0.2,
+          "wrap": 0.2,
+          "anisotropy": 0.7,
+          "clothRoughness": 0.36,
+          "microPattern": "satin",
+          "microStrength": 0.36153846153846153,
+          "microScale": 48,
+          "fuzz": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Hemline City",
+      "kind": "strip",
+      "maxStrips": 180,
+      "steps": 24,
+      "lanes": 15,
+      "count": 180,
+      "castsShadow": true,
+      "span": 128,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0.49,
+        "finish": {
+          "cloth": 0.2205,
+          "sheenRoughness": 0.3,
+          "translucency": 0.4,
+          "wrap": 0.3,
+          "anisotropy": 0.55,
+          "clothRoughness": 0.4,
+          "microPattern": "plain",
+          "microStrength": 0.28923076923076924,
+          "microScale": 90,
+          "fuzz": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Hemline City",
+      "kind": "strip",
+      "maxStrips": 20,
+      "steps": 128,
+      "lanes": 11,
+      "count": 20,
+      "castsShadow": false,
+      "span": 128,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 2.18,
+        "finish": {
+          "cloth": 0.55,
+          "sheenRoughness": 0.85,
+          "fuzz": 0.45,
+          "wrap": 0.3,
+          "translucency": 0.04,
+          "microPattern": "felt",
+          "microStrength": 1,
+          "microScale": 16,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Hemline City",
+      "kind": "strip",
+      "maxStrips": 60,
+      "steps": 110,
+      "lanes": 15,
+      "count": 60,
+      "castsShadow": false,
+      "span": 128,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 1.24,
+        "finish": {
+          "cloth": 0.2115,
+          "sheenRoughness": 0.3,
+          "translucency": 0.4,
+          "wrap": 0.3,
+          "anisotropy": 0.8415000000000001,
+          "clothRoughness": 0.4,
+          "microPattern": "plain",
+          "microStrength": 0.28923076923076924,
+          "microScale": 90,
+          "fuzz": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.4,
+      "max": 1.8,
+      "step": 0.006999999999999999,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "towerHeight",
+      "label": "Tower height",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.54
+    },
+    {
+      "kind": "slider",
+      "key": "skyVortex",
+      "label": "Sky vortex",
+      "group": "Motion",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.65
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.96
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.94
+    },
+    {
+      "kind": "color",
+      "key": "groundDye",
+      "label": "Ground dye",
+      "group": "Color",
+      "default": [
+        10,
+        24,
+        68
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "secondDye",
+      "label": "Second dye",
+      "group": "Color",
+      "default": [
+        104,
+        22,
+        77
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "accentDye",
+      "label": "Accent dye",
+      "group": "Color",
+      "default": [
+        255,
+        131,
+        27
+      ]
+    },
+    {
+      "kind": "slider",
+      "key": "flightHeight",
+      "label": "Flight height",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.68
+    },
+    {
+      "kind": "slider",
+      "key": "windowLights",
+      "label": "Window lights",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.65
+    },
+    {
+      "kind": "slider",
+      "key": "zipWidth",
+      "label": "Zip width",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.72
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 3.3,
+      "height": 0,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 25,
+      "focus": 2.9899999999999998,
+      "fStop": 16
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 8
+    },
+    "lights": [
+      {
+        "position": [
+          -2.55,
+          4.25,
+          3.25
+        ],
+        "color": [
+          1,
+          0.8671355375209047,
+          0.7226724536002546
+        ],
+        "intensity": 181,
+        "angle": 1.25,
+        "softness": 3.2
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.010397802292555288,
+          0.2932161491323746,
+          1
+        ],
+        "intensity": 138,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.006
+    },
+    "optics": {
+      "bloom": 0.074,
+      "exposure": 0.76,
+      "ssr": 0,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0,
+      "dispersion": 0.001,
+      "vignette": 0.16,
+      "shutter": 0
+    }
+  }
+}

@@ -1,0 +1,348 @@
+{
+  "schemaVersion": 1,
+  "id": "marigold-radio",
+  "label": "Marigold Radio",
+  "author": "",
+  "description": "Fly between giant embroidered flowers and candy-striped hills under a pleated, blinking sun.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Marigold Radio",
+      "kind": "strip",
+      "maxStrips": 84,
+      "steps": 156,
+      "lanes": 11,
+      "count": 84,
+      "castsShadow": true,
+      "span": 128,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0.097,
+        "finish": {
+          "cloth": 0.29700000000000004,
+          "sheenRoughness": 0.85,
+          "fuzz": 0.5850000000000001,
+          "wrap": 0.3,
+          "translucency": 0.04,
+          "microPattern": "felt",
+          "microStrength": 1,
+          "microScale": 16,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Marigold Radio",
+      "kind": "strip",
+      "maxStrips": 69,
+      "steps": 144,
+      "lanes": 19,
+      "count": 69,
+      "castsShadow": false,
+      "span": 128,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 1.16,
+        "finish": {
+          "cloth": 0.14400000000000002,
+          "sheenRoughness": 0.3,
+          "translucency": 0.4,
+          "wrap": 0.3,
+          "anisotropy": 0.55,
+          "clothRoughness": 0.4,
+          "microPattern": "plain",
+          "microStrength": 0.28923076923076924,
+          "microScale": 90,
+          "fuzz": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Marigold Radio",
+      "kind": "strip",
+      "maxStrips": 70,
+      "steps": 128,
+      "lanes": 13,
+      "count": 70,
+      "castsShadow": false,
+      "span": 128,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0.68,
+        "finish": {
+          "cloth": 0.7,
+          "sheenRoughness": 0.7,
+          "fuzz": 0.6,
+          "wrap": 0.32,
+          "translucency": 0.08,
+          "microPattern": "felt",
+          "microStrength": 1,
+          "microScale": 11,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Marigold Radio",
+      "kind": "strip",
+      "maxStrips": 480,
+      "steps": 25,
+      "lanes": 11,
+      "count": 480,
+      "castsShadow": true,
+      "span": 128,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0.32,
+        "finish": {
+          "cloth": 0.53,
+          "sheenRoughness": 0.3,
+          "fuzz": 0.18200000000000002,
+          "wrap": 0.12,
+          "clothRoughness": 1,
+          "translucency": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.4,
+      "max": 1.8,
+      "step": 0.006999999999999999,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "hillHeight",
+      "label": "Hill height",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.54
+    },
+    {
+      "kind": "slider",
+      "key": "petalSwing",
+      "label": "Petal swing",
+      "group": "Motion",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.65
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.92
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.94
+    },
+    {
+      "kind": "color",
+      "key": "groundDye",
+      "label": "Ground dye",
+      "group": "Color",
+      "default": [
+        19,
+        23,
+        104
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "secondDye",
+      "label": "Second dye",
+      "group": "Color",
+      "default": [
+        249,
+        24,
+        107
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "accentDye",
+      "label": "Accent dye",
+      "group": "Color",
+      "default": [
+        255,
+        175,
+        19
+      ]
+    },
+    {
+      "kind": "slider",
+      "key": "flowerSize",
+      "label": "Flower size",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.68
+    },
+    {
+      "kind": "slider",
+      "key": "cloudDrift",
+      "label": "Cloud drift",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.65
+    },
+    {
+      "kind": "slider",
+      "key": "solarFlare",
+      "label": "Solar flare",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.72
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 3.3,
+      "height": 0,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 29,
+      "focus": 2.9899999999999998,
+      "fStop": 16
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 8
+    },
+    "lights": [
+      {
+        "position": [
+          -2.55,
+          4.25,
+          3.25
+        ],
+        "color": [
+          1,
+          0.8671355375209047,
+          0.7226724536002546
+        ],
+        "intensity": 156,
+        "angle": 1.25,
+        "softness": 3.2
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          1,
+          0.3250369625210763,
+          0.08464151072542946
+        ],
+        "intensity": 82,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.002
+    },
+    "optics": {
+      "bloom": 0.025,
+      "exposure": 0.83,
+      "ssr": 0,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0,
+      "dispersion": 0.001,
+      "vignette": 0.16,
+      "shutter": 0
+    }
+  }
+}

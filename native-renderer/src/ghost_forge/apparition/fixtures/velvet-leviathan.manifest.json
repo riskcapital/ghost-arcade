@@ -1,0 +1,345 @@
+{
+  "schemaVersion": 1,
+  "id": "velvet-leviathan",
+  "label": "Velvet Leviathan",
+  "author": "",
+  "description": "A knot of velvet arms, silk tendrils and golden suckers unfurls in space or rises from below.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Velvet Leviathan",
+      "kind": "strip",
+      "maxStrips": 1,
+      "steps": 172,
+      "lanes": 57,
+      "count": 1,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0,
+        "finish": {
+          "cloth": 0.75,
+          "sheenRoughness": 0.3,
+          "fuzz": 0.2,
+          "wrap": 0.0636,
+          "clothRoughness": 1,
+          "microPattern": "corduroy",
+          "microStrength": 1,
+          "microScale": 5.633802816901409,
+          "translucency": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Velvet Leviathan",
+      "kind": "strip",
+      "maxStrips": 8,
+      "steps": 174,
+      "lanes": 33,
+      "count": 8,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0,
+        "finish": {
+          "cloth": 0.75,
+          "sheenRoughness": 0.3,
+          "fuzz": 0.18000000000000002,
+          "wrap": 0.12,
+          "clothRoughness": 1,
+          "microPattern": "felt",
+          "microStrength": 1,
+          "microScale": 13.114754098360656,
+          "translucency": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Velvet Leviathan",
+      "kind": "strip",
+      "maxStrips": 320,
+      "steps": 16,
+      "lanes": 11,
+      "count": 320,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0.24,
+        "finish": {
+          "cloth": 0.33599999999999997,
+          "sheenRoughness": 0.7,
+          "fuzz": 0.6,
+          "wrap": 0.32,
+          "translucency": 0.08,
+          "microPattern": "felt",
+          "microStrength": 1,
+          "microScale": 16.923076923076923,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Velvet Leviathan",
+      "kind": "strip",
+      "maxStrips": 24,
+      "steps": 128,
+      "lanes": 11,
+      "count": 24,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0.28,
+        "finish": {
+          "cloth": 0.45,
+          "sheenRoughness": 0.3,
+          "translucency": 0.4,
+          "wrap": 0.3,
+          "anisotropy": 0.55,
+          "clothRoughness": 0.4,
+          "microPattern": "plain",
+          "microStrength": 0.28923076923076924,
+          "microScale": 90,
+          "fuzz": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.4,
+      "max": 1.8,
+      "step": 0.006999999999999999,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "armCurl",
+      "label": "Arm curl",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.54
+    },
+    {
+      "kind": "slider",
+      "key": "undertow",
+      "label": "Undertow",
+      "group": "Motion",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.65
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.94
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.94
+    },
+    {
+      "kind": "color",
+      "key": "groundDye",
+      "label": "Ground dye",
+      "group": "Color",
+      "default": [
+        6,
+        8,
+        66
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "secondDye",
+      "label": "Second dye",
+      "group": "Color",
+      "default": [
+        109,
+        27,
+        124
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "accentDye",
+      "label": "Accent dye",
+      "group": "Color",
+      "default": [
+        255,
+        173,
+        48
+      ]
+    },
+    {
+      "kind": "slider",
+      "key": "mantleSwell",
+      "label": "Mantle swell",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.68
+    },
+    {
+      "kind": "slider",
+      "key": "suckerSize",
+      "label": "Sucker size",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.65
+    },
+    {
+      "kind": "toggle",
+      "key": "riseFromBelow",
+      "label": "Rise from below",
+      "group": "Shape",
+      "default": false
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 4.76,
+      "height": 0,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 36,
+      "focus": 4.45,
+      "fStop": 6.3
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 8
+    },
+    "lights": [
+      {
+        "position": [
+          -2.55,
+          4.25,
+          2.36
+        ],
+        "color": [
+          1,
+          0.8671355375209047,
+          0.7226724536002546
+        ],
+        "intensity": 236,
+        "angle": 1.25,
+        "softness": 3.2
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.017936433339950233,
+          0.6320426176206414,
+          1
+        ],
+        "intensity": 886,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.014
+    },
+    "optics": {
+      "bloom": 0.056,
+      "exposure": 0.77,
+      "ssr": 0,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0,
+      "dispersion": 0.001,
+      "vignette": 0.16,
+      "shutter": 0
+    }
+  }
+}
