@@ -298,6 +298,14 @@ fn fs_sphere(in: SphereOut) -> GOut {
         }
     }
     color += albedo * field.sphere2.z * (1.0 + field.audio.y);
+    // A well's core: a burning heart, or glass that bends the dust behind it
+    // with a hot rim and a faint heart, in the cores' light.
+    let core_i = i - field.r_splat.z;
+    if (field.wells.x > 0.5 && core_i < u32(clamp(field.wells.x, 1.0, 8.0))) {
+        let heart = pow(n_v, 4.0) * select(2.2, 0.18, mode == 2u);
+        let rim = pow(1.0 - n_v, 2.0);
+        color += field.extra2.rgb * field.extra.z * (rim * 1.6 + heart) * 0.6 * (1.0 + field.audio.y * 2.0);
+    }
 
     var out: GOut;
     out.color = vec4f(max(color, vec3f(0.0)), 1.0);
@@ -517,8 +525,14 @@ fn vs_link(@builtin(vertex_index) v: u32, @builtin(instance_index) inst: u32) ->
     let ca = base_color(seg.x, seed_of(seg.x), a.xyz, va.xyz, va.w, 0.0);
     let cb = base_color(seg.y, seed_of(seg.y), b.xyz, vb.xyz, vb.w, 0.0);
     let dt = field.time.y;
+    var color = (ca + cb) * 0.5 * field.conn.w * fade * fade;
+    if (field.link_b.w > 0.5) {
+        // Own colours: near pairs in one, the long bridges in another.
+        let near = (1.0 - fade) < field.link_a.w;
+        color = select(field.link_b.rgb, field.link_a.rgb, near) * field.conn.w * (0.35 + 0.65 * fade) * chase_at((a.xyz + b.xyz) * 0.5);
+    }
     return line_corner(a.xyz, b.xyz, a.xyz - va.xyz * dt, b.xyz - vb.xyz * dt, v % 6u,
-        field.conn.z * (0.5 + 0.5 * fade), (ca + cb) * 0.5 * field.conn.w * fade * fade);
+        field.conn.z * (0.5 + 0.5 * fade), color);
 }
 
 @fragment

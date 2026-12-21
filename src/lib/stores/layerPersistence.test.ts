@@ -2567,3 +2567,96 @@ describe('Volumetric Nodes projects from before it became a Specter', () => {
     expect(reopened.gpuLayerContent?.params).toMatchObject(old);
   });
 });
+
+/**
+ * Particle Field and Gravity Wells became Specters: a project saved with both
+ * on GPU Shader layers, a stage preset holding one, a VJ clip and a Show block
+ * that name them, opens with the layers on Apparition 3D and everything else
+ * as saved.
+ */
+describe('Particle Field and Gravity Wells projects from before they became Specters', () => {
+  it('reopens the old layers, the preset, the VJ clip and the Show block on the Specters', async () => {
+    const { nativeGraphParamsForLayer } = await import('../sync/native/graphs');
+    const { vjClipLauncher } = await import('./vjClipLauncher');
+    const { showTimeline } = await import('./showTimeline');
+    const { layerTypeForShader } = await import('../renderer/gpuShaderCatalog');
+    const field = { mode: 'lattice', particleCount: 120000, latticeSize: 10, latticeVibration: 0.05, colorMode: 'gradient2', colorA: [255, 0, 0], cameraZ: 3, rotateY: 30, audioSmoothing: 0.5 };
+    const wells = { mode: 'gravity', gravityWells: 3, gravityOrbit: -0.8, gravityStrength: 0.4, connectEnabled: false, burstDecay: 6 };
+    const corners = { topLeft: { x: 10, y: 20 }, topRight: { x: 1900, y: 5 }, bottomRight: { x: 1880, y: 1070 }, bottomLeft: { x: 30, y: 1060 } };
+    const mask = { enabled: true, inverted: false, feather: 4, shapes: [{ points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }], closed: true }] };
+    const effects = [{ id: 'fx-1', type: 'brightness', enabled: true, params: { amount: 0.2 } }];
+    const paramAuto = { latticeVibration: { mode: 'lfo', rate: 0.5, depth: 0.3 } };
+    const clip = { id: 'wells-clip', type: 'gpu', name: 'Wells', src: '', gpuLayerContent: { shaderId: 'gravity-wells', params: { ...wells, gravityWells: 6 } } };
+    const presetLayer = { ...types.createLayer('preset-wells', 'Wells', 'gpu'), gpuLayerContent: { shaderId: 'gravity-wells', params: wells } };
+    const saved = JSON.parse(JSON.stringify({
+      version: '2.3.0',
+      project: {
+        id: 'field-era', name: 'Field era', width: 1920, height: 1080,
+        layers: [
+          {
+            ...types.createLayer('legacy-field', 'Field', 'gpu'),
+            opacity: 0.7, blendMode: 'add', corners, mask, effects,
+            gpuLayerContent: { shaderId: 'particle-field', params: field, lookId: 'none', paramAuto },
+          },
+          { ...types.createLayer('legacy-wells', 'Wells', 'gpu'), gpuLayerContent: { shaderId: 'gravity-wells', params: wells } },
+        ],
+        stagePresets: [{ id: 'sp', name: 'Stage', createdAt: 1, layers: [presetLayer] }],
+        showTimeline: { activeDoc: 'timeline', timeline: { layerTracks: [{ id: 'row-1', layerId: 'legacy-field', layerName: 'Field',
+          clips: [{ id: 'block-1', startTime: 4, duration: 8, media: { kind: 'layer', name: 'Field', src: '' } }] }] } },
+      },
+      vjClipLauncher: {
+        numLayers: 1, numColumns: 1, activeBlockId: 'main',
+        blocks: [{ id: 'main', name: 'Main', clipGrid: [[clip]], bankBClipGrid: [[null]] }],
+        layerStates: [{ opacity: 1, blendMode: 'normal', effects: [], activeColumn: 0, activeClip: clip }],
+      },
+    }));
+    const before = JSON.stringify(saved);
+    expect(layers.project.importProject(saved)).toBe(true);
+    // The file as read is untouched: it changes only when the person saves.
+    expect(JSON.stringify(saved)).toBe(before);
+    const loaded = get(layers.project).layers;
+    const layer = loaded.find((l) => l.id === 'legacy-field')!;
+    expect(layer.type).toBe('apparition');
+    expect(layer.opacity).toBe(0.7);
+    expect(layer.blendMode).toBe('add');
+    expect(layer.corners).toMatchObject(corners);
+    expect(layer.mask?.shapes).toHaveLength(1);
+    expect(layer.effects.map((e) => e.id)).toEqual(['fx-1']);
+    expect(layer.gpuLayerContent?.params).toMatchObject(field);
+    expect(layer.gpuLayerContent?.paramAuto).toMatchObject(paramAuto);
+    expect(layer.gpuLayerContent?.specterVersion).toBe(1);
+    const wellsLayer = loaded.find((l) => l.id === 'legacy-wells')!;
+    expect(wellsLayer.type).toBe('apparition');
+    expect(wellsLayer.gpuLayerContent?.params).toMatchObject(wells);
+    // The stage preset's copy moves too.
+    const preset = (get(layers.project).stagePresets as any[])[0].layers[0];
+    expect(preset.type).toBe('apparition');
+    expect(preset.gpuLayerContent.params).toMatchObject(wells);
+    // The core draws them as the Specters, from the old settings.
+    const scene = nativeGraphParamsForLayer(layer, 'forge', undefined, loaded).forge;
+    const dust = scene.producers.find((p: any) => p.kind === 'particleField');
+    expect(dust).toMatchObject({ count: 120000, start: { shape: 'lattice', n: 10 }, spin: [0, 0, 1, 0.05] });
+    expect(dust.ramp.a).toEqual([1, 0, 0, 2]);
+    expect(scene.camera.position[0]).toBeCloseTo(-3 * Math.sin(30 * Math.PI / 180));
+    const orbits = nativeGraphParamsForLayer(wellsLayer, 'forge', undefined, loaded).forge.producers.find((p: any) => p.kind === 'particleField');
+    expect(orbits.wells.slice(0, 2)).toEqual([3, -0.8]);
+    expect(orbits.wells2[0]).toBe(0.4);
+    // Gravity Wells' own defaults fill what the old save left out.
+    expect(orbits.count).toBe(140000);
+    // The VJ clip keeps its content and fires on an Apparition 3D layer.
+    const vj = get(vjClipLauncher);
+    expect(vj.clipGrid[0][0]).toMatchObject({ type: 'gpu', gpuLayerContent: { shaderId: 'gravity-wells', params: { gravityWells: 6 } } });
+    expect(layerTypeForShader(vj.clipGrid[0][0]!.gpuLayerContent?.shaderId)).toBe('apparition');
+    // The Timeline block still plays on the same layer (the show opens a microtask later).
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const row = get(showTimeline).layerTracks.find((t) => t.layerId === 'legacy-field')!;
+    expect(row.clips.map((c) => [c.id, c.startTime, c.duration])).toEqual([['block-1', 4, 8]]);
+    // Saved and opened again: the same layers, no second migration.
+    const again = JSON.parse(JSON.stringify(layers.project.exportProject()));
+    expect(layers.project.importProject(again)).toBe(true);
+    const reopened = get(layers.project).layers.find((l) => l.id === 'legacy-field')!;
+    expect(reopened.type).toBe('apparition');
+    expect(reopened.gpuLayerContent?.specterVersion).toBe(1);
+    expect(reopened.gpuLayerContent?.params).toMatchObject(field);
+  });
+});

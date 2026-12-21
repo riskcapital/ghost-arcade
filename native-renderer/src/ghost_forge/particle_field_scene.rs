@@ -51,6 +51,10 @@ pub(crate) struct PointSet {
     pub(crate) center: Vec3,
     pub(crate) jitter: f32,
     pub(crate) text: String,
+    /// A count the set is built from (galaxy arms, lattice sites a side,
+    /// wells) and a second shape setting (galaxy tilt).
+    pub(crate) n: f32,
+    pub(crate) m: f32,
 }
 
 impl PointSet {
@@ -62,6 +66,8 @@ impl PointSet {
             center: vec3(v, "center", [0.0, 1.6, 0.0]),
             jitter: num(v, "jitter", 0.0, 2.0, 0.0),
             text: v.get("text").and_then(Value::as_str).unwrap_or("").chars().take(24).collect(),
+            n: num(v, "n", 1.0, 128.0, 4.0),
+            m: num(v, "m", -4.0, 4.0, 0.0),
         })
     }
 
@@ -120,6 +126,38 @@ impl PointSet {
                 at([x * tw.cos() - z * tw.sin(), h * 2.0 - 1.0 + b[1] * 0.1, x * tw.sin() + z * tw.cos()])
             }).collect(),
             "text" => text_points(&self.text, n, rng).into_iter().map(at).collect(),
+            // Spiral arms (particle k on arm k % arms), thinner at the rim.
+            "galaxy" => {
+                let arms = (self.n.round() as usize).max(1);
+                (0..n).map(|k| {
+                    let radius = rng.next().sqrt() * 0.95;
+                    let theta = (k % arms) as f32 / arms as f32 * std::f32::consts::TAU + radius * 3.0 + (rng.next() - 0.5) * 0.4;
+                    let (x, z) = (theta.cos() * radius, theta.sin() * radius);
+                    let y = (rng.next() - 0.5) * 0.04 * (1.0 - radius) + self.m * x * 0.1;
+                    at([x, y, z])
+                }).collect()
+            }
+            // A cubic lattice `n` sites a side, `size` across; particle k on site k.
+            "lattice" => {
+                let side = (self.n.round() as usize).max(2);
+                (0..n).map(|k| {
+                    let (ix, iy, iz) = (k % side, (k / side) % side, (k / (side * side)) % side);
+                    let f = |i: usize| i as f32 / side as f32 - 0.5;
+                    at([f(ix), f(iy), f(iz)])
+                }).collect()
+            }
+            // A cloud round `n` wells on a ring (particle k round well k % n).
+            "wells" => {
+                let wells = (self.n.round() as usize).clamp(1, 8);
+                (0..n).map(|k| {
+                    let phase = (k % wells) as f32 / wells as f32 * std::f32::consts::TAU;
+                    let shell = rng.next().powf(0.55) * 0.9 + 0.08;
+                    let theta = rng.next() * std::f32::consts::TAU;
+                    let phi = (rng.next() * 2.0 - 1.0).acos();
+                    let lift = rng.next() - 0.5;
+                    at([phase.cos() * 0.45 + phi.sin() * theta.cos() * shell, lift * 0.75 + phi.cos() * shell * 0.35, phase.sin() * 0.45 + phi.sin() * theta.sin() * shell])
+                }).collect()
+            }
             // Uv over the picture; the field lays it out on its plane.
             "picture" => (0..n).map(|_| [rng.next(), rng.next(), 0.0]).collect(),
             _ => (0..n).map(|_| at(rng.ball())).collect(),
@@ -348,6 +386,18 @@ impl FieldDesc {
             speed: num(v, "speed", 0.0, 4.0, 1.0),
             motion: super::AudioMotion::parse(v),
             shock_origin: vec3(v, "shockOrigin", d.shock_origin),
+            ramp: {
+                let r = v.get("ramp").cloned().unwrap_or(Value::Null);
+                std::array::from_fn(|k| vec4(&r, ["a", "b", "c", "d", "adjust", "groups"][k], d.ramp[k]))
+            },
+            spin: vec4(v, "spin", d.spin),
+            wells: vec4(v, "wells", d.wells),
+            wells2: vec4(v, "wells2", d.wells2),
+            chase: vec4(v, "chase", d.chase),
+            link_a: vec4(v, "linkNear", d.link_a),
+            link_b: vec4(v, "linkFar", d.link_b),
+            music_gain: num(v, "musicGain", 0.0, 4.0, d.music_gain),
+            shock_gain: num(v, "shockGain", 0.0, 8.0, d.shock_gain),
             ..d
         };
         // Ranges: spheres, meshes, wires and puffs in that order from the
@@ -369,7 +419,7 @@ impl FieldDesc {
         let agents = num(v, "agents", 0.0, count as f32, 0.0) as u32;
         let traced = spec.sphere2[3] > 0.0 && !spec.spheres.is_empty();
         spec.neighbours = agents.max(spec.links.end).max(if traced { spec.spheres.end } else { 0 });
-        let start = v.get("start").and_then(PointSet::parse).unwrap_or(PointSet { kind: "ball".into(), size: 1.0, center: [0.0, 1.6, 0.0], jitter: 0.0, text: String::new() });
+        let start = v.get("start").and_then(PointSet::parse).unwrap_or(PointSet { kind: "ball".into(), size: 1.0, center: [0.0, 1.6, 0.0], jitter: 0.0, text: String::new(), n: 4.0, m: 0.0 });
         let morph = v.get("morph").and_then(PointSet::parse);
         let dye = v.get("dye").filter(|d| d.is_object()).map(|d| Dye {
             colors: d.get("colors").and_then(Value::as_array).map_or(Vec::new(), |a| {
@@ -591,9 +641,37 @@ mod tests {
     }
 
     #[test]
+    fn the_stop_palette_spin_and_wells_reach_the_spec() {
+        let v = serde_json::json!({
+            "count": 4000, "spin": [1.2, 0.3, 1, 0.02], "wells": [5, 0.5, 0.1, 0.4], "wells2": [0.2, 0.2, 6, 1.6],
+            "chase": [1, 1.5, 3, 1], "linkNear": [0.1, 0.2, 0.3, 0.25], "linkFar": [0.3, 0.2, 0.1, 1],
+            "ramp": { "a": [1, 0, 0, 4], "d": [0, 0, 1, 1], "adjust": [1.2, 1.1, 0.02, 1], "groups": [5] },
+            "musicGain": 0, "shockGain": 2, "start": { "shape": "galaxy", "n": 3, "m": 0.1 },
+        });
+        let d = FieldDesc::parse(&v);
+        assert_eq!(d.spec.spin, [1.2, 0.3, 1.0, 0.02]);
+        assert_eq!(d.spec.wells[0], 5.0);
+        assert_eq!(d.spec.ramp[0], [1.0, 0.0, 0.0, 4.0]);
+        assert_eq!(d.spec.ramp[5][0], 5.0);
+        assert_eq!(d.spec.ramp[1], FieldSpec::default().ramp[1]);
+        assert_eq!((d.spec.music_gain, d.spec.shock_gain), (0.0, 2.0));
+        assert_eq!(d.start.n, 3.0);
+        // Galaxy arms: particle k on arm k % arms; a lattice site per particle.
+        let arms = d.start.points(9, &mut Rng(3));
+        assert!(arms.iter().all(|p| p[0].hypot(p[2]) < 0.96));
+        let grid = PointSet { kind: "lattice".into(), size: 2.0, center: [0.0; 3], jitter: 0.0, text: String::new(), n: 4.0, m: 0.0 }.points(64, &mut Rng(1));
+        assert_eq!(grid[0], [-1.0, -1.0, -1.0]);
+        assert_eq!(grid[63], [0.5, 0.5, 0.5]);
+        // Old descriptions keep the cosine palette and hear the music.
+        let plain = FieldDesc::parse(&serde_json::json!({ "count": 10 }));
+        assert_eq!(plain.spec.ramp[0][3], 0.0);
+        assert_eq!(plain.spec.music_gain, 1.0);
+    }
+
+    #[test]
     fn every_point_set_fills_its_count() {
-        for kind in ["ball", "shell", "ring", "knot", "knotSkin", "sheet", "funnel", "cloud", "gyroid", "column", "text", "picture", "induction", "corona", "reconnection", "fanVault", "selvage", "throat"] {
-            let set = PointSet { kind: kind.into(), size: 1.0, center: [0.0; 3], jitter: 0.01, text: "AB".into() };
+        for kind in ["ball", "shell", "ring", "knot", "knotSkin", "sheet", "funnel", "cloud", "gyroid", "column", "text", "picture", "induction", "corona", "reconnection", "fanVault", "selvage", "throat", "galaxy", "lattice", "wells"] {
+            let set = PointSet { kind: kind.into(), size: 1.0, center: [0.0; 3], jitter: 0.01, text: "AB".into(), n: 4.0, m: 0.1 };
             let pts = set.points(500, &mut Rng(5));
             assert_eq!(pts.len(), 500, "{kind}");
             assert!(pts.iter().all(|p| p.iter().all(|x| x.is_finite())), "{kind}");

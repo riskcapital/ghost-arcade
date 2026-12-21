@@ -328,6 +328,25 @@ fn target_of(i: u32, seed: f32, p: vec3f) -> vec4f {
         let wob = (vec3f(rnd(s ^ 3u), rnd(s ^ 5u), rnd(s ^ 7u)) - 0.5) * field.atoms2.y * radius * 0.4;
         return vec4f(nuc.xyz + rotate((u * cos(a) + v * sin(a)) * radius + wob, axis, turn), field.goal.y);
     }
+    if (mode == 5u) {
+        // Spin: the start place turned about the swirl axis, inner places
+        // faster than outer (a galaxy's differential turn), every rate a
+        // whole harmonic of the loop; plus a shimmer about it (a lattice).
+        let axis = field.swirl.xyz;
+        let d = home[i].xyz - field.swirl_c.xyz;
+        let along = axis * dot(d, axis);
+        let r = length(d - along);
+        let w = mix(field.spin.x, field.spin.y, smoothstep(0.0, max(field.spin.z, 1e-3), r));
+        var q = field.swirl_c.xyz + rotate(d, axis, lf(w, period) * t);
+        if (field.spin.w > 0.0) {
+            let amp = field.spin.w * (1.0 + field.audio.x * 2.0);
+            q += vec3f(
+                sin(lf(3.7, period) * t + f32(i)),
+                cos(lf(4.1, period) * t + f32(i) * 1.3),
+                sin(lf(2.9, period) * t + f32(i) * 0.7)) * amp;
+        }
+        return vec4f(q, field.goal.y);
+    }
     if (mode == 4u) {
         var g = vec4f(0.0, 0.0, 0.0, -1.0);
         if (field.goal.w > 3.5) { g = skin_target(i); }
@@ -425,6 +444,49 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
         let rp = r - axis * dot(r, axis);
         let d2 = dot(rp, rp);
         flow += cross(axis, rp) * field.swirl.w / (0.35 + d2) - rp * field.swirl_c.w;
+    }
+    // Orbiting wells: softened pulls with a braiding swirl, pushed back out
+    // near each core; a velocity the particle is carried toward.
+    if (field.wells.x > 0.5) {
+        let wells = u32(clamp(field.wells.x, 1.0, 8.0));
+        // The swell breathes the wells (stronger, wider cores); a hit only
+        // flares the cores and shakes the filaments, so the braid holds.
+        let audio = clamp(field.audio.x * 0.5, 0.0, 1.0);
+        let strength = field.wells2.x * (1.0 + audio * field.wells2.w);
+        let core = max(0.02, field.wells.z * (1.0 + audio * 0.5));
+        var g = vec3f(0.0);
+        for (var k = 0u; k < wells; k++) {
+            let dv = well_center(k, field.time.x) - p;
+            let d2 = dot(dv, dv) + 0.018;
+            let d = sqrt(d2);
+            let dir = dv / max(d, 1e-4);
+            let primary = select(0.45, 1.0, i % wells == k);
+            let phase = f32(k) / f32(wells) * 6.2831853;
+            let up = normalize(vec3f(sin(phase + 0.3), 1.25, cos(phase * 1.7 + 0.2)));
+            let tangent = normalize(cross(dir, up) + vec3f(1e-4, 0.0, 0.0));
+            let hand = select(-1.0, 1.0, k % 2u == 0u);
+            let repel = 1.0 - smoothstep(core * 0.45, core * 2.2, d);
+            g += dir * (strength * primary / d2) + tangent * hand * field.wells.w * primary / max(d, 0.14) - dir * repel * strength * 2.2;
+        }
+        if (field.wells2.y > 0.0) {
+            let w = lf(field.wells.y * 0.35, field.time.z) * field.time.x;
+            let q = p * 3.0 + vec3f(0.0, sin(w) * 2.0, cos(w) * 2.0);
+            let a = gnoise(q);
+            let b = gnoise(q + vec3f(31.4, 17.9, -9.2));
+            g += cross(a.yzw, b.yzw) * field.wells2.y * (0.45 + field.audio.y * 0.6);
+        }
+        let speed = length(g);
+        if (speed > field.wells2.z) { g *= field.wells2.z / max(speed, 1e-4); }
+        flow += g;
+        // The first spheres are the cores: they ride their wells.
+        let core_i = i - field.r_splat.z;
+        if (i >= field.r_splat.z && i < field.r_splat.w && core_i < wells) {
+            let c = well_center(core_i, field.time.x);
+            let before = well_center(core_i, field.time.x - max(dt, 1e-4));
+            pos[i] = vec4f(c, field.wells.z * (1.0 + field.audio.x * 0.2));
+            vel[i] = vec4f((c - before) / max(dt, 1e-4), age);
+            return;
+        }
     }
     var acc = (flow - v) * field.drift.w;
 

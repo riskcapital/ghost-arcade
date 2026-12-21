@@ -185,6 +185,33 @@ pub(crate) struct FieldSpec {
     /// surge sends a shock out from `shock_origin`, glide walks the hue.
     pub(crate) motion: AudioMotion,
     pub(crate) shock_origin: Vec3,
+    /// A stop palette instead of the cosine one: four colour stops (display
+    /// rgb) and, in their w, the mode (0 cosine, 1 solid, 2..4 two to four
+    /// stops, 5 rainbow, 6 random hue, 7 one stop per group), palette travel
+    /// a second, the random hue's saturation and value. Then saturation,
+    /// brightness, hue travel a second and the share of colour over grey;
+    /// then the group count.
+    pub(crate) ramp: [[f32; 4]; 6],
+    /// Spin targets (target mode 5): each particle's start place turned about
+    /// the swirl axis, inner and outer rate rad/s (the outer at `spin.z`
+    /// metres), plus a shimmer of `spin.w` metres about it.
+    pub(crate) spin: [f32; 4],
+    /// Orbiting wells: count (0 = none), orbit rate rad/s, core radius m,
+    /// vortex; then pull, chaos, velocity clamp, music drive. The first
+    /// `wells.x` spheres sit on the wells as their cores.
+    pub(crate) wells: [f32; 4],
+    pub(crate) wells2: [f32; 4],
+    /// Glow chase: strength, speed rad/s, pulses a turn, about (0 the swirl
+    /// axis, 1 each well).
+    pub(crate) chase: [f32; 4],
+    /// Connector colours: near (rgb premultiplied, share of the reach that is
+    /// near), far (rgb premultiplied, on).
+    pub(crate) link_a: [f32; 4],
+    pub(crate) link_b: [f32; 4],
+    /// How much of the music the field hears (0 deaf) and how hard a hit
+    /// kicks it out.
+    pub(crate) music_gain: f32,
+    pub(crate) shock_gain: f32,
 }
 
 impl Default for FieldSpec {
@@ -247,6 +274,15 @@ impl Default for FieldSpec {
             speed: 1.0,
             motion: AudioMotion::default(),
             shock_origin: [0.0, 1.5, 0.0],
+            ramp: [[0.0; 4]; 6],
+            spin: [0.0; 4],
+            wells: [0.0; 4],
+            wells2: [0.0; 4],
+            chase: [0.0; 4],
+            link_a: [0.0; 4],
+            link_b: [0.0; 4],
+            music_gain: 1.0,
+            shock_gain: 1.0,
         }
     }
 }
@@ -258,7 +294,7 @@ struct FieldUniforms {
     r_splat: [u32; 4],
     r_mesh: [u32; 4],
     r_soft: [u32; 4],
-    v: [[f32; 4]; 40],
+    v: [[f32; 4]; 52],
     nuclei: [[f32; 4]; MAX_NUCLEI],
 }
 
@@ -1405,11 +1441,12 @@ impl ParticleField {
     pub(crate) fn update(&mut self, queue: &wgpu::Queue, dt: f32) {
         let s = &self.spec;
         let m = s.motion;
-        let rate = if m.active { m.rate } else { 1.0 };
+        let rate = if m.active { 1.0 + (m.rate - 1.0) * s.music_gain.min(1.0) } else { 1.0 };
         let dt = (dt * s.speed * rate).clamp(0.0, 1.0 / 20.0);
         self.time += dt;
         self.frame = self.frame.wrapping_add(1);
-        let (swell, pulse, glide) = if m.active { (m.swell, m.pulse, m.glide) } else { (0.0, 0.0, 0.0) };
+        let g = s.music_gain;
+        let (swell, pulse, glide) = if m.active { (m.swell * g, (m.pulse * g).min(1.0), m.glide * g) } else { (0.0, 0.0, 0.0) };
         // A surge (rising edge) kicks outward once; it eases off on its own.
         let kick = (pulse - self.last_pulse).max(0.0);
         self.last_pulse = pulse;
@@ -1469,7 +1506,7 @@ impl ParticleField {
                 s.conn,
                 s.puff,
                 s.puff2,
-                [s.shock_origin[0], s.shock_origin[1], s.shock_origin[2], kick * 40.0],
+                [s.shock_origin[0], s.shock_origin[1], s.shock_origin[2], kick * 40.0 * s.shock_gain],
                 [swell, pulse, glide, if m.active { m.level } else { 1.0 }],
                 s.layer,
                 s.layer2,
@@ -1478,6 +1515,18 @@ impl ParticleField {
                 [self.loop_start, s.loop_blend, if self.loop_on { 1.0 } else { 0.0 }, s.spark_tint],
                 self.layer_rect,
                 s.deformation,
+                s.ramp[0],
+                s.ramp[1],
+                s.ramp[2],
+                s.ramp[3],
+                s.ramp[4],
+                s.ramp[5],
+                s.spin,
+                s.wells,
+                s.wells2,
+                s.chase,
+                s.link_a,
+                s.link_b,
             ],
             nuclei,
         };
