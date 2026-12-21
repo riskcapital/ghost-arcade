@@ -30,7 +30,8 @@ import { forgeMatterParamSchema } from '$lib/forge/forgeMatter';
 import { forgeSculptureParamSchema, SCULPTURE_LOOKS } from '$lib/forge/forgeSculpture';
 import { forgeRoomParamSchema, ROOM_LOOKS } from '$lib/forge/forgeRoom';
 import { GHOST_GPU_QUALITY_PROFILES, type GhostGpuQualityTier } from './gpuCaps';
-import { WebGPUPlanet, planetParamSchema, planetParamDefaults, prewarmWebGPUPlanet } from './shaders/webgpuPlanet';
+import { WebGPUPlanet, prewarmWebGPUPlanet } from './shaders/webgpuPlanet';
+import { planetControls, planetDefaults, PLANET_LOOKS } from '$lib/forge/planetScene';
 import { WebGPUPixelParticlesShader, pixelParticlesParamSchema, pixelParticlesParamDefaults } from './shaders/webgpuPixelParticlesShader';
 import { WebGPUFlythroughShader, flythroughParamSchema, flythroughParamDefaults } from './shaders/webgpuFlythroughShader';
 import { WebGPUPointCloudFXShader, pointCloudFXParamSchema, pointCloudFXParamDefaults } from './shaders/webgpuPointCloudFXShader';
@@ -55,10 +56,14 @@ import { APPARITION_CATEGORY } from '$lib/forge/apparition';
 const PLANET_DEF: GpuShaderDef = {
   id: 'planet',
   label: 'Planet',
-  description: 'Ray-traced procedural planet — Earth, Mars, Jupiter, Saturn. Volumetric clouds, polar aurora, atmosphere, star field, Milky Way, and Saturn rings, all generated in one fragment shader.',
+  description: 'A ray-traced world: Earth, Mars, the gas giants, an ember world or an ice moon. Real air with sunsets and a glowing limb, weather with storm spirals and cloud shadows, ocean glint, city lights, aurorae, rings, moons and a nebula sky, all moving with the music.',
   category: 'Generative',
-  paramSchema: planetParamSchema,
-  defaultParams: planetParamDefaults,
+  // Drawn by Apparition's planet producer (forge/planetScene.ts); the old
+  // single-pass shader stays as the browser fallback and reads the same keys.
+  paramSchema: planetControls,
+  defaultParams: planetDefaults,
+  looks: PLANET_LOOKS,
+  exactLoop: true,
   needsSource: false,
   create: (device, presentFormat) => new WebGPUPlanet(device, presentFormat),
   prewarm: prewarmWebGPUPlanet,

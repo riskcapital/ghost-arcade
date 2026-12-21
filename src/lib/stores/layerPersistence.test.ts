@@ -2436,3 +2436,35 @@ describe('Apparition projects saved under the Forge ids', () => {
     expect((scan.splatContent as any)?.forgeHaze).toBeCloseTo(0.028);
   });
 });
+
+/**
+ * Planet moved onto Apparition: a project saved with the single-pass Planet
+ * (shader id `planet`, its old settings only) reopens as the same GPU layer,
+ * and the core now receives the world as an Apparition scene.
+ */
+describe('Planet projects from before Apparition', () => {
+  it('reopens an old Planet layer as an Apparition planet with its settings', async () => {
+    const { nativeGraphParamsForLayer } = await import('../sync/native/graphs');
+    const old = { planet: 'mars', cameraDistance: 3, cameraYaw: 40, cloudCoverage: 0.3, sunBrightness: 1.5, rotationSpeed: -8 };
+    const saved = JSON.parse(JSON.stringify({
+      version: '2.3.0',
+      project: { id: 'planet-era', name: 'Planet era', width: 1920, height: 1080, layers: [{
+        ...types.createLayer('legacy-planet', 'Planet', 'gpu'),
+        gpuLayerContent: { shaderId: 'planet', params: old },
+      }] },
+    }));
+    expect(layers.project.importProject(saved)).toBe(true);
+    const loaded = get(layers.project).layers;
+    const layer = loaded.find((l) => l.id === 'legacy-planet')!;
+    expect(layer.type).toBe('gpu');
+    expect(layer.gpuLayerContent?.shaderId).toBe('planet');
+    expect(layer.gpuLayerContent?.params).toMatchObject(old);
+    const scene = nativeGraphParamsForLayer(layer, 'forge', undefined, loaded).forge;
+    const planet = scene.producers[0];
+    expect(planet.kind).toBe('planet');
+    expect(planet.family).toBe(1);
+    expect(planet.coverage).toBe(0.3);
+    expect(planet.spin).toBeCloseTo(-8 * Math.PI / 180);
+    expect(scene.camera.position[0]).toBeCloseTo(Math.sin(40 * Math.PI / 180) * 3);
+  });
+});

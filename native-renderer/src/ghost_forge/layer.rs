@@ -111,6 +111,8 @@ pub(crate) enum Producer {
     Mercurial(super::mercurial::Settings),
     /// Stylised zero-gravity liquid, traced exactly per pixel (`goo.rs`).
     Goo(Box<super::goo::Settings>),
+    /// A world traced per pixel: surface, weather, air, rings, moons and sky (`planet.rs`).
+    Planet(Box<super::planet::Settings>),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
     /// shatters the cloud from `origin` (cloud units) and it springs back
     /// within `look.bar` seconds. `impulse_age` pins the time since the
@@ -362,6 +364,7 @@ impl Producer {
             "interactive" => Producer::Interactive(Box::new(super::interactive_stage::Settings::parse(v))),
             "mercurial" => Producer::Mercurial(super::mercurial::Settings::parse(v)),
             "goo" => Producer::Goo(Box::new(super::goo::Settings::parse(v))),
+            "planet" => Producer::Planet(Box::new(super::planet::Settings::parse(v))),
             "loom" => Producer::Loom(super::loom::Settings {
                 speed: f(v,"speed",0.,3.,0.9), tension: f(v,"tension",0.,1.,0.2),
                 memory: f(v,"memory",0.,1.,0.45), audio: f(v,"audio",0.,4.,1.5),
@@ -1169,6 +1172,7 @@ pub(crate) struct ForgeLayer {
     blocks: Option<super::blocks::Engine>,
     interactive: Option<super::interactive_stage::Engine>,
     goo: Option<super::goo::Engine>,
+    planet: Option<super::planet::Engine>,
     /// The picture riding a goo: a layer's current frame (`gooSource`).
     pub(crate) goo_frame: Option<wgpu::TextureView>,
     /// The 2D passes over the finished picture, and the picture they may read (`post.picture`).
@@ -1304,6 +1308,7 @@ impl ForgeLayer {
             blocks: None,
             interactive: None,
             goo: None,
+            planet: None,
             goo_frame: None,
             post: None,
             post_picture: None,
@@ -2096,6 +2101,11 @@ impl ForgeLayer {
         } else {
             self.goo = None;
         }
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::Planet(p) = p { Some(p) } else { None }) {
+            self.planet.get_or_insert_with(|| super::planet::Engine::new(device, queue)).update(queue, p, time, desc.loop_period);
+        } else {
+            self.planet = None;
+        }
         // The data room's bars: dark bodies, glowing caps.
         if let (Some(room), Some((body, glow))) = (
             self.room.as_ref(),
@@ -2430,6 +2440,9 @@ impl ForgeLayer {
             }
             if let Some(stage) = self.interactive.as_ref() {
                 stage.encode_glass(device, queue, encoder, &self.forge, &prepared);
+            }
+            if let Some(planet) = self.planet.as_mut() {
+                planet.encode(device, encoder, &self.forge.targets, self.forge.frame_buffer());
             }
             if let Some(goo) = self.goo.as_mut() {
                 let focal_px = self.forge.targets.height as f32 * 0.5 / (scene.camera.fov_y(aspect) * 0.5).tan();

@@ -2379,6 +2379,11 @@ export class NativeRendererSync {
       // A build without the engine draws nothing for them (the layer keeps its settings).
       return apparitionAvailable() && this.supportsNativeGraphRoute('forge') ? this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled) : null;
     }
+    // Planet: Apparition traces the world (forge/planetScene.ts); a build
+    // without the engine keeps the old single-pass graph.
+    if (normalizedShaderId === 'planet' && apparitionAvailable() && this.supportsNativeGraphRoute('forge')) {
+      return this.nativeInstrumentGraphRoute(layer, 'forge', includeWarningDisabled);
+    }
     let kind: NativeGraphRouteKind | null = null;
     if (audioVoice) {
       kind = normalizedShaderId as NativeGraphRouteKind;
