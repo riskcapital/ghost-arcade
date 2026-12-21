@@ -12,10 +12,10 @@
     {
       "name": "Felt Current",
       "kind": "strip",
-      "maxStrips": 21,
-      "steps": 176,
-      "lanes": 25,
-      "count": 21,
+      "maxStrips": 18,
+      "steps": 192,
+      "lanes": 33,
+      "count": 18,
       "castsShadow": true,
       "material": {
         "albedo": [
@@ -28,14 +28,49 @@
         "clearcoat": 0,
         "glow": 0,
         "finish": {
-          "cloth": 0.7425000000000002,
-          "sheenRoughness": 0.765,
-          "fuzz": 0.45,
-          "wrap": 0.3,
-          "translucency": 0.04,
+          "cloth": 0.35200000000000004,
+          "sheenRoughness": 0.935,
+          "fuzz": 0.6030000000000001,
+          "wrap": 0.126,
+          "translucency": 0.0128,
           "microPattern": "felt",
           "microStrength": 1,
           "microScale": 16,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "Felt Current",
+      "kind": "strip",
+      "maxStrips": 918,
+      "steps": 12,
+      "lanes": 3,
+      "count": 918,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0,
+        "finish": {
+          "cloth": 0.217,
+          "sheenRoughness": 0.7,
+          "fuzz": 0.21,
+          "wrap": 0.32,
+          "translucency": 0.0472,
+          "microPattern": "felt",
+          "microStrength": 1,
+          "microScale": 11,
           "translucencyColor": [
             1,
             1,
@@ -109,9 +144,9 @@
       "label": "Ground dye",
       "group": "Color",
       "default": [
-        5,
-        116,
-        145
+        2,
+        111,
+        130
       ]
     },
     {
@@ -120,9 +155,9 @@
       "label": "Second dye",
       "group": "Color",
       "default": [
-        213,
-        16,
-        77
+        181,
+        9,
+        56
       ]
     },
     {
@@ -131,9 +166,9 @@
       "label": "Accent dye",
       "group": "Color",
       "default": [
-        255,
-        160,
-        38
+        244,
+        125,
+        16
       ]
     }
   ],
@@ -141,7 +176,7 @@
   "stage": {
     "camera": {
       "orbit": 0,
-      "distance": 3.55,
+      "distance": 3.48,
       "height": 0,
       "target": [
         0,
@@ -149,7 +184,7 @@
         0
       ],
       "lens": 36,
-      "focus": 3.2399999999999998,
+      "focus": 3.17,
       "fStop": 5.6
     },
     "environment": {
@@ -162,18 +197,18 @@
     "lights": [
       {
         "position": [
-          -2.6,
-          4.3,
-          2.7
+          -2.55,
+          4.25,
+          2.36
         ],
         "color": [
           1,
-          0.8751375823652049,
-          0.6661169687758508
+          0.8671355375209047,
+          0.7226724536002546
         ],
-        "intensity": 1040,
-        "angle": 1.12,
-        "softness": 2.7
+        "intensity": 211,
+        "angle": 1.25,
+        "softness": 3.2
       },
       {
         "position": [
@@ -186,7 +221,7 @@
           0.7372047873606051,
           0.5795466117825252
         ],
-        "intensity": 790,
+        "intensity": 157,
         "angle": 0.47
       }
     ],
@@ -194,8 +229,8 @@
       "density": 0.008
     },
     "optics": {
-      "bloom": 0.024,
-      "exposure": 1,
+      "bloom": 0.009,
+      "exposure": 0.72,
       "ssr": 0.85,
       "taa": true,
       "caustics": "off",

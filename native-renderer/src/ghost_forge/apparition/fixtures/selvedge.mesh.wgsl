@@ -12,7 +12,7 @@ fn panel0(strip: u32, t: f32, panelV: f32) -> Panel {
     let clock = u.phase*param(3u);
     let detail = param(1u);
     let wind = param(2u);
-    let low = min(1.3,param(4u)*(.71*u.strain+.24*kick()+.19*u.audio.y));
+    let low = min(1.3,param(4u)*(.35*u.strain+.38*kick()+.52*u.audio.y));
     let high = min(1.3,param(4u)*(.42*snare()+.68*u.audio.w));
     let cold = paramColor(5u);
     let hot = paramColor(6u);
@@ -21,17 +21,33 @@ fn panel0(strip: u32, t: f32, panelV: f32) -> Panel {
     let rand = hashU(strip+127u);
     let v = panelV;
     let x = v*2.-1.;
-    let signY = 1.-2.*f32(strip%2u);
-    let j = f32(strip/2u)-4.;
-    let a = j*(.131+.121*detail)+.41*signY+.28*sin(clock+.62*j);
-    let flex = sin(clock*1.8-4.*t+.6*j+signY);
-    let h = 2.*t-.61+.26*flex+.11*low*sin(j+clock);
-    let w = x*.37;
-    let z = .086*j+.12*signY+(.12+.28*wind+.11*low)*flex*t+.061*x*x+.036*high*w;
-    s.p = vec3f(j*.38+.65*h*sin(a)+w*cos(a),signY*(.17+h*cos(a)-w*sin(a)),z);
-    s.glow = mix(cold,hot,rand);
-    if strip%4u==0u { s.glow = trim; }
-    clothUV = vec2f(3.2*t,v);
+    let phase = t*TAU;
+    let loopAngle = 2.*phase+.21*clock;
+    let wave = 3.*phase-.42*clock;
+    let width = .399+.11*detail+.074*low;
+    let orbit = .791+width*cos(wave);
+    let radial = vec3f(cos(loopAngle),sin(loopAngle),0.);
+    let axis = vec3f(-sin(loopAngle),cos(loopAngle),0.);
+    let up = vec3f(0.,0.,1.);
+    let tangent = normalize(2.*orbit*axis-3.*width*sin(wave)*radial+up*(1.83*cos(wave)));
+    let bitangent = normalize(cross(tangent,radial));
+    let normal = cross(bitangent,tangent);
+    let roll = phase+.71*sin(4.*phase-clock)*wind+.37*clock+(.09+.21*detail)*id+low*.35;
+    let binding = strip==3u;
+    let w = select(.134,.038,binding);
+    let off = select((id-1.)*.184,.337,binding);
+    let arc = off+w*x;
+    let ridge = .011*exp(-91.*(abs(x)-.88)*(abs(x)-.88))+.009*x*x;
+    let z = .058*id+.028*sin(wave*4.+id-.89*clock)*wind+ridge+.009*high*sin(36.*phase+id);
+    let mid = radial*orbit+up*(.61*sin(wave));
+    let pt = mid+normal*(cos(roll)*arc-sin(roll)*z)+bitangent*(sin(roll)*arc+cos(roll)*z);
+    let lean = .37+.24*sin(.46*clock);
+    s.p = vec3f(1.41*pt.x,cos(lean)*pt.y-sin(lean)*pt.z,cos(lean)*pt.z+sin(lean)*pt.y);
+    let fade = .15+.74*rand;
+    s.glow = mix(cold,hot,fade)*(.68+.26*x*x+.13*sin(phase*8.-id));
+    if strip==1u { s.glow = mix(hot,vec3f(.47,.62,.71),.39+.27*rand); }
+    if binding { s.glow=trim; }
+    clothUV = vec2f(42.*t,v);
     s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
     s.root = vec3f(0.,1.1,0.);
     s.dir = normalize(s.p-s.root+vec3f(0.,.00001,0.));

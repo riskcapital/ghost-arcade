@@ -217,25 +217,48 @@ fn cloth_swatches() {
     crate::pass_timing::shutdown();
 }
 
-/// Each `GA_CLOTH_SCENES/*.json` at 1280x720 after 150 frames, saved as
+/// GA_CLOTH_DRAFT reuses one stage for quick 768x432 look development.
+/// Set GA_CLOTH_HD alongside it for full-size 1440x810 proofs.
+/// GA_CLOTH_DRAFT=clip captures three seconds of motion at 15 fps.
+/// Otherwise render each `GA_CLOTH_SCENES/*.json` at 1280x720 for 300 frames, saved as
 /// `<name>-<GA_CLOTH_TAG>.png` with its GPU time.
 #[test]
 #[ignore]
 fn cloth_scenes() {
-    let Some(gpu) = test_gpu() else { return };
+    let gpu = test_gpu().expect("cloth_scenes needs an adapter to render stills");
     crate::pass_timing::init(&gpu.device, &gpu.queue);
     let tag = std::env::var("GA_CLOTH_TAG").unwrap_or_else(|_| "after".into());
     let scenes = std::path::PathBuf::from(std::env::var("GA_CLOTH_SCENES").expect("GA_CLOTH_SCENES"));
     let dir = out_dir();
-    let (width, height) = (1280u32, 720u32);
+    let draft = std::env::var_os("GA_CLOTH_DRAFT").is_some();
+    let clip = std::env::var("GA_CLOTH_DRAFT").is_ok_and(|mode| mode == "clip");
+    let (width, height) = match (draft, clip, std::env::var_os("GA_CLOTH_HD").is_some()) {
+        (_, true, _) => (512, 288),
+        (true, _, true) => (1440, 810),
+        (true, _, false) => (768, 432),
+        _ => (1280, 720),
+    };
     let out = target(&gpu, width, height);
     let mut files: Vec<_> = std::fs::read_dir(&scenes).unwrap().filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
     files.sort();
+    let mut stage = None;
     for file in files {
         let name = file.file_stem().unwrap().to_string_lossy().to_string();
         let params: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-        let mut layer = ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT);
-        let timing = run(&gpu, &mut layer, &out, &params, 3.0, 300, 150);
+        if !draft { stage = None; }
+        let layer = stage.get_or_insert_with(|| ForgeLayer::new(&gpu.device, &gpu.queue, width, height, super::optics::OUTPUT_FORMAT));
+        if clip {
+            for k in 0..45 {
+                run(&gpu, layer, &out, &params, k as f32 / 15.0, 1, 0);
+                assert!(gpu.errors.lock().unwrap().is_empty(), "GPU errors rendering {name}");
+                save(&gpu, &out, width, height, &dir.join(format!("{name}-{tag}-{k:03}.png")));
+            }
+            eprintln!("[cloth] {name} clip");
+            continue;
+        }
+        let (frames, timed) = if draft { (3, 0) } else { (300, 150) };
+        let timing = run(&gpu, layer, &out, &params, 3.0, frames, timed);
+        assert!(gpu.errors.lock().unwrap().is_empty(), "GPU errors rendering {name}");
         save(&gpu, &out, width, height, &dir.join(format!("{name}-{tag}.png")));
         eprintln!("[cloth] {name} {tag}{timing}");
     }

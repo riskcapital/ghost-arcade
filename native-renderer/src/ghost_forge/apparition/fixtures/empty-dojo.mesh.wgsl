@@ -12,7 +12,7 @@ fn panel0(strip: u32, t: f32, panelV: f32) -> Panel {
     let clock = u.phase*param(3u);
     let detail = param(1u);
     let wind = param(2u);
-    let low = min(1.3,param(4u)*(.71*u.strain+.24*kick()+.19*u.audio.y));
+    let low = min(1.3,param(4u)*(.35*u.strain+.38*kick()+.52*u.audio.y));
     let high = min(1.3,param(4u)*(.42*snare()+.68*u.audio.w));
     let cold = paramColor(5u);
     let hot = paramColor(6u);
@@ -21,42 +21,66 @@ fn panel0(strip: u32, t: f32, panelV: f32) -> Panel {
     let rand = hashU(strip+127u);
     let v = panelV;
     let x = v*2.-1.;
-    let gust = wind+.39*low;
-    let turn = detail*.72*sin(clock)+.16;
+    let gust = .34+.85*wind+.26*low;
+    let swivel = .072+.69*detail*sin(.83*clock);
+    let sway = .07*sin(.91*clock);
+    let lift = .047*sin(1.82*clock)-.05;
     let side = 1.-2.*f32(strip%2u);
-    s.glow = mix(cold,hot,.22+.38*rand);
+    let fold = sin(PI*v);
+    s.glow = mix(cold,hot,.15+.34*rand);
     if strip==0u {
-        // A pointed hood, with a folded edge and a recessed interior.
+        // A turned hood with a peaked brow and a deep overhanging return.
+        let a = TAU*t;
+        let back = smoothstep(.12,1.,v);
+        let r = sqrt(max(.0001,1.-back*back))*(.91+.12*exp(-260.*(v-.14)*(v-.14)));
+        let y = .739+r*(.303*cos(a)+.056*cos(2.*a)+.035*cos(4.*a));
+        let z = .312-.68*v+.094*cos(a)+.095*sin(PI*v*1.82);
+        let tuck = .024*sin(8.*a+3.*v)+.013*sin(15.*a+v+clock);
+        s.p = vec3f((.279+tuck)*sin(a)*r-.055*v,y-.079*v,z);
+        s.glow=mix(cold,hot,.13+.31*smoothstep(.02,.19,v))+vec3f(.019,.048,.065)*exp(-1700.*(v-.132)*(v-.132));
+    } else if strip==1u {
+        // Deep blue lining recedes beneath the lip, blocking the rear rim.
+        let a = TAU*t;
+        s.p = vec3f(.253*v*sin(a),.75+.273*v*cos(a),.014+.201*v*v);
+        s.glow=cold*.095;
+    } else if strip<=5u {
+        let j = id-2.;
         let a = t*TAU;
-        let r = sqrt(max(.0001,1.-v*v))*(1.+.067*sin(a*7.+3.*v)+.09*exp(-v*15.));
-        let h = .699+(.31+.043*cos(a*4.))*cos(a)*r-.094*v;
-        s.p = vec3f(.248*sin(a)*r-.051,h,.196-.545*v+.068*cos(a)+.048*sin(PI*7.*v)*exp(-8.*v));
-        s.glow = mix(cold,hot,.18+.53*exp(-13.*v))*(1.-.93*smoothstep(.08,.63,v));
-        clothUV = vec2f(3.6*t,v);
-    } else if strip<=12u {
-        let base = f32(strip-1u)*TAU/12.;
-        let flare = t*t*(.19+gust*.24);
-        let angle = base+.74*v+turn+.08*sin(t*7.+base-clock)+flare*(1.8+1.41*detail);
-        let y = .49-t*(1.32+.26*rand)-.23*pow(t,4.)*sin(base+clock);
-        let pleat = .052*sin(v*PI)+.021*cos(2.*PI*v+5.*t+base)+.012*high*cos(v*PI*3.+11.*t-clock);
-        let waist = 1.-smoothstep(.02,.14,abs(y+.04));
-        let r = .278-.126*waist+.109*exp(-37.*(t-.09)*(t-.09))+.038*sin(8.*t+1.)+flare+pleat-.051*v;
-        s.p = vec3f(r*sin(angle)-.58*flare,y,.75*r*cos(angle)+.24*flare*sin(base+clock));
-        clothUV = vec2f(4.*t,v);
-    } else if strip<=14u {
-        let w = .111*x;
-        s.p = vec3f(side*(.227-.52*t+w),.53-.72*t-.069*x,.25+.052*sin(PI*t)+.041*cos(PI*x)-.035*side);
-        s.glow = mix(cold,hot,.37+.31*cos(PI*x));
-        clothUV = vec2f(4.*t,v);
+        let r = .219+.045*j+.082*v;
+        let y = .663-.055*j-.155*v-.07*cos(a+1.12*j+.33*v);
+        s.p=vec3f(r*sin(a),y,.89*r*cos(a)+.029*fold);
+        s.glow=mix(cold,hot,.15+.2*fold);
+    } else if strip<=9u {
+        // Crossing lapels disappear under the obi.
+        let j = floor((id-6.)*.5);
+        let z = .262+.088*sin(PI*t)+.031*fold+.017*sin(12.*v+t*8.)+.025*side-.031*j;
+        s.p=vec3f(side*(.202+.079*j-.416*t+.112*x),.588-.59*t-.068*x,z-.092*t*t);
+        s.glow=mix(cold,hot,.17+.26*fold)+vec3f(.012,.021,.027)*exp(-48.*v);
+    } else if strip<=19u {
+        // Bell sleeves fold over a lifted elbow, then whip out at the cuff.
+        let a = floor((id-10.)*.5)*1.256637+1.42*v+.75*t+gust*t*t*sin(3.*t-clock);
+        let r = .198+.032*fold+.12*t*t+.014*sin(9.*a+3.*t-clock);
+        let reach = .241+.677*t+.103*sin(PI*t);
+        let tail = t*t*(.11+.078*rand)*gust;
+        s.p=vec3f(side*(reach+.05*r*cos(a))-tail,.441-.572*t+r*cos(a)+.147*t*sin(clock+side)+.046*sin(4.*a+9.*t-clock),r*sin(a)-.223*t+.29*tail);
+        s.glow = mix(cold,hot,.15+.24*rand+.16*fold)*(.7+.21*cos(a));
     } else {
-        let angle = f32((strip-15u)/2u)*PI*.5+1.94*v+turn+t*t*gust;
-        let h = .195+.047*sin(PI*t*2.)+.11*t*t+.04*sin(PI*v)-.052*v;
-        let reach = .278+.54*t+.14*gust*t*t;
-        s.p = vec3f(side*(reach+.79*h*cos(angle)),.38-.56*t+h*cos(angle)-.093*t*sin(clock*1.2+side),h*sin(angle)-.151*t);
-        clothUV = vec2f(2.5*t,v);
+        // Coat panels bias around the waist in overlapping, flared gores.
+        let j = id-20.;
+        let a = j*TAU/13.+.675*v;
+        let y = .458-t*(1.22+.29*rand+.16*cos(a));
+        let f = smoothstep(.015,1.11,-y);
+        let turn = a+f*(1.42+gust+.64*sin(clock*1.5))+.125*sin(t*7.+a-clock);
+        let r = .253+.38*max(y,0.)+.59*f+.048*fold-.032*v+.043*sin(6.*a+t*8.)+.026*sin(15.*a+13.*t-1.2*clock);
+        let wake = f*(.23+.56*gust+.34*sin(1.4*clock+a));
+        let hem = f*(.27+.31*cos(turn+clock)+.095*sin(14.*a+clock)+.09*high);
+        s.p=vec3f(r*sin(turn)-wake,y+hem+.032*sin(4.*a)*t,.72*r*cos(turn)+.25*wake*sin(turn+clock));
+        s.glow=mix(cold,hot,.09+.4*rand+.16*fold)*(.59+.27*fold+.14*f);
     }
-    let a = turn+.106*sin(clock);
-    s.p = vec3f(cos(a)*s.p.x+sin(a)*s.p.z,s.p.y+.034*sin(clock*1.9),cos(a)*s.p.z-sin(a)*s.p.x);
+    clothUV=vec2f(.54*t,.136*v);
+    let lean = .045+.099*sin(.75*clock);
+    let dx = cos(swivel)*s.p.x+sin(swivel)*s.p.z;
+    s.p = vec3f(dx*cos(lean)-s.p.y*sin(lean)+sway,s.p.y*cos(lean)+dx*sin(lean)+lift,cos(swivel)*s.p.z-sin(swivel)*s.p.x);
     s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
     s.root = vec3f(0.,1.1,0.);
     s.dir = normalize(s.p-s.root+vec3f(0.,.00001,0.));
@@ -76,7 +100,7 @@ fn panel1(strip: u32, t: f32, panelV: f32) -> Panel {
     let clock = u.phase*param(3u);
     let detail = param(1u);
     let wind = param(2u);
-    let low = min(1.3,param(4u)*(.71*u.strain+.24*kick()+.19*u.audio.y));
+    let low = min(1.3,param(4u)*(.35*u.strain+.38*kick()+.52*u.audio.y));
     let high = min(1.3,param(4u)*(.42*snare()+.68*u.audio.w));
     let cold = paramColor(5u);
     let hot = paramColor(6u);
@@ -85,11 +109,20 @@ fn panel1(strip: u32, t: f32, panelV: f32) -> Panel {
     let rand = hashU(strip+127u);
     let v = panelV;
     let x = v*2.-1.;
-    let a = t*TAU;
-    let r = .405+.004*id+.009*cos(x*PI);
-    s.p = vec3f(r*sin(a),-.13+id*.057+.041*x+.043*cos(a+id*.83)+.034*sin(clock*1.9),.84*r*cos(a));
-    s.glow = trim*(.23+.17*id);
-    clothUV = vec2f(14.*t,v);
+    let gust = .34+.85*wind+.26*low;
+    let swivel = .072+.69*detail*sin(.83*clock);
+    let sway = .07*sin(.91*clock);
+    let lift = .047*sin(1.82*clock)-.05;
+    let side = 1.-2.*f32(strip%2u);
+    let a = TAU*t;
+    let r = .373+.003*id+.004*cos(PI*x);
+    s.p = vec3f(r*sin(a),-.106+.049*id+.038*x+.024*sin(a+id*.55),.86*r*cos(a));
+    s.glow=mix(vec3f(.015,.004,.002),trim,.066+.04*id);
+    if strip==2u { s.glow = trim*.48; }
+    clothUV=vec2f(9.*t,v);
+    let lean = .045+.099*sin(.75*clock);
+    let dx = cos(swivel)*s.p.x+sin(swivel)*s.p.z;
+    s.p = vec3f(dx*cos(lean)-s.p.y*sin(lean)+sway,s.p.y*cos(lean)+dx*sin(lean)+lift,cos(swivel)*s.p.z-sin(swivel)*s.p.x);
     s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
     s.root = vec3f(0.,1.1,0.);
     s.dir = normalize(s.p-s.root+vec3f(0.,.00001,0.));
@@ -109,7 +142,7 @@ fn panel2(strip: u32, t: f32, panelV: f32) -> Panel {
     let clock = u.phase*param(3u);
     let detail = param(1u);
     let wind = param(2u);
-    let low = min(1.3,param(4u)*(.71*u.strain+.24*kick()+.19*u.audio.y));
+    let low = min(1.3,param(4u)*(.35*u.strain+.38*kick()+.52*u.audio.y));
     let high = min(1.3,param(4u)*(.42*snare()+.68*u.audio.w));
     let cold = paramColor(5u);
     let hot = paramColor(6u);
@@ -118,21 +151,38 @@ fn panel2(strip: u32, t: f32, panelV: f32) -> Panel {
     let rand = hashU(strip+127u);
     let v = panelV;
     let x = v*2.-1.;
+    let gust = .34+.85*wind+.26*low;
+    let swivel = .072+.69*detail*sin(.83*clock);
+    let sway = .07*sin(.91*clock);
+    let lift = .047*sin(1.82*clock)-.05;
     let side = 1.-2.*f32(strip%2u);
-    let gust = wind+.37*low;
-    let wave = 7.*t-clock*2.4+id;
-    let roll = 2.8*t+sin(wave)+.32*high;
-    let w = (.045+.019*rand)*x*(1.-.51*t*t);
-    let pivot = .16+.72*detail*sin(clock);
-    let reach = t*(.86+.92*rand+.36*gust);
-    let y = -.064+.034*sin(clock*1.9);
-    s.p = vec3f(.417*sin(pivot)+side*reach,y-.38*t+.55*gust*t*sin(wave)+w*cos(roll),.38*cos(pivot)+.41*t*cos(wave*.68)+w*sin(roll));
-    if strip==4u {
+    let root = vec3f(.117,-.019,.305);
+    if strip<4u {
+        let reach = (.87+.74*rand)*gust+.64;
+        let phase = 1.93*clock-6.6*t+id*2.31;
+        let roll = .51+2.2*t+.91*sin(phase)+.38*high;
+        let w = (.061+.025*rand)*x*(1.-.8*t*t);
+        let curl = .57*sin(phase)+.085*sin(phase*2.8+.51*id);
+        let orbit = t*(3.1+1.52*rand)+.26*sin(phase);
+        let z = .32*sin(orbit)-.32*sin(.26*sin(phase))+t*(.44*cos(phase)-.56);
+        let arc = side*reach*t*(.81+.32*sin(orbit));
+        let y = t*(curl*gust-.49+.47*side+.24*low);
+        s.p=root+vec3f(arc+.19*t*sin(phase),y+w*cos(roll),z+w*sin(roll)+.009*sin(v*PI));
+    } else if strip<=5u {
         let a = TAU*t;
-        s.p = vec3f(.415*sin(pivot)+.09*cos(a),y+.091*x,.367*cos(pivot)+.092*sin(a)-.014*x);
+        s.p=root+vec3f(.079*cos(a)+.069*side,.084*x+.067*sin(a)*side,.084*sin(a)+.022*side);
+    } else {
+        // Two long calligraphic tails peel free and trace the vortex.
+        let a = 4.52*t+.47*sin(1.28*clock-5.*t);
+        let r = t*(1.18+.94*gust);
+        let w = x*.071*(1.-.85*t);
+        s.p=root+vec3f(side*r*cos(a),t*(1.02*sin(a*1.42+clock+side)-.047)+w,r*sin(a)-.22*t+w*cos(3.*a));
     }
-    s.glow = trim*(.66+.28*rand+.17*high);
-    clothUV = vec2f(10.*t,v);
+    s.glow=trim*(.44+.34*rand+.22*sin(v*PI));
+    clothUV=vec2f(9.*t,v);
+    let lean = .045+.099*sin(.75*clock);
+    let dx = cos(swivel)*s.p.x+sin(swivel)*s.p.z;
+    s.p = vec3f(dx*cos(lean)-s.p.y*sin(lean)+sway,s.p.y*cos(lean)+dx*sin(lean)+lift,cos(swivel)*s.p.z-sin(swivel)*s.p.x);
     s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
     s.root = vec3f(0.,1.1,0.);
     s.dir = normalize(s.p-s.root+vec3f(0.,.00001,0.));

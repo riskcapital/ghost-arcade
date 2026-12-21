@@ -12,7 +12,7 @@ fn panel0(strip: u32, t: f32, panelV: f32) -> Panel {
     let clock = u.phase*param(3u);
     let detail = param(1u);
     let wind = param(2u);
-    let low = min(1.3,param(4u)*(.71*u.strain+.24*kick()+.19*u.audio.y));
+    let low = min(1.3,param(4u)*(.35*u.strain+.38*kick()+.52*u.audio.y));
     let high = min(1.3,param(4u)*(.42*snare()+.68*u.audio.w));
     let cold = paramColor(5u);
     let hot = paramColor(6u);
@@ -21,20 +21,25 @@ fn panel0(strip: u32, t: f32, panelV: f32) -> Panel {
     let rand = hashU(strip+127u);
     let v = panelV;
     let x = v*2.-1.;
-    let y = (id-13.)*.097;
-    let w = (t-.5)*3.95;
-    let a = 3.3*w-1.83*y+.85*clock;
-    let b = 1.88*w+4.3*y-.83*clock;
-    let swell = (.15+.22*wind+.073*low)*sin(a)+.104*cos(b)+.046*sin(2.*a-b+clock);
-    let roll = sin(PI*v);
-    let drift = .13*sin(a+.56*y)+(.16+.13*detail)*cos(b)+.042*cos(2.*a+y);
-    let z = .46+swell-.6*v+.059*roll+.022*cos(3.*b+1.7*clock)*high;
-    let h = y+drift*.6+(.1+.13*detail)*roll-.13*v+.12*w;
-    s.p = vec3f(w+.16*z+.11*sin(5.*y+clock),h,z);
-    s.glow = mix(cold,hot,.52+.44*sin(id*.51+.6*clock));
-    if strip%9u==3u { s.glow = trim; }
-    s.glow *= .46+.54*(1.-v);
-    clothUV = vec2f(6.*t,v);
+    // Parallel lengths of velvet are gathered around two moving pinches.
+    let rank = (id-11.5)/11.5;
+    let a = (t-.5)*4.64;
+    let pin = a+.44*sin(rank*3.+clock*.65);
+    let roll = .29*sin(3.32*pin-1.47*clock+rank*2.3)+.094*sin(6.1*a+4.*rank+clock);
+    let sweep = sin(1.53*a-2.4*rank+.7*clock);
+    let tuck = cos(3.5*rank+1.7*a-clock);
+    let h = rank*1.49+(.49+.31*wind)*roll+.19*sweep+.13*a;
+    let lip = smoothstep(0.,.18,v);
+    let bend = max(0.,v-.16);
+    let w = (.11+.052*detail)*lip+.27*bend*(.34+tuck)+.063*sin(PI*bend);
+    let z = .19+.31*sweep+.13*tuck+(.21+.25*low)*roll-.65*bend-.087*(1.-lip);
+    let px = a+.37*rank+.13*z+.21*detail*tuck;
+    s.p = vec3f(px,h+w+.021*high*sin(5.*a+rank+clock),z);
+    let pale = .5+.47*sin(4.85*rank-.53*clock);
+    var dye = mix(cold,hot,pale*.81);
+    if strip%13u==5u || strip%13u==6u { dye = trim; }
+    s.glow = dye*(.17+.78*exp(-4.*bend))*(.63+.37*lip);
+    clothUV = vec2f(3.75*t,.328*v);
     s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
     s.root = vec3f(0.,1.1,0.);
     s.dir = normalize(s.p-s.root+vec3f(0.,.00001,0.));
