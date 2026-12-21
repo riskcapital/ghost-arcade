@@ -322,3 +322,78 @@ impl App {
         ))
     }
 }
+
+/// Look development: the old single-pass Planet at the same settings as the
+/// Apparition one, for side-by-side stills. `GA_PLANET_LEGACY` names a JSON
+/// file `{ wgsl, sets: [{ name, params }] }` (src/lib/forge/planetStills.test.ts).
+#[test]
+#[ignore = "look development: renders the old Planet shader from GA_PLANET_LEGACY"]
+fn planet_legacy_stills() {
+    let Some(gpu) = crate::ghost_forge::test_gpu() else { return };
+    let Ok(path) = std::env::var("GA_PLANET_LEGACY") else { return };
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let out_dir = std::path::Path::new(&path).parent().unwrap().join("old");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let (w, h) = (1920u32, 1080u32);
+    let src = doc["wgsl"].as_str().unwrap();
+    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(src.into()) });
+    let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_planet"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    for set in doc["sets"].as_array().unwrap() {
+        let params = &set["params"];
+        let mut state = NativePlanetGraphState::new(0.0);
+        state.cloud_phase = 20.0 * native_graph_param_f32(params, "cloudSpeed", 0.0, 32.0, 0.7);
+        let bytes = build_planet_native_uniform_bytes(params, &state, w, h, 20.0);
+        use wgpu::util::DeviceExt;
+        let uniform = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: &bytes, usage: wgpu::BufferUsages::UNIFORM });
+        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+        });
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        gpu.queue.submit([encoder.finish()]);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let pixels = crate::ghost_forge::read_texture(&gpu, &texture, 4);
+        let name = set["name"].as_str().unwrap_or("planet");
+        image::save_buffer(out_dir.join(format!("{name}.png")), &pixels, w, h, image::ColorType::Rgba8).unwrap();
+    }
+}

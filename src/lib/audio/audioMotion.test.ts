@@ -48,7 +48,8 @@ describe('audio motion', () => {
     expect(isAudioMotionSpecter('forge-matter')).toBe(true);
     expect(isAudioMotionSpecter('smoke-riders')).toBe(true);
     expect(isAudioMotionSpecter('forge-room')).toBe(false);
-    expect(isAudioMotionSpecter('planet')).toBe(false);
+    expect(isAudioMotionSpecter('planet')).toBe(true);
+    expect(isAudioMotionSpecter('depth-fx')).toBe(false);
     expect(specterAudioMotion({ shaderId: 'forge-loom' })).toBeNull();
     expect(specterAudioMotion({ shaderId: 'forge-loom', musicMotion: { on: false, amount: 1 } })).toBeNull();
     expect(specterAudioMotion({ shaderId: 'forge-loom', musicMotion: { on: true, amount: 1 } })).not.toBeNull();

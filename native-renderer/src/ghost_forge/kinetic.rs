@@ -154,6 +154,10 @@ impl super::layer::Producer {
                 p.speed *= rate(&p.motion);
             }
             P::Creative(c) => c.bands = pick(&c.motion),
+            P::Planet(p) => {
+                p.bands = pick(&p.motion);
+                p.rate = rate(&p.motion);
+            }
             P::ParticleSystem(p) => {
                 p.bands = pick(&p.motion);
                 p.speed *= rate(&p.motion);
