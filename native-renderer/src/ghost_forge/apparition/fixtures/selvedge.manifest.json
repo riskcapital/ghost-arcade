@@ -27,8 +27,22 @@
         "roughness": 0.85,
         "clearcoat": 0,
         "glow": 0,
-        "finish": "denim",
-        "finishAmount": 0.94
+        "finish": {
+          "cloth": 0.42,
+          "sheenRoughness": 0.6,
+          "fuzz": 0.25,
+          "wrap": 0.2,
+          "anisotropy": 0.1,
+          "microPattern": "denim",
+          "microStrength": 1,
+          "microScale": 16,
+          "translucency": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
       }
     }
   ],

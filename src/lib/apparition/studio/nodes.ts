@@ -14,7 +14,7 @@
 import { POUR_SETTINGS } from '../schema';
 import { ENVIRONMENT_ROOMS } from '$lib/forge/environmentRooms';
 import type { ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
-import { CLOTH_FABRIC_OPTIONS, apparitionControls, clothFinish, type ClothFabric } from '../../forge/apparitionLook';
+import { CLOTH_FABRIC_OPTIONS, apparitionControls, clothFinish, type ClothFabric, type ClothWeave } from '../../forge/apparitionLook';
 import { mercurialControls, SPECIES_OPTIONS } from '../../forge/mercurial';
 import { INK_NODES } from './inkNodes';
 import { PARTICLE_NODES } from './particleNodes';
@@ -928,7 +928,8 @@ const looks: NodeDef[] = [
       num('sheen', 'Sheen', 0, 2, 1), color('sheenColor', 'Sheen color', [255, 255, 255]),
       num('softness', 'Sheen softness', 0.25, 2, 1),
       num('through', 'Light through', 0, 3, 1), color('throughColor', 'Light through tint', [255, 255, 255]),
-      num('fuzz', 'Fuzz', 0, 2, 1), num('grain', 'Thread sheen', 0, 2, 1),
+      num('fuzz', 'Fuzz', 0, 2, 1), num('grain', 'Thread sheen', 0, 2, 1), num('wrap', 'Soft shadow edges', 0, 2, 1),
+      select('pattern', 'Weave', [['fabric', 'As the fabric'], ['felt', 'Felt'], ['corduroy', 'Corduroy'], ['denim', 'Denim twill'], ['plain', 'Plain weave'], ['satin', 'Satin weave'], ['none', 'None']], 'fabric'),
       num('weave', 'Weave size', 0.25, 4, 1), num('depth', 'Weave depth', 0, 1, 0.65),
       num('glow', 'Glow', 0, 40, 0, 0.1),
     ],
@@ -942,6 +943,8 @@ const looks: NodeDef[] = [
       const finish = clothFinish(String(c.v('fabric')) as ClothFabric, {
         sheen: Number(c.v('sheen')), softness: Number(c.v('softness')), through: Number(c.v('through')),
         fuzz: Number(c.v('fuzz')), grain: Number(c.v('grain')), weave: Number(c.v('weave')), amount: Number(c.v('depth')),
+        wrap: Number(c.v('wrap') ?? 1),
+        ...(c.v('pattern') && c.v('pattern') !== 'fabric' ? { pattern: String(c.v('pattern')) as ClothWeave } : {}),
         // White: the fibres take a lighter tone of the base color.
         ...(sheenColor && sheenColor.some((x) => x < 0.99) ? { sheenColor } : {}),
         ...(throughColor ? { throughColor } : {}),
