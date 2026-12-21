@@ -12,10 +12,10 @@
     {
       "name": "Empty Dojo",
       "kind": "strip",
-      "maxStrips": 23,
-      "steps": 96,
+      "maxStrips": 33,
+      "steps": 92,
       "lanes": 33,
-      "count": 23,
+      "count": 33,
       "castsShadow": true,
       "material": {
         "albedo": [
@@ -29,13 +29,18 @@
         "glow": 0,
         "finish": {
           "cloth": 0.42,
-          "sheenRoughness": 0.7,
-          "fuzz": 0.3,
-          "wrap": 0.35,
-          "translucency": 0.4,
+          "sheenRoughness": 0.826,
+          "fuzz": 0.17099999999999999,
+          "wrap": 0.12249999999999998,
+          "translucency": 0.1175,
           "microPattern": "plain",
           "microStrength": 0.8676923076923077,
           "microScale": 40,
+          "sheenColor": [
+            0.018912983423721504,
+            0.1668722718907655,
+            0.2976526404492112
+          ],
           "translucencyColor": [
             1,
             1,
@@ -47,10 +52,10 @@
     {
       "name": "Empty Dojo",
       "kind": "strip",
-      "maxStrips": 4,
-      "steps": 100,
-      "lanes": 17,
-      "count": 4,
+      "maxStrips": 5,
+      "steps": 96,
+      "lanes": 21,
+      "count": 5,
       "castsShadow": true,
       "material": {
         "albedo": [
@@ -69,10 +74,10 @@
     {
       "name": "Empty Dojo",
       "kind": "strip",
-      "maxStrips": 5,
-      "steps": 128,
-      "lanes": 17,
-      "count": 5,
+      "maxStrips": 8,
+      "steps": 176,
+      "lanes": 21,
+      "count": 8,
       "castsShadow": true,
       "material": {
         "albedo": [
@@ -85,11 +90,11 @@
         "clearcoat": 0,
         "glow": 0,
         "finish": {
-          "cloth": 0.45,
+          "cloth": 0.36000000000000004,
           "sheenRoughness": 0.3,
-          "translucency": 0.6000000000000001,
+          "translucency": 0.264,
           "wrap": 0.3,
-          "anisotropy": 0.55,
+          "anisotropy": 0.7975,
           "clothRoughness": 0.4,
           "microPattern": "plain",
           "microStrength": 0.28923076923076924,
@@ -168,9 +173,9 @@
       "label": "Ground dye",
       "group": "Color",
       "default": [
-        13,
-        23,
-        46
+        4,
+        8,
+        24
       ]
     },
     {
@@ -179,9 +184,9 @@
       "label": "Second dye",
       "group": "Color",
       "default": [
-        35,
-        95,
-        113
+        15,
+        57,
+        89
       ]
     },
     {
@@ -190,9 +195,9 @@
       "label": "Accent dye",
       "group": "Color",
       "default": [
-        245,
-        42,
-        20
+        209,
+        17,
+        6
       ]
     }
   ],
@@ -200,7 +205,7 @@
   "stage": {
     "camera": {
       "orbit": 0,
-      "distance": 4.48,
+      "distance": 5.39,
       "height": 0,
       "target": [
         0,
@@ -208,7 +213,7 @@
         0
       ],
       "lens": 36,
-      "focus": 4.170000000000001,
+      "focus": 5.08,
       "fStop": 5.6
     },
     "environment": {
@@ -221,18 +226,18 @@
     "lights": [
       {
         "position": [
-          -2.6,
-          4.3,
-          2.7
+          -2.55,
+          4.25,
+          2.36
         ],
         "color": [
           1,
-          0.8751375823652049,
-          0.6661169687758508
+          0.8671355375209047,
+          0.7226724536002546
         ],
-        "intensity": 1690,
-        "angle": 1.12,
-        "softness": 2.7
+        "intensity": 372,
+        "angle": 1.25,
+        "softness": 3.2
       },
       {
         "position": [
@@ -245,7 +250,7 @@
           0.7299188933520706,
           1
         ],
-        "intensity": 1960,
+        "intensity": 550,
         "angle": 0.47
       }
     ],
@@ -253,8 +258,8 @@
       "density": 0.008
     },
     "optics": {
-      "bloom": 0.024,
-      "exposure": 1,
+      "bloom": 0.009,
+      "exposure": 0.63,
       "ssr": 0.85,
       "taa": true,
       "caustics": "off",

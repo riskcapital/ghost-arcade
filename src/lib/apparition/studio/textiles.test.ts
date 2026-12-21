@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { compileGraph } from '../compiler';
 import { apparitionParams, stageControls } from '../scene';
-import { buildGraph } from './templates';
+import { buildGraph, FEATURED_VERSIONS } from './templates';
 import { textileSeries } from './textiles';
 import { autoControls } from './autoControls';
 
@@ -56,4 +56,27 @@ it('publishes live dye, audio and independent weave controls on the featured rob
   const slot = (key: string) => bundle!.manifest.controls.findIndex((c) => c.key === key);
   expect(producer.params[slot('accentDye')]).toEqual([0, 1, 0]);
   expect(producer.params[slot('audioResponse')]).toEqual(0);
+});
+
+it.each(textileSeries(buildGraph))('$label keeps every cut on the same performance controls', (design) => {
+  const graph = autoControls(design.make());
+  const { bundle, issues } = compileGraph(graph);
+  expect(issues).toEqual([]);
+  expect(FEATURED_VERSIONS[design.id]).toBeGreaterThanOrEqual(3);
+  const { meshes, controls } = bundle!.manifest;
+  const panels = graph.nodes.filter((n) => n.type === 'cloth-' + design.id);
+  expect(panels).toHaveLength(meshes.length);
+  for (const input of ['cold', 'hot', 'trim', 'drive', 'wind', 'speed', 'detail', 'span']) {
+    const destinations = graph.wires.filter((w) => w.from.node === input).map((w) => w.to.node);
+    expect(new Set(destinations)).toEqual(new Set(panels.map((n) => n.id)));
+  }
+  expect(controls.map((c) => c.key)).toEqual(
+    expect.arrayContaining(['speed', 'audioResponse', 'groundDye', 'secondDye', 'accentDye']),
+  );
+  const weave = stageControls(bundle!.manifest).filter((c) => c.key.startsWith('meshWeave'));
+  expect(weave).toHaveLength(meshes.length);
+  for (const mesh of meshes) {
+    expect(mesh.castsShadow).toBe(true);
+    if (mesh.material.finish !== 'leather') expect(mesh.material.finish).toMatchObject({ cloth: expect.any(Number) });
+  }
 });

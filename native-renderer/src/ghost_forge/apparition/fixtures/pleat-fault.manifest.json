@@ -12,10 +12,10 @@
     {
       "name": "Pleat Fault",
       "kind": "strip",
-      "maxStrips": 27,
-      "steps": 144,
-      "lanes": 27,
-      "count": 27,
+      "maxStrips": 24,
+      "steps": 190,
+      "lanes": 25,
+      "count": 24,
       "castsShadow": true,
       "material": {
         "albedo": [
@@ -29,9 +29,9 @@
         "glow": 0,
         "finish": {
           "cloth": 1,
-          "sheenRoughness": 0.375,
+          "sheenRoughness": 0.525,
           "fuzz": 0.2,
-          "wrap": 0.12,
+          "wrap": 0.0732,
           "clothRoughness": 1,
           "microPattern": "corduroy",
           "microStrength": 1,
@@ -110,9 +110,9 @@
       "label": "Ground dye",
       "group": "Color",
       "default": [
-        17,
-        56,
-        74
+        15,
+        44,
+        53
       ]
     },
     {
@@ -121,9 +121,9 @@
       "label": "Second dye",
       "group": "Color",
       "default": [
-        102,
-        198,
-        207
+        55,
+        151,
+        139
       ]
     },
     {
@@ -132,9 +132,9 @@
       "label": "Accent dye",
       "group": "Color",
       "default": [
-        252,
-        212,
-        160
+        246,
+        208,
+        150
       ]
     }
   ],
@@ -142,7 +142,7 @@
   "stage": {
     "camera": {
       "orbit": 0,
-      "distance": 3.46,
+      "distance": 3.72,
       "height": 0,
       "target": [
         0,
@@ -150,7 +150,7 @@
         0
       ],
       "lens": 36,
-      "focus": 3.15,
+      "focus": 3.41,
       "fStop": 5.6
     },
     "environment": {
@@ -163,18 +163,18 @@
     "lights": [
       {
         "position": [
-          -2.6,
-          4.3,
-          2.7
+          -2.55,
+          4.25,
+          2.36
         ],
         "color": [
           1,
-          0.8751375823652049,
-          0.6661169687758508
+          0.8671355375209047,
+          0.7226724536002546
         ],
-        "intensity": 1040,
-        "angle": 1.12,
-        "softness": 2.7
+        "intensity": 211,
+        "angle": 1.25,
+        "softness": 3.2
       },
       {
         "position": [
@@ -187,7 +187,7 @@
           0.7372047873606051,
           0.5795466117825252
         ],
-        "intensity": 790,
+        "intensity": 157,
         "angle": 0.47
       }
     ],
@@ -195,8 +195,8 @@
       "density": 0.008
     },
     "optics": {
-      "bloom": 0.024,
-      "exposure": 1,
+      "bloom": 0.009,
+      "exposure": 0.72,
       "ssr": 0.85,
       "taa": true,
       "caustics": "off",

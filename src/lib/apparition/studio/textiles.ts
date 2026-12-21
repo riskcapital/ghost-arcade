@@ -5,7 +5,16 @@ import { clothFinish, type ClothFabric, type ClothWeave } from '../../forge/appa
 
 type RGB = [number, number, number];
 /** The Cloth material node's settings over a fabric (1 = as made). */
-type Hand = { sheen?: number; softness?: number; through?: number; fuzz?: number; grain?: number; wrap?: number; sheenColor?: RGB };
+type Hand = {
+  sheen?: number;
+  softness?: number;
+  through?: number;
+  fuzz?: number;
+  weave?: number;
+  grain?: number;
+  wrap?: number;
+  sheenColor?: RGB;
+};
 type Cut = {
   name: string;
   /** A fabric in the cloth model, or hide (the plain leather finish). */
@@ -29,100 +38,147 @@ type Design = {
   cuts: Cut[];
 };
 
-// Coordinates on the uncut bolt are independent of the animated position.
-// Each pattern supplies a cut, its dye, and the ratio of length to width.
+// Flounces and flyaways evaluate the same moving hem. The root samples
+// the cut in its own rest coordinates, so the wind cannot detach the fibre.
+const flounce = `
+    let salt = hashU(u32(petal)+127u);
+    let sector = TAU/18.;
+    let theta = sector*petal;
+    // Time travels out along the log radius, with slower secondary ripples.
+    let radius = .006+2.41*along*along;
+    let d = log(radius+.008);
+    let flow = 6.28*d-1.83*clock;
+    let breath = sin(flow+theta*3.)+.48*sin(1.84*flow+theta*6.+clock)+.22*cos(3.4*flow+theta*4.);
+    let fold = sin(flow+theta*2.+.71*breath)+.51*sin(1.61*flow-theta*4.+.42*clock);
+    let ang = theta+.29*clock+(.52+.94*detail)*d+.11*low*sin(2.*d-clock);
+    let lip = smoothstep(0.,.14,across);
+    let seam = max(0.,across-.12);
+    let bias = (.058+.098*wind)*fold+.041*breath+.016*sin(19.*d+theta*3.+fold+clock)+.022*sin(21.*d+theta+clock)*high;
+    let a = ang+bias+sector*(1.64*seam+.11*(1.-lip))+.05*(salt-.5);
+    let bulge = .034+.16*radius;
+    let z = .16+.38*d+bulge*(.98-.23*(1.-lip)-1.32*seam+.15*breath+.18*sin(PI*seam*1.8)+.084*fold*lip);
+    let axis = .116*sin(2.2*d+.69*clock)*radius;
+    s.p = vec3f(radius*cos(a)+axis,radius*sin(a)+.062*radius*cos(clock-d*3.),z);
+`;
+// All coordinates are cut in rest space. The first and last samples
+// turn the visible edge back on itself so it takes a narrow grazing light.
 const spiral: Design = {
   id: 'felt-current',
   label: 'Felt Current',
   description:
     'A continuous dive through scalloped wool. Bass winds the throat tighter as the cut lips flutter in sequence.',
   dyes: [
-    [5, 116, 145],
-    [213, 16, 77],
-    [255, 160, 38],
+    [2, 111, 130],
+    [181, 9, 56],
+    [244, 125, 16],
   ],
   shape: 'Spiral pitch',
   wind: 'Ruffle',
-  distance: 3.55,
+  distance: 3.48,
   cuts: [
     {
       name: 'Flounces',
       fabric: 'felt',
-      hand: { sheen: 1.35, softness: 0.9 },
-      count: 21,
-      steps: 176,
-      lanes: 25,
-      pattern: `
-    let sector = TAU/21.;
-    let theta = id*sector;
-    let radius = .012+2.37*t*t;
-    let depth = log(radius+.007);
-    let flow = depth*6.7-clock*1.72;
-    let accordion = sin(flow+theta*4.)+.46*sin(flow*1.86-theta*7.+clock)+.24*sin(3.53*flow+theta*5.);
-    let bias = depth*(.69+detail*.91+.15*low)+.28*clock+.07*sin(clock+3.*depth);
-    let wave = (.036+.063*wind+.021*high)*accordion+.013*sin(flow*5.+theta*3.+clock*.8);
-    let lip = exp(-54.*v*v);
-    let a = theta+bias+wave+(v*1.72+.12*lip)*sector;
-    let z = .28+.38*depth+(.11+.17*radius)*(.86-v+.15*sin(PI*v)-.27*lip+.21*accordion);
-    s.p = vec3f(radius*cos(a),radius*sin(a),z);
-    let k = strip%7u;
-    var dye = mix(cold,vec3f(.008,.019,.057),.91*rand);
-    if k==1u || k==5u { dye = mix(hot,vec3f(.14,.009,.032),.72*rand); }
-    if k==2u || k==6u { dye = mix(trim,hot,.78*rand*rand); }
-    if k==3u { dye = mix(vec3f(.98,.86,.64),trim,.4*rand); }
-    if k==4u { dye = mix(cold,vec3f(.44,.26,.39),.34+.66*rand); }
-    s.glow = dye*(.43+.57*exp(-1.38*v)) + vec3f(.08,.057,.031)*lip;
-    clothUV = vec2f(6.*t,v);`,
+      hand: { sheen: 0.64, softness: 1.1, through: 0.32, fuzz: 1.34, wrap: 0.42 },
+      count: 18,
+      steps: 192,
+      lanes: 33,
+      pattern:
+        `
+    let petal = id;
+    let along = t;
+    let across = v;` +
+        flounce +
+        `
+    let i = strip%9u;
+    var dye = cold;
+    if i==1u || i==6u { dye = mix(hot,vec3f(.087,.003,.026),rand); }
+    if i==2u || i==7u { dye = mix(trim,vec3f(.92,.59,.18),.6*rand); }
+    if i==3u { dye = mix(vec3f(.89,.72,.49),trim,.08); }
+    if i==4u { dye = mix(cold,vec3f(.006,.012,.047),.89); }
+    if i==5u { dye = mix(vec3f(.29,.152,.235),hot,.12); }
+    if i==8u { dye = mix(cold,vec3f(.205,.299,.22),.77*rand); }
+    let edge = exp(-310.*(v-.126)*(v-.126));
+    s.glow = dye*(.28+.71*exp(-2.75*seam))*(.61+.39*lip)+vec3f(.076,.061,.031)*edge;
+    clothUV = vec2f(3.9*t*t,.48*v);`,
+    },
+    {
+      name: 'Flyaways',
+      fabric: 'wool',
+      hand: { sheen: 0.31, fuzz: 0.35, through: 0.59 },
+      count: 918,
+      steps: 12,
+      lanes: 3,
+      pattern:
+        `
+    let petal = f32(strip%18u);
+    let seed = hashU(strip+173u);
+    let along = floor(36.+132.*hashU(strip+509u))/192.;
+    let across = .125;` +
+        flounce +
+        `
+    let tangent = vec2f(-sin(a),cos(a));
+    let radial = vec2f(cos(a),sin(a));
+    let curve = (.011+.041*rand)*sin(PI*t);
+    let drift = .36*sin(10.*seed+clock*1.6)+.26*sin(t*6.+petal);
+    let span = (.033+.072*seed)*t*(2.*rand-1.+drift*wind);
+    let width = (.0015+.00085*seed)*(1.-.94*t)*x;
+    let offset = radial*span-tangent*(curve+.024*t+width);
+    s.p += vec3f(offset,.012*t+.63*curve+width*.6);
+    s.glow = mix(mix(cold,hot,seed),vec3f(.75,.64,.53),.12+.24*rand);
+    clothUV=vec2f(t,v);`,
     },
   ],
 };
 
+// Closed lenticular cross sections, with a deeply cupped midrib and rounded
+// distal ends. The mean opening angle changes from heart to outer whorl.
 const bloom: Design = {
   id: 'wool-oracle',
   label: 'Wool Oracle',
   description:
     'An ivory chrysanthemum cut from heavy felt. Concentric ranks roll back from the bud and pass a tremor out to the tips.',
   dyes: [
-    [255, 237, 196],
-    [203, 141, 85],
-    [255, 253, 244],
+    [246, 212, 160],
+    [123, 48, 14],
+    [255, 246, 215],
   ],
   shape: 'Open bud',
   wind: 'Curl',
-  distance: 4.36,
+  distance: 5.44,
   cuts: [
     {
       name: 'Petals',
       fabric: 'wool',
-      hand: { wrap: 0.35, through: 0.25, fuzz: 0.6, sheen: 0.9 },
-      count: 105,
-      steps: 56,
-      lanes: 21,
+      hand: { sheen: 0.57, softness: 1.24, fuzz: 1.54, through: 0.38, wrap: 0.33 },
+      count: 97,
+      steps: 48,
+      lanes: 29,
       pattern: `
-    let rank = sqrt((id+.48)/104.);
-    let theta = id*2.399963+.21*clock;
-    let a = theta+.3*t*(1.-rank)+.1*t*sin(theta+clock);
-    let breath = sin(1.53*clock-6.*rank+1.6*sin(theta));
-    let start = rank*(.88+.17*detail);
-    let lift = .12+.39*(1.-rank)+.09*rank*sin(PI*t)-.18*(1.-t)*(1.-t);
-    let bend = t*(.65+wind*1.56+.6*low+.36*breath)*rank;
-    let width = (.163+.113*rank)*(.88+.21*t)*sqrt(max(.0001,1.-pow(t,10.)));
-    let d = start+(.19+.34*rank)*t*(.7+.64*detail)-.096*t*t*sin(bend);
-    let offset = x*width;
-    let y = lift+t*(.27+.12*(1.-rank)+.049*breath+.112*low)+.16*t*sin(bend-1.)+.065*x*x*t+.016*high*sin(10.*t+clock+a);
-    let z = d*sin(a)+offset*cos(a);
-    s.p = vec3f(d*cos(a)-offset*sin(a),.68*y-.734*z-.35,.734*y+.68*z);
-    s.glow = mix(mix(hot,cold,.48+.49*rand),trim,t*t)*(.51+.49*t);
-    clothUV = vec2f(2.*t,v);
-    // A single felt cup closes the space below the overlapping petals.
-    if strip==104u {
-        let radial = (.002+v)*(1.16+.22*detail);
-        let zc = radial*sin(TAU*t);
-        let yc = .082+.37*pow(1.-v,2.)+.11*v*v;
-        s.p = vec3f(radial*cos(TAU*t),.68*yc-.734*zc-.35,.734*yc+.68*zc);
-        s.glow = mix(hot,cold,.41+.25*v)*.66;
-        clothUV = vec2f(4.*t,v);
-    }`,
+    let ring = sqrt((id+.5)/97.);
+    let az = id*2.399963+.165*clock;
+    let sway = sin(2.3*clock-8.*ring+2.*sin(az))+.32*sin(3.*az-clock);
+    let a = az+(.16+.075*sway)*(1.-t)+.18*ring;
+    let curl = (.26+.73*wind+.53*low)*sin(az*5.+1.2*clock+ring*4.);
+    let theta = .21+ring*(1.12+.79*detail)+.156*sway+.21*low;
+    let length = .31+.412*ring+.13*rand;
+    let arch = theta+curl*(t-.34)-.32*t*t;
+    let radius = .81*ring+length*t*sin(arch);
+    let tip = max(.001,sqrt(max(0.,1.-pow(t,6.))));
+    let roll = TAU*v;
+    let side = sin(roll);
+    let w = (.079+.139*ring)*(.59+.61*t)*tip;
+    let across = side*w;
+    let rim = (.034+.022*rand)*cos(roll)*tip+.064*side*side*t*tip;
+    let reach = radius-rim*cos(arch);
+    let z = reach*sin(a)+across*cos(a);
+    let lift = .32*(1.-ring*ring)+length*t*cos(arch)+rim*sin(arch)+.033*high*sin(4.*az+clock)*t;
+    let h = lift+.057*ring*sin(az*4.+clock)-.344;
+    let px = reach*cos(a)-across*sin(a);
+    s.p = vec3f(.987*px-.16*h,.517*h-.84*z+.126*px,.847*h+.52*z);
+    let ivory = mix(cold,trim,.62*rand+.24*t);
+    s.glow = mix(hot,ivory,.43+.56*smoothstep(.05,.86,t))*(.34+.61*t+.072*side*side);
+    clothUV = vec2f(1.05*t,.86*v);`,
     },
   ],
 };
@@ -133,37 +189,42 @@ const ribs: Design = {
   description:
     'A suspended relief of ribbed cloth. A slow torsion wave runs down the stack, opening deep shadow between the folds.',
   dyes: [
-    [17, 56, 74],
-    [102, 198, 207],
-    [252, 212, 160],
+    [15, 44, 53],
+    [55, 151, 139],
+    [246, 208, 150],
   ],
   shape: 'Shear',
   wind: 'Swell',
-  distance: 3.46,
+  distance: 3.72,
   cuts: [
     {
       name: 'Gills',
       fabric: 'velvet',
       weave: 'corduroy',
-      hand: { sheen: 1, softness: 1.25 },
-      count: 27,
-      steps: 144,
-      lanes: 27,
+      hand: { softness: 1.75, through: 0.7, wrap: 0.61 },
+      count: 24,
+      steps: 190,
+      lanes: 25,
       pattern: `
-    let y = (id-13.)*.097;
-    let w = (t-.5)*3.95;
-    let a = 3.3*w-1.83*y+.85*clock;
-    let b = 1.88*w+4.3*y-.83*clock;
-    let swell = (.15+.22*wind+.073*low)*sin(a)+.104*cos(b)+.046*sin(2.*a-b+clock);
-    let roll = sin(PI*v);
-    let drift = .13*sin(a+.56*y)+(.16+.13*detail)*cos(b)+.042*cos(2.*a+y);
-    let z = .46+swell-.6*v+.059*roll+.022*cos(3.*b+1.7*clock)*high;
-    let h = y+drift*.6+(.1+.13*detail)*roll-.13*v+.12*w;
-    s.p = vec3f(w+.16*z+.11*sin(5.*y+clock),h,z);
-    s.glow = mix(cold,hot,.52+.44*sin(id*.51+.6*clock));
-    if strip%9u==3u { s.glow = trim; }
-    s.glow *= .46+.54*(1.-v);
-    clothUV = vec2f(6.*t,v);`,
+    // Parallel lengths of velvet are gathered around two moving pinches.
+    let rank = (id-11.5)/11.5;
+    let a = (t-.5)*4.64;
+    let pin = a+.44*sin(rank*3.+clock*.65);
+    let roll = .29*sin(3.32*pin-1.47*clock+rank*2.3)+.094*sin(6.1*a+4.*rank+clock);
+    let sweep = sin(1.53*a-2.4*rank+.7*clock);
+    let tuck = cos(3.5*rank+1.7*a-clock);
+    let h = rank*1.49+(.49+.31*wind)*roll+.19*sweep+.13*a;
+    let lip = smoothstep(0.,.18,v);
+    let bend = max(0.,v-.16);
+    let w = (.11+.052*detail)*lip+.27*bend*(.34+tuck)+.063*sin(PI*bend);
+    let z = .19+.31*sweep+.13*tuck+(.21+.25*low)*roll-.65*bend-.087*(1.-lip);
+    let px = a+.37*rank+.13*z+.21*detail*tuck;
+    s.p = vec3f(px,h+w+.021*high*sin(5.*a+rank+clock),z);
+    let pale = .5+.47*sin(4.85*rank-.53*clock);
+    var dye = mix(cold,hot,pale*.81);
+    if strip%13u==5u || strip%13u==6u { dye = trim; }
+    s.glow = dye*(.17+.78*exp(-4.*bend))*(.63+.37*lip);
+    clothUV = vec2f(3.75*t,.328*v);`,
     },
   ],
 };
@@ -174,177 +235,257 @@ const quilt: Design = {
   description:
     'A pressure quilt in cyan and raspberry. Padded cells push up against their neighbours and a wave of dye moves across the seams.',
   dyes: [
-    [0, 76, 165],
-    [255, 15, 132],
-    [103, 244, 255],
+    [6, 78, 153],
+    [253, 15, 103],
+    [77, 243, 255],
   ],
   shape: 'Stuffing',
   wind: 'Dye drift',
-  distance: 3.45,
+  distance: 3.34,
   cuts: [
     {
       name: 'Tufts',
-      fabric: 'velvet',
+      fabric: 'wool',
       weave: 'felt',
-      hand: { sheen: 0.9, softness: 1.2 },
-      count: 240,
-      steps: 54,
-      lanes: 17,
+      hand: { sheen: 0.55, softness: 1.36, fuzz: 1.46, through: 0.27, wrap: 0.51 },
+      count: 128,
+      steps: 60,
+      lanes: 21,
       pattern: `
-    let row = strip/20u;
-    let cx = (f32(strip%20u)-9.75+.5*f32(row%2u))*.213;
-    let cy = (f32(row)-5.5)*.18446;
+    // Radial intersection with the eight Voronoi bisectors of a jittered
+    // site. Round the shoulders before they meet at the common seam.
+    let site = vec2f(f32(strip%16u),f32(strip/16u));
+    let cell = site+vec2f(hashU(strip+47u),hashU(strip+191u))*.56-vec2f(7.78,3.78);
     let a = TAU*t;
-    let edge = cos(atan2(sin(6.*a),cos(6.*a))/6.);
-    let phi = v*1.72+.001;
-    let radius = .111*sin(phi)/mix(1.,edge,.88*smoothstep(.09,1.12,phi));
-    let px = cx+radius*cos(a);
-    let py = cy+radius*sin(a);
-    let force = sin(5.*cx+4.*cy-2.7*clock+2.*sin(2.*cx-clock));
-    let z = (.106+.108*detail+.042*force+.053*low)*cos(phi)+.039*rand+.049*force;
-    s.p = vec3f(px+.065*sin(py*4.+clock)+.021*cos(px*5.-py*3.),py+.088*cos(4.*px+clock)+.035*sin(5.4*py-px),z);
-    let dye = sin(cx*3.3+cy*2.9+1.31*sin(cy*3.-clock*wind)+clock*wind)+.56*rand;
-    s.glow = mix(mix(cold,trim,smoothstep(-.61,.84,dye)),hot,smoothstep(.92,1.13,dye+.11*high));
-    clothUV = vec2f(1.2*px,1.2*py);`,
+    let ray = vec2f(cos(a),sin(a));
+    var inv = .01;
+    for (var j=0u; j<9u; j++) {
+        let delta = vec2f(f32(j%3u),f32(j/3u))-1.;
+        let near = strip+j%3u+16u*(j/3u)-17u;
+        let b = site+delta+vec2f(hashU(near+47u),hashU(near+191u))*.56-vec2f(7.78,3.78)-cell;
+        let edge = 2.*dot(ray,b)/max(.0001,dot(b,b));
+        let soften = max(0.,.59-abs(inv-edge))/.59;
+        inv = max(inv,edge)+.1475*soften*soften;
+    }
+    let phase = 1.23*clock;
+    let p = cell*.287;
+    let beat = .5+.5*cos(4.*p.x+3.*p.y-2.*phase+1.5*sin(3.*p.y+.62*clock));
+    let r = .001+sin(v*1.675);
+    let extent = 1.026/inv;
+    let pos = p+.289*r*extent*ray;
+    let y = pos.y+.067*cos(pos.x*2.6+phase)+.032*sin(4.*pos.y-phase);
+    let px = pos.x+.056*sin(3.2*pos.y+phase*.7);
+    // Ease away from the angular border into a round, stuffed centre.
+    let belly = max(0.,1.-dot(pos-p,pos-p)*28.);
+    let puff = (.057+.074*detail+.031*rand+.047*beat)*cos(v*1.68)+.029*belly*belly;
+    let height = .031*sin(4.45*pos.x+2.*pos.y-1.34*phase);
+    s.p = vec3f(px,y,puff*(1.+low*.53*beat)+height-.015*v);
+    let band = .53+.46*cos(3.43*p.x+2.18*p.y+1.27*sin(2.5*p.y-phase*wind)+wind*phase);
+    let colour = mix(mix(cold,trim,smoothstep(.07,.8,band+.28*(rand-.5))),hot,smoothstep(.76,.97,band+.22*rand+.045*high));
+    s.glow = colour*(.55+.45*(1.-smoothstep(.65,1.,v)));
+    let grain = rand*TAU;
+    clothUV = vec2f(pos.x*cos(grain)-pos.y*sin(grain),pos.y*cos(grain)+pos.x*sin(grain))*1.21;`,
     },
   ],
 };
-
+// A torus knot cut along the grain. Each band shares the same moving
+// frame, then rolls along its own bias. Narrow contrasting inner bindings
+// keep the weave legible even when the whole bundle turns edge on.
 const blades: Design = {
   id: 'selvedge',
   label: 'Selvedge',
   description:
-    'A fan of bias-cut indigo. Topstitched edges turn into the light and the panels bend like a deck of cards under a thumb.',
+    'Interlocked indigo straps with copper stitching. A travelling twist exposes the pale reverse and a narrow scarlet binding.',
   dyes: [
-    [18, 34, 82],
-    [38, 102, 172],
-    [162, 199, 228],
+    [10, 25, 59],
+    [39, 99, 156],
+    [234, 62, 27],
   ],
   shape: 'Fan angle',
   wind: 'Flex',
-  distance: 3.52,
+  distance: 4.99,
   cuts: [
     {
       name: 'Bias strips',
       fabric: 'denim',
-      hand: { sheen: 1.4 },
-      count: 18,
-      steps: 88,
-      lanes: 29,
+      hand: { sheen: 0.68, weave: 2.8, grain: 1.54, through: 0.6, fuzz: 1.28, softness: 1.17 },
+      count: 4,
+      steps: 192,
+      lanes: 33,
       pattern: `
-    let signY = 1.-2.*f32(strip%2u);
-    let j = f32(strip/2u)-4.;
-    let a = j*(.131+.121*detail)+.41*signY+.28*sin(clock+.62*j);
-    let flex = sin(clock*1.8-4.*t+.6*j+signY);
-    let h = 2.*t-.61+.26*flex+.11*low*sin(j+clock);
-    let w = x*.37;
-    let z = .086*j+.12*signY+(.12+.28*wind+.11*low)*flex*t+.061*x*x+.036*high*w;
-    s.p = vec3f(j*.38+.65*h*sin(a)+w*cos(a),signY*(.17+h*cos(a)-w*sin(a)),z);
-    s.glow = mix(cold,hot,rand);
-    if strip%4u==0u { s.glow = trim; }
-    clothUV = vec2f(3.2*t,v);`,
+    let phase = t*TAU;
+    let loopAngle = 2.*phase+.21*clock;
+    let wave = 3.*phase-.42*clock;
+    let width = .399+.11*detail+.074*low;
+    let orbit = .791+width*cos(wave);
+    let radial = vec3f(cos(loopAngle),sin(loopAngle),0.);
+    let axis = vec3f(-sin(loopAngle),cos(loopAngle),0.);
+    let up = vec3f(0.,0.,1.);
+    let tangent = normalize(2.*orbit*axis-3.*width*sin(wave)*radial+up*(1.83*cos(wave)));
+    let bitangent = normalize(cross(tangent,radial));
+    let normal = cross(bitangent,tangent);
+    let roll = phase+.71*sin(4.*phase-clock)*wind+.37*clock+(.09+.21*detail)*id+low*.35;
+    let binding = strip==3u;
+    let w = select(.134,.038,binding);
+    let off = select((id-1.)*.184,.337,binding);
+    let arc = off+w*x;
+    let ridge = .011*exp(-91.*(abs(x)-.88)*(abs(x)-.88))+.009*x*x;
+    let z = .058*id+.028*sin(wave*4.+id-.89*clock)*wind+ridge+.009*high*sin(36.*phase+id);
+    let mid = radial*orbit+up*(.61*sin(wave));
+    let pt = mid+normal*(cos(roll)*arc-sin(roll)*z)+bitangent*(sin(roll)*arc+cos(roll)*z);
+    let lean = .37+.24*sin(.46*clock);
+    s.p = vec3f(1.41*pt.x,cos(lean)*pt.y-sin(lean)*pt.z,cos(lean)*pt.z+sin(lean)*pt.y);
+    let fade = .15+.74*rand;
+    s.glow = mix(cold,hot,fade)*(.68+.26*x*x+.13*sin(phase*8.-id));
+    if strip==1u { s.glow = mix(hot,vec3f(.47,.62,.71),.39+.27*rand); }
+    if binding { s.glow=trim; }
+    clothUV = vec2f(42.*t,v);`,
     },
   ],
 };
 
-// The figure is empty. A deep cowl and crossing lapels conceal the support
-// point while the wind catches the skirt, then the much lighter belt ends.
+// A common waist frame keeps the front knot and flying ties sewn to the
+// same point as the coat banks. All cloth moves in that frame first.
+const waist = `
+    let gust = .34+.85*wind+.26*low;
+    let swivel = .072+.69*detail*sin(.83*clock);
+    let sway = .07*sin(.91*clock);
+    let lift = .047*sin(1.82*clock)-.05;
+    let side = 1.-2.*f32(strip%2u);`;
+const bank = `
+    let lean = .045+.099*sin(.75*clock);
+    let dx = cos(swivel)*s.p.x+sin(swivel)*s.p.z;
+    s.p = vec3f(dx*cos(lean)-s.p.y*sin(lean)+sway,s.p.y*cos(lean)+dx*sin(lean)+lift,cos(swivel)*s.p.z-sin(swivel)*s.p.x);`;
 const robes: Design = {
   id: 'empty-dojo',
   label: 'Empty Dojo',
   description:
     'A wind-filled robe with no wearer. A leather obi binds the coat while four red ties trace the wake of each turn.',
   dyes: [
-    [13, 23, 46],
-    [35, 95, 113],
-    [245, 42, 20],
+    [4, 8, 24],
+    [15, 57, 89],
+    [209, 17, 6],
   ],
   shape: 'Turn',
   wind: 'Gale',
-  distance: 4.48,
+  distance: 5.39,
   cuts: [
     {
       name: 'Cowl and coat',
       fabric: 'cotton',
-      weave: 'plain',
-      hand: { through: 1.6, sheen: 1.2 },
-      count: 23,
-      steps: 96,
+      hand: { through: 0.47, softness: 1.18, wrap: 0.35, sheen: 1.2, fuzz: 0.57, sheenColor: [42, 113, 147] },
+      count: 33,
+      steps: 92,
       lanes: 33,
-      pattern: `
-    let gust = wind+.39*low;
-    let turn = detail*.72*sin(clock)+.16;
-    let side = 1.-2.*f32(strip%2u);
-    s.glow = mix(cold,hot,.22+.38*rand);
+      pattern:
+        waist +
+        `
+    let fold = sin(PI*v);
+    s.glow = mix(cold,hot,.15+.34*rand);
     if strip==0u {
-        // A pointed hood, with a folded edge and a recessed interior.
+        // A turned hood with a peaked brow and a deep overhanging return.
+        let a = TAU*t;
+        let back = smoothstep(.12,1.,v);
+        let r = sqrt(max(.0001,1.-back*back))*(.91+.12*exp(-260.*(v-.14)*(v-.14)));
+        let y = .739+r*(.303*cos(a)+.056*cos(2.*a)+.035*cos(4.*a));
+        let z = .312-.68*v+.094*cos(a)+.095*sin(PI*v*1.82);
+        let tuck = .024*sin(8.*a+3.*v)+.013*sin(15.*a+v+clock);
+        s.p = vec3f((.279+tuck)*sin(a)*r-.055*v,y-.079*v,z);
+        s.glow=mix(cold,hot,.13+.31*smoothstep(.02,.19,v))+vec3f(.019,.048,.065)*exp(-1700.*(v-.132)*(v-.132));
+    } else if strip==1u {
+        // Deep blue lining recedes beneath the lip, blocking the rear rim.
+        let a = TAU*t;
+        s.p = vec3f(.253*v*sin(a),.75+.273*v*cos(a),.014+.201*v*v);
+        s.glow=cold*.095;
+    } else if strip<=5u {
+        let j = id-2.;
         let a = t*TAU;
-        let r = sqrt(max(.0001,1.-v*v))*(1.+.067*sin(a*7.+3.*v)+.09*exp(-v*15.));
-        let h = .699+(.31+.043*cos(a*4.))*cos(a)*r-.094*v;
-        s.p = vec3f(.248*sin(a)*r-.051,h,.196-.545*v+.068*cos(a)+.048*sin(PI*7.*v)*exp(-8.*v));
-        s.glow = mix(cold,hot,.18+.53*exp(-13.*v))*(1.-.93*smoothstep(.08,.63,v));
-        clothUV = vec2f(3.6*t,v);
-    } else if strip<=12u {
-        let base = f32(strip-1u)*TAU/12.;
-        let flare = t*t*(.19+gust*.24);
-        let angle = base+.74*v+turn+.08*sin(t*7.+base-clock)+flare*(1.8+1.41*detail);
-        let y = .49-t*(1.32+.26*rand)-.23*pow(t,4.)*sin(base+clock);
-        let pleat = .052*sin(v*PI)+.021*cos(2.*PI*v+5.*t+base)+.012*high*cos(v*PI*3.+11.*t-clock);
-        let waist = 1.-smoothstep(.02,.14,abs(y+.04));
-        let r = .278-.126*waist+.109*exp(-37.*(t-.09)*(t-.09))+.038*sin(8.*t+1.)+flare+pleat-.051*v;
-        s.p = vec3f(r*sin(angle)-.58*flare,y,.75*r*cos(angle)+.24*flare*sin(base+clock));
-        clothUV = vec2f(4.*t,v);
-    } else if strip<=14u {
-        let w = .111*x;
-        s.p = vec3f(side*(.227-.52*t+w),.53-.72*t-.069*x,.25+.052*sin(PI*t)+.041*cos(PI*x)-.035*side);
-        s.glow = mix(cold,hot,.37+.31*cos(PI*x));
-        clothUV = vec2f(4.*t,v);
+        let r = .219+.045*j+.082*v;
+        let y = .663-.055*j-.155*v-.07*cos(a+1.12*j+.33*v);
+        s.p=vec3f(r*sin(a),y,.89*r*cos(a)+.029*fold);
+        s.glow=mix(cold,hot,.15+.2*fold);
+    } else if strip<=9u {
+        // Crossing lapels disappear under the obi.
+        let j = floor((id-6.)*.5);
+        let z = .262+.088*sin(PI*t)+.031*fold+.017*sin(12.*v+t*8.)+.025*side-.031*j;
+        s.p=vec3f(side*(.202+.079*j-.416*t+.112*x),.588-.59*t-.068*x,z-.092*t*t);
+        s.glow=mix(cold,hot,.17+.26*fold)+vec3f(.012,.021,.027)*exp(-48.*v);
+    } else if strip<=19u {
+        // Bell sleeves fold over a lifted elbow, then whip out at the cuff.
+        let a = floor((id-10.)*.5)*1.256637+1.42*v+.75*t+gust*t*t*sin(3.*t-clock);
+        let r = .198+.032*fold+.12*t*t+.014*sin(9.*a+3.*t-clock);
+        let reach = .241+.677*t+.103*sin(PI*t);
+        let tail = t*t*(.11+.078*rand)*gust;
+        s.p=vec3f(side*(reach+.05*r*cos(a))-tail,.441-.572*t+r*cos(a)+.147*t*sin(clock+side)+.046*sin(4.*a+9.*t-clock),r*sin(a)-.223*t+.29*tail);
+        s.glow = mix(cold,hot,.15+.24*rand+.16*fold)*(.7+.21*cos(a));
     } else {
-        let angle = f32((strip-15u)/2u)*PI*.5+1.94*v+turn+t*t*gust;
-        let h = .195+.047*sin(PI*t*2.)+.11*t*t+.04*sin(PI*v)-.052*v;
-        let reach = .278+.54*t+.14*gust*t*t;
-        s.p = vec3f(side*(reach+.79*h*cos(angle)),.38-.56*t+h*cos(angle)-.093*t*sin(clock*1.2+side),h*sin(angle)-.151*t);
-        clothUV = vec2f(2.5*t,v);
+        // Coat panels bias around the waist in overlapping, flared gores.
+        let j = id-20.;
+        let a = j*TAU/13.+.675*v;
+        let y = .458-t*(1.22+.29*rand+.16*cos(a));
+        let f = smoothstep(.015,1.11,-y);
+        let turn = a+f*(1.42+gust+.64*sin(clock*1.5))+.125*sin(t*7.+a-clock);
+        let r = .253+.38*max(y,0.)+.59*f+.048*fold-.032*v+.043*sin(6.*a+t*8.)+.026*sin(15.*a+13.*t-1.2*clock);
+        let wake = f*(.23+.56*gust+.34*sin(1.4*clock+a));
+        let hem = f*(.27+.31*cos(turn+clock)+.095*sin(14.*a+clock)+.09*high);
+        s.p=vec3f(r*sin(turn)-wake,y+hem+.032*sin(4.*a)*t,.72*r*cos(turn)+.25*wake*sin(turn+clock));
+        s.glow=mix(cold,hot,.09+.4*rand+.16*fold)*(.59+.27*fold+.14*f);
     }
-    let a = turn+.106*sin(clock);
-    s.p = vec3f(cos(a)*s.p.x+sin(a)*s.p.z,s.p.y+.034*sin(clock*1.9),cos(a)*s.p.z-sin(a)*s.p.x);`,
+    clothUV=vec2f(.54*t,.136*v);` +
+        bank,
     },
     {
       name: 'Obi',
       fabric: 'leather',
-      count: 4,
-      steps: 100,
-      lanes: 17,
-      pattern: `
-    let a = t*TAU;
-    let r = .405+.004*id+.009*cos(x*PI);
-    s.p = vec3f(r*sin(a),-.13+id*.057+.041*x+.043*cos(a+id*.83)+.034*sin(clock*1.9),.84*r*cos(a));
-    s.glow = trim*(.23+.17*id);
-    clothUV = vec2f(14.*t,v);`,
+      count: 5,
+      steps: 96,
+      lanes: 21,
+      pattern:
+        waist +
+        `
+    let a = TAU*t;
+    let r = .373+.003*id+.004*cos(PI*x);
+    s.p = vec3f(r*sin(a),-.106+.049*id+.038*x+.024*sin(a+id*.55),.86*r*cos(a));
+    s.glow=mix(vec3f(.015,.004,.002),trim,.066+.04*id);
+    if strip==2u { s.glow = trim*.48; }
+    clothUV=vec2f(9.*t,v);` +
+        bank,
     },
     {
       name: 'Ties',
       fabric: 'silk',
-      hand: { through: 1.5 },
-      count: 5,
-      steps: 128,
-      lanes: 17,
-      pattern: `
-    let side = 1.-2.*f32(strip%2u);
-    let gust = wind+.37*low;
-    let wave = 7.*t-clock*2.4+id;
-    let roll = 2.8*t+sin(wave)+.32*high;
-    let w = (.045+.019*rand)*x*(1.-.51*t*t);
-    let pivot = .16+.72*detail*sin(clock);
-    let reach = t*(.86+.92*rand+.36*gust);
-    let y = -.064+.034*sin(clock*1.9);
-    s.p = vec3f(.417*sin(pivot)+side*reach,y-.38*t+.55*gust*t*sin(wave)+w*cos(roll),.38*cos(pivot)+.41*t*cos(wave*.68)+w*sin(roll));
-    if strip==4u {
+      hand: { through: 0.66, grain: 1.45, sheen: 0.8 },
+      count: 8,
+      steps: 176,
+      lanes: 21,
+      pattern:
+        waist +
+        `
+    let root = vec3f(.117,-.019,.305);
+    if strip<4u {
+        let reach = (.87+.74*rand)*gust+.64;
+        let phase = 1.93*clock-6.6*t+id*2.31;
+        let roll = .51+2.2*t+.91*sin(phase)+.38*high;
+        let w = (.061+.025*rand)*x*(1.-.8*t*t);
+        let curl = .57*sin(phase)+.085*sin(phase*2.8+.51*id);
+        let orbit = t*(3.1+1.52*rand)+.26*sin(phase);
+        let z = .32*sin(orbit)-.32*sin(.26*sin(phase))+t*(.44*cos(phase)-.56);
+        let arc = side*reach*t*(.81+.32*sin(orbit));
+        let y = t*(curl*gust-.49+.47*side+.24*low);
+        s.p=root+vec3f(arc+.19*t*sin(phase),y+w*cos(roll),z+w*sin(roll)+.009*sin(v*PI));
+    } else if strip<=5u {
         let a = TAU*t;
-        s.p = vec3f(.415*sin(pivot)+.09*cos(a),y+.091*x,.367*cos(pivot)+.092*sin(a)-.014*x);
+        s.p=root+vec3f(.079*cos(a)+.069*side,.084*x+.067*sin(a)*side,.084*sin(a)+.022*side);
+    } else {
+        // Two long calligraphic tails peel free and trace the vortex.
+        let a = 4.52*t+.47*sin(1.28*clock-5.*t);
+        let r = t*(1.18+.94*gust);
+        let w = x*.071*(1.-.85*t);
+        s.p=root+vec3f(side*r*cos(a),t*(1.02*sin(a*1.42+clock+side)-.047)+w,r*sin(a)-.22*t+w*cos(3.*a));
     }
-    s.glow = trim*(.66+.28*rand+.17*high);
-    clothUV = vec2f(10.*t,v);`,
+    s.glow=trim*(.44+.34*rand+.22*sin(v*PI));
+    clothUV=vec2f(9.*t,v);` +
+        bank,
     },
   ],
 };
@@ -360,7 +501,9 @@ function surface(cut: Cut): MeshMaterial {
   if (cut.fabric === 'leather') return { ...base, finish: 'leather', finishAmount: DEPTH };
   const { sheenColor, ...hand } = cut.hand ?? {};
   const finish = clothFinish(cut.fabric, {
-    ...hand, amount: DEPTH, ...(cut.weave ? { pattern: cut.weave } : {}),
+    ...hand,
+    amount: DEPTH,
+    ...(cut.weave ? { pattern: cut.weave } : {}),
     ...(sheenColor ? { sheenColor: sheenColor.map((x) => Math.pow(x / 255, 2.2)) as RGB } : {}),
   });
   return { ...base, finish: finish as MeshMaterial['finish'] };
@@ -415,7 +558,7 @@ export const TEXTILE_NODES: NodeDef[] = collection.map((d): NodeDef => {
     strand: (c) => `let clock = u.phase*${c.n('speed')};
     let detail = ${c.n('detail')};
     let wind = ${c.n('wind')};
-    let low = min(1.3,${c.n('drive')}*(.71*u.strain+.24*kick()+.19*u.audio.y));
+    let low = min(1.3,${c.n('drive')}*(.35*u.strain+.38*kick()+.52*u.audio.y));
     let high = min(1.3,${c.n('drive')}*(.42*snare()+.68*u.audio.w));
     let cold = ${c.col('cold')};
     let hot = ${c.col('hot')};
@@ -456,10 +599,30 @@ export function textileSeries(build: typeof buildGraph): GraphTemplate[] {
         specs.push(
           [part, 'cloth-' + d.id, d.cuts.length > 1 ? { cut: cut.name } : {}],
           cut.fabric === 'leather'
-            ? [part + 'Mat', 'pbrMetal', { albedo: [255, 255, 255], metallic: 0, roughness: 0.85, clearcoat: 0, glow: 0, finish: 'leather', finishAmount: DEPTH }]
-            : [part + 'Mat', 'clothMaterial', {
-              fabric: cut.fabric, albedo: [255, 255, 255], depth: DEPTH, pattern: cut.weave ?? 'fabric', ...cut.hand,
-            }],
+            ? [
+                part + 'Mat',
+                'pbrMetal',
+                {
+                  albedo: [255, 255, 255],
+                  metallic: 0,
+                  roughness: 0.85,
+                  clearcoat: 0,
+                  glow: 0,
+                  finish: 'leather',
+                  finishAmount: DEPTH,
+                },
+              ]
+            : [
+                part + 'Mat',
+                'clothMaterial',
+                {
+                  fabric: cut.fabric,
+                  albedo: [255, 255, 255],
+                  depth: DEPTH,
+                  pattern: cut.weave ?? 'fabric',
+                  ...cut.hand,
+                },
+              ],
           [part + 'Dress', 'dressForm'],
         );
         for (const p of settings(d)) links.push([p.key, part + '.' + p.key]);
@@ -473,12 +636,23 @@ export function textileSeries(build: typeof buildGraph): GraphTemplate[] {
         [
           'key',
           'spotlight',
-          { x: -2.6, y: 4.3, z: 2.7, angle: 1.12, intensity: d === robes ? 1690 : 1040, softness: 2.7 },
+          {
+            x: -2.55,
+            y: d === bloom ? 3.1 : 4.25,
+            z: d === bloom ? 3.5 : 2.36,
+            angle: 1.25,
+            intensity: d === robes ? 372 : d === bloom ? 194 : d === quilt ? 170 : 211,
+            softness: 3.2,
+            color: [255, 239, 220],
+          },
         ],
         [
           'rim',
           'rimLight',
-          { color: d === robes ? [91, 221, 255] : [255, 222, 199], intensity: d === robes ? 1960 : 790 },
+          {
+            color: d === robes ? [91, 221, 255] : [255, 222, 199],
+            intensity: d === robes ? 550 : d === bloom ? 118 : 157,
+          },
         ],
         [
           'cam',
@@ -491,7 +665,8 @@ export function textileSeries(build: typeof buildGraph): GraphTemplate[] {
             height: 0,
             focus: d.distance - 0.31,
             fStop: 5.6,
-            bloom: 0.024,
+            bloom: 0.009,
+            exposure: d === robes ? 0.63 : 0.72,
           },
         ],
         ['env', 'environment', { kind: 'studio', vignette: 0.16, caustics: 'off', streak: 0 }],

@@ -12,7 +12,7 @@ fn panel0(strip: u32, t: f32, panelV: f32) -> Panel {
     let clock = u.phase*param(3u);
     let detail = param(1u);
     let wind = param(2u);
-    let low = min(1.3,param(4u)*(.71*u.strain+.24*kick()+.19*u.audio.y));
+    let low = min(1.3,param(4u)*(.35*u.strain+.38*kick()+.52*u.audio.y));
     let high = min(1.3,param(4u)*(.42*snare()+.68*u.audio.w));
     let cold = paramColor(5u);
     let hot = paramColor(6u);
@@ -21,21 +21,39 @@ fn panel0(strip: u32, t: f32, panelV: f32) -> Panel {
     let rand = hashU(strip+127u);
     let v = panelV;
     let x = v*2.-1.;
-    let row = strip/20u;
-    let cx = (f32(strip%20u)-9.75+.5*f32(row%2u))*.213;
-    let cy = (f32(row)-5.5)*.18446;
+    // Radial intersection with the eight Voronoi bisectors of a jittered
+    // site. Round the shoulders before they meet at the common seam.
+    let site = vec2f(f32(strip%16u),f32(strip/16u));
+    let cell = site+vec2f(hashU(strip+47u),hashU(strip+191u))*.56-vec2f(7.78,3.78);
     let a = TAU*t;
-    let edge = cos(atan2(sin(6.*a),cos(6.*a))/6.);
-    let phi = v*1.72+.001;
-    let radius = .111*sin(phi)/mix(1.,edge,.88*smoothstep(.09,1.12,phi));
-    let px = cx+radius*cos(a);
-    let py = cy+radius*sin(a);
-    let force = sin(5.*cx+4.*cy-2.7*clock+2.*sin(2.*cx-clock));
-    let z = (.106+.108*detail+.042*force+.053*low)*cos(phi)+.039*rand+.049*force;
-    s.p = vec3f(px+.065*sin(py*4.+clock)+.021*cos(px*5.-py*3.),py+.088*cos(4.*px+clock)+.035*sin(5.4*py-px),z);
-    let dye = sin(cx*3.3+cy*2.9+1.31*sin(cy*3.-clock*wind)+clock*wind)+.56*rand;
-    s.glow = mix(mix(cold,trim,smoothstep(-.61,.84,dye)),hot,smoothstep(.92,1.13,dye+.11*high));
-    clothUV = vec2f(1.2*px,1.2*py);
+    let ray = vec2f(cos(a),sin(a));
+    var inv = .01;
+    for (var j=0u; j<9u; j++) {
+        let delta = vec2f(f32(j%3u),f32(j/3u))-1.;
+        let near = strip+j%3u+16u*(j/3u)-17u;
+        let b = site+delta+vec2f(hashU(near+47u),hashU(near+191u))*.56-vec2f(7.78,3.78)-cell;
+        let edge = 2.*dot(ray,b)/max(.0001,dot(b,b));
+        let soften = max(0.,.59-abs(inv-edge))/.59;
+        inv = max(inv,edge)+.1475*soften*soften;
+    }
+    let phase = 1.23*clock;
+    let p = cell*.287;
+    let beat = .5+.5*cos(4.*p.x+3.*p.y-2.*phase+1.5*sin(3.*p.y+.62*clock));
+    let r = .001+sin(v*1.675);
+    let extent = 1.026/inv;
+    let pos = p+.289*r*extent*ray;
+    let y = pos.y+.067*cos(pos.x*2.6+phase)+.032*sin(4.*pos.y-phase);
+    let px = pos.x+.056*sin(3.2*pos.y+phase*.7);
+    // Ease away from the angular border into a round, stuffed centre.
+    let belly = max(0.,1.-dot(pos-p,pos-p)*28.);
+    let puff = (.057+.074*detail+.031*rand+.047*beat)*cos(v*1.68)+.029*belly*belly;
+    let height = .031*sin(4.45*pos.x+2.*pos.y-1.34*phase);
+    s.p = vec3f(px,y,puff*(1.+low*.53*beat)+height-.015*v);
+    let band = .53+.46*cos(3.43*p.x+2.18*p.y+1.27*sin(2.5*p.y-phase*wind)+wind*phase);
+    let colour = mix(mix(cold,trim,smoothstep(.07,.8,band+.28*(rand-.5))),hot,smoothstep(.76,.97,band+.22*rand+.045*high));
+    s.glow = colour*(.55+.45*(1.-smoothstep(.65,1.,v)));
+    let grain = rand*TAU;
+    clothUV = vec2f(pos.x*cos(grain)-pos.y*sin(grain),pos.y*cos(grain)+pos.x*sin(grain))*1.21;
     s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
     s.root = vec3f(0.,1.1,0.);
     s.dir = normalize(s.p-s.root+vec3f(0.,.00001,0.));

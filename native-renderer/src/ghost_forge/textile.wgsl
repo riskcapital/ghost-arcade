@@ -21,6 +21,18 @@ struct Textile {
     roughness: f32,
 };
 
+// A curved staple in each patch of matted wool. Width follows the pixel
+// footprint and the fibre fades as it becomes unresolved. Rotate the second
+// layer to cross the grain. Neither layer uses screen-space random numbers.
+fn staple(p: vec2f, pixel: f32) -> f32 {
+    let key = yarnHash(floor(p));
+    let q = fract(p)-.5;
+    let u = q.x;
+    let d = abs(q.y-(key-.5)*.51-.09*sin(8.*u+31.*key)-u*(key-.5)*.45);
+    let w = max(.009,pixel*.74);
+    return (.009/w)*(1.-smoothstep(.14,.55,pixel))*(1.-smoothstep(0.,w,d))*(1.-smoothstep(.24,.49,abs(u)))*smoothstep(.12,.45,key);
+}
+
 fn textile(kind: i32, q: vec2f, pixel: f32) -> Textile {
     let res = 1.-smoothstep(.16,.56,pixel);
     let fuzz = 1.-smoothstep(.035,.26,pixel);
@@ -47,13 +59,14 @@ fn textile(kind: i32, q: vec2f, pixel: f32) -> Textile {
     }
     if kind == 11 {
         // 3-over-1 twill, pale weft exposed on every fourth pick.
-        let yarn = q*7.6;
+        let slub = yarnNoise(q*vec2f(.33,3.))*(1.-smoothstep(.15,.46,pixel));
+        let yarn = q*5.25+vec2f(.21*nap,.16*slub);
         let bias = (yarn.x-yarn.y)*.25;
         let weft = .5+.5*cos(2.*PI*bias);
         let thread = cos(2.*PI*mix(yarn.x,yarn.y,weft))*fuzz;
         let pale = mix(.23,pow(weft,5.),1.-smoothstep(.095,.29,pixel));
         return Textile(slope+vec2f(1.,-1.)*(.19*res*sin(2.*PI*bias)),
-            face*(.88+.115*thread+.16*nap),pale*(.081+.055*thread),.79);
+            face*(.84+.14*thread+.27*nap+.32*slub),pale*(.036+.028*thread+.021*slub),.79);
     }
     if kind == 12 {
         // Plain weave: warp over weft, then under, on a checker. Each yarn
@@ -89,5 +102,9 @@ fn textile(kind: i32, q: vec2f, pixel: f32) -> Textile {
     }
     // Matted wool with fine, bent fibres crossing the direction of the nap.
     let fibre = yarnNoise(vec2f(.94*q.x,13.*q.y+1.8*nap+sin(q.x)));
-    return Textile(slope,face, .052*smoothstep(.27,.49,fibre)*fuzz,.93);
+    let tuft = yarnNoise(q*.73+vec2f(nap,lint));
+    let loose = staple(q*.78,pixel*.78)+staple(vec2f(.6*q.x+.8*q.y,.8*q.x-.6*q.y)*1.37,pixel*1.37);
+    let wool = .19*(fibre*fuzz+tuft*res);
+    return Textile(.75*slope+vec2f(wool,-wool),face+.47*tuft*res+.36*fibre*fuzz,
+                   .41*loose+.047*smoothstep(.27,.49,fibre)*fuzz,.93);
 }

@@ -12,7 +12,7 @@ fn panel0(strip: u32, t: f32, panelV: f32) -> Panel {
     let clock = u.phase*param(3u);
     let detail = param(1u);
     let wind = param(2u);
-    let low = min(1.3,param(4u)*(.71*u.strain+.24*kick()+.19*u.audio.y));
+    let low = min(1.3,param(4u)*(.35*u.strain+.38*kick()+.52*u.audio.y));
     let high = min(1.3,param(4u)*(.42*snare()+.68*u.audio.w));
     let cold = paramColor(5u);
     let hot = paramColor(6u);
@@ -21,26 +21,39 @@ fn panel0(strip: u32, t: f32, panelV: f32) -> Panel {
     let rand = hashU(strip+127u);
     let v = panelV;
     let x = v*2.-1.;
-    let sector = TAU/21.;
-    let theta = id*sector;
-    let radius = .012+2.37*t*t;
-    let depth = log(radius+.007);
-    let flow = depth*6.7-clock*1.72;
-    let accordion = sin(flow+theta*4.)+.46*sin(flow*1.86-theta*7.+clock)+.24*sin(3.53*flow+theta*5.);
-    let bias = depth*(.69+detail*.91+.15*low)+.28*clock+.07*sin(clock+3.*depth);
-    let wave = (.036+.063*wind+.021*high)*accordion+.013*sin(flow*5.+theta*3.+clock*.8);
-    let lip = exp(-54.*v*v);
-    let a = theta+bias+wave+(v*1.72+.12*lip)*sector;
-    let z = .28+.38*depth+(.11+.17*radius)*(.86-v+.15*sin(PI*v)-.27*lip+.21*accordion);
-    s.p = vec3f(radius*cos(a),radius*sin(a),z);
-    let k = strip%7u;
-    var dye = mix(cold,vec3f(.008,.019,.057),.91*rand);
-    if k==1u || k==5u { dye = mix(hot,vec3f(.14,.009,.032),.72*rand); }
-    if k==2u || k==6u { dye = mix(trim,hot,.78*rand*rand); }
-    if k==3u { dye = mix(vec3f(.98,.86,.64),trim,.4*rand); }
-    if k==4u { dye = mix(cold,vec3f(.44,.26,.39),.34+.66*rand); }
-    s.glow = dye*(.43+.57*exp(-1.38*v)) + vec3f(.08,.057,.031)*lip;
-    clothUV = vec2f(6.*t,v);
+    let petal = id;
+    let along = t;
+    let across = v;
+    let salt = hashU(u32(petal)+127u);
+    let sector = TAU/18.;
+    let theta = sector*petal;
+    // Time travels out along the log radius, with slower secondary ripples.
+    let radius = .006+2.41*along*along;
+    let d = log(radius+.008);
+    let flow = 6.28*d-1.83*clock;
+    let breath = sin(flow+theta*3.)+.48*sin(1.84*flow+theta*6.+clock)+.22*cos(3.4*flow+theta*4.);
+    let fold = sin(flow+theta*2.+.71*breath)+.51*sin(1.61*flow-theta*4.+.42*clock);
+    let ang = theta+.29*clock+(.52+.94*detail)*d+.11*low*sin(2.*d-clock);
+    let lip = smoothstep(0.,.14,across);
+    let seam = max(0.,across-.12);
+    let bias = (.058+.098*wind)*fold+.041*breath+.016*sin(19.*d+theta*3.+fold+clock)+.022*sin(21.*d+theta+clock)*high;
+    let a = ang+bias+sector*(1.64*seam+.11*(1.-lip))+.05*(salt-.5);
+    let bulge = .034+.16*radius;
+    let z = .16+.38*d+bulge*(.98-.23*(1.-lip)-1.32*seam+.15*breath+.18*sin(PI*seam*1.8)+.084*fold*lip);
+    let axis = .116*sin(2.2*d+.69*clock)*radius;
+    s.p = vec3f(radius*cos(a)+axis,radius*sin(a)+.062*radius*cos(clock-d*3.),z);
+
+    let i = strip%9u;
+    var dye = cold;
+    if i==1u || i==6u { dye = mix(hot,vec3f(.087,.003,.026),rand); }
+    if i==2u || i==7u { dye = mix(trim,vec3f(.92,.59,.18),.6*rand); }
+    if i==3u { dye = mix(vec3f(.89,.72,.49),trim,.08); }
+    if i==4u { dye = mix(cold,vec3f(.006,.012,.047),.89); }
+    if i==5u { dye = mix(vec3f(.29,.152,.235),hot,.12); }
+    if i==8u { dye = mix(cold,vec3f(.205,.299,.22),.77*rand); }
+    let edge = exp(-310.*(v-.126)*(v-.126));
+    s.glow = dye*(.28+.71*exp(-2.75*seam))*(.61+.39*lip)+vec3f(.076,.061,.031)*edge;
+    clothUV = vec2f(3.9*t*t,.48*v);
     s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
     s.root = vec3f(0.,1.1,0.);
     s.dir = normalize(s.p-s.root+vec3f(0.,.00001,0.));
@@ -52,11 +65,74 @@ fn mesh0(strip: u32, t: f32) -> StrandState {
     return StrandState(mid.p, mid.p, vec3f(0.,1.,0.), .003, mid.dye, 0.);
 }
 
-fn hasPanel(i: u32) -> bool { return i == 0u; }
+fn panel1(strip: u32, t: f32, panelV: f32) -> Panel {
+    var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(1.0), 0.0);
+    var clothUV = vec2f(t, panelV);
+    // Felt Current (panel1)
+    {
+    let clock = u.phase*param(3u);
+    let detail = param(1u);
+    let wind = param(2u);
+    let low = min(1.3,param(4u)*(.35*u.strain+.38*kick()+.52*u.audio.y));
+    let high = min(1.3,param(4u)*(.42*snare()+.68*u.audio.w));
+    let cold = paramColor(5u);
+    let hot = paramColor(6u);
+    let trim = paramColor(7u);
+    let id = f32(strip);
+    let rand = hashU(strip+127u);
+    let v = panelV;
+    let x = v*2.-1.;
+    let petal = f32(strip%18u);
+    let seed = hashU(strip+173u);
+    let along = floor(36.+132.*hashU(strip+509u))/192.;
+    let across = .125;
+    let salt = hashU(u32(petal)+127u);
+    let sector = TAU/18.;
+    let theta = sector*petal;
+    // Time travels out along the log radius, with slower secondary ripples.
+    let radius = .006+2.41*along*along;
+    let d = log(radius+.008);
+    let flow = 6.28*d-1.83*clock;
+    let breath = sin(flow+theta*3.)+.48*sin(1.84*flow+theta*6.+clock)+.22*cos(3.4*flow+theta*4.);
+    let fold = sin(flow+theta*2.+.71*breath)+.51*sin(1.61*flow-theta*4.+.42*clock);
+    let ang = theta+.29*clock+(.52+.94*detail)*d+.11*low*sin(2.*d-clock);
+    let lip = smoothstep(0.,.14,across);
+    let seam = max(0.,across-.12);
+    let bias = (.058+.098*wind)*fold+.041*breath+.016*sin(19.*d+theta*3.+fold+clock)+.022*sin(21.*d+theta+clock)*high;
+    let a = ang+bias+sector*(1.64*seam+.11*(1.-lip))+.05*(salt-.5);
+    let bulge = .034+.16*radius;
+    let z = .16+.38*d+bulge*(.98-.23*(1.-lip)-1.32*seam+.15*breath+.18*sin(PI*seam*1.8)+.084*fold*lip);
+    let axis = .116*sin(2.2*d+.69*clock)*radius;
+    s.p = vec3f(radius*cos(a)+axis,radius*sin(a)+.062*radius*cos(clock-d*3.),z);
+
+    let tangent = vec2f(-sin(a),cos(a));
+    let radial = vec2f(cos(a),sin(a));
+    let curve = (.011+.041*rand)*sin(PI*t);
+    let drift = .36*sin(10.*seed+clock*1.6)+.26*sin(t*6.+petal);
+    let span = (.033+.072*seed)*t*(2.*rand-1.+drift*wind);
+    let width = (.0015+.00085*seed)*(1.-.94*t)*x;
+    let offset = radial*span-tangent*(curve+.024*t+width);
+    s.p += vec3f(offset,.012*t+.63*curve+width*.6);
+    s.glow = mix(mix(cold,hot,seed),vec3f(.75,.64,.53),.12+.24*rand);
+    clothUV=vec2f(t,v);
+    s.p = vec3f(0.,1.1,0.)+s.p*param(0u);
+    s.root = vec3f(0.,1.1,0.);
+    s.dir = normalize(s.p-s.root+vec3f(0.,.00001,0.));
+    }
+    return Panel(s.p, clothUV, s.glow);
+}
+fn mesh1(strip: u32, t: f32) -> StrandState {
+    let mid = panel1(strip, t, 0.5);
+    return StrandState(mid.p, mid.p, vec3f(0.,1.,0.), .003, mid.dye, 0.);
+}
+
+fn hasPanel(i: u32) -> bool { return i == 0u || i == 1u; }
 fn panelPoint(strip: u32, t: f32, v: f32) -> Panel {
+    if (u.meshIndex == 1u) { return panel1(strip,t,v); }
     return panel0(strip,t,v);
 }
 fn weave(strip: u32, t: f32) -> Strand {
-    let s = mesh0(strip, t);
+    var s = mesh0(strip, t);
+    if (u.meshIndex == 1u) { s = mesh1(strip, t); }
     return Strand(s.p, s.radius, s.glow, s.flat);
 }

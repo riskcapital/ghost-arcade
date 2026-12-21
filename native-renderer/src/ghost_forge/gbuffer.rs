@@ -935,11 +935,16 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         // Double topstitch just inside the cut edges of hide and denim.
         if panel && (micro==10 || micro==11) {
             let edge = min(uv.y,1.-uv.y);
-            let e = abs(abs(edge-.067)-.018);
+            let seam = abs(edge-.088)-.033;
             let width = max(uvWidth.y,.001);
-            let stitch = (1.-smoothstep(.004,.009+width,e))*(1.-smoothstep(.01,.035,width))
-                *(.5+.5*smoothstep(-.88,-.53,cos(uv.x*scale*5.))*(1.-smoothstep(.12,.6,pixel*scale)));
-            albedo = mix(albedo,vec3f(.86,.43,.13),strength*stitch);
+            // Recessed needle holes and alternating raised, waxed thread.
+            let stitchPhase = uv.x*93.+select(0.,2.1,seam>0.);
+            let resolved = 1.-smoothstep(.009,.042,uvWidth.x);
+            let yarn = mix(.72,smoothstep(-.89,-.26,cos(stitchPhase)),resolved);
+            let ridge = (1.-smoothstep(.003,.012+width,abs(seam)))*min(1.,.021/width);
+            let shade = exp(-54.*abs(seam))*(1.-smoothstep(.012,.05,width));
+            albedo *= 1.-strength*shade*(.74-.36*yarn);
+            albedo = mix(albedo,vec3f(.61,.28,.064)*(.78+.22*resolved*cos(stitchPhase)),strength*ridge*yarn);
         }
         if (cloth_on) {
             // Yarns under a pixel still read as cloth: the dye mottles at a
