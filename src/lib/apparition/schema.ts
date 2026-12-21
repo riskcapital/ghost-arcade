@@ -48,7 +48,7 @@ export interface MaterialFinish {
   sss?: number;
   sheen?: number;
   anisotropyRotation?: number;
-  microPattern?: 'brushed' | 'hammered' | 'frost' | 'stone' | 'liquid' | 'felt' | 'corduroy' | 'leather' | 'denim';
+  microPattern?: 'brushed' | 'hammered' | 'frost' | 'stone' | 'liquid' | 'felt' | 'corduroy' | 'leather' | 'denim' | 'plain' | 'satin';
   microScale?: number;
   microStrength?: number;
   /** Coating over the base: how much of it, its tint, roughness, glaze, metal. */
@@ -59,16 +59,30 @@ export interface MaterialFinish {
   coatMetal?: number;
   sssColor?: [number, number, number];
   attenuation?: number;
+  /** The cloth model (on above 0): fibre sheen at grazing angles, its color
+   *  (omitted: a lighter tone of the base) and softness, light through the
+   *  weave and its tint, the terminator's softness, loose fibres on the
+   *  silhouette, and a specular roughness of its own (0: the material's). */
+  cloth?: number;
+  sheenColor?: [number, number, number];
+  sheenRoughness?: number;
+  translucency?: number;
+  translucencyColor?: [number, number, number];
+  wrap?: number;
+  fuzz?: number;
+  clothRoughness?: number;
 }
 const FINISH_NUMBERS: Record<string, [number, number]> = {
   iridescence: [0, 1], filmThicknessNm: [50, 1200], filmIor: [1, 3], anisotropy: [-1, 1], anisotropyRotation: [-360, 360], sss: [0, 1], sheen: [0, 1],
   microScale: [1, 400], microStrength: [0, 1], coverage: [0, 1], coatRoughness: [0, 1], coatGlaze: [0, 1], coatMetal: [0, 1], attenuation: [0, 200],
+  cloth: [0, 1], sheenRoughness: [0.07, 1], translucency: [0, 1], wrap: [0, 1], fuzz: [0, 1], clothRoughness: [0, 1],
 };
-const FINISH_COLORS = ['coatTint', 'sssColor'];
+const FINISH_COLORS = ['coatTint', 'sssColor', 'sheenColor', 'translucencyColor'];
 /** The named finishes earlier bundles stored as a string (`finish: "mercury"`).
  *  They still load: the scene converts them to the object form when it renders. */
-export const FINISH_PRESETS = ['polished', 'porcelain', 'velvet', 'opal', 'wax', 'wet-rock', 'mercury', 'brushed', 'turned', 'hammered', 'iridescent', 'frosted', 'felt', 'corduroy', 'leather', 'denim'] as const;
-const MICRO_PATTERNS = ['brushed', 'hammered', 'frost', 'stone', 'liquid', 'felt', 'corduroy', 'leather', 'denim'];
+export const FINISH_PRESETS = ['polished', 'porcelain', 'velvet', 'opal', 'wax', 'wet-rock', 'mercury', 'brushed', 'turned', 'hammered', 'iridescent', 'frosted', 'felt', 'corduroy', 'leather', 'denim',
+  'cloth-felt', 'cloth-wool', 'cloth-velvet', 'cloth-silk', 'cloth-satin', 'cloth-denim', 'cloth-cotton', 'cloth-linen'] as const;
+const MICRO_PATTERNS = ['brushed', 'hammered', 'frost', 'stone', 'liquid', 'felt', 'corduroy', 'leather', 'denim', 'plain', 'satin'];
 
 export interface MeshMaterial {
   /** The finish as plain settings; a preset name from older bundles (with
@@ -146,6 +160,8 @@ export interface ClothDecl {
   cols?: number;
   rows?: number;
   pin?: 'top' | 'corners' | 'none';
+  /** Hang from the top edge (default), or start lying flat centred on position (a cloth dropped over the spheres). */
+  lay?: 'hang' | 'flat';
   wind?: [number, number, number];
   stretch?: Ref<number>;
   bend?: Ref<number>;
@@ -738,6 +754,7 @@ function normalizeStage(
         cols: isNum(c.cols) ? c.cols : undefined,
         rows: isNum(c.rows) ? c.rows : undefined,
         pin,
+        ...(c.lay === 'flat' ? { lay: 'flat' } : {}),
         wind: isVec3(c.wind) ? c.wind : undefined,
         stretch: c.stretch,
         bend: c.bend,

@@ -100,7 +100,10 @@ Materials take an optional finish over the base PBR surface (`material` keys on 
 | `iridescence`, `filmThicknessNm`, `filmIor` | 0..1, 50..1200, 1..3 | thin-film interference tint on the Fresnel term (oil slick, beetle chrome) |
 | `anisotropy`, `anisotropyRotation` | -1..1, degrees | anisotropic GGX highlights along the uv tangent, and a bent reflection normal for the environment |
 | `sss`, `sssColor` | 0..1, linear RGB | wrapped diffuse plus back light attenuated by the thickness the spot's shadow map sees |
-| `microPattern`, `microScale`, `microStrength` | brushed, hammered, concrete, stone, weave, frost, liquid, felt, corduroy, leather, denim | Detail density and strength (0–1). Textile patterns use surface UVs when available. |
+| `microPattern`, `microScale`, `microStrength` | brushed, hammered, concrete, stone, weave, frost, liquid, felt, corduroy, leather, denim, plain, satin | Detail density and strength (0–1). Textile patterns use surface UVs when available. |
+| `cloth`, `sheenColor`, `sheenRoughness` | 0..1, linear RGB, 0.07..1 | the cloth model (on above 0): fibre sheen at grazing angles and along fold rims, layered over the base so it moves light to the rim instead of adding it. Without `sheenColor` the fibres take a lighter tone of the base color |
+| `translucency`, `translucencyColor` | 0..1, linear RGB | cloth only: light through a thin sheet from a lamp behind it, spread through the weave and forward toward the eye |
+| `wrap`, `fuzz`, `clothRoughness` | 0..1 | cloth only: how far light wraps past the shadow edge, loose fibres along the silhouette, and a specular roughness of its own (0 keeps the material's). `anisotropy` stretches the highlight along the thread |
 
 Choose **Surface → Surface finish**. Polished preserves the authored surface. Brushed metal, Turned, Hammered, Iridescent and Frosted keep their previous controls. Four additional options blend away the metal with **Finish amount** and tint the coating with **Coating color**. Zero amount restores the original material. Explicit mesh finishes take precedence.
 
@@ -108,6 +111,8 @@ Choose **Surface → Surface finish**. Polished preserves the authored surface. 
 - **Wax** uses a softer amber base and deeper red transmission.
 - **Opal** combines a cool translucent body with thin-film interference.
 - **Velvet** uses a microfibre sheen lobe and grazing environment light.
+
+The **Cloth** finishes (felt, wool, velvet, silk, satin, denim, cotton, linen) switch a surface to the cloth model over its own base color. Each surface gets **Sheen**, **Sheen softness**, **Light through**, **Fuzz** and **Sheen color** below its Finish menu; 1 leaves the fabric as made and a white sheen color takes the fabric's own tone. In Studio use the **Cloth** material node, or pick a Cloth finish on **GPU Cloth Sheet**, which can now also start **Lying flat** to drop over its spheres. When the yarns get smaller than a pixel the weave keeps reading as fabric through mottled dye, extra roughness and a stronger, slightly grained sheen. A surface without the cloth model renders exactly as before: the model is compiled into its own mesh pipeline.
 
 For the first three, raise **Light penetration** to reduce attenuation. For a clear comparison set Finish amount to 1 and put a shadow-casting lamp behind a thin section of the object. Thickness comes from the lamp's shadow map, so nearby occluders affect the estimate. Unshadowed lights use a fixed thickness. These are real-time approximations.
 

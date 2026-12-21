@@ -119,6 +119,8 @@ mod sim_stills;
 #[cfg(test)]
 mod apparition_bench;
 #[cfg(test)]
+mod cloth_stills;
+#[cfg(test)]
 mod speed_bench;
 #[cfg(test)]
 mod shot_stills;

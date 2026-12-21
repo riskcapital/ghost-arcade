@@ -14,7 +14,7 @@
 import { POUR_SETTINGS } from '../schema';
 import { ENVIRONMENT_ROOMS } from '$lib/forge/environmentRooms';
 import type { ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
-import { apparitionControls } from '../../forge/apparitionLook';
+import { CLOTH_FABRIC_OPTIONS, apparitionControls, clothFinish, type ClothFabric } from '../../forge/apparitionLook';
 import { mercurialControls, SPECIES_OPTIONS } from '../../forge/mercurial';
 import { INK_NODES } from './inkNodes';
 import { PARTICLE_NODES } from './particleNodes';
@@ -178,6 +178,8 @@ const FINISH_OPTIONS: Array<[string, string]> = [
   ['iridescent', 'Iridescent'], ['frosted', 'Frosted'], ['porcelain', 'Porcelain'], ['velvet', 'Velvet'],
   ['opal', 'Opal'], ['wax', 'Wax'], ['wet-rock', 'Wet rock'], ['mercury', 'Mercury'],
   ['felt', 'Felt'], ['corduroy', 'Corduroy'], ['leather', 'Leather'], ['denim', 'Denim'],
+  ['cloth-felt', 'Cloth: felt'], ['cloth-wool', 'Cloth: wool'], ['cloth-velvet', 'Cloth: velvet'], ['cloth-silk', 'Cloth: silk'],
+  ['cloth-satin', 'Cloth: satin'], ['cloth-denim', 'Cloth: denim'], ['cloth-cotton', 'Cloth: cotton'], ['cloth-linen', 'Cloth: linen'],
 ];
 
 const GEO_IN: PortDef[] = [{ key: 'in', label: 'Mesh', type: 'geo' }];
@@ -638,6 +640,7 @@ const forms: NodeDef[] = [
       num('x', 'X (m)', -4, 4, 0), num('y', 'Top height (m)', 0.5, 5, 2.2), num('z', 'Z (m)', -4, 4, -0.45),
       num('width', 'Width (m)', 0.4, 6, 2.4), num('drop', 'Drop (m)', 0.4, 5, 2.1),
       select('pin', 'Pinned', [['top', 'Top edge'], ['corners', 'Top corners'], ['none', 'Free fall']]),
+      select('lay', 'Starts', [['hang', 'Hanging'], ['flat', 'Lying flat']], 'hang'),
       num('windX', 'Wind X', -6, 6, 0.35), num('windZ', 'Wind Z', -6, 6, 0.55),
       num('stretch', 'Stretch', 0, 1, 0.06), num('bend', 'Softness', 0, 1, 0.62),
       color('albedo', 'Fabric color', [185, 38, 56]), num('roughness', 'Roughness', 0.04, 1, 0.58),
@@ -651,6 +654,7 @@ const forms: NodeDef[] = [
         size: [Number(c.v('width')), Number(c.v('drop'))],
         cols: 48, rows: 48,
         pin: String(c.v('pin')) as 'top' | 'corners' | 'none',
+        ...(c.v('lay') === 'flat' ? { lay: 'flat' as const } : {}),
         wind: [Number(c.v('windX')), 0, Number(c.v('windZ'))],
         stretch: c.m('stretch'), bend: c.m('bend'),
         material: {
@@ -912,6 +916,40 @@ const looks: NodeDef[] = [
         }
       }
       return base;
+    },
+  },
+  {
+    type: 'clothMaterial', label: 'Cloth', family: 'look',
+    description: 'Fabric in the cloth model: fibre sheen that glows at grazing angles and on fold rims, light through the weave, soft shadow edges, loose fibres on the silhouette and the weave itself. The adjustments scale the fabric as made (1).',
+    inputs: [], outputs: [{ key: 'out', label: 'Material', type: 'material' }],
+    params: [
+      select('fabric', 'Fabric', CLOTH_FABRIC_OPTIONS.map((o) => [o.value, o.label] as [string, string]), 'velvet'),
+      color('albedo', 'Base color', [118, 24, 52]),
+      num('sheen', 'Sheen', 0, 2, 1), color('sheenColor', 'Sheen color', [255, 255, 255]),
+      num('softness', 'Sheen softness', 0.25, 2, 1),
+      num('through', 'Light through', 0, 3, 1), color('throughColor', 'Light through tint', [255, 255, 255]),
+      num('fuzz', 'Fuzz', 0, 2, 1), num('grain', 'Thread sheen', 0, 2, 1),
+      num('weave', 'Weave size', 0.25, 4, 1), num('depth', 'Weave depth', 0, 1, 0.65),
+      num('glow', 'Glow', 0, 40, 0, 0.1),
+    ],
+    material: (c) => {
+      const linear = (key: string) => {
+        const v = c.v(key);
+        return Array.isArray(v) ? v.map((x) => Math.pow(Math.min(255, Math.max(0, Number(x))) / 255, 2.2)) as [number, number, number] : undefined;
+      };
+      const sheenColor = linear('sheenColor');
+      const throughColor = linear('throughColor');
+      const finish = clothFinish(String(c.v('fabric')) as ClothFabric, {
+        sheen: Number(c.v('sheen')), softness: Number(c.v('softness')), through: Number(c.v('through')),
+        fuzz: Number(c.v('fuzz')), grain: Number(c.v('grain')), weave: Number(c.v('weave')), amount: Number(c.v('depth')),
+        // White: the fibres take a lighter tone of the base color.
+        ...(sheenColor && sheenColor.some((x) => x < 0.99) ? { sheenColor } : {}),
+        ...(throughColor ? { throughColor } : {}),
+      });
+      return {
+        albedo: c.mc('albedo') as never, metallic: 0, roughness: 0.85, clearcoat: 0, glow: c.m('glow'),
+        finish: finish as MeshMaterial['finish'],
+      };
     },
   },
   {

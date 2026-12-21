@@ -10,7 +10,78 @@ import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
  * sparkle without TAA to settle it).
  */
 
-export type MetalFinish = 'polished' | 'brushed' | 'turned' | 'hammered' | 'iridescent' | 'frosted' | 'porcelain' | 'velvet' | 'opal' | 'wax' | 'wet-rock' | 'mercury' | 'felt' | 'corduroy' | 'leather' | 'denim';
+export type ClothFabric = 'felt' | 'wool' | 'velvet' | 'silk' | 'satin' | 'denim' | 'cotton' | 'linen';
+export type MetalFinish = 'polished' | 'brushed' | 'turned' | 'hammered' | 'iridescent' | 'frosted' | 'porcelain' | 'velvet' | 'opal' | 'wax' | 'wet-rock' | 'mercury' | 'felt' | 'corduroy' | 'leather' | 'denim' | `cloth-${ClothFabric}`;
+
+/**
+ * The render core's cloth model (finish.rs CLOTH_WGSL) per fabric, over the
+ * surface's own base color: fibre sheen at grazing angles (`cloth`, its
+ * softness `sheenRoughness`), light through the weave (`translucency`), the
+ * terminator's softness (`wrap`), loose fibres on the silhouette (`fuzz`),
+ * highlights stretched along the thread (`anisotropy`) and the weave itself.
+ * native-renderer cloth_stills.rs renders the same fabrics.
+ */
+export const CLOTH_FABRICS: Record<ClothFabric, Record<string, number | string>> = {
+  felt: { cloth: 0.55, sheenRoughness: 0.85, fuzz: 0.45, wrap: 0.3, translucency: 0.04, microPattern: 'felt', microStrength: 0.85, microScale: 16 },
+  wool: { cloth: 0.7, sheenRoughness: 0.7, fuzz: 0.6, wrap: 0.32, translucency: 0.08, microPattern: 'felt', microStrength: 0.9, microScale: 11 },
+  velvet: { cloth: 1, sheenRoughness: 0.3, fuzz: 0.2, wrap: 0.12, clothRoughness: 1 },
+  silk: { cloth: 0.45, sheenRoughness: 0.3, translucency: 0.4, wrap: 0.3, anisotropy: 0.55, clothRoughness: 0.4, microPattern: 'plain', microStrength: 0.2, microScale: 90 },
+  satin: { cloth: 0.3, sheenRoughness: 0.3, translucency: 0.2, wrap: 0.2, anisotropy: 0.7, clothRoughness: 0.36, microPattern: 'satin', microStrength: 0.25, microScale: 48 },
+  denim: { cloth: 0.3, sheenRoughness: 0.6, fuzz: 0.25, wrap: 0.2, anisotropy: 0.1, microPattern: 'denim', microStrength: 0.9, microScale: 16 },
+  cotton: { cloth: 0.35, sheenRoughness: 0.7, fuzz: 0.3, wrap: 0.35, translucency: 0.25, microPattern: 'plain', microStrength: 0.6, microScale: 40 },
+  linen: { cloth: 0.22, sheenRoughness: 0.6, fuzz: 0.15, wrap: 0.3, translucency: 0.3, anisotropy: 0.1, microPattern: 'plain', microStrength: 0.85, microScale: 22 },
+};
+
+export const CLOTH_FABRIC_OPTIONS: { value: ClothFabric; label: string }[] = [
+  { value: 'felt', label: 'Felt' }, { value: 'wool', label: 'Wool' }, { value: 'velvet', label: 'Velvet' },
+  { value: 'silk', label: 'Silk' }, { value: 'satin', label: 'Satin' }, { value: 'denim', label: 'Denim' },
+  { value: 'cotton', label: 'Cotton' }, { value: 'linen', label: 'Linen' },
+];
+
+/** Adjustments over a fabric: multipliers (1 = the fabric as made), colors linear 0..1. */
+export interface ClothTweaks {
+  /** Weave depth, 0..1 (0.65 = the fabric's own). */
+  amount?: number;
+  sheen?: number;
+  softness?: number;
+  through?: number;
+  fuzz?: number;
+  grain?: number;
+  weave?: number;
+  /** Omitted: a lighter tone of the base color. */
+  sheenColor?: [number, number, number];
+  throughColor?: [number, number, number];
+}
+
+const fin = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/** A fabric's finish keys for the render core, with any adjustments. */
+export function clothFinish(fabric: ClothFabric, t: ClothTweaks = {}): Record<string, unknown> {
+  const p = CLOTH_FABRICS[fabric] ?? CLOTH_FABRICS.felt;
+  const out: Record<string, unknown> = { ...p };
+  out.cloth = Math.min(1, Math.max(0.001, fin(p.cloth, 0.5) * fin(t.sheen, 1)));
+  out.sheenRoughness = Math.min(1, Math.max(0.07, fin(p.sheenRoughness, 0.6) * fin(t.softness, 1)));
+  out.translucency = clamp01(fin(p.translucency, 0) * fin(t.through, 1));
+  out.fuzz = clamp01(fin(p.fuzz, 0) * fin(t.fuzz, 1));
+  if (typeof p.anisotropy === 'number') out.anisotropy = Math.min(0.95, Math.max(-0.95, p.anisotropy * fin(t.grain, 1)));
+  if (typeof p.microStrength === 'number') {
+    out.microStrength = clamp01(p.microStrength * Math.min(1.5, fin(t.amount, 0.65) / 0.65));
+    out.microScale = Math.min(400, Math.max(1, fin(p.microScale, 16) / Math.max(0.25, fin(t.weave, 1))));
+  }
+  if (t.sheenColor) out.sheenColor = t.sheenColor.map(clamp01);
+  if (t.throughColor) out.translucencyColor = t.throughColor.map(clamp01);
+  return out;
+}
+
+export const CLOTH_FINISHES = CLOTH_FABRIC_OPTIONS.map((f) => `cloth-${f.value}` as MetalFinish);
+
+/** `cloth-velvet` -> `velvet` (undefined for every other finish). */
+export function clothFabricOf(finish: unknown): ClothFabric | undefined {
+  if (typeof finish !== 'string' || !finish.startsWith('cloth-')) return undefined;
+  const f = finish.slice(6) as ClothFabric;
+  return f in CLOTH_FABRICS ? f : undefined;
+}
 
 const FINISHES: { value: MetalFinish; label: string }[] = [
   { value: 'polished', label: 'Polished' },
@@ -29,6 +100,10 @@ const FINISHES: { value: MetalFinish; label: string }[] = [
   { value: 'corduroy', label: 'Corduroy' },
   { value: 'leather', label: 'Leather' },
   { value: 'denim', label: 'Denim' },
+  { value: 'cloth-felt', label: 'Cloth: felt' }, { value: 'cloth-wool', label: 'Cloth: wool' },
+  { value: 'cloth-velvet', label: 'Cloth: velvet' }, { value: 'cloth-silk', label: 'Cloth: silk' },
+  { value: 'cloth-satin', label: 'Cloth: satin' }, { value: 'cloth-denim', label: 'Cloth: denim' },
+  { value: 'cloth-cotton', label: 'Cloth: cotton' }, { value: 'cloth-linen', label: 'Cloth: linen' },
 ];
 
 export type CausticsMode = 'auto' | 'full' | 'floor' | 'off';
@@ -127,6 +202,8 @@ export function apparitionOptics(p: Record<string, unknown>, defaults: Apparitio
 /** The scene's `finish` for its metal (none when polished: today's surface). */
 export function apparitionFinish(p: Record<string, unknown>): Record<string, unknown> | undefined {
   const amount = unit(p.finishAmount, 0.6);
+  const fabric = clothFabricOf(p.finish);
+  if (fabric) return clothFinish(fabric, { amount });
   switch (p.finish) {
     case 'felt':
     case 'corduroy':

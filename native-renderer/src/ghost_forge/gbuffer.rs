@@ -298,6 +298,9 @@ pub(crate) struct DrawUniforms {
     finish1: [f32; 4],
     finish2: [f32; 4],
     facade_rect: [f32; 4],
+    cloth0: [f32; 4],
+    cloth1: [f32; 4],
+    cloth2: [f32; 4],
 }
 
 impl DrawUniforms {
@@ -317,7 +320,8 @@ impl DrawUniforms {
             prev_model: draw.prev_model,
             albedo_rough: [m.albedo[0], m.albedo[1], m.albedo[2], m.roughness],
             emissive_metal: [m.emissive[0], m.emissive[1], m.emissive[2], m.metallic],
-            params: [m.clearcoat, m.fade, m.finish.sheen, m.finish.attenuation],
+            // The cloth model replaces the plain sheen lobe.
+            params: [m.clearcoat, m.fade, if m.finish.cloth > 0.0 { 0.0 } else { m.finish.sheen }, m.finish.attenuation],
             // x: mode + 1 (0: no model look), y: has a texture.
             // z: a catcher (real object), lit by the effects' lights only.
             look0: match draw.look {
@@ -331,6 +335,9 @@ impl DrawUniforms {
             finish1: [m.finish.anisotropy_rotation, m.finish.sss, if m.finish.micro_strength > 0.0 { m.finish.micro as u32 as f32 } else { 0.0 }, m.finish.micro_scale],
             facade_rect: [0.; 4],
             finish2: [m.finish.sss_color[0], m.finish.sss_color[1], m.finish.sss_color[2], m.finish.micro_strength],
+            cloth0: [m.finish.sheen_color[0], m.finish.sheen_color[1], m.finish.sheen_color[2], m.finish.sheen_roughness],
+            cloth1: [m.finish.cloth, m.finish.translucency, m.finish.fuzz, m.finish.wrap],
+            cloth2: [m.finish.translucency_color[0], m.finish.translucency_color[1], m.finish.translucency_color[2], m.finish.cloth_roughness],
         }
     }
 }
@@ -350,6 +357,9 @@ struct Draw {
     finish1: vec4f, // anisotropy rotation, sss, micro pattern, micro scale
     finish2: vec4f, // sss colour, micro strength
     facade_rect: vec4f,
+    cloth0: vec4f,  // sheen colour (< 0: from the base), sheen spread
+    cloth1: vec4f,  // cloth amount (0 off), translucency, fuzz, wrap
+    cloth2: vec4f,  // translucency tint, specular roughness (0: the material's)
 };
 "#;
 
@@ -516,6 +526,10 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     var bitangent = cross(n, tangent);
     let micro = i32(draw.finish1.z + 0.5);
     var micro_h = 0.0;
+    // The cloth model (finish.rs CLOTH_WGSL); compiled out of the passes
+    // for every other surface.
+    let cloth_on = draw.cloth1.x > 0.0;
+    var weave_far = 0.0;
     if (micro > 0 && micro < 8) {
         // Bend the normal by the pattern's gradient (finite differences).
         let s = max(draw.finish1.w, 0.1);
@@ -919,13 +933,22 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         metal *= 1.-strength;
         cc *= 1.-strength;
         // Double topstitch just inside the cut edges of hide and denim.
-        if panel && micro>=10 {
+        if panel && (micro==10 || micro==11) {
             let edge = min(uv.y,1.-uv.y);
             let e = abs(abs(edge-.067)-.018);
             let width = max(uvWidth.y,.001);
             let stitch = (1.-smoothstep(.004,.009+width,e))*(1.-smoothstep(.01,.035,width))
                 *(.5+.5*smoothstep(-.88,-.53,cos(uv.x*scale*5.))*(1.-smoothstep(.12,.6,pixel*scale)));
             albedo = mix(albedo,vec3f(.86,.43,.13),strength*stitch);
+        }
+        if (cloth_on) {
+            // Yarns under a pixel still read as cloth: the dye mottles at a
+            // scale the eye resolves, the lost relief turns into roughness,
+            // and the sheen and the grain's stretch hold on (cloth_look).
+            weave_far = smoothstep(.16,.56,pixel*scale)*strength;
+            let heather = yarnNoise(uv*scale*.085)+.5*yarnNoise(uv*scale*.23+7.1);
+            albedo *= 1.+weave_far*.18*heather;
+            rough = min(1.,rough+.08*weave_far);
         }
     } else if (micro > 0) {
         // Pits and streaks hold a little more roughness; frost much more.
@@ -935,6 +958,11 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     albedo *= 1.-0.42*film_wet*(1.-metal);
     rough = mix(rough,min(rough,0.055),film_wet);
     cc = mix(cc,1.,film_wet);
+    if (cloth_on) {
+        metal = 0.0;
+        cc = 0.0;
+        if (draw.cloth2.w > 0.0) { rough = clamp(mix(draw.cloth2.w, rough, film_wet), 0.03, 1.0); }
+    }
     let a = sqrt(rough * rough * rough * rough + variance);
     let coat_a = sqrt(0.0004 + variance);
     let sheen = draw.params.z * (1.0 - metal);
@@ -947,6 +975,8 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     let irid = clamp(draw.finish0.x, 0.0, 1.0);
     let sss = clamp(draw.finish1.y, 0.0, 1.0);
     let sss_color = draw.finish2.rgb;
+    var cl = ClothLook(vec3f(0.0), 0.6, 0.0, 0.0, 0.0, vec3f(0.0), 0.0, 0.0, vec3f(0.0), 0.0, aniso);
+    if (cloth_on) { cl = cloth_look(albedo, n_v, weave_far, aniso); }
 
     // Every spot light active in this frustum cluster, through its shadow map,
     // gobo and short-range screen-space contact shadow.
@@ -960,6 +990,10 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         if (draw.look0.z > 0.5 && lights[i].params.w < 0.0) { continue; }
         let l = normalize(lights[i].pos.xyz - in.world);
         let raw_n_l = dot(n, l);
+        if (cloth_on) {
+            color += cloth_light(i, in.world, n, v, l, raw_n_l, f0, albedo, a, tangent, bitangent, n_v, cl);
+            continue;
+        }
         // Light through a translucent surface: from behind, attenuated by
         // how much of it the shadow map says lies between.
         if (sss > 0.0) {
@@ -1060,6 +1094,18 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         let grazing = pow(1.0 - clamp(n_v, 0.0, 1.0), 4.0);
         reflection += fibre * sheen * grazing * reflection_fallback(r, 0.65, emissive_bounce) * 0.6 * spec_ao;
     }
+    if (cloth_on) {
+        // The room's light under the fibres: the base keeps what the sheen
+        // and fuzz leave; both broad lobes take the irradiance; the far
+        // side's light comes through the weave.
+        let lift = 1.0 - cl.cover;
+        let keep = max(1.0 - cl.sheen_max * cl.e_v, 0.0) * lift;
+        let room = ambient_light * env_on * occlusion;
+        color -= (vec3f(1.0) - spec_env) * albedo * room * (1.0 - keep);
+        reflection *= keep;
+        color += (cl.sheen * cl.e_v * lift + cl.fuzz) * room;
+        color += cl.through * env_diffuse(-n) * ao * 0.5 * env_on * occlusion;
+    }
     if (mode == 41 || mode == 42) {
         let hue=.53+draw.look2.x+draw.look2.y*(in.color.g-.38)+.08*draw.look3.w;
         let charge=draw.look2.z*(1.+.72*draw.look3.z+.38*draw.look3.y);
@@ -1142,9 +1188,63 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
 }
 "#;
 
+/// The cloth model in the mesh pass: one fabric's per-pixel terms from its
+/// draw, and one spot light on it (finish.rs `CLOTH_WGSL` has the lobes).
+const CLOTH_LIGHT_WGSL: &str = r#"
+fn cloth_look(albedo: vec3f, n_v: f32, far: f32, aniso: f32) -> ClothLook {
+    // Unresolved yarns keep a little more sheen and the warp's grain.
+    let amount = draw.cloth1.x * (1.0 + 0.35 * far);
+    // Fibres scatter the dye's hue far lighter than the body shows it.
+    let dye = sqrt(max(albedo, vec3f(0.0)));
+    let hue = dye / max(max(dye.r, max(dye.g, dye.b)), 1e-3);
+    let fibre = mix(dye, hue, 0.5);
+    let tint = select(draw.cloth0.rgb, 0.85 * hue, min(draw.cloth0.r, min(draw.cloth0.g, draw.cloth0.b)) < 0.0);
+    let sheen = min(tint * amount, vec3f(1.0));
+    let spread = clamp(draw.cloth0.w, 0.07, 1.0);
+    let trans = clamp(draw.cloth1.y, 0.0, 1.0);
+    let grazing = pow(1.0 - clamp(n_v, 0.0, 1.0), 3.0);
+    let fuzz = clamp(draw.cloth1.z, 0.0, 1.0) * grazing;
+    return ClothLook(sheen, spread, max(sheen.r, max(sheen.g, sheen.b)), cloth_sheen_e(n_v, spread), exp(cloth_sheen_ln_lambda(n_v, spread)),
+        max(draw.cloth2.rgb, vec3f(0.0)) * albedo * trans, trans, clamp(draw.cloth1.w, 0.0, 1.0),
+        fibre * fuzz, fuzz, clamp(aniso + 0.15 * far * (1.0 - abs(aniso)), -0.95, 0.95));
+}
+
+fn cloth_light(i: u32, world: vec3f, n: vec3f, v: vec3f, l: vec3f, raw_n_l: f32, f0: vec3f, albedo: vec3f, a: f32, t: vec3f, b: vec3f, n_v: f32, c: ClothLook) -> vec3f {
+    let through = c.trans > 0.0 && raw_n_l < 0.0;
+    if (raw_n_l <= -c.wrap && !through) { return vec3f(0.0); }
+    // A light behind a translucent sheet is shadowed from its own side,
+    // with one filtered tap: the weave spreads that light anyway.
+    var radiance = spot_radiance(i, world, select(n, -n, through), select(12, 1, through));
+    if (dot(radiance, vec3f(1.0)) <= 0.0) { return vec3f(0.0); }
+    if (lights[i].pos.w >= 0.0 && raw_n_l > 0.02) {
+        radiance *= contact_shadow(world, n, l);
+    }
+    let h = normalize(l + v);
+    let n_h = max(dot(n, h), 0.0);
+    let f = fresnel(f0, max(dot(v, h), 0.0));
+    var dist = d_ggx(n_h, a);
+    if (c.aniso != 0.0) {
+        dist = d_ggx_aniso(n_h, dot(t, h), dot(b, h), max(a * (1.0 + c.aniso), 0.002), max(a * (1.0 - c.aniso), 0.002));
+    }
+    let n_l = max(raw_n_l, 0.0);
+    let spec = f * dist * v_smith(n_v, max(n_l, 1e-4), a) * step(0.0, raw_n_l);
+    let diffuse = (vec3f(1.0) - f) * albedo / PI;
+    return radiance * (cloth_front(c, diffuse, spec, raw_n_l, n_v, n_h) + cloth_back(c, raw_n_l, dot(v, -l)));
+}
+"#;
+
 /// The mesh pass's own WGSL (with Map Blocks, SSR, clustered lighting and finishes).
 fn mesh_shader_body() -> String {
-    format!("{}{}{}{}{}{}{}{MESH_SHADER}", include_str!("textile.wgsl"), include_str!("pelagic.wgsl"), super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::lighting::LIGHTING_WGSL, super::gtao::GTAO_WGSL, super::finish::FINISH_WGSL)
+    format!("{}{}{}{}{}{}{}{}{}{MESH_SHADER}", include_str!("textile.wgsl"), include_str!("pelagic.wgsl"), super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::lighting::LIGHTING_WGSL, super::gtao::GTAO_WGSL, super::finish::FINISH_WGSL, super::finish::CLOTH_WGSL, CLOTH_LIGHT_WGSL)
+}
+
+/// The switch that turns the cloth model on for a draw.
+const CLOTH_SWITCH: &str = "let cloth_on = draw.cloth1.x > 0.0;";
+
+/// A pass body with the cloth model compiled out: every surface but cloth.
+fn without_cloth(body: &str) -> String {
+    assert!(body.contains(CLOTH_SWITCH), "mesh shader changed: {CLOTH_SWITCH}");
+    body.replace(CLOTH_SWITCH, "let cloth_on = false;")
 }
 
 /// The look a draw takes the lean mesh pipeline for: plain materials (no
@@ -1164,10 +1264,15 @@ pub(crate) fn prepassed(draw: &MeshDraw) -> bool {
 }
 
 /// A draw without the layered finishes (sheen, anisotropy, thin film,
-/// subsurface): the bare mesh pipeline, which compiles them out.
+/// subsurface, cloth): the bare mesh pipeline, which compiles them out.
 pub(crate) fn bare_finish(material: &Material) -> bool {
     let f = &material.finish;
-    f.sheen <= 0.0 && f.anisotropy == 0.0 && f.iridescence <= 0.0 && f.sss <= 0.0
+    f.sheen <= 0.0 && f.anisotropy == 0.0 && f.iridescence <= 0.0 && f.sss <= 0.0 && f.cloth <= 0.0
+}
+
+/// A draw in the cloth model (`CLOTH_WGSL`): the lean pass with it compiled in.
+pub(crate) fn cloth_finish(material: &Material) -> bool {
+    material.finish.cloth > 0.0
 }
 
 /// The lean body without the layered finishes (`bare_finish` draws).
@@ -1238,12 +1343,17 @@ pub(crate) fn mesh_shader_source() -> String {
 
 #[cfg(test)]
 pub(crate) fn lean_mesh_shader_source() -> String {
-    format!("{FRAME_PRELUDE}{LIGHT_FNS}{DRAW_STRUCT}{}", lean_mesh_body(&mesh_shader_body()))
+    format!("{FRAME_PRELUDE}{LIGHT_FNS}{DRAW_STRUCT}{}", without_cloth(&lean_mesh_body(&mesh_shader_body())))
 }
 
 #[cfg(test)]
 pub(crate) fn bare_mesh_shader_source() -> String {
-    format!("{FRAME_PRELUDE}{LIGHT_FNS}{DRAW_STRUCT}{}", bare_mesh_body(&lean_mesh_body(&mesh_shader_body())))
+    format!("{FRAME_PRELUDE}{LIGHT_FNS}{DRAW_STRUCT}{}", bare_mesh_body(&without_cloth(&lean_mesh_body(&mesh_shader_body()))))
+}
+
+#[cfg(test)]
+pub(crate) fn cloth_mesh_shader_source() -> String {
+    format!("{FRAME_PRELUDE}{LIGHT_FNS}{DRAW_STRUCT}{}", lean_mesh_body(&mesh_shader_body()))
 }
 
 const SHADOW_SHADER: &str = r#"
@@ -1613,6 +1723,9 @@ pub(crate) struct GeometryPasses {
     /// The same two after the depth prepass (`encode_prepass`), and the prepass.
     mesh_lean_eq: wgpu::RenderPipeline,
     mesh_bare_eq: wgpu::RenderPipeline,
+    /// The lean pass with the cloth model, before and after the prepass.
+    mesh_cloth: wgpu::RenderPipeline,
+    mesh_cloth_eq: wgpu::RenderPipeline,
     prepass: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     particles: wgpu::RenderPipeline,
@@ -1791,7 +1904,8 @@ impl GeometryPasses {
         });
         use wgpu::CompareFunction::{Less, LessEqual};
         let mesh = mesh_pipeline("Forge Mesh", &mesh_module, Less, true);
-        let lean_body = lean_mesh_body(&mesh_shader_body());
+        let cloth_body = lean_mesh_body(&mesh_shader_body());
+        let lean_body = without_cloth(&cloth_body);
         let lean_module = module("Forge Mesh Lean", &lean_body);
         let mesh_lean = mesh_pipeline("Forge Mesh Lean", &lean_module, Less, true);
         let bare_module = module("Forge Mesh Bare", &bare_mesh_body(&lean_body));
@@ -1799,6 +1913,9 @@ impl GeometryPasses {
         // After the depth prepass: only the nearest surface passes (equal depth).
         let mesh_lean_eq = mesh_pipeline("Forge Mesh Lean Prepassed", &lean_module, LessEqual, true);
         let mesh_bare_eq = mesh_pipeline("Forge Mesh Bare Prepassed", &bare_module, LessEqual, true);
+        let cloth_module = module("Forge Mesh Cloth", &cloth_body);
+        let mesh_cloth = mesh_pipeline("Forge Mesh Cloth", &cloth_module, Less, true);
+        let mesh_cloth_eq = mesh_pipeline("Forge Mesh Cloth Prepassed", &cloth_module, LessEqual, true);
         let prepass = mesh_pipeline("Forge Depth Prepass", &bare_module, Less, false);
 
         let shadow_module = module("Forge Shadow", SHADOW_SHADER);
@@ -1904,7 +2021,7 @@ impl GeometryPasses {
         let dry = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Dry surface"), size: 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false,
         });
-        Self { film: None, dry, facade: None, poses: Vec::new(), mesh, mesh_lean, mesh_bare, mesh_lean_eq, mesh_bare_eq, prepass, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None, draw_uniforms: Default::default() }
+        Self { film: None, dry, facade: None, poses: Vec::new(), mesh, mesh_lean, mesh_bare, mesh_lean_eq, mesh_bare_eq, mesh_cloth, mesh_cloth_eq, prepass, shadow, particles, sculpt_marks, draw_layout, particle_layout, shadow_frame_layout, white, base_sampler, ssr_none: (ssr_none, hiz_none), ssr: None, draw_uniforms: Default::default() }
     }
 
     /// What this frame's reflections read: last frame's picture and depth
@@ -2095,15 +2212,17 @@ impl GeometryPasses {
         let mut bound = None;
         for (draw, group) in draws {
             let eq = prepassed_depth && prepassed(draw);
-            let want = match (lean_look(draw.look.as_ref()), bare_finish(&draw.material), eq) {
-                (false, _, _) => 0,
-                (true, false, false) => 1,
-                (true, true, false) => 2,
-                (true, false, true) => 3,
-                (true, true, true) => 4,
+            let want = match (lean_look(draw.look.as_ref()), bare_finish(&draw.material), cloth_finish(&draw.material), eq) {
+                (false, _, _, _) => 0,
+                (true, _, true, false) => 5,
+                (true, _, true, true) => 6,
+                (true, false, false, false) => 1,
+                (true, true, false, false) => 2,
+                (true, false, false, true) => 3,
+                (true, true, false, true) => 4,
             };
             if bound != Some(want) {
-                pass.set_pipeline([&self.mesh, &self.mesh_lean, &self.mesh_bare, &self.mesh_lean_eq, &self.mesh_bare_eq][want]);
+                pass.set_pipeline([&self.mesh, &self.mesh_lean, &self.mesh_bare, &self.mesh_lean_eq, &self.mesh_bare_eq, &self.mesh_cloth, &self.mesh_cloth_eq][want]);
                 bound = Some(want);
             }
             pass.set_bind_group(1, group, &[]);

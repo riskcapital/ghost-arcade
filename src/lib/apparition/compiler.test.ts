@@ -105,6 +105,12 @@ const swarmKit = buildGraph('swarm-kit-1', 'Swarm Kit 1', [
   ['fb', 'out.picture'], ['bs.kick', 'boids.d'], ['bs.bass', 'sc.spread'],
 ]);
 
+/** Cloth: a helix dressed in silk in the cloth model, and a velvet sheet dropped flat over a ball. */
+const clothKit = buildGraph('cloth-kit-1', 'Cloth Kit 1', [
+  ['coil', 'helix'], ['silk', 'clothMaterial', { fabric: 'silk' }],
+  ['sheet', 'clothSheet', { finish: 'cloth-velvet', lay: 'flat', pin: 'none' }], ['key', 'spotlight'], ['out', 'output'],
+], [['coil', 'out.meshA'], ['silk', 'out.materialA'], ['sheet', 'out.cloth'], ['key', 'out.lights']]);
+
 /** Media forms: a word scattered into pieces, a model shown as itself, a text that becomes a particle field. */
 const mediaKit = buildGraph('media-kit-1', 'Media Kit 1', [
   ['word', 'mediaForm', { kind: 'text', text: 'ECHO' }], ['sc', 'scatter', { layout: 'ring', keep: 0.6 }], ['model', 'mediaForm', { kind: 'model', source: 'Statue' }],
@@ -139,7 +145,7 @@ describe('the Apparition Studio compiler', () => {
     const legacy = buildGraph('material-legacy', 'Material Legacy', [
       ['cells', 'splitLattice'], ['stream', 'emberStream'], ['out', 'output'],
     ], [['cells', 'out.forms'], ['stream', 'out.forms']]);
-    const graphs = [legacy, ...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, swarmKit, mediaKit, ...chaseFixtures, ...wildMixFixtures];
+    const graphs = [legacy, ...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, swarmKit, mediaKit, clothKit, ...chaseFixtures, ...wildMixFixtures];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
     // A sub-block is a fold of other blocks (subBlocks.ts has its own tests).
     expect(NODE_DEFS.filter((d) => !used.has(d.type) && d.type !== 'subBlock').map((d) => d.type)).toEqual([]);

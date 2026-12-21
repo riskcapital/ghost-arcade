@@ -44,6 +44,9 @@ pub(crate) struct ClothSettings {
     pub(crate) drag: f32,
     /// Spheres to drape over: xyz centre, radius (up to 4).
     pub(crate) spheres: Vec<[f32; 4]>,
+    /// Starts lying flat (a tablecloth, `"lay": "flat"`, centred on
+    /// `position`) instead of hanging from its top edge.
+    pub(crate) flat: bool,
     pub(crate) material: super::gbuffer::Material,
     pub(crate) casts_shadow: bool,
 }
@@ -77,6 +80,7 @@ impl ClothSettings {
             wind: [w[0].clamp(-20.0, 20.0), w[1].clamp(-20.0, 20.0), w[2].clamp(-20.0, 20.0)],
             drag: num("drag", 0.0, 4.0, 1.0),
             spheres,
+            flat: v.get("lay").and_then(Value::as_str) == Some("flat"),
             material,
             casts_shadow: v.get("shadow").and_then(Value::as_bool).unwrap_or(true),
         }
@@ -125,6 +129,10 @@ fn pinned(x: u32, y: u32) -> bool {
 
 fn rest_position(x: u32, y: u32) -> vec3f {
     let w = cloth.rest.x * f32(cloth.grid.x - 1u);
+    if (cloth.extra.y > 0.5) {
+        let h = cloth.rest.y * f32(cloth.grid.y - 1u);
+        return cloth.origin.xyz + vec3f(f32(x) * cloth.rest.x - w * 0.5, 0.0, f32(y) * cloth.rest.y - h * 0.5);
+    }
     return cloth.origin.xyz + vec3f(f32(x) * cloth.rest.x - w * 0.5, -f32(y) * cloth.rest.y, 0.0);
 }
 
@@ -360,7 +368,7 @@ impl Cloth {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, settings: &ClothSettings, time: f32, smoke: Option<&wgpu::TextureView>, stand_in: &wgpu::TextureView, floor: f32) {
         // A seek back or a long gap starts the sheet over at rest.
-        let reset = self.fresh || time < self.last_time - 1e-4 || time > self.last_time + 0.5 || settings.position != self.settings.position || settings.size != self.settings.size;
+        let reset = self.fresh || time < self.last_time - 1e-4 || time > self.last_time + 0.5 || settings.position != self.settings.position || settings.size != self.settings.size || settings.flat != self.settings.flat;
         if reset {
             self.mesh.bump_topology();
         }
@@ -380,7 +388,7 @@ impl Cloth {
             wind: [s.wind[0], s.wind[1], s.wind[2], 0.0],
             origin: [s.position[0], s.position[1], s.position[2], time],
             spheres,
-            extra: [s.spheres.len() as f32, 0.0, 0.0, 0.0],
+            extra: [s.spheres.len() as f32, if s.flat { 1.0 } else { 0.0 }, 0.0, 0.0],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {

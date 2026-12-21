@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "capabilities": [
+    "cloth"
+  ],
+  "id": "cloth-kit-1",
+  "label": "Cloth Kit 1",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Helix Coil",
+      "kind": "strip",
+      "maxStrips": 6,
+      "steps": 96,
+      "lanes": 9,
+      "count": 6,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.1835,
+          0.0055,
+          0.0303
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0,
+        "finish": {
+          "cloth": 0.45,
+          "sheenRoughness": 0.3,
+          "translucency": 0.4,
+          "wrap": 0.3,
+          "anisotropy": 0.55,
+          "clothRoughness": 0.4,
+          "microPattern": "plain",
+          "microStrength": 0.2,
+          "microScale": 90,
+          "fuzz": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "lights": [
+      {
+        "position": [
+          -2,
+          3.9,
+          1.4
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1100,
+        "angle": 0.47
+      }
+    ],
+    "cloth": [
+      {
+        "position": [
+          0,
+          2.2,
+          -0.45
+        ],
+        "size": [
+          2.4,
+          2.1
+        ],
+        "cols": 48,
+        "rows": 48,
+        "pin": "none",
+        "lay": "flat",
+        "wind": [
+          0.35,
+          0,
+          0.55
+        ],
+        "stretch": 0.06,
+        "bend": 0.62,
+        "material": {
+          "albedo": [
+            0.4936,
+            0.0152,
+            0.0356
+          ],
+          "roughness": 0.58,
+          "metallic": 0,
+          "sss": 0.45,
+          "finish": "cloth-velvet",
+          "finishAmount": 0.65
+        }
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}
