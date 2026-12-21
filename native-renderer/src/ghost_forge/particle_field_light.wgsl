@@ -95,7 +95,7 @@ fn light_volume(@builtin(global_invocation_id) id: vec3u) {
     // marched through the grains, so it visibly scatters out between them.
     let cores = min(u32(field.extra.w), 4u);
     for (var k = 0u; k < cores; k++) {
-        let c = field.nuclei[k];
+        let c = nucleus_at(k);
         let to_core = c.xyz - p;
         let d2 = dot(to_core, to_core);
         let l = to_core * inverseSqrt(max(d2, 1e-6));

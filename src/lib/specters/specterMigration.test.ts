@@ -25,6 +25,21 @@ describe('GPU shaders that became Specters', () => {
     expect(specterClip({ shaderId: 'volumetric-balls', lookId: 'neural-bloom' }).gpuLayerContent?.params?.lanternShare).toBe(0.45);
   });
 
+  it('moves old Particle Field and Gravity Wells GPU layers the same way', () => {
+    for (const [id, params, look, key, value] of [
+      ['particle-field', { mode: 'swarm', particleCount: 9000 }, 'spiral-galaxy', 'galaxyArms', 3],
+      ['gravity-wells', { gravityWells: 2, burstDecay: 6 }, 'event-horizon', 'gravityWells', 1],
+    ] as const) {
+      const old = { id: 'f', type: 'gpu', gpuLayerContent: { shaderId: id, params } };
+      const moved = migrateGpuSpecterLayer(old);
+      expect(moved).toMatchObject({ type: 'apparition', gpuLayerContent: { shaderId: id, params, specterVersion: 1 } });
+      expect(migrateGpuSpecterLayer(moved)).toBe(moved);
+      expect(specterGroup(id)).toBe('apparition');
+      expect(specterCatalog().filter((s) => s.id === id)).toHaveLength(1);
+      expect((specterClip({ shaderId: id, lookId: look }).gpuLayerContent?.params as Record<string, unknown>)?.[key]).toBe(value);
+    }
+  });
+
   it('lists Planet once, with the Apparition Specters', () => {
     expect(specterGroup('planet')).toBe('apparition');
     expect(specterCatalog().filter((s) => s.id === 'planet')).toHaveLength(1);

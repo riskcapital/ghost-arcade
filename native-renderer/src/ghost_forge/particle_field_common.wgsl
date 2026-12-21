@@ -47,8 +47,64 @@ struct Field {
     loopv: vec4f,      // loop start time, blend share of the period, on, spark tint
     rect: vec4f,       // the picture's uv rect in its frame (x, y, w, h)
     deformation: vec4f, // family, amplitude, frequency, speed
+    ramp0: vec4f,      // stop A (display rgb), mode (0 cosine palette)
+    ramp1: vec4f,      // stop B, palette travel a second
+    ramp2: vec4f,      // stop C, random hue saturation
+    ramp3: vec4f,      // stop D, random hue value
+    ramp4: vec4f,      // saturation, brightness, hue travel a second, colour over grey
+    ramp5: vec4f,      // groups, unused x3
+    spin: vec4f,       // inner rate, outer rate, outer radius, shimmer m
+    wells: vec4f,      // count, orbit rate, core radius, vortex
+    wells2: vec4f,     // pull, chaos, velocity clamp, music drive
+    chase: vec4f,      // strength, speed, pulses a turn, about (0 axis, 1 wells)
+    link_a: vec4f,     // near colour (premultiplied), near share of the reach
+    link_b: vec4f,     // far colour (premultiplied), on
     nuclei: array<vec4f, 48>,
 };
+
+/// Where well `k` is at time `t`: the orbits braid round the centre, every
+/// rate a whole harmonic of the loop.
+fn well_center(k: u32, t: f32) -> vec3f {
+    let wells = max(1.0, min(8.0, floor(field.wells.x)));
+    let period = field.time.z;
+    let wf = f32(k);
+    let phase = wf / wells * 6.2831853;
+    let ring = mix(0.28, 0.88, fract(wf * 0.37 + 0.17));
+    let w = lf(field.wells.y, period);
+    let o = w * t;
+    let wob = sin(lf(field.wells.y * 0.73, period) * t + phase * 1.9) * 0.25;
+    let local = vec3f(
+        cos(o + phase) * ring,
+        sin(lf(field.wells.y * 0.41, period) * t + phase * 2.3) * 0.34,
+        sin(lf(field.wells.y * 1.13, period) * t + phase + wob) * ring);
+    return field.swirl_c.xyz + local;
+}
+
+/// A nucleus: the caller's, or an orbiting well's centre (radius 1).
+fn nucleus_at(k: u32) -> vec4f {
+    if (field.wells.x > 0.5) { return vec4f(well_center(k, field.time.x), 1.0); }
+    return field.nuclei[k];
+}
+
+/// The glow chase: pulses running round the swirl axis or round each well.
+fn chase_at(p: vec3f) -> f32 {
+    if (field.chase.x <= 0.0) { return 1.0; }
+    var d = p - field.swirl_c.xyz;
+    if (field.chase.w > 0.5 && field.wells.x > 0.5) {
+        let n = u32(clamp(field.wells.x, 1.0, 8.0));
+        var best = 1e9;
+        for (var k = 0u; k < n; k++) {
+            let q = p - well_center(k, field.time.x);
+            let r2 = dot(q, q);
+            if (r2 < best) { best = r2; d = q; }
+        }
+    }
+    let a = atan2(d.z, d.x);
+    let r = length(d.xz);
+    let w = lf(field.chase.y, field.time.z) * field.time.x;
+    let wave = 0.5 + 0.5 * cos(max(1.0, round(field.chase.z)) * a - w + r * 2.0);
+    return 1.0 + field.chase.x * pow(wave, 10.0);
+}
 
 fn pcg(v: u32) -> u32 {
     let s = v * 747796405u + 2891336453u;

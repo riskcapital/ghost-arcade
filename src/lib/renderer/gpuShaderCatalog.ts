@@ -33,10 +33,13 @@ import { GHOST_GPU_QUALITY_PROFILES, type GhostGpuQualityTier } from './gpuCaps'
 import { WebGPUPlanet, prewarmWebGPUPlanet } from './shaders/webgpuPlanet';
 import { planetControls, planetDefaults, PLANET_LOOKS } from '$lib/forge/planetScene';
 import { volumetricNodesControls, volumetricNodesDefaults, VOLUMETRIC_NODES_LOOKS, randomVolumetricNodes } from '$lib/forge/volumetricNodesScene';
+import {
+  particleFieldControls, particleFieldDefaults, gravityWellsDefaults, PARTICLE_FIELD_LOOKS, GRAVITY_WELLS_LOOKS, randomParticleField, randomGravityWells,
+} from '$lib/forge/particleFieldScene';
 import { WebGPUPixelParticlesShader, pixelParticlesParamSchema, pixelParticlesParamDefaults } from './shaders/webgpuPixelParticlesShader';
 import { WebGPUFlythroughShader, flythroughParamSchema, flythroughParamDefaults } from './shaders/webgpuFlythroughShader';
 import { WebGPUPointCloudFXShader, pointCloudFXParamSchema, pointCloudFXParamDefaults } from './shaders/webgpuPointCloudFXShader';
-import { WebGPUParticleFieldShader, particleFieldParamSchema, particleFieldParamDefaults } from './shaders/webgpuParticleFieldShader';
+import { WebGPUParticleFieldShader, particleFieldParamDefaults } from './shaders/webgpuParticleFieldShader';
 import { WebGPUVolumetricSpheresShader } from './shaders/webgpuVolumetricSpheresShader';
 import { WebGPUInkCloudShader, inkCloudParamSchema, inkCloudParamDefaults } from './shaders/webgpuInkCloudShader';
 // Fluid Smoke removed from catalog — overlapped with Ink Cloud.
@@ -125,10 +128,16 @@ const POINTCLOUD_FX_DEF: GpuShaderDef = {
 const PARTICLE_FIELD_DEF: GpuShaderDef = {
   id: 'particle-field',
   label: 'Particle Field',
-  description: 'A particle universe: galaxy arms, atomic orbital shells, boid swarms, vibrating crystalline lattices, curl-noise fields, or gravity-well attractors. Optional cellular scaffold layer with local + long-range connection lines in their own colors. Fog, lighting, and the full palette/mapping system on top. Make it look like outer space, sub-atomic, or anywhere in between.',
-  category: 'Generative',
-  paramSchema: particleFieldParamSchema,
-  defaultParams: particleFieldParamDefaults,
+  description: 'A particle universe of lit dust in a real room: galaxy arms, atomic shells, flocking swarms, crystal lattices, drifting currents or gravity wells. A shadowed spot cuts beams through the haze, the dust shadows itself and glows, mist lies on a reflective floor, connections glow in their own colors with pulses chasing round, and the lens focuses, blooms and streaks.',
+  // A Specter on Apparition 3D layers (forge/apparition.ts UPGRADED_SPECTER_IDS),
+  // drawn by the engine's particle field (forge/particleFieldScene.ts); the old
+  // WebGPU instrument stays as the browser fallback and reads the same keys.
+  category: APPARITION_CATEGORY,
+  paramSchema: particleFieldControls,
+  defaultParams: particleFieldDefaults,
+  looks: PARTICLE_FIELD_LOOKS,
+  random: randomParticleField,
+  exactLoop: true,
   // Keep this true so older saved projects that still have mode=media
   // and a source continue to render, even though media is no longer a
   // visible picker option.
@@ -402,10 +411,14 @@ export const gravityWellsDefaultParams: Record<string, any> = {
 const GRAVITY_WELLS_DEF: GpuShaderDef = {
   id: 'gravity-wells',
   label: 'Gravity Wells',
-  description: 'A dramatic compute-particle field: swarms fall through orbiting gravity wells, braid into luminous filaments, repel from the cores instead of collapsing, and breathe smoothly with bass/treble. Built on the Particle Field GPU pipeline as a source-free generative shader.',
-  category: 'Generative',
-  paramSchema: particleFieldParamSchema,
-  defaultParams: gravityWellsDefaultParams,
+  description: 'Dust falls through orbiting gravity wells and braids into luminous filaments round lit glass cores that bend the light behind them and light the dust from inside, with glow pulses running round the orbits. A shadowed spot through haze, floor mist and reflections; the wells swell and the dust is thrown out on the music.',
+  // A Specter: the Particle Field engine with its own defaults and looks.
+  category: APPARITION_CATEGORY,
+  paramSchema: particleFieldControls,
+  defaultParams: gravityWellsDefaults,
+  looks: GRAVITY_WELLS_LOOKS,
+  random: randomGravityWells,
+  exactLoop: true,
   needsSource: false,
   create: (device, presentFormat) => new WebGPUParticleFieldShader(device, presentFormat),
   // Gravity Wells ships with a much heavier default than Particle Field
