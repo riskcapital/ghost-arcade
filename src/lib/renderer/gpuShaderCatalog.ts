@@ -41,7 +41,8 @@ import { WebGPUFlythroughShader, flythroughParamSchema, flythroughParamDefaults 
 import { WebGPUPointCloudFXShader, pointCloudFXParamSchema, pointCloudFXParamDefaults } from './shaders/webgpuPointCloudFXShader';
 import { WebGPUParticleFieldShader, particleFieldParamDefaults } from './shaders/webgpuParticleFieldShader';
 import { WebGPUVolumetricSpheresShader } from './shaders/webgpuVolumetricSpheresShader';
-import { WebGPUInkCloudShader, inkCloudParamSchema, inkCloudParamDefaults } from './shaders/webgpuInkCloudShader';
+import { WebGPUInkCloudShader } from './shaders/webgpuInkCloudShader';
+import { inkCloudControls, inkCloudDefaults, INK_CLOUD_LOOKS, randomInkCloud } from '$lib/forge/inkCloudScene';
 // Fluid Smoke removed from catalog — overlapped with Ink Cloud.
 // The shader file remains on disk for now as dead code; can clean up
 // later if we're sure we won't bring it back.
@@ -465,10 +466,15 @@ const GRAVITY_WELLS_DEF: GpuShaderDef = {
 const INK_CLOUD_DEF: GpuShaderDef = {
   id: 'ink-cloud',
   label: 'Ink Cloud',
-  description: 'Volumetric smoke / ink-in-water simulator. Up to 8 colored emitters spawn particles that age, disperse via multi-octave curl-noise turbulence, and respawn — the look of real ink dropped in water. Bass triggers fresh "bursts" of particles, treble adds shimmer, optional vortex pulls the cloud into a tornado.',
-  category: 'Generative',
-  paramSchema: inkCloudParamSchema,
-  defaultParams: inkCloudParamDefaults,
+  description: 'Ink dropped in water, lit: up to 8 colored emitters pour soft billows that grow, curl through two scales of turbulence, fade over their life and shadow themselves. A shadowed key cuts beams through the haze, the ink glows in its own colors and settles into mist on a reflective floor. Hits pour fresh bursts, the swell lifts the flow, and an optional vortex pulls it into a drain.',
+  // A Specter on Apparition 3D layers (forge/apparition.ts UPGRADED_SPECTER_IDS),
+  // drawn by the engine's particle field in its emitter mode (forge/inkCloudScene.ts);
+  // the old WebGPU instrument stays as the browser fallback and reads the same keys.
+  category: APPARITION_CATEGORY,
+  paramSchema: inkCloudControls,
+  defaultParams: inkCloudDefaults,
+  looks: INK_CLOUD_LOOKS,
+  random: randomInkCloud,
   needsSource: false,
   create: (device, presentFormat) => new WebGPUInkCloudShader(device, presentFormat),
 };

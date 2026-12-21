@@ -1,6 +1,14 @@
 /// The particle's own colour: the palette, driven by seed, speed, height,
 /// density, age or radius, mixed toward its picture colour.
 fn base_color(i: u32, seed: f32, p: vec3f, v: vec3f, age: f32, density: f32) -> vec3f {
+    let c = base_color_raw(i, seed, p, v, age, density);
+    if (field.ink.w <= 0.0) { return c; }
+    // Emitters: each particle fades toward the fade colour over its life.
+    let t = life_t(seed_u(seed), age);
+    return mix(c, field.ink.rgb * field.look.z, t * field.ink.w);
+}
+
+fn base_color_raw(i: u32, seed: f32, p: vec3f, v: vec3f, age: f32, density: f32) -> vec3f {
     if (field.ramp0.w > 0.5) { return ramp_color(i, seed, p, v, age, density) * chase_at(p); }
     let driver = u32(field.pal_a.w + 0.5);
     var t = seed;

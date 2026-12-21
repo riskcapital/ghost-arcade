@@ -113,6 +113,8 @@ pub(crate) enum Producer {
     Goo(Box<super::goo::Settings>),
     /// A world traced per pixel: surface, weather, air, rings, moons and sky (`planet.rs`).
     Planet(Box<super::planet::Settings>),
+    /// Coloured smoke as a lit medium: a fluid grid marched per pixel (`smoke_volume.rs`).
+    SmokeVolume(Box<super::smoke_volume::Settings>),
     /// Volumetric Nodes: glass, chrome, lacquer and lantern nodes joined by filaments (`nodes.rs`).
     Nodes(Box<super::nodes::Settings>),
     /// A Gaussian splat cloud. `impulse` (0..1) is the beat: each rise
@@ -375,6 +377,7 @@ impl Producer {
             "mercurial" => Producer::Mercurial(super::mercurial::Settings::parse(v)),
             "goo" => Producer::Goo(Box::new(super::goo::Settings::parse(v))),
             "planet" => Producer::Planet(Box::new(super::planet::Settings::parse(v))),
+            "smokeVolume" => Producer::SmokeVolume(Box::new(super::smoke_volume::Settings::parse(v))),
             "nodes" => Producer::Nodes(Box::new(super::nodes::Settings::parse(v))),
             "loom" => Producer::Loom(super::loom::Settings {
                 speed: f(v,"speed",0.,3.,0.9), tension: f(v,"tension",0.,1.,0.2),
@@ -1184,6 +1187,7 @@ pub(crate) struct ForgeLayer {
     interactive: Option<super::interactive_stage::Engine>,
     goo: Option<super::goo::Engine>,
     planet: Option<super::planet::Engine>,
+    smoke_volume: Option<super::smoke_volume::Engine>,
     nodes: Option<super::nodes::Engine>,
     /// The picture riding a goo: a layer's current frame (`gooSource`).
     pub(crate) goo_frame: Option<wgpu::TextureView>,
@@ -1321,6 +1325,7 @@ impl ForgeLayer {
             interactive: None,
             goo: None,
             planet: None,
+            smoke_volume: None,
             nodes: None,
             goo_frame: None,
             post: None,
@@ -2131,6 +2136,11 @@ impl ForgeLayer {
         } else {
             self.planet = None;
         }
+        if let Some(p) = desc.producers.iter().find_map(|p| if let Producer::SmokeVolume(p) = p { Some(p) } else { None }) {
+            self.smoke_volume.get_or_insert_with(|| super::smoke_volume::Engine::new(device, &self.forge.lit_layout)).update(device, queue, p, time);
+        } else {
+            self.smoke_volume = None;
+        }
         // The data room's bars: dark bodies, glowing caps.
         if let (Some(room), Some((body, glow))) = (
             self.room.as_ref(),
@@ -2468,6 +2478,9 @@ impl ForgeLayer {
             }
             if let Some(planet) = self.planet.as_mut() {
                 planet.encode(device, encoder, &self.forge.targets, self.forge.frame_buffer());
+            }
+            if let Some(smoke) = self.smoke_volume.as_mut() {
+                smoke.encode(device, encoder, &self.forge.targets, &prepared.lit_group);
             }
             if let Some(goo) = self.goo.as_mut() {
                 let focal_px = self.forge.targets.height as f32 * 0.5 / (scene.camera.fov_y(aspect) * 0.5).tan();

@@ -21,6 +21,7 @@ struct SoftOut {
     @location(3) @interpolate(flat) glow: vec3f,
     @location(4) view_depth: f32,
     @location(5) @interpolate(flat) seed: f32,
+    @location(6) @interpolate(flat) fade: f32,
 };
 
 @vertex
@@ -31,7 +32,14 @@ fn vs_soft(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> So
     let seed = rnd(i * 7919u + 13u);
     let to_cam = frame.cam_pos.xyz - p.xyz;
     let dist = length(to_cam);
-    let size = field.soft.x * (0.55 + 0.9 * seed);
+    var size = field.soft.x * (0.55 + 0.9 * seed);
+    // Emitters: a puff grows over its life and fades in at birth and out at death.
+    var fade = 1.0;
+    if (field.ink3.y > 0.5) {
+        let t = life_t(seed_u(seed), vv.w);
+        size = field.soft.x * mix(1.0, field.ink3.x, t) * (0.75 + 0.5 * seed);
+        fade = smoothstep(0.0, 0.1, t) * (1.0 - smoothstep(0.7, 1.0, t));
+    }
     if (dist < frame.cam_pos.w + size * 0.2) {
         out.clip = vec4f(2.0, 2.0, 2.0, 1.0);
         return out;
@@ -49,6 +57,7 @@ fn vs_soft(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> So
     out.uv = corner;
     out.view_depth = out.clip.w;
     out.seed = seed;
+    out.fade = fade;
     let vs = volume_at(p.xyz);
     let albedo = base_color(i, seed, p.xyz, vv.xyz, vv.w, vs.shade.w);
     let view = fwd;
@@ -73,9 +82,21 @@ fn fs_soft(in: SoftOut) -> @location(0) vec4f {
     // Billow: fbm on the puff's own plane, drifting with the clock.
     let q = in.world * field.soft.w + vec3f(in.seed * 17.0, field.time.x * 0.05, in.seed * 5.0);
     // Two octaves of value noise (four of fbm cost too much at puff overdraw).
-    let billow = smoothstep(0.2, 0.8, value_noise(q) * 0.65 + value_noise(q * 2.1 + 3.7) * 0.35);
-    var alpha = field.soft.z * exp(-r2 * 3.2) * billow;
-    let scene = linear_depth(textureLoad(scene_depth, vec2i(in.clip.xy), 0));
+    var n = 0.0;
+    if (field.ink3.y > 0.5) {
+        // Emitter puffs are many and small: a cheap folded lace carries their grain.
+        let w = sin(q.yzx * 1.7 + sin(q.zxy * 2.3));
+        n = 0.5 + 0.22 * (w.x + w.y + w.z);
+    } else {
+        n = value_noise(q) * 0.65 + value_noise(q * 2.1 + 3.7) * 0.35;
+    }
+    let billow = smoothstep(0.2, 0.8, n);
+    let falloff = select(3.2, field.ink3.w, field.ink3.w > 0.0);
+    var alpha = field.soft.z * exp(-r2 * falloff) * billow * in.fade;
+    // At half resolution (soft2.z = 2) the scene's depth is read at the matching full pixel.
+    let hi = vec2i(textureDimensions(scene_depth)) - 1;
+    let px = clamp(vec2i(in.clip.xy * max(field.soft2.z, 1.0)), vec2i(0), hi);
+    let scene = linear_depth(textureLoad(scene_depth, px, 0));
     alpha *= clamp((scene - in.view_depth) / max(field.soft.y, 1e-3), 0.0, 1.0);
     alpha *= smoothstep(frame.cam_pos.w, frame.cam_pos.w + 1.0, in.view_depth);
     if (alpha < 1e-4) { discard; }

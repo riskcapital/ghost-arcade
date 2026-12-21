@@ -41,6 +41,24 @@ const ACCUM_STRIDE: u64 = 8;
 pub(crate) const MAX_VOLUME_RES: u32 = 160;
 
 const COMMON: &str = include_str!("particle_field_common.wgsl");
+/// Lays the half-resolution soft particles over the frame (premultiplied).
+const SOFT_COMPOSITE: &str = r#"
+@group(0) @binding(0) var half_tex: texture_2d<f32>;
+@group(0) @binding(1) var half_smp: sampler;
+struct FullOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex
+fn vs_full(@builtin(vertex_index) v: u32) -> FullOut {
+    let p = vec2f(f32((v << 1u) & 2u), f32(v & 2u));
+    var out: FullOut;
+    out.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+    out.uv = vec2f(p.x, 1.0 - p.y);
+    return out;
+}
+@fragment
+fn fs_over(in: FullOut) -> @location(0) vec4f {
+    return textureSampleLevel(half_tex, half_smp, in.uv, 0.0);
+}
+"#;
 const LIT: &str = include_str!("particle_field_lit.wgsl");
 const SAMPLE: &str = include_str!("particle_field_sample.wgsl");
 const INSTANCE: &str = include_str!("particle_field_instance.wgsl");
@@ -212,6 +230,16 @@ pub(crate) struct FieldSpec {
     /// kicks it out.
     pub(crate) music_gain: f32,
     pub(crate) shock_gain: f32,
+    /// Emitters (emit mode 5, `ink`..`ink4`): the age fade colour (linear)
+    /// and share; a wind force and the music's shimmer; the puff's size at
+    /// death (x its spawn size), the life fade (0/1), a vortex reach (m, 0 =
+    /// the swirl's own falloff) and the puff edge falloff; the emitter
+    /// count, spawn jitter, the share a hit respawns and the flow's second
+    /// octave frequency. All zero: off.
+    pub(crate) ink: [[f32; 4]; 4],
+    /// Draw the soft particles at half resolution and composite them over
+    /// (a quarter of the fill for a dense cloud of puffs).
+    pub(crate) soft_half: bool,
 }
 
 impl Default for FieldSpec {
@@ -283,6 +311,8 @@ impl Default for FieldSpec {
             link_b: [0.0; 4],
             music_gain: 1.0,
             shock_gain: 1.0,
+            ink: [[0.0; 4]; 4],
+            soft_half: false,
         }
     }
 }
@@ -294,7 +324,7 @@ struct FieldUniforms {
     r_splat: [u32; 4],
     r_mesh: [u32; 4],
     r_soft: [u32; 4],
-    v: [[f32; 4]; 52],
+    v: [[f32; 4]; 56],
     nuclei: [[f32; 4]; MAX_NUCLEI],
 }
 
@@ -420,6 +450,12 @@ pub(crate) struct FieldPass {
     resolve_opaque: wgpu::RenderPipeline,
     resolve_thin: wgpu::RenderPipeline,
     soft: wgpu::RenderPipeline,
+    /// The same puffs into a half-resolution target (no depth attachment:
+    /// the shader's soft depth fade hides what is behind the scene), and
+    /// the pass that lays that target over the frame.
+    soft_half: wgpu::RenderPipeline,
+    soft_composite: wgpu::RenderPipeline,
+    composite_layout: wgpu::BindGroupLayout,
     shadow_points: wgpu::RenderPipeline,
     shadow_discs: wgpu::RenderPipeline,
     shadow_mesh: wgpu::RenderPipeline,
@@ -661,6 +697,44 @@ impl FieldPass {
             &[Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: premultiplied, write_mask: wgpu::ColorWrites::ALL })],
             depth(false, wgpu::CompareFunction::LessEqual),
         );
+        let soft_half = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Field Soft Half"),
+            layout: Some(&soft_pl),
+            vertex: wgpu::VertexState { module: &soft_module, entry_point: Some("vs_soft"), compilation_options: Default::default(), buffers: &[] },
+            primitive: wgpu::PrimitiveState { topology: strip, ..Default::default() },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &soft_module,
+                entry_point: Some("fs_soft"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: premultiplied, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let composite_layout = layout(device, "Field Soft Composite", wgpu::ShaderStages::FRAGMENT, &[(0, Tex2d), (1, Sampler)]);
+        let composite_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Field Soft Composite"),
+            source: wgpu::ShaderSource::Wgsl(SOFT_COMPOSITE.into()),
+        });
+        let composite_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&composite_layout)], immediate_size: 0 });
+        let soft_composite = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Field Soft Composite"),
+            layout: Some(&composite_pl),
+            vertex: wgpu::VertexState { module: &composite_module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &composite_module,
+                entry_point: Some("fs_over"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: premultiplied, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
 
         let shadow_module = module("shadow");
         let shadow_pl = pipeline_layout(&shadow_layout, shadow_frame_layout);
@@ -719,6 +793,9 @@ impl FieldPass {
             resolve_opaque,
             resolve_thin,
             soft,
+            soft_half,
+            soft_composite,
+            composite_layout,
             shadow_points,
             shadow_discs,
             shadow_mesh,
@@ -1022,7 +1099,48 @@ impl FieldPass {
             pass.set_pipeline(&self.resolve_thin);
             pass.draw(0..3, 0..1);
         }
-        if !s.soft.is_empty() {
+        if !s.soft.is_empty() && s.soft_half {
+            let half = f.half_target(targets.width, targets.height);
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Field Soft Half"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &half.1,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                        depth_slice: None,
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: crate::pass_timing::render_writes(&crate::pass_timing::slot("field-soft")),
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_bind_group(0, lit, &[]);
+                pass.set_bind_group(1, &frame.soft, &[]);
+                pass.set_pipeline(&self.soft_half);
+                pass.draw(0..4, s.soft.clone());
+            }
+            let group = crate::gpu_object_cache::bind_group(&f.device, Some("Field Soft Composite"), &self.composite_layout, &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&half.1) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            ]);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Field Soft Composite"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &targets.hdr_color.1,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    depth_slice: None,
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &group, &[]);
+            pass.set_pipeline(&self.soft_composite);
+            pass.draw(0..3, 0..1);
+        } else if !s.soft.is_empty() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Field Soft"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1106,6 +1224,8 @@ pub(crate) struct ParticleField {
     sim_layer: Option<wgpu::TextureView>,
     device: wgpu::Device,
     screen: std::sync::Mutex<Option<(u32, u32, Option<std::sync::Arc<ScreenBuffers>>)>>,
+    /// The half-resolution soft target (`soft_half`), at the frame size it was made for.
+    half: std::sync::Mutex<Option<(u32, u32, std::sync::Arc<(wgpu::Texture, wgpu::TextureView)>)>>,
     last_pulse: f32,
     /// The state at the loop's start (position, velocity per particle).
     start: wgpu::Buffer,
@@ -1308,6 +1428,7 @@ impl ParticleField {
             sim_layer: None,
             device: device.clone(),
             screen: std::sync::Mutex::new(None),
+            half: std::sync::Mutex::new(None),
             last_pulse: 0.0,
             start,
             loop_start: 0.0,
@@ -1377,6 +1498,29 @@ impl ParticleField {
         if view.is_some() || self.sim_layer.is_some() {
             self.set_layer(device, pass, view);
         }
+    }
+
+    fn half_target(&self, width: u32, height: u32) -> std::sync::Arc<(wgpu::Texture, wgpu::TextureView)> {
+        let mut guard = self.half.lock().unwrap();
+        if let Some((w, h, t)) = guard.as_ref() {
+            if *w == width && *h == height {
+                return t.clone();
+            }
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Field Soft Half"),
+            size: wgpu::Extent3d { width: width.div_ceil(2).max(1), height: height.div_ceil(2).max(1), depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let t = std::sync::Arc::new((texture, view));
+        *guard = Some((width, height, t.clone()));
+        t
     }
 
     fn screen_buffers(&self, width: u32, height: u32) -> Option<std::sync::Arc<ScreenBuffers>> {
@@ -1505,7 +1649,8 @@ impl ParticleField {
                 wire,
                 s.conn,
                 s.puff,
-                s.puff2,
+                // z: how many scene pixels a soft pixel spans (its depth lookup).
+                [s.puff2[0], s.puff2[1], if s.soft_half { 2.0 } else { 1.0 }, s.puff2[3]],
                 [s.shock_origin[0], s.shock_origin[1], s.shock_origin[2], kick * 40.0 * s.shock_gain],
                 [swell, pulse, glide, if m.active { m.level } else { 1.0 }],
                 s.layer,
@@ -1527,6 +1672,11 @@ impl ParticleField {
                 s.chase,
                 s.link_a,
                 s.link_b,
+                s.ink[0],
+                s.ink[1],
+                s.ink[2],
+                // A hit (the surge's rising edge) respawns this share once.
+                [s.ink[3][0], s.ink[3][1], s.ink[3][2] * (kick * 3.0).min(1.0), s.ink[3][3]],
             ],
             nuclei,
         };
@@ -1754,6 +1904,84 @@ mod tests {
         let errors = gpu.errors.lock().unwrap();
         assert!(errors.is_empty(), "GPU errors: {:?}", errors.first());
         assert!(mean[1] > mean[0] + 1.0, "the field drew nothing: {mean:?}");
+    }
+
+    /// Emitters (Ink Cloud): discrete emitters with their own dye, puffs
+    /// that grow and fade over life, drawn at half resolution and laid over
+    /// the frame, on the core's limits without a validation error; a hit
+    /// respawns a share at the emitters.
+    #[test]
+    fn particle_field_emitters_draw_soft_at_half_resolution() {
+        use super::super::{Ambient, FogSettings, ForgeScene, GhostForge, OpticsSettings, SpotLight, camera::Camera, read_texture, test_gpu_core_limits};
+        let Some(gpu) = test_gpu_core_limits() else { return };
+        let (w, h) = (321u32, 181u32);
+        let mut forge = GhostForge::new(&gpu.device, &gpu.queue, w, h);
+        let desc = super::super::particle_field_scene::FieldDesc::parse(&serde_json::json!({
+            "count": 6000, "start": { "shape": "emitters", "size": 0.4, "center": [0, 1.0, 0], "n": 3 },
+            "emit": [5, 1, 2, 0.4], "emitCenter": [0, 1.0, 0, 0.02], "phys": [-0.3, -50, 0, 0], "drift": [0, 0, 0, 0.6],
+            "dye": { "colors": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "emitters": 3 },
+            "modes": { "grains": false, "puffs": 1 }, "puff": [0.02, 0.08, 0.8, 6], "puff2": [1, 1, 0, 0],
+            "palette": { "a": [0, 0, 0, 0], "b": [0, 0, 0, 1], "c": [0, 0, 0, 1], "d": [0, 0, 0, 0] },
+            "ink": [0.1, 0.1, 0.1, 0.5], "ink2": [0.05, 0, 0, 0.2], "ink3": [4, 1, 0.5, 2.5], "ink4": [3, 0.05, 0.5, 3],
+            "swirl": [0, 1, 0, 0.5], "softHalf": true, "volumeRes": 32,
+        }));
+        assert!(desc.spec.soft_half);
+        assert_eq!(desc.spec.soft, 0..6000);
+        assert!(desc.spec.splat.is_empty());
+        let init = desc.init();
+        // Particle k is born on emitter k % 3, in that emitter's dye.
+        assert_eq!(init.home_b[4][3].to_bits(), pack_color([0.0, 1.0, 0.0]).to_bits());
+        let mut field = ParticleField::new(&gpu.device, &gpu.queue, forge.field_pass(), desc.spec.clone(), init);
+        let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: super::super::optics::OUTPUT_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        let cam = Camera { position: [0.0, 1.4, 3.0], target: [0.0, 1.3, 0.0], ..Camera::default() };
+        let light = SpotLight {
+            position: [-2.0, 5.0, 2.0], target: [0.0, 1.3, 0.0], color: [1.0; 3], intensity: 600.0,
+            outer_angle: 0.6, inner_angle: 0.3, gobo: 0.0, gobo_scale: 1.0, softness: 1.0, casts_shadow: true,
+        };
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut mean = [0.0f64; 2];
+        for (pass, with_field) in [false, true].into_iter().enumerate() {
+            for f in 0..30 {
+                // A hit on the last frames.
+                field.spec.motion = AudioMotion { active: true, rate: 1.0, pulse: if f > 26 { 1.0 } else { 0.0 }, ..Default::default() };
+                field.update(&gpu.queue, 1.0 / 60.0);
+                let scene = ForgeScene {
+                    camera: cam,
+                    prev_camera: cam,
+                    lights: vec![light],
+                    fog: FogSettings { density: 0.0, height_falloff: 0.2, anisotropy: 0.3, noise: 0.0, albedo: [1.0; 3], ambient: 0.0, ground: 0.0, far: 30.0 },
+                    optics: OpticsSettings { taa: true, ..OpticsSettings::default() },
+                    ambient: Ambient { sky: [0.02; 3], ground: [0.01; 3], strips: 0.2 },
+                    meshes: Vec::new(),
+                    particles: None,
+                    swarm: None,
+                    particle_systems: Vec::new(),
+                    splats: Vec::new(),
+                    fields: if with_field { vec![&field] } else { Vec::new() },
+                    time: 1.0,
+                };
+                let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                forge.render(&gpu.device, &gpu.queue, &mut encoder, &scene, &view);
+                gpu.queue.submit([encoder.finish()]);
+            }
+            let pixels = read_texture(&gpu, &output, 4);
+            mean[pass] = pixels.iter().map(|&v| f64::from(v)).sum::<f64>() / pixels.len() as f64;
+        }
+        let scoped = pollster::block_on(scope.pop());
+        assert!(scoped.is_none(), "validation error: {scoped:?}");
+        let errors = gpu.errors.lock().unwrap();
+        assert!(errors.is_empty(), "GPU errors: {:?}", errors.first());
+        assert!(mean[1] > mean[0] + 0.5, "the ink drew nothing: {mean:?}");
     }
 
     /// A 3840x2160 frame on the render core's own limits (128 MiB storage

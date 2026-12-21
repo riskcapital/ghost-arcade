@@ -158,6 +158,15 @@ impl PointSet {
                     at([phase.cos() * 0.45 + phi.sin() * theta.cos() * shell, lift * 0.75 + phi.cos() * shell * 0.35, phase.sin() * 0.45 + phi.sin() * theta.sin() * shell])
                 }).collect()
             }
+            // `n` emitters on a ring `size` across (particle k at emitter k % n):
+            // where an emitter field (emit mode 5) is born, with `jitter` about each.
+            "emitters" => {
+                let count = (self.n.round() as usize).clamp(1, 8);
+                (0..n).map(|k| {
+                    let a = if count > 1 { (k % count) as f32 / count as f32 * std::f32::consts::TAU } else { 0.0 };
+                    at([a.cos(), 0.0, a.sin()])
+                }).collect()
+            }
             // Uv over the picture; the field lays it out on its plane.
             "picture" => (0..n).map(|_| [rng.next(), rng.next(), 0.0]).collect(),
             _ => (0..n).map(|_| at(rng.ball())).collect(),
@@ -271,6 +280,8 @@ pub(crate) struct Dye {
     pub(crate) bands: f32,
     /// Share of each band given to the first, second (rest: third) colour.
     pub(crate) shares: [f32; 2],
+    /// One colour per emitter (emit mode 5): particle k takes colour k % this.
+    pub(crate) emitters: u32,
 }
 
 /// How many particles each render mode takes, and their sizes.
@@ -398,6 +409,8 @@ impl FieldDesc {
             link_b: vec4(v, "linkFar", d.link_b),
             music_gain: num(v, "musicGain", 0.0, 4.0, d.music_gain),
             shock_gain: num(v, "shockGain", 0.0, 8.0, d.shock_gain),
+            ink: std::array::from_fn(|k| vec4(v, ["ink", "ink2", "ink3", "ink4"][k], d.ink[k])),
+            soft_half: v.get("softHalf").and_then(Value::as_bool).unwrap_or(false),
             ..d
         };
         // Ranges: spheres, meshes, wires and puffs in that order from the
@@ -423,10 +436,11 @@ impl FieldDesc {
         let morph = v.get("morph").and_then(PointSet::parse);
         let dye = v.get("dye").filter(|d| d.is_object()).map(|d| Dye {
             colors: d.get("colors").and_then(Value::as_array).map_or(Vec::new(), |a| {
-                a.iter().take(3).filter_map(|c| c.as_array().map(|c| std::array::from_fn(|k| c.get(k).and_then(Value::as_f64).unwrap_or(1.0) as f32))).collect()
+                a.iter().take(8).filter_map(|c| c.as_array().map(|c| std::array::from_fn(|k| c.get(k).and_then(Value::as_f64).unwrap_or(1.0) as f32))).collect()
             }),
             bands: num(d, "bands", 0.0, 40.0, 0.0),
             shares: { let s = vec4(d, "shares", [0.06, 0.4, 0.0, 0.0]); [s[0], s[1]] },
+            emitters: num(d, "emitters", 0.0, 8.0, 0.0) as u32,
         });
         let picture = v.get("pictureSource").and_then(Value::as_str).filter(|s| s.starts_with("layer-frame:")).map(str::to_string);
         let skin = v.get("skin").and_then(Value::as_str).filter(|id| super::particle_field_skin::body(id).is_some()).map(str::to_string);
@@ -500,6 +514,7 @@ impl FieldDesc {
             init.home.push([p[0], p[1], p[2], order]);
             let goal = morph.as_ref().map_or(*p, |m| m[k]);
             let color = match (&self.dye, colors.len()) {
+                (Some(d), c) if d.emitters > 0 && c > 0 => colors[k % (d.emitters as usize).min(c)],
                 (Some(d), 3) if d.bands > 0.0 => {
                     let band = ((p[1] - self.start.center[1]) * d.bands + (p[0] * 3.0).sin() * 0.8 + (p[2] * 2.3).cos() * 0.6).rem_euclid(1.0);
                     if band < d.shares[0] { colors[0] } else if band < d.shares[0] + d.shares[1] { colors[1] } else { colors[2] }

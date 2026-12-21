@@ -380,6 +380,13 @@ fn respawn(i: u32, s: u32) -> array<vec3f, 2> {
     var v = d * field.emit_c.w;
     if (mode == 2u) {
         p += d * field.emit.w * pow(max(rnd(s ^ 0x1234567u), 1e-6), 0.333);
+    } else if (mode == 5u) {
+        // Discrete emitters on a ring: particle i belongs to emitter i % count
+        // for life (its dye too), born in a small ball about it.
+        let n = max(u32(field.ink4.x + 0.5), 1u);
+        let k = i % n;
+        let a = select(0.0, f32(k) / f32(n) * 6.2831853, n > 1u);
+        p += vec3f(cos(a), 0.0, sin(a)) * field.emit.w + d * field.ink4.y * pow(max(rnd(s ^ 0x1234567u), 1e-6), 0.333);
     } else if (mode == 3u) {
         let a = rnd(s ^ 0x7654321u) * 6.2831853;
         p += vec3f(cos(a), 0.0, sin(a)) * field.emit.w + d * 0.05;
@@ -417,7 +424,9 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
 
     if (field.emit.x > 0.5) {
         let life = mix(field.emit.y, field.emit.z, rnd(s ^ 0x51ed270bu));
-        if (age > life) {
+        // A hit respawns a share at the emitters at once: a fresh burst of ink.
+        let fresh = field.ink4.z > 0.0 && rnd(s ^ (field.n.z * 0x9e3779b9u)) < field.ink4.z;
+        if (age > life || fresh) {
             // Mode 4 (born on the target in bursts): a spent particle waits out of
             // sight until the burst gate (emit_c.x) opens, then all are born at once.
             let burst = u32(field.emit.x + 0.5) == 4u;
@@ -443,7 +452,13 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
         let r = p - field.swirl_c.xyz;
         let rp = r - axis * dot(r, axis);
         let d2 = dot(rp, rp);
-        flow += cross(axis, rp) * field.swirl.w / (0.35 + d2) - rp * field.swirl_c.w;
+        if (field.ink3.z > 0.0) {
+            // A vortex with a reach: full turn speed on its axis, gone beyond it.
+            let tangent = cross(axis, rp) * inverseSqrt(max(d2, 1e-8));
+            flow += tangent * field.swirl.w * exp(-d2 / (field.ink3.z * field.ink3.z)) - rp * field.swirl_c.w;
+        } else {
+            flow += cross(axis, rp) * field.swirl.w / (0.35 + d2) - rp * field.swirl_c.w;
+        }
     }
     // Orbiting wells: softened pulls with a braiding swirl, pushed back out
     // near each core; a velocity the particle is carried toward.
@@ -489,6 +504,12 @@ fn simulate(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) g
         }
     }
     var acc = (flow - v) * field.drift.w;
+    // Emitters: a steady wind, and the music's shimmer (a jitter each step).
+    acc += field.ink2.xyz;
+    if (field.ink2.w > 0.0) {
+        let j = rand_dir(s ^ (field.n.z * 0x85ebca6bu)) * rnd(s ^ (field.n.z * 0xc2b2ae35u));
+        acc += j * field.ink2.w * (field.audio.x + field.audio.y);
+    }
 
     // Nuclei pull everything free toward them, with a sideways orbit.
     if (field.atoms.y != 0.0 && field.goal.x < 0.5) {
