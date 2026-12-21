@@ -27,8 +27,21 @@
         "roughness": 0.85,
         "clearcoat": 0,
         "glow": 0,
-        "finish": "felt",
-        "finishAmount": 0.94
+        "finish": {
+          "cloth": 0.63,
+          "sheenRoughness": 0.7,
+          "fuzz": 0.36,
+          "wrap": 0.11199999999999999,
+          "translucency": 0.02,
+          "microPattern": "felt",
+          "microStrength": 1,
+          "microScale": 11,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
       }
     }
   ],

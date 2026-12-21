@@ -1,10 +1,18 @@
 import type { NodeDef, ParamDef } from './nodes';
 import type { GraphTemplate, buildGraph } from './templates';
+import type { MeshMaterial } from '../schema';
+import { clothFinish, type ClothFabric, type ClothWeave } from '../../forge/apparitionLook';
 
 type RGB = [number, number, number];
+/** The Cloth material node's settings over a fabric (1 = as made). */
+type Hand = { sheen?: number; softness?: number; through?: number; fuzz?: number; grain?: number; wrap?: number; sheenColor?: RGB };
 type Cut = {
   name: string;
-  fabric: 'felt' | 'corduroy' | 'leather' | 'denim';
+  /** A fabric in the cloth model, or hide (the plain leather finish). */
+  fabric: ClothFabric | 'leather';
+  /** A weave other than the fabric's own. */
+  weave?: ClothWeave;
+  hand?: Hand;
   count: number;
   steps: number;
   lanes: number;
@@ -40,6 +48,7 @@ const spiral: Design = {
     {
       name: 'Flounces',
       fabric: 'felt',
+      hand: { sheen: 1.35, softness: 0.9 },
       count: 21,
       steps: 176,
       lanes: 25,
@@ -84,7 +93,8 @@ const bloom: Design = {
   cuts: [
     {
       name: 'Petals',
-      fabric: 'felt',
+      fabric: 'wool',
+      hand: { wrap: 0.35, through: 0.25, fuzz: 0.6, sheen: 0.9 },
       count: 105,
       steps: 56,
       lanes: 21,
@@ -133,7 +143,9 @@ const ribs: Design = {
   cuts: [
     {
       name: 'Gills',
-      fabric: 'corduroy',
+      fabric: 'velvet',
+      weave: 'corduroy',
+      hand: { sheen: 1, softness: 1.25 },
       count: 27,
       steps: 144,
       lanes: 27,
@@ -172,7 +184,9 @@ const quilt: Design = {
   cuts: [
     {
       name: 'Tufts',
-      fabric: 'felt',
+      fabric: 'velvet',
+      weave: 'felt',
+      hand: { sheen: 0.9, softness: 1.2 },
       count: 240,
       steps: 54,
       lanes: 17,
@@ -213,6 +227,7 @@ const blades: Design = {
     {
       name: 'Bias strips',
       fabric: 'denim',
+      hand: { sheen: 1.4 },
       count: 18,
       steps: 88,
       lanes: 29,
@@ -250,7 +265,9 @@ const robes: Design = {
   cuts: [
     {
       name: 'Cowl and coat',
-      fabric: 'felt',
+      fabric: 'cotton',
+      weave: 'plain',
+      hand: { through: 1.6, sheen: 1.2 },
       count: 23,
       steps: 96,
       lanes: 33,
@@ -307,7 +324,8 @@ const robes: Design = {
     },
     {
       name: 'Ties',
-      fabric: 'corduroy',
+      fabric: 'silk',
+      hand: { through: 1.5 },
       count: 5,
       steps: 128,
       lanes: 17,
@@ -332,6 +350,21 @@ const robes: Design = {
 };
 
 const collection = [spiral, bloom, ribs, quilt, blades, robes];
+
+/** Weave depth: the dye shows the yarn at close range. */
+const DEPTH = 0.94;
+/** A cut's surface (the panel's own, when the form is used alone): the
+ *  Cloth node's material over white, so the dye in the strips shows. */
+function surface(cut: Cut): MeshMaterial {
+  const base = { albedo: [1, 1, 1] as RGB, metallic: 0, roughness: 0.85, clearcoat: 0, glow: 0 };
+  if (cut.fabric === 'leather') return { ...base, finish: 'leather', finishAmount: DEPTH };
+  const { sheenColor, ...hand } = cut.hand ?? {};
+  const finish = clothFinish(cut.fabric, {
+    ...hand, amount: DEPTH, ...(cut.weave ? { pattern: cut.weave } : {}),
+    ...(sheenColor ? { sheenColor: sheenColor.map((x) => Math.pow(x / 255, 2.2)) as RGB } : {}),
+  });
+  return { ...base, finish: finish as MeshMaterial['finish'] };
+}
 const settings = (d: Design): ParamDef[] => [
   { key: 'span', label: 'Scale', kind: 'number', min: 0.4, max: 1.8, step: 0.01, default: 1 },
   { key: 'detail', label: d.shape, kind: 'number', min: 0, max: 1, step: 0.01, default: 0.54 },
@@ -358,15 +391,7 @@ export const TEXTILE_NODES: NodeDef[] = collection.map((d): NodeDef => {
     label: d.label,
     description: d.description,
     family: 'form',
-    panelMaterial: (c) => ({
-      albedo: [1, 1, 1],
-      metallic: 0,
-      roughness: 0.85,
-      clearcoat: 0,
-      glow: 0,
-      finish: cut(c.v('cut')).fabric,
-      finishAmount: 0.94,
-    }),
+    panelMaterial: (c) => surface(cut(c.v('cut'))),
     inputs: [],
     outputs: [{ key: 'out', label: 'Fabric', type: 'strands' }],
     params: [
@@ -430,19 +455,11 @@ export function textileSeries(build: typeof buildGraph): GraphTemplate[] {
         const part = 'panel' + i;
         specs.push(
           [part, 'cloth-' + d.id, d.cuts.length > 1 ? { cut: cut.name } : {}],
-          [
-            part + 'Mat',
-            'pbrMetal',
-            {
-              albedo: [255, 255, 255],
-              metallic: 0,
-              roughness: 0.85,
-              clearcoat: 0,
-              glow: 0,
-              finish: cut.fabric,
-              finishAmount: 0.94,
-            },
-          ],
+          cut.fabric === 'leather'
+            ? [part + 'Mat', 'pbrMetal', { albedo: [255, 255, 255], metallic: 0, roughness: 0.85, clearcoat: 0, glow: 0, finish: 'leather', finishAmount: DEPTH }]
+            : [part + 'Mat', 'clothMaterial', {
+              fabric: cut.fabric, albedo: [255, 255, 255], depth: DEPTH, pattern: cut.weave ?? 'fabric', ...cut.hand,
+            }],
           [part + 'Dress', 'dressForm'],
         );
         for (const p of settings(d)) links.push([p.key, part + '.' + p.key]);

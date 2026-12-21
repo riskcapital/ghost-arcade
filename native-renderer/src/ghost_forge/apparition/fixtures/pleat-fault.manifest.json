@@ -27,8 +27,22 @@
         "roughness": 0.85,
         "clearcoat": 0,
         "glow": 0,
-        "finish": "corduroy",
-        "finishAmount": 0.94
+        "finish": {
+          "cloth": 1,
+          "sheenRoughness": 0.375,
+          "fuzz": 0.2,
+          "wrap": 0.12,
+          "clothRoughness": 1,
+          "microPattern": "corduroy",
+          "microStrength": 1,
+          "microScale": 16,
+          "translucency": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
       }
     }
   ],

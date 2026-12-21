@@ -27,8 +27,21 @@
         "roughness": 0.85,
         "clearcoat": 0,
         "glow": 0,
-        "finish": "felt",
-        "finishAmount": 0.94
+        "finish": {
+          "cloth": 0.42,
+          "sheenRoughness": 0.7,
+          "fuzz": 0.3,
+          "wrap": 0.35,
+          "translucency": 0.4,
+          "microPattern": "plain",
+          "microStrength": 0.8676923076923077,
+          "microScale": 40,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
       }
     },
     {
@@ -71,8 +84,23 @@
         "roughness": 0.85,
         "clearcoat": 0,
         "glow": 0,
-        "finish": "corduroy",
-        "finishAmount": 0.94
+        "finish": {
+          "cloth": 0.45,
+          "sheenRoughness": 0.3,
+          "translucency": 0.6000000000000001,
+          "wrap": 0.3,
+          "anisotropy": 0.55,
+          "clothRoughness": 0.4,
+          "microPattern": "plain",
+          "microStrength": 0.28923076923076924,
+          "microScale": 90,
+          "fuzz": 0,
+          "translucencyColor": [
+            1,
+            1,
+            1
+          ]
+        }
       }
     }
   ],

@@ -47,11 +47,19 @@ export interface ClothTweaks {
   through?: number;
   fuzz?: number;
   grain?: number;
+  /** How far light wraps past the shadow edge (multiplier). */
+  wrap?: number;
   weave?: number;
+  /** A weave other than the fabric's own ('none': smooth). */
+  pattern?: ClothWeave;
   /** Omitted: a lighter tone of the base color. */
   sheenColor?: [number, number, number];
   throughColor?: [number, number, number];
 }
+
+export type ClothWeave = 'felt' | 'corduroy' | 'denim' | 'plain' | 'satin' | 'none';
+/** Cells per UV unit each weave is drawn at. */
+const WEAVE_SCALE: Record<Exclude<ClothWeave, 'none'>, number> = { felt: 16, corduroy: 16, denim: 16, plain: 40, satin: 48 };
 
 const fin = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -60,14 +68,24 @@ const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 export function clothFinish(fabric: ClothFabric, t: ClothTweaks = {}): Record<string, unknown> {
   const p = CLOTH_FABRICS[fabric] ?? CLOTH_FABRICS.felt;
   const out: Record<string, unknown> = { ...p };
+  if (t.pattern === 'none') {
+    delete out.microPattern;
+    delete out.microStrength;
+    delete out.microScale;
+  } else if (t.pattern && t.pattern !== p.microPattern) {
+    out.microPattern = t.pattern;
+    out.microStrength = 0.85;
+    out.microScale = WEAVE_SCALE[t.pattern];
+  }
   out.cloth = Math.min(1, Math.max(0.001, fin(p.cloth, 0.5) * fin(t.sheen, 1)));
   out.sheenRoughness = Math.min(1, Math.max(0.07, fin(p.sheenRoughness, 0.6) * fin(t.softness, 1)));
   out.translucency = clamp01(fin(p.translucency, 0) * fin(t.through, 1));
   out.fuzz = clamp01(fin(p.fuzz, 0) * fin(t.fuzz, 1));
   if (typeof p.anisotropy === 'number') out.anisotropy = Math.min(0.95, Math.max(-0.95, p.anisotropy * fin(t.grain, 1)));
-  if (typeof p.microStrength === 'number') {
-    out.microStrength = clamp01(p.microStrength * Math.min(1.5, fin(t.amount, 0.65) / 0.65));
-    out.microScale = Math.min(400, Math.max(1, fin(p.microScale, 16) / Math.max(0.25, fin(t.weave, 1))));
+  out.wrap = clamp01(fin(p.wrap, 0) * fin(t.wrap, 1));
+  if (typeof out.microStrength === 'number') {
+    out.microStrength = clamp01(out.microStrength * Math.min(1.5, fin(t.amount, 0.65) / 0.65));
+    out.microScale = Math.min(400, Math.max(1, fin(out.microScale, 16) / Math.max(0.25, fin(t.weave, 1))));
   }
   if (t.sheenColor) out.sheenColor = t.sheenColor.map(clamp01);
   if (t.throughColor) out.translucencyColor = t.throughColor.map(clamp01);
