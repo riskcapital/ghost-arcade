@@ -27,8 +27,8 @@ export const SPECTER_GROUPS: readonly { id: SpecterGroup; label: string }[] = [
 /** Showcase order: the signature Apparition scenes first. Ids not listed
  *  follow in catalog order. */
 const FEATURED_ORDER = [
-  'forge-mill', 'forge-loom', 'forge-tectonic', 'forge-bloom', 'forge-orrery', 'forge-mercurial', 'planet', 'volumetric-balls', 'particle-field', 'gravity-wells', 'ink-cloud', ...REEL_IDS, ...CHOREO_IDS, ...INK_IDS, 'forge-matter',
-  'fluid-riders', 'smoke-riders', 'smoke-3d',
+  'forge-mill', 'forge-loom', 'forge-tectonic', 'forge-bloom', 'forge-orrery', 'forge-mercurial', 'planet', 'volumetric-balls', 'particle-field', 'gravity-wells', 'ink-cloud', 'smoke-3d', ...REEL_IDS, ...CHOREO_IDS, ...INK_IDS, 'forge-matter',
+  'fluid-riders', 'smoke-riders',
   'flythrough', 'pixel-particles',
   'forge-sculpture', 'forge-room', 'depth-fx',
 ];

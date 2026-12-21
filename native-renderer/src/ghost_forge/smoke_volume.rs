@@ -86,8 +86,10 @@ pub(crate) struct Settings {
     pub(crate) ambient: f32,
     pub(crate) ambient_color: [f32; 3],
     pub(crate) scatter: f32,
-    /// The wisps' frequency (per world unit) finer than the grid.
+    /// The wisps' frequency (per world unit) finer than the grid, and how
+    /// far they eat into thin smoke (0 = none, 1 = thin smoke is all wisps).
     pub(crate) detail: f32,
+    pub(crate) erosion: f32,
     /// How many of the scene's lights light it.
     pub(crate) lights: u32,
     /// Music: how much a hit bursts the splats, and the hold toward the centre.
@@ -95,6 +97,9 @@ pub(crate) struct Settings {
     pub(crate) hold: f32,
     pub(crate) music_gain: f32,
     pub(crate) motion: AudioMotion,
+    /// This frame's `[sustain, hit]` (kinetic.rs `hear`): the smooth music's
+    /// swell and surge, or the raw bands when there is none.
+    pub(crate) bands: [f32; 2],
 }
 
 impl Settings {
@@ -129,11 +134,13 @@ impl Settings {
             ambient_color: arr(v, "ambientColor", [0.2, 0.22, 0.3]),
             scatter: f(v, "scatter", 0.0, 20.0, 1.0),
             detail: f(v, "detail", 0.5, 40.0, 9.0),
+            erosion: f(v, "erosion", 0.0, 0.95, 0.6),
             lights: f(v, "lights", 0.0, 4.0, 2.0) as u32,
             burst: f(v, "burst", 0.0, 4.0, 0.5),
             hold: f(v, "hold", 0.0, 2.0, 0.02),
             music_gain: f(v, "musicGain", 0.0, 4.0, 1.0),
             motion: AudioMotion::parse(v),
+            bands: [0.0; 2],
         }
     }
 }
@@ -170,6 +177,8 @@ struct Grid {
     light: Vol,
 }
 
+const NOISE_SIZE: u32 = 64;
+
 pub(crate) struct Engine {
     sim_layout: wgpu::BindGroupLayout,
     march_layout: wgpu::BindGroupLayout,
@@ -180,6 +189,10 @@ pub(crate) struct Engine {
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
     grid: Option<Grid>,
+    /// The tiling detail volume, made once.
+    noise: Vol,
+    noise_made: bool,
+    repeat: wgpu::Sampler,
     half: Option<(u32, u32, Vol)>,
     dye_now: usize,
     last: Option<f32>,
@@ -223,7 +236,8 @@ impl Engine {
         let march_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Smoke March"),
             entries: &[
-                uniform_entry, sampler_entry, tex3(5), tex3(6),
+                uniform_entry, sampler_entry, tex3(5), tex3(6), tex3(8), tex3(9),
+                wgpu::BindGroupLayoutEntry { binding: 10, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
                 wgpu::BindGroupLayoutEntry {
                     binding: 7,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -249,7 +263,7 @@ impl Engine {
             source: wgpu::ShaderSource::Wgsl(shader_source().into()),
         });
         let sim_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(lit_layout), Some(&sim_layout)], immediate_size: 0 });
-        let kernels = ["step_velocity", "divergence", "jacobi", "project", "step_dye", "light_voxels"]
+        let kernels = ["make_noise", "step_velocity", "divergence", "jacobi", "project", "step_dye", "light_voxels"]
             .into_iter()
             .map(|entry| {
                 (entry, device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -326,6 +340,9 @@ impl Engine {
             }),
             sampler: linear(wgpu::AddressMode::ClampToEdge),
             grid: None,
+            noise: volume(device, "Smoke Detail", NOISE_SIZE),
+            noise_made: false,
+            repeat: linear(wgpu::AddressMode::Repeat),
             half: None,
             dye_now: 0,
             last: None,
@@ -367,7 +384,7 @@ impl Engine {
             self.splat_due = self.splat_due.fract();
         }
         // Music: the swell breathes the splats; a hit flares them once.
-        let (swell, pulse) = if m.active { (m.swell * g, (m.pulse * g).min(1.0)) } else { (0.0, 0.0) };
+        let (swell, pulse) = (s.bands[0] * g, (s.bands[1] * g).min(1.0));
         let kick = (pulse - self.last_pulse).max(0.0);
         self.last_pulse = pulse;
         let burst = 1.0 + swell * 0.6 + s.burst * (pulse * 0.8 + kick * 4.0);
@@ -387,7 +404,7 @@ impl Engine {
                 [s.center[0] - s.half[0], s.center[1] - s.half[1], s.center[2] - s.half[2], longest / n],
                 [size[0], size[1], size[2], march_steps],
                 [s.velocity_decay, s.density_decay, s.lift * n, s.turbulence[0]],
-                [s.turbulence[1], s.radius, 0.0, 0.0],
+                [s.turbulence[1], s.radius, s.erosion, 0.0],
                 [s.wind[0] * n, s.wind[1] * n, s.wind[2] * n, if self.splat { 1.0 } else { 0.0 }],
                 [s.emitters.len() as f32, burst, s.hold, s.turbulence[2]],
                 [s.density, s.emission, s.shadow_steps as f32, s.shadow_step],
@@ -412,6 +429,19 @@ impl Engine {
     /// Step the smoke and light it (after the shadow maps), march it at half
     /// resolution and lay it over the frame: after the surfaces, before the haze.
     pub(crate) fn encode(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, targets: &FrameTargets, lit_group: &wgpu::BindGroup) {
+        if !self.noise_made {
+            let Some(grid) = self.grid.as_ref() else { return };
+            let group = self.sim_group(device, &grid.light.1, &grid.light.1, &self.noise.1);
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Smoke Detail"), timestamp_writes: None });
+                pass.set_bind_group(0, lit_group, &[]);
+                pass.set_pipeline(&self.kernels["make_noise"]);
+                pass.set_bind_group(1, &group, &[]);
+                let g = NOISE_SIZE.div_ceil(4);
+                pass.dispatch_workgroups(g, g, g);
+            }
+            self.noise_made = true;
+        }
         let Some(grid) = self.grid.as_ref() else { return };
         let groups = grid.n.div_ceil(4);
         let now = self.dye_now;
@@ -468,6 +498,9 @@ impl Engine {
             wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&grid.dye[next].1) },
             wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&grid.light.1) },
             wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&targets.depth.1) },
+            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&grid.vel[0].1) },
+            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.noise.1) },
+            wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::Sampler(&self.repeat) },
         ]);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

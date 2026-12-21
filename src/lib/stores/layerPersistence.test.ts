@@ -2739,3 +2739,88 @@ describe('Ink Cloud projects from before it became a Specter', () => {
     expect(reopened.gpuLayerContent?.params).toMatchObject(old);
   });
 });
+
+/**
+ * An old project with a GPU Shader layer of an instrument that has since
+ * become a Specter: the layer (mask, effects, corners, automation), a stage
+ * preset, a VJ clip and a Show block on it. Opens it, checks the move, then
+ * hands the loaded layer and its forge scene to `check`, and re-imports a save.
+ */
+async function reopensOldSpecterProject(shaderId: string, old: Record<string, unknown>, clipParams: Record<string, unknown>, check: (scene: any, layer: any) => void) {
+  const { nativeGraphParamsForLayer } = await import('../sync/native/graphs');
+  const { vjClipLauncher } = await import('./vjClipLauncher');
+  const { showTimeline } = await import('./showTimeline');
+  const { layerTypeForShader } = await import('../renderer/gpuShaderCatalog');
+  const corners = { topLeft: { x: 10, y: 20 }, topRight: { x: 1900, y: 5 }, bottomRight: { x: 1880, y: 1070 }, bottomLeft: { x: 30, y: 1060 } };
+  const mask = { enabled: true, inverted: false, feather: 4, shapes: [{ points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }], closed: true }] };
+  const effects = [{ id: 'fx-1', type: 'brightness', enabled: true, params: { amount: 0.2 } }];
+  const autoKey = Object.keys(old).find((k) => typeof old[k] === 'number')!;
+  const paramAuto = { [autoKey]: { mode: 'lfo', rate: 0.5, depth: 0.3 } };
+  const clip = { id: 'old-clip', type: 'gpu', name: 'Old', src: '', gpuLayerContent: { shaderId, params: { ...old, ...clipParams } } };
+  const presetLayer = { ...types.createLayer('preset-old', 'Old', 'gpu'), gpuLayerContent: { shaderId, params: old } };
+  const saved = JSON.parse(JSON.stringify({
+    version: '2.3.0',
+    project: {
+      id: `${shaderId}-era`, name: 'Old era', width: 1920, height: 1080,
+      layers: [{
+        ...types.createLayer('legacy-layer', 'Old', 'gpu'),
+        opacity: 0.7, blendMode: 'add', corners, mask, effects,
+        gpuLayerContent: { shaderId, params: old, lookId: 'none', paramAuto },
+      }],
+      stagePresets: [{ id: 'sp', name: 'Stage', createdAt: 1, layers: [presetLayer] }],
+      showTimeline: { activeDoc: 'timeline', timeline: { layerTracks: [{ id: 'row-1', layerId: 'legacy-layer', layerName: 'Old',
+        clips: [{ id: 'block-1', startTime: 4, duration: 8, media: { kind: 'layer', name: 'Old', src: '' } }] }] } },
+    },
+    vjClipLauncher: {
+      numLayers: 1, numColumns: 1, activeBlockId: 'main',
+      blocks: [{ id: 'main', name: 'Main', clipGrid: [[clip]], bankBClipGrid: [[null]] }],
+      layerStates: [{ opacity: 1, blendMode: 'normal', effects: [], activeColumn: 0, activeClip: clip }],
+    },
+  }));
+  const before = JSON.stringify(saved);
+  expect(layers.project.importProject(saved)).toBe(true);
+  expect(JSON.stringify(saved)).toBe(before);
+  const loaded = get(layers.project).layers;
+  const layer = loaded.find((l) => l.id === 'legacy-layer')!;
+  expect(layer.type).toBe('apparition');
+  expect([layer.opacity, layer.blendMode]).toEqual([0.7, 'add']);
+  expect(layer.corners).toMatchObject(corners);
+  expect(layer.mask?.shapes).toHaveLength(1);
+  expect(layer.effects.map((e) => e.id)).toEqual(['fx-1']);
+  expect(layer.gpuLayerContent?.params).toMatchObject(old);
+  expect(layer.gpuLayerContent?.paramAuto).toMatchObject(paramAuto);
+  expect(layer.gpuLayerContent?.specterVersion).toBe(1);
+  const preset = (get(layers.project).stagePresets as any[])[0].layers[0];
+  expect(preset.type).toBe('apparition');
+  expect(preset.gpuLayerContent.params).toMatchObject(old);
+  check(nativeGraphParamsForLayer(layer, 'forge', undefined, loaded).forge, layer);
+  const vj = get(vjClipLauncher);
+  expect(vj.clipGrid[0][0]).toMatchObject({ type: 'gpu', gpuLayerContent: { shaderId, params: clipParams } });
+  expect(layerTypeForShader(vj.clipGrid[0][0]!.gpuLayerContent?.shaderId)).toBe('apparition');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const row = get(showTimeline).layerTracks.find((t) => t.layerId === 'legacy-layer')!;
+  expect(row.clips.map((c) => [c.id, c.startTime, c.duration])).toEqual([['block-1', 4, 8]]);
+  const again = JSON.parse(JSON.stringify(layers.project.exportProject()));
+  expect(layers.project.importProject(again)).toBe(true);
+  const reopened = get(layers.project).layers.find((l) => l.id === 'legacy-layer')!;
+  expect(reopened.type).toBe('apparition');
+  expect(reopened.gpuLayerContent?.specterVersion).toBe(1);
+  expect(reopened.gpuLayerContent?.params).toMatchObject(old);
+}
+
+describe('3D Smoke projects from before it became a Specter', () => {
+  it('reopens the old layer, the preset, the VJ clip and the Show block on the Specter', async () => {
+    const old = { gridSize: '32', emitterCount: 2, spread: 0.7, emitterColor1: [255, 0, 0], density: 4, windX: 1, cameraZ: 3, rotateY: 30, fogOpacity: 0.4 };
+    await reopensOldSpecterProject('smoke-3d', old, { emitterCount: 5 }, (scene) => {
+      const smoke = scene.producers.find((p: any) => p.kind === 'smokeVolume');
+      expect(smoke.grid).toBe(32);
+      expect(smoke.emitters).toHaveLength(2);
+      expect(smoke.emitters[0].color).toEqual([1, 0, 0]);
+      expect(smoke.emitters[0].at[0]).toBeCloseTo(0.7 * 0.5 + 0.5, 6);
+      expect(smoke.density).toBeCloseTo(8, 6);
+      expect(smoke.wind[0]).toBeCloseTo(0.08, 6);
+      expect(scene.camera.position[0]).toBeCloseTo(-3 * Math.sin(30 * Math.PI / 180));
+      expect(scene.optics.background).toMatchObject({ fill: 0.4 });
+    });
+  });
+});
