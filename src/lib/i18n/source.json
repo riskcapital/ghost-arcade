@@ -14610,7 +14610,6 @@
  "Triptych",
  "Tropic",
  "Troubleshooting",
- "True volumetric {0}D smoke — voxel-grid Navier-Stokes simulation rendered by GPU raymarching. Real depth, real occlusion, real perspective foreshortening. Auto-orbital colored emitters splat density and velocity into the volume; bass kicks trigger synchronized bursts. Heavier than the {1}D Fluid Smoke (try {2}³ on integrated GPUs, {3}³ as default, {4}³ if you have a discrete GPU).",
  "Trunk → tip",
  "Truss color",
  "Truss Tower",
