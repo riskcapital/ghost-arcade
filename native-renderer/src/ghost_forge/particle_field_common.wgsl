@@ -59,6 +59,10 @@ struct Field {
     chase: vec4f,      // strength, speed, pulses a turn, about (0 axis, 1 wells)
     link_a: vec4f,     // near colour (premultiplied), near share of the reach
     link_b: vec4f,     // far colour (premultiplied), on
+    ink: vec4f,        // emitters: age fade colour (linear), fade share
+    ink2: vec4f,       // emitters: wind force xyz, music shimmer
+    ink3: vec4f,       // emitters: puff size at death (x spawn size), life fade on, vortex reach m (0 = swirl), puff edge falloff (0 = 3.2)
+    ink4: vec4f,       // emitters: count, spawn jitter m, respawn share this frame (a hit), second octave frequency (0 = 2.13)
     nuclei: array<vec4f, 48>,
 };
 
@@ -175,12 +179,23 @@ fn flow_field(p: vec3f) -> vec3f {
     let b = gnoise(q + vec3f(31.4, 17.9, -9.2));
     var v = cross(a.yzw, b.yzw);
     if (field.curl.w > 0.0) {
-        let q2 = q * 2.13 + vec3f(5.1, -3.3, 8.7);
+        let q2 = q * select(2.13, field.ink4.w, field.ink4.w > 0.0) + vec3f(5.1, -3.3, 8.7);
         let c = gnoise(q2);
         let d = gnoise(q2 + vec3f(-12.7, 41.3, 3.9));
         v += cross(c.yzw, d.yzw) * field.curl.w;
     }
     return v * field.curl.x;
+}
+
+/// An emitted particle's life (s): the same draw the step respawns it by.
+fn life_of(s: u32) -> f32 {
+    return max(mix(field.emit.y, field.emit.z, rnd(s ^ 0x51ed270bu)), 0.05);
+}
+
+/// Emitters: the share of its life a particle has lived (0 when immortal).
+fn life_t(s: u32, age: f32) -> f32 {
+    if (field.emit.x < 0.5) { return 0.0; }
+    return clamp(age / life_of(s), 0.0, 1.0);
 }
 
 fn palette(t: f32) -> vec3f {

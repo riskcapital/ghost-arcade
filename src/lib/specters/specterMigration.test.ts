@@ -25,10 +25,11 @@ describe('GPU shaders that became Specters', () => {
     expect(specterClip({ shaderId: 'volumetric-balls', lookId: 'neural-bloom' }).gpuLayerContent?.params?.lanternShare).toBe(0.45);
   });
 
-  it('moves old Particle Field and Gravity Wells GPU layers the same way', () => {
+  it('moves old Particle Field, Gravity Wells and Ink Cloud GPU layers the same way', () => {
     for (const [id, params, look, key, value] of [
       ['particle-field', { mode: 'swarm', particleCount: 9000 }, 'spiral-galaxy', 'galaxyArms', 3],
       ['gravity-wells', { gravityWells: 2, burstDecay: 6 }, 'event-horizon', 'gravityWells', 1],
+      ['ink-cloud', { emitterCount: 6, vortexEnabled: true }, 'sumi', 'buoyancy', -0.16],
     ] as const) {
       const old = { id: 'f', type: 'gpu', gpuLayerContent: { shaderId: id, params } };
       const moved = migrateGpuSpecterLayer(old);

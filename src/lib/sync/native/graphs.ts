@@ -10,6 +10,7 @@ import { orreryParams } from '$lib/forge/chronoOrrery';
 import { planetSceneParams } from '$lib/forge/planetScene';
 import { volumetricNodesSceneParams } from '$lib/forge/volumetricNodesScene';
 import { particleFieldSceneParams } from '$lib/forge/particleFieldScene';
+import { inkCloudSceneParams } from '$lib/forge/inkCloudScene';
 import { floraParams } from '$lib/forge/obsidianFlora';
 import { tectonicParams } from '$lib/forge/fractureEngine';
 import { loomParams } from '$lib/forge/cathedralLoom';
@@ -910,6 +911,7 @@ function forgeShaderLayerParams(
   if (forgeShader === 'planet') return withQualityTier(withAudioMotion(planetSceneParams(layer.gpuLayerContent?.params), motion), quality);
   if (forgeShader === 'volumetric-balls') return withQualityTier(withAudioMotion(volumetricNodesSceneParams(layer.gpuLayerContent?.params), motion), quality);
   if (forgeShader === 'particle-field' || forgeShader === 'gravity-wells') return withQualityTier(withAudioMotion(particleFieldSceneParams(layer.gpuLayerContent?.params, forgeShader), motion), quality);
+  if (forgeShader === 'ink-cloud') return withQualityTier(withAudioMotion(inkCloudSceneParams(layer.gpuLayerContent?.params), motion), quality);
   if (forgeShader === 'forge-orrery') return withQualityTier(withAudioMotion(orreryParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
   if (forgeShader === 'forge-bloom') return withQualityTier(withAudioMotion(floraParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
   if (forgeShader === 'forge-tectonic') return withQualityTier(withAudioMotion(tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);

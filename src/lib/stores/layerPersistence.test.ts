@@ -2660,3 +2660,82 @@ describe('Particle Field and Gravity Wells projects from before they became Spec
     expect(reopened.gpuLayerContent?.params).toMatchObject(field);
   });
 });
+
+/**
+ * Ink Cloud became a Specter: a project saved with it on a GPU Shader layer,
+ * a stage preset holding one, a VJ clip and a Show block that name it, opens
+ * with the layer on Apparition 3D and everything else as saved.
+ */
+describe('Ink Cloud projects from before it became a Specter', () => {
+  it('reopens the old layer, the preset, the VJ clip and the Show block on the Specter', async () => {
+    const { nativeGraphParamsForLayer } = await import('../sync/native/graphs');
+    const { vjClipLauncher } = await import('./vjClipLauncher');
+    const { showTimeline } = await import('./showTimeline');
+    const { layerTypeForShader } = await import('../renderer/gpuShaderCatalog');
+    const old = { emitterCount: 2, spread: 0.7, emitterColor1: [255, 0, 0], particleCount: 90000, buoyancy: -0.2, vortexEnabled: true, vortexStrength: 1.5, cameraZ: 3, rotateY: 30, bgOpacity: 0.4 };
+    const corners = { topLeft: { x: 10, y: 20 }, topRight: { x: 1900, y: 5 }, bottomRight: { x: 1880, y: 1070 }, bottomLeft: { x: 30, y: 1060 } };
+    const mask = { enabled: true, inverted: false, feather: 4, shapes: [{ points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }], closed: true }] };
+    const effects = [{ id: 'fx-1', type: 'brightness', enabled: true, params: { amount: 0.2 } }];
+    const paramAuto = { buoyancy: { mode: 'lfo', rate: 0.5, depth: 0.3 } };
+    const clip = { id: 'ink-clip', type: 'gpu', name: 'Ink', src: '', gpuLayerContent: { shaderId: 'ink-cloud', params: { ...old, emitterCount: 5 } } };
+    const presetLayer = { ...types.createLayer('preset-ink', 'Ink', 'gpu'), gpuLayerContent: { shaderId: 'ink-cloud', params: old } };
+    const saved = JSON.parse(JSON.stringify({
+      version: '2.3.0',
+      project: {
+        id: 'ink-era', name: 'Ink era', width: 1920, height: 1080,
+        layers: [{
+          ...types.createLayer('legacy-ink', 'Ink', 'gpu'),
+          opacity: 0.7, blendMode: 'add', corners, mask, effects,
+          gpuLayerContent: { shaderId: 'ink-cloud', params: old, lookId: 'none', paramAuto },
+        }],
+        stagePresets: [{ id: 'sp', name: 'Stage', createdAt: 1, layers: [presetLayer] }],
+        showTimeline: { activeDoc: 'timeline', timeline: { layerTracks: [{ id: 'row-1', layerId: 'legacy-ink', layerName: 'Ink',
+          clips: [{ id: 'block-1', startTime: 4, duration: 8, media: { kind: 'layer', name: 'Ink', src: '' } }] }] } },
+      },
+      vjClipLauncher: {
+        numLayers: 1, numColumns: 1, activeBlockId: 'main',
+        blocks: [{ id: 'main', name: 'Main', clipGrid: [[clip]], bankBClipGrid: [[null]] }],
+        layerStates: [{ opacity: 1, blendMode: 'normal', effects: [], activeColumn: 0, activeClip: clip }],
+      },
+    }));
+    const before = JSON.stringify(saved);
+    expect(layers.project.importProject(saved)).toBe(true);
+    expect(JSON.stringify(saved)).toBe(before);
+    const loaded = get(layers.project).layers;
+    const layer = loaded.find((l) => l.id === 'legacy-ink')!;
+    expect(layer.type).toBe('apparition');
+    expect(layer.opacity).toBe(0.7);
+    expect(layer.blendMode).toBe('add');
+    expect(layer.corners).toMatchObject(corners);
+    expect(layer.mask?.shapes).toHaveLength(1);
+    expect(layer.effects.map((e) => e.id)).toEqual(['fx-1']);
+    expect(layer.gpuLayerContent?.params).toMatchObject(old);
+    expect(layer.gpuLayerContent?.paramAuto).toMatchObject(paramAuto);
+    expect(layer.gpuLayerContent?.specterVersion).toBe(1);
+    const preset = (get(layers.project).stagePresets as any[])[0].layers[0];
+    expect(preset.type).toBe('apparition');
+    expect(preset.gpuLayerContent.params).toMatchObject(old);
+    // The core draws it as the Specter, from the old settings.
+    const scene = nativeGraphParamsForLayer(layer, 'forge', undefined, loaded).forge;
+    const ink = scene.producers.find((p: any) => p.kind === 'particleField');
+    expect(ink.count).toBe(60000);
+    expect(ink.puff[2]).toBeCloseTo(0.55 * Math.sqrt(90000 / 60000), 6);
+    [5, 3 * 0.7, 3 * 1.3, 0.7].forEach((v, i) => expect(ink.emit[i]).toBeCloseTo(v, 6));
+    [2, 0.04, 0.3, 5 / 1.6].forEach((v, i) => expect(ink.ink4[i]).toBeCloseTo(v, 6));
+    expect(ink.phys[0]).toBe(0.2);
+    expect(ink.dye.colors[0]).toEqual([1, 0, 0]);
+    expect(scene.camera.position[0]).toBeCloseTo(-3 * Math.sin(30 * Math.PI / 180));
+    const vj = get(vjClipLauncher);
+    expect(vj.clipGrid[0][0]).toMatchObject({ type: 'gpu', gpuLayerContent: { shaderId: 'ink-cloud', params: { emitterCount: 5 } } });
+    expect(layerTypeForShader(vj.clipGrid[0][0]!.gpuLayerContent?.shaderId)).toBe('apparition');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const row = get(showTimeline).layerTracks.find((t) => t.layerId === 'legacy-ink')!;
+    expect(row.clips.map((c) => [c.id, c.startTime, c.duration])).toEqual([['block-1', 4, 8]]);
+    const again = JSON.parse(JSON.stringify(layers.project.exportProject()));
+    expect(layers.project.importProject(again)).toBe(true);
+    const reopened = get(layers.project).layers.find((l) => l.id === 'legacy-ink')!;
+    expect(reopened.type).toBe('apparition');
+    expect(reopened.gpuLayerContent?.specterVersion).toBe(1);
+    expect(reopened.gpuLayerContent?.params).toMatchObject(old);
+  });
+});
