@@ -37,6 +37,26 @@ export const APPARITION_SHADER_IDS = [
 
 export type ApparitionShaderId = typeof APPARITION_SHADER_IDS[number];
 
+/**
+ * GPU shader instruments rebuilt as Specters: still saved under their old
+ * shader id (projects, presets and clips keep it), now drawn by Apparition
+ * and living on Apparition 3D layers. A project saved with one on a GPU
+ * Shader layer moves to an Apparition 3D layer when it opens
+ * (specters/specterMigration.ts). Plan for the rest:
+ * notes/dev-notes/PLAN-gpu-shaders-become-specters-2026-12-20.md.
+ */
+export const UPGRADED_SPECTER_IDS = ['planet'] as const;
+
+const UPGRADED = new Set<string>(UPGRADED_SPECTER_IDS);
+
+/** True for an old GPU shader id that is now a Specter. */
+export function isUpgradedSpecterId(id: string | null | undefined): boolean {
+  return UPGRADED.has(String(id ?? '').trim().toLowerCase());
+}
+
+/** The GPU layer shader a new GPU Shader layer starts with (Planet is a Specter now). */
+export const DEFAULT_GPU_SHADER_ID = 'smoke-riders';
+
 const IDS = new Set<string>(APPARITION_SHADER_IDS);
 
 /** True for a GPU layer shader id the Apparition engine draws. */

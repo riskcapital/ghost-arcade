@@ -51,13 +51,14 @@ import {
 } from './shaders/webgpuSmokeRidersShader';
 import { WebGPUFluidRidersShader, fluidRidersParamSchema, fluidRidersParamDefaults } from './shaders/webgpuFluidRidersShader';
 import { WebGPUWarpLoom, warpLoomParamSchema, warpLoomParamDefaults } from './shaders/webgpuWarpLoom';
-import { APPARITION_CATEGORY } from '$lib/forge/apparition';
+import { APPARITION_CATEGORY, isUpgradedSpecterId } from '$lib/forge/apparition';
 
 const PLANET_DEF: GpuShaderDef = {
   id: 'planet',
   label: 'Planet',
   description: 'A ray-traced world: Earth, Mars, the gas giants, an ember world or an ice moon. Real air with sunsets and a glowing limb, weather with storm spirals and cloud shadows, ocean glint, city lights, aurorae, rings, moons and a nebula sky, all moving with the music.',
-  category: 'Generative',
+  // A Specter on Apparition 3D layers (forge/apparition.ts UPGRADED_SPECTER_IDS).
+  category: APPARITION_CATEGORY,
   // Drawn by Apparition's planet producer (forge/planetScene.ts); the old
   // single-pass shader stays as the browser fallback and reads the same keys.
   paramSchema: planetControls,
@@ -953,7 +954,7 @@ export function isNativeReadyGpuShaderId(id: string | undefined | null): boolean
  *  These live on Apparition 3D layers; everything else on GPU Shader layers. */
 export function isApparition3DShaderId(id: string | undefined | null): boolean {
   const key = String(id ?? '').trim().toLowerCase();
-  return key.startsWith('forge-') || key === 'apparition-stage' || isApparitionShaderId(key);
+  return key.startsWith('forge-') || key === 'apparition-stage' || isApparitionShaderId(key) || isUpgradedSpecterId(key);
 }
 
 /** The layer type a shader belongs on. */

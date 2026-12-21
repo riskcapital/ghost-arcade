@@ -5,6 +5,7 @@
 import { INK_IDS } from '../forge/inkIds';
 import { REEL_IDS } from '../forge/particleForms';
 import { CHOREO_IDS } from '../forge/choreographIds';
+import { isUpgradedSpecterId } from '../forge/apparition';
 import {
   NATIVE_READY_GPU_SHADER_CATALOG,
   getShaderDef,
@@ -26,9 +27,9 @@ export const SPECTER_GROUPS: readonly { id: SpecterGroup; label: string }[] = [
 /** Showcase order: the signature Apparition scenes first. Ids not listed
  *  follow in catalog order. */
 const FEATURED_ORDER = [
-  'forge-mill', 'forge-loom', 'forge-tectonic', 'forge-bloom', 'forge-orrery', 'forge-mercurial', ...REEL_IDS, ...CHOREO_IDS, ...INK_IDS, 'forge-matter',
+  'forge-mill', 'forge-loom', 'forge-tectonic', 'forge-bloom', 'forge-orrery', 'forge-mercurial', 'planet', ...REEL_IDS, ...CHOREO_IDS, ...INK_IDS, 'forge-matter',
   'fluid-riders', 'smoke-riders', 'ink-cloud', 'smoke-3d', 'particle-field', 'gravity-wells',
-  'planet', 'flythrough', 'volumetric-balls', 'pixel-particles',
+  'flythrough', 'volumetric-balls', 'pixel-particles',
   'forge-sculpture', 'forge-room', 'depth-fx',
 ];
 
@@ -36,7 +37,7 @@ const DATA_IDS = new Set(['forge-sculpture', 'forge-room', 'depth-fx']);
 
 export function specterGroup(id: string): SpecterGroup {
   if (DATA_IDS.has(id)) return 'data';
-  if (id.startsWith('forge-')) return 'apparition';
+  if (id.startsWith('forge-') || isUpgradedSpecterId(id)) return 'apparition';
   return 'fluids';
 }
 

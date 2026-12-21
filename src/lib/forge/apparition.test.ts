@@ -1,7 +1,7 @@
 // The rename to Apparition changed words only: saved shader ids, the native
 // graph kind and the scene key must still resolve exactly as before.
 import { describe, expect, it } from 'vitest';
-import { APPARITION_CATEGORY, APPARITION_SHADER_IDS, isApparitionShaderId } from './apparition';
+import { APPARITION_CATEGORY, APPARITION_SHADER_IDS, UPGRADED_SPECTER_IDS, isApparitionShaderId } from './apparition';
 import {
   GPU_SHADER_CATALOG,
   NATIVE_READY_GPU_SHADER_CATALOG,
@@ -23,16 +23,20 @@ describe('Apparition 3D in the shader browser', () => {
     }
   });
 
-  it('lists exactly the engine systems under their own tab', () => {
+  // The engine's own systems, plus the GPU shader instruments rebuilt as
+  // Specters on it (Planet first): those keep their old shader id so saved
+  // projects open, but they are Apparition Specters now, listed only here.
+  const SPECTER_TAB = [...APPARITION_SHADER_IDS, ...UPGRADED_SPECTER_IDS];
+  it('lists exactly the engine systems and the rebuilt Specters under their own tab', () => {
     const apparition = GPU_SHADER_CATALOG.filter((s) => s.category === APPARITION_CATEGORY).map((s) => s.id);
-    expect(new Set(apparition)).toEqual(new Set(APPARITION_SHADER_IDS));
+    expect(new Set(apparition)).toEqual(new Set(SPECTER_TAB));
     expect(shaderCategories(NATIVE_READY_GPU_SHADER_CATALOG)).toContain(APPARITION_CATEGORY);
     const tab = filterShaders(NATIVE_READY_GPU_SHADER_CATALOG, { category: APPARITION_CATEGORY, query: '', starredOnly: false, starred: [] });
-    expect(tab.map((s) => s.id).sort()).toEqual([...APPARITION_SHADER_IDS].sort());
+    expect(tab.map((s) => s.id).sort()).toEqual([...SPECTER_TAB].sort());
     expect(shaderMeta(getShaderDef('forge-mill')!)).toBe(APPARITION_CATEGORY);
     // Searching the brand finds the systems.
     expect(filterShaders(NATIVE_READY_GPU_SHADER_CATALOG, { category: 'all', query: 'apparition', starredOnly: false, starred: [] }).length)
-      .toBe(APPARITION_SHADER_IDS.length);
+      .toBe(SPECTER_TAB.length);
   });
 
   it('keeps no user-facing "Forge" in the systems\' names and descriptions', () => {

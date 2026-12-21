@@ -3,6 +3,8 @@ import { applyRealObjectPreset } from '../interactive/realObjectPresets';
 import { hasShaderContent } from '$lib/types';
 import { migrateSplatForgeMode } from '../splat/splatForge';
 import { migrateCreative3dLayer } from '../forge/creative3d';
+import { migrateGpuSpecterLayer } from '../specters/specterMigration';
+import { DEFAULT_GPU_SHADER_ID } from '../forge/apparition';
 import { layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
 import {defaultInteractive, sanitizeStoredInteractive, validateScene, type InteractiveScene} from '../mobile/studio/interactive';
 import { safetyList } from '../community/blocklist';
@@ -466,7 +468,7 @@ function importDomePlacement(value: unknown): import('../types').DomePlacement |
 
 /** Layers that reach the project without _importLayer (preset copies). */
 function sanitizeInteractiveLayers<T extends { source?: { effectSource?: unknown } | null }>(layers: T[], origin: string): T[] {
-  return layers.map(dropRetiredLayerSource).map((layer) => {
+  return layers.map(dropRetiredLayerSource).map((layer) => migrateGpuSpecterLayer(layer as T & Parameters<typeof migrateGpuSpecterLayer>[0]) as T).map((layer) => {
     const effectSource = layer?.source?.effectSource as Parameters<typeof sanitizeStoredInteractive>[0];
     if ((effectSource as { scene3d?: unknown } | undefined)?.scene3d !== undefined) {
       return { ...layer, source: { ...layer.source, effectSource: sanitizeStoredScene3D(effectSource) } };
@@ -1551,7 +1553,7 @@ void main() {
      *  particle, etc). The selected shader's defaults are populated
      *  by the renderer on first frame so the new layer starts with
      *  a useful look immediately. */
-    addGPULayer(name?: string, shaderId = 'planet'): string | undefined {
+    addGPULayer(name?: string, shaderId = DEFAULT_GPU_SHADER_ID): string | undefined {
       if (blockNativePendingLayerType(layerTypeForShader(shaderId))) return;
       const id = generateUUID();
       update((project) => {
@@ -6731,7 +6733,8 @@ void main() {
     _importLayer(storedLayer: any): Layer {
       // A layer from a plugin this build no longer ships opens empty. An
       // old "Apparition 3D" Lines or Light Painting layer opens as 3D looks.
-      const layer = migrateCreative3dLayer(dropRetiredLayerSource(storedLayer));
+      // An old GPU shader that is now a Specter moves to an Apparition 3D layer.
+      const layer = migrateGpuSpecterLayer(migrateCreative3dLayer(dropRetiredLayerSource(storedLayer)));
       // Migrate old 'generative' type to 'lines'
       const migratedType = layer.type === 'generative' ? 'lines' : (layer.type || 'media');
 

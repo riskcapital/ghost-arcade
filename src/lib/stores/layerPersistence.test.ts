@@ -2438,27 +2438,45 @@ describe('Apparition projects saved under the Forge ids', () => {
 });
 
 /**
- * Planet moved onto Apparition: a project saved with the single-pass Planet
- * (shader id `planet`, its old settings only) reopens as the same GPU layer,
- * and the core now receives the world as an Apparition scene.
+ * Planet became a Specter: a project saved with the single-pass Planet on a
+ * GPU Shader layer (shader id `planet`, its old settings only) reopens on an
+ * Apparition 3D layer, the same layer in every other way, and the core
+ * receives the world as an Apparition scene. Opening twice changes nothing more.
  */
-describe('Planet projects from before Apparition', () => {
-  it('reopens an old Planet layer as an Apparition planet with its settings', async () => {
+describe('Planet projects from before it became a Specter', () => {
+  it('reopens an old Planet GPU layer as the Planet Specter with everything intact', async () => {
     const { nativeGraphParamsForLayer } = await import('../sync/native/graphs');
+    const { putSpecterOnLayer } = await import('../specters/specterMapping');
     const old = { planet: 'mars', cameraDistance: 3, cameraYaw: 40, cloudCoverage: 0.3, sunBrightness: 1.5, rotationSpeed: -8 };
+    const corners = { topLeft: { x: 10, y: 20 }, topRight: { x: 1900, y: 5 }, bottomRight: { x: 1880, y: 1070 }, bottomLeft: { x: 30, y: 1060 } };
+    const mask = { enabled: true, inverted: false, feather: 4, shapes: [{ points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }], closed: true }] };
+    const effects = [{ id: 'fx-1', type: 'brightness', enabled: true, params: { amount: 0.2 } }];
+    const paramAuto = { cloudCoverage: { mode: 'lfo', rate: 0.25, depth: 0.2 } };
     const saved = JSON.parse(JSON.stringify({
       version: '2.3.0',
       project: { id: 'planet-era', name: 'Planet era', width: 1920, height: 1080, layers: [{
         ...types.createLayer('legacy-planet', 'Planet', 'gpu'),
-        gpuLayerContent: { shaderId: 'planet', params: old },
+        opacity: 0.8, blendMode: 'screen', corners, mask, effects,
+        gpuLayerContent: { shaderId: 'planet', params: old, lookId: 'none', paramAuto },
       }] },
     }));
+    const before = JSON.stringify(saved);
     expect(layers.project.importProject(saved)).toBe(true);
+    // The file as read is untouched: it changes only when the person saves.
+    expect(JSON.stringify(saved)).toBe(before);
     const loaded = get(layers.project).layers;
     const layer = loaded.find((l) => l.id === 'legacy-planet')!;
-    expect(layer.type).toBe('gpu');
+    expect(layer.type).toBe('apparition');
+    expect(layer.name).toBe('Planet');
+    expect(layer.opacity).toBe(0.8);
+    expect(layer.blendMode).toBe('screen');
+    expect(layer.corners).toMatchObject(corners);
+    expect(layer.mask?.shapes).toHaveLength(1);
+    expect(layer.effects.map((e) => e.id)).toEqual(['fx-1']);
     expect(layer.gpuLayerContent?.shaderId).toBe('planet');
     expect(layer.gpuLayerContent?.params).toMatchObject(old);
+    expect(layer.gpuLayerContent?.paramAuto).toMatchObject(paramAuto);
+    expect(layer.gpuLayerContent?.specterVersion).toBe(1);
     const scene = nativeGraphParamsForLayer(layer, 'forge', undefined, loaded).forge;
     const planet = scene.producers[0];
     expect(planet.kind).toBe('planet');
@@ -2466,5 +2484,13 @@ describe('Planet projects from before Apparition', () => {
     expect(planet.coverage).toBe(0.3);
     expect(planet.spin).toBeCloseTo(-8 * Math.PI / 180);
     expect(scene.camera.position[0]).toBeCloseTo(Math.sin(40 * Math.PI / 180) * 3);
+    // It takes Specters like any Apparition 3D layer.
+    expect(putSpecterOnLayer('legacy-planet', { shaderId: 'planet', lookId: 'eclipse', name: 'Planet' })).toBe(true);
+    // Saved and opened again: the same layer, no second migration.
+    const again = JSON.parse(JSON.stringify({ version: '2.4.0', project: { ...get(layers.project), layers: get(layers.project).layers } }));
+    expect(layers.project.importProject(again)).toBe(true);
+    const reopened = get(layers.project).layers.find((l) => l.id === 'legacy-planet')!;
+    expect(reopened.type).toBe('apparition');
+    expect(reopened.gpuLayerContent?.specterVersion).toBe(1);
   });
 });

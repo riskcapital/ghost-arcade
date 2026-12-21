@@ -33,9 +33,10 @@ beforeAll(async () => {
 
 describe('Apparition 3D is its own layer kind', () => {
   it('sorts Forge Specters, Stages and Studio systems onto Apparition 3D, everything else onto GPU Shader', () => {
-    for (const id of ['forge-mill', 'forge-loom', 'forge-orrery', 'forge-bloom', 'forge-tectonic', 'forge-matter', 'apparition-stage', 'apparition:petal-drift-a1b2'])
+    // Planet is a Specter now (rebuilt on Apparition), under its old id.
+    for (const id of ['forge-mill', 'forge-loom', 'forge-orrery', 'forge-bloom', 'forge-tectonic', 'forge-matter', 'apparition-stage', 'apparition:petal-drift-a1b2', 'planet'])
       expect(layerTypeForShader(id)).toBe('apparition');
-    for (const id of ['planet', 'particle-field', 'fluid-riders', 'depth-fx', 'smoke-3d'])
+    for (const id of ['particle-field', 'fluid-riders', 'depth-fx', 'smoke-3d'])
       expect(layerTypeForShader(id)).toBe('gpu');
     expect(isApparition3DShaderId(undefined)).toBe(false);
   });
@@ -50,13 +51,18 @@ describe('Apparition 3D is its own layer kind', () => {
   it('adds each kind as its own layer and never swaps a 3D Specter onto a GPU Shader layer', () => {
     const { project } = stores;
     const { putSpecterOnLayer } = mapping;
-    const gpu = project.addGPULayer('Planet', 'planet')!;
+    const gpu = project.addGPULayer('Smoke', 'smoke-riders')!;
     const app = project.addApparitionLayer('Mill', 'forge-mill')!;
     const layers = () => get(project).layers;
     expect(layers().find((l) => l.id === gpu)?.type).toBe('gpu');
     expect(layers().find((l) => l.id === app)?.type).toBe('apparition');
     expect(putSpecterOnLayer(gpu, { shaderId: 'forge-loom', name: 'Cathedral Loom' })).toBe(false);
-    expect(layers().find((l) => l.id === gpu)?.gpuLayerContent?.shaderId).toBe('planet');
+    expect(layers().find((l) => l.id === gpu)?.gpuLayerContent?.shaderId).toBe('smoke-riders');
+    // Planet is a Specter now: it gets an Apparition 3D layer, and a new GPU Shader layer starts on a GPU instrument.
+    const planet = project.addApparitionLayer('Planet', 'planet');
+    expect(layers().find((l) => l.id === planet)?.type).toBe('apparition');
+    const plain = project.addGPULayer();
+    expect(layers().find((l) => l.id === plain)?.gpuLayerContent?.shaderId).toBe('smoke-riders');
     expect(putSpecterOnLayer(app, { shaderId: 'forge-loom', name: 'Cathedral Loom' })).toBe(true);
     expect(layers().find((l) => l.id === app)?.gpuLayerContent?.shaderId).toBe('forge-loom');
     // A VJ clip made from it carries the same content.

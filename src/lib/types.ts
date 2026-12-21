@@ -607,6 +607,8 @@ export interface GPULayerContent {
   musicMotion?: import('./audio/musicMotion').MusicMotionSettings;
   /** An Audio Lab Specter voice's motion this frame, on its hidden layer only (never saved). */
   audioMotion?: import('./audio/audioMotion').AudioMotion;
+  /** Set when an old GPU shader layer was moved onto its Specter (specters/specterMigration.ts). */
+  specterVersion?: number;
 }
 
 export function createDefaultGPULayerContent(): GPULayerContent {
