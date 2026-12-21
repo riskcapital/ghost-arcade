@@ -46,7 +46,8 @@ import { inkCloudControls, inkCloudDefaults, INK_CLOUD_LOOKS, randomInkCloud } f
 // Fluid Smoke removed from catalog — overlapped with Ink Cloud.
 // The shader file remains on disk for now as dead code; can clean up
 // later if we're sure we won't bring it back.
-import { WebGPU3DSmokeShader, smoke3DParamSchema, smoke3DParamDefaults } from './shaders/webgpu3DSmokeShader';
+import { WebGPU3DSmokeShader } from './shaders/webgpu3DSmokeShader';
+import { smoke3dControls, smoke3dDefaults, SMOKE_3D_LOOKS, randomSmoke3d } from '$lib/forge/smoke3dScene';
 import {
   WebGPUSmokeRidersShader,
   smokeRidersParamSchema,
@@ -488,10 +489,15 @@ const INK_CLOUD_DEF: GpuShaderDef = {
 const SMOKE_3D_DEF: GpuShaderDef = {
   id: 'smoke-3d',
   label: '3D Smoke',
-  description: 'True volumetric 3D smoke — voxel-grid Navier-Stokes simulation rendered by GPU raymarching. Real depth, real occlusion, real perspective foreshortening. Auto-orbital colored emitters splat density and velocity into the volume; bass kicks trigger synchronized bursts. Heavier than the 2D Fluid Smoke (try 32³ on integrated GPUs, 48³ as default, 64³ if you have a discrete GPU).',
-  category: 'Generative',
-  paramSchema: smoke3DParamSchema,
-  defaultParams: smoke3DParamDefaults,
+  description: 'Colored smoke as a lit medium: a real fluid solve rises from the emitters, curls and frays into wisps carried by its own flow. A shadowed key light shines through it and cuts a beam through the haze, a back light edges it, and mist lies on a reflective floor. Hits puff fresh bursts and the swell breathes the plumes.',
+  // A Specter on Apparition 3D layers (forge/apparition.ts UPGRADED_SPECTER_IDS),
+  // drawn by the engine's smoke volume (forge/smoke3dScene.ts); the old WebGPU
+  // instrument stays as the browser fallback and reads the same keys.
+  category: APPARITION_CATEGORY,
+  paramSchema: smoke3dControls,
+  defaultParams: smoke3dDefaults,
+  looks: SMOKE_3D_LOOKS,
+  random: randomSmoke3d,
   needsSource: false,
   create: (device, presentFormat) => new WebGPU3DSmokeShader(device, presentFormat),
   // 3D Smoke is the one volumetric instrument whose grid IS a real param,

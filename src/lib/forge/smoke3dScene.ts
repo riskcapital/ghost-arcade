@@ -55,7 +55,9 @@ export const smoke3dControls: ParamControl[] = [
 
   old('density', 'Smoke', 'Density'),
   old('emission', 'Smoke', 'Glow'),
-  slider('Smoke', 'scatter', 'Light response', 0, 4, 1.2),
+  slider('Smoke', 'scatter', 'Light response', 0, 4, 2),
+  slider('Smoke', 'wisps', 'Wisps', 0, 0.95, 0.6),
+  slider('Smoke', 'wispScale', 'Wisp scale', 0.3, 3, 1),
   old('shadowSteps', 'Smoke', 'Self shadow steps'),
   old('shadowStepLen', 'Smoke', 'Self shadow reach'),
   old('volumeScaleX', 'Smoke', 'Volume width'),
@@ -79,7 +81,7 @@ export const smoke3dControls: ParamControl[] = [
   slider('Atmosphere', 'haze', 'Haze', 0, 3, 0.1),
   color('Atmosphere', 'hazeColor', 'Haze color', [200, 210, 255]),
   slider('Atmosphere', 'anisotropy', 'Forward glow', -0.9, 0.9, 0.4),
-  slider('Atmosphere', 'mist', 'Floor mist', 0, 1, 0.3, 0.01, FLOOR),
+  slider('Atmosphere', 'mist', 'Floor mist', 0, 1, 0.12, 0.01, FLOOR),
   old('fogColor', 'Atmosphere', 'Background color'),
   old('fogOpacity', 'Atmosphere', 'Background'),
 
@@ -118,17 +120,17 @@ export const SMOKE_3D_LOOKS: GpuShaderLook[] = [
     lift: 0.3, turbStrength: 0.8, turbScale: 2, density: 2.5, emission: 0.3, scatter: 2, lightDirX: -0.5, lightDirY: 0.9, lightDirZ: -0.3, lightStrength: 1.4,
     lightColor: [255, 236, 210], spotAngle: 22, rim: 1.2, rimColor: [120, 170, 255], haze: 0.25, fogColor: [4, 5, 8], bloom: 0.2 } },
   { id: 'incense', label: 'Incense', params: {
-    emitterCount: 1, spread: 0, spawnY: -0.9, splatRadius: 0.04, splatStrength: 5, splatVelocityMag: 1.1, emitterColor1: [220, 200, 180],
-    lift: 1.2, turbStrength: 0.9, turbScale: 4.5, velocityDecay: 0.99, densityDecay: 0.985, density: 4, emission: 0.2, scatter: 2.2, lightDirX: 0.8, lightDirY: 0.4, lightDirZ: 0.2,
+    emitterCount: 1, spread: 0, spawnY: -0.75, splatRadius: 0.06, splatStrength: 5, splatVelocityMag: 1.6, emitterColor1: [220, 200, 180],
+    lift: 1.2, turbStrength: 0.7, turbScale: 5, velocityDecay: 0.99, densityDecay: 0.995, wisps: 0.8, density: 4, emission: 0.2, scatter: 2.2, lightDirX: 0.8, lightDirY: 0.4, lightDirZ: 0.2,
     lightColor: [255, 214, 160], lightStrength: 1.3, spotAngle: 18, rim: 0.4, fogColor: [6, 5, 4], room: 'cathedral', groundColor: [22, 18, 14], bloom: 0.12 } },
   { id: 'neon-storm', label: 'Neon Storm', params: {
     emitterCount: 4, spread: 0.55, emitterColor1: [255, 40, 170], emitterColor2: [40, 200, 255], emitterColor3: [150, 60, 255], emitterColor4: [40, 255, 190],
-    turbStrength: 1.6, turbScale: 3, splatVelocityMag: 0.9, density: 3.5, emission: 2.4, scatter: 0.8, autoRotateY: 6, haze: 0.2, hazeColor: [230, 170, 255],
-    room: 'neon-corridor', groundColor: [8, 6, 14], bloom: 0.28, streak: 0.08 } },
+    turbStrength: 1.6, turbScale: 3, splatVelocityMag: 0.9, density: 3.5, emission: 4, scatter: 1.4, autoRotateY: 6, haze: 0.08, hazeColor: [230, 170, 255],
+    lightColor: [255, 120, 220], rimColor: [80, 220, 255], rim: 1.4, groundColor: [8, 6, 14], bloom: 0.28, streak: 0.08 } },
   { id: 'wildfire', label: 'Wildfire', params: {
     emitterCount: 3, spread: 0.3, spawnY: -0.9, emitterColor1: [255, 120, 30], emitterColor2: [255, 70, 20], emitterColor3: [255, 180, 60], splatVelocityMag: 1.4,
-    lift: 1.6, turbStrength: 1.2, turbScale: 3.5, densityDecay: 0.98, density: 3, emission: 3.5, scatter: 0.6, lightColor: [255, 170, 110], ambient: 0.1,
-    fogColor: [10, 4, 2], hazeColor: [255, 170, 120], haze: 0.15, rimColor: [255, 110, 50], bloom: 0.3, streak: 0.06 } },
+    lift: 1.6, turbStrength: 1.2, turbScale: 3.5, densityDecay: 0.98, density: 2.5, emission: 6, scatter: 1, lightColor: [255, 170, 110], ambient: 0.05,
+    fogColor: [6, 2, 1], hazeColor: [255, 170, 120], haze: 0.05, rimColor: [255, 110, 50], bloom: 0.3, streak: 0.06 } },
   { id: 'arctic-breath', label: 'Arctic Breath', params: {
     emitterCount: 2, spread: 0.4, spawnY: 0.2, emitterColor1: [180, 230, 255], emitterColor2: [230, 245, 255], splatVelocityMag: 0.2, windX: 0.6,
     lift: -0.4, turbStrength: 0.6, turbScale: 1.8, density: 2, emission: 0.2, scatter: 2.4, lightDirX: 0.9, lightDirY: 0.6, lightDirZ: 0.5, lightColor: [210, 230, 255],
@@ -195,7 +197,7 @@ export function smoke3dSceneParams(values?: Params | null): { forge: Record<stri
     return {
       at: [Math.cos(a) * spread * 0.5 + 0.5, n('spawnY') * 0.5 + 0.5, Math.sin(a) * spread * 0.5 + 0.5],
       color: lin(`emitterColor${i + 1}`),
-      strength: n('splatStrength') * 1.4,
+      strength: n('splatStrength') * 1.0,
       // Uv a second: up the old push, and a little out from the ring.
       velocity: [Math.cos(a) * push * 0.2, push, Math.sin(a) * push * 0.2],
     };
@@ -217,11 +219,14 @@ export function smoke3dSceneParams(values?: Params | null): { forge: Record<stri
     lift: n('lift') * 0.15,
     wind: [n('windX') * 0.08, n('windY') * 0.08, n('windZ') * 0.08],
     turbulence: [n('turbStrength'), n('turbScale'), n('turbEvolve')],
-    density: n('density') * 1.1,
-    detail: 14 * Math.max(0.3, n('turbScale') / 2.5) ** 0.5,
-    emission: n('emission'),
+    density: n('density') * 2,
+    detail: 12 * Math.max(0.3, n('turbScale') / 2.5) ** 0.5 / n('wispScale'),
+    erosion: n('wisps'),
+    // The old glow was the whole picture; here it tints a lit medium.
+    emission: n('emission') * 0.12,
     shadowSteps: Math.round(n('shadowSteps')),
-    shadowStep: n('shadowStepLen') * 2,
+    // Steps across the plume, not one cell: the grid is coarse, the light reaches through.
+    shadowStep: n('shadowStepLen') * 6,
     ambient: n('ambient'),
     ambientColor: lin('rimColor').map((c) => c * 0.3 + 0.03),
     scatter: n('scatter'),
