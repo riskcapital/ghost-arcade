@@ -211,6 +211,7 @@ fn studio_graphs_compile_to_valid_kernels() {
         };
     }
     let fixtures = [
+        fixture!("felt-current"), fixture!("wool-oracle"), fixture!("pleat-fault"), fixture!("sugar-press"), fixture!("selvedge"), fixture!("empty-dojo"),
         fixture!("lichen-negative"), fixture!("spectral-bore"), fixture!("ovum-drift"),
         fixture!("photon-duct"), fixture!("white-rot"), fixture!("synapse-lace"),
         fixture!("ink-voltage"), fixture!("fault-jewel"), fixture!("fall-in"),

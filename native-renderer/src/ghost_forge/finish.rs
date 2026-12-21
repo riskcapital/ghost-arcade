@@ -4,7 +4,7 @@
 //! in layer.rs), and the WGSL the mesh shader shades them with. See
 //! docs/APPARITION.md.
 
-/// Procedural micro-detail on a surface, without UVs (world space).
+/// Procedural micro-detail on a surface, in world space or fabric UVs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) enum MicroPattern {
     #[default]
@@ -16,6 +16,10 @@ pub(crate) enum MicroPattern {
     Weave = 5,
     Frost = 6,
     Liquid = 7,
+    Felt = 8,
+    Corduroy = 9,
+    Leather = 10,
+    Denim = 11,
 }
 
 impl MicroPattern {
@@ -28,6 +32,10 @@ impl MicroPattern {
             "weave" => Self::Weave,
             "frost" => Self::Frost,
             "liquid" | "ripple" => Self::Liquid,
+            "felt" => Self::Felt,
+            "corduroy" => Self::Corduroy,
+            "leather" => Self::Leather,
+            "denim" => Self::Denim,
             _ => Self::None,
         }
     }

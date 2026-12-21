@@ -114,6 +114,7 @@ fn apparition_strip(@builtin(workgroup_id) apparition_group: vec3u, @builtin(loc
     let k = apparition_group.x;
     let row = apparition_row;
     let t = f32(row) / f32(APPARITION_ROWS - 1u);
+    // PANEL_DISPATCH
     let s = weave(k, t);
     let ok = all(abs(s.position) < vec3f(1000.0)) && abs(s.radius) < 10.0;
     let p = select(vec3f(0.0), s.position, ok);
@@ -354,6 +355,9 @@ fn assemble(mesh: &str, field: &str, kind: MeshKind, steps: u32) -> (String, Reg
         source.push_str("fn apparition_shade(p: vec3f, n: vec3f, uv: vec2f, glow: vec3f) -> u32 { return packColor(glow); }\n");
     }
     match kind {
+        MeshKind::Strip if has_function(mesh, "panelPoint") && has_function(mesh, "hasPanel") => {
+            source.push_str(&strip_entry(steps + 1).replace("// PANEL_DISPATCH", include_str!("panel.wgsl")));
+        }
         MeshKind::Strip => source.push_str(&strip_entry(steps + 1)),
         MeshKind::Blocks if has_function(mesh, "prismProfile") => {
             source.push_str(include_str!("prism.wgsl"));

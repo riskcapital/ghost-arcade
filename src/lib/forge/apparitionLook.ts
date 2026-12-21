@@ -10,7 +10,7 @@ import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
  * sparkle without TAA to settle it).
  */
 
-export type MetalFinish = 'polished' | 'brushed' | 'turned' | 'hammered' | 'iridescent' | 'frosted' | 'porcelain' | 'velvet' | 'opal' | 'wax' | 'wet-rock' | 'mercury';
+export type MetalFinish = 'polished' | 'brushed' | 'turned' | 'hammered' | 'iridescent' | 'frosted' | 'porcelain' | 'velvet' | 'opal' | 'wax' | 'wet-rock' | 'mercury' | 'felt' | 'corduroy' | 'leather' | 'denim';
 
 const FINISHES: { value: MetalFinish; label: string }[] = [
   { value: 'polished', label: 'Polished' },
@@ -25,6 +25,10 @@ const FINISHES: { value: MetalFinish; label: string }[] = [
   { value: 'wax', label: 'Wax' },
   { value: 'wet-rock', label: 'Wet rock' },
   { value: 'mercury', label: 'Mercury' },
+  { value: 'felt', label: 'Felt' },
+  { value: 'corduroy', label: 'Corduroy' },
+  { value: 'leather', label: 'Leather' },
+  { value: 'denim', label: 'Denim' },
 ];
 
 export type CausticsMode = 'auto' | 'full' | 'floor' | 'off';
@@ -124,6 +128,12 @@ export function apparitionOptics(p: Record<string, unknown>, defaults: Apparitio
 export function apparitionFinish(p: Record<string, unknown>): Record<string, unknown> | undefined {
   const amount = unit(p.finishAmount, 0.6);
   switch (p.finish) {
+    case 'felt':
+    case 'corduroy':
+    case 'leather':
+    case 'denim':
+      return { microPattern: p.finish, microStrength: amount, microScale: 16,
+        sheen: amount * (p.finish === 'leather' ? 0.03 : p.finish === 'denim' ? 0.32 : 0.68) };
     case 'porcelain':
     case 'velvet':
     case 'opal':

@@ -83,6 +83,14 @@ It runs while the stage smoke is on (`smoke.density` > 0). That adds 0.11-0.17 m
 
 `.apparition` bundles opt in through `capabilities: ["fluid", "cloth"]` in the manifest, with `stage.smoke` (density, swirl, lift) and `stage.cloth` (sheets). With `fluid`, the bundle's Conduct fingers (iPad or mouse) stir the field. Studio's cloth and 3D fluid nodes compile to these keys.
 
+### Textile panels
+
+Open **Felt Current**, **Wool Oracle**, **Pleat Fault**, **Sugar Press**, **Selvedge** or **Empty Dojo** from Specters, or connect the matching form node to Output. A form supplies its own fabric when used alone. Use **Dress** with a PBR material to override it. On Empty Dojo the three surfaces in order are coat and hood, leather wrap, and ties. Use the layer's **Weave size** to enlarge or shrink the grain independently on each surface. Set **Audio response** to zero to isolate the programmed movement.
+
+These are procedurally posed sheets. For gravity, collision and pin constraints use the XPBD cloth producer above. Each panel uses a strip's existing index grid. The Studio compiler emits `hasPanel(meshIndex)` and `panelPoint(strip, t, v)` alongside the usual `weave` entry. The native kernel evaluates the shape and any attached strand deformers at each grid point. It recovers normals from both directions of the deformed grid. A tube in the same graph keeps its original cross-section.
+
+For a new panel node, define `panelMaterial` and `strand`. Use `panelV` across the sheet and `t` along it. Set `s.p` in stage space, `s.glow` to linear dye RGB and `clothUV` to coordinates on the unbent pattern. The material controls actual emission. Use a transverse UV range of 0 to 1 for double topstitching on leather and denim. The material pass filters fine weave using the projected pixel footprint. Meshes without UVs use a world projection and can show slipping as they move.
+
 ### Surface finishes
 
 Materials take an optional finish over the base PBR surface (`material` keys on a producer, or a scene-level `finish` that covers every metal surface without its own):
@@ -92,7 +100,7 @@ Materials take an optional finish over the base PBR surface (`material` keys on 
 | `iridescence`, `filmThicknessNm`, `filmIor` | 0..1, 50..1200, 1..3 | thin-film interference tint on the Fresnel term (oil slick, beetle chrome) |
 | `anisotropy`, `anisotropyRotation` | -1..1, degrees | anisotropic GGX highlights along the uv tangent, and a bent reflection normal for the environment |
 | `sss`, `sssColor` | 0..1, linear RGB | wrapped diffuse plus back light attenuated by the thickness the spot's shadow map sees |
-| `microPattern`, `microScale`, `microStrength` | brushed, hammered, concrete, stone, weave, frost; cells/m; 0..1 | procedural world-space normal and roughness detail, no UVs needed |
+| `microPattern`, `microScale`, `microStrength` | brushed, hammered, concrete, stone, weave, frost, liquid, felt, corduroy, leather, denim | Detail density and strength (0–1). Textile patterns use surface UVs when available. |
 
 Choose **Surface → Surface finish**. Polished preserves the authored surface. Brushed metal, Turned, Hammered, Iridescent and Frosted keep their previous controls. Four additional options blend away the metal with **Finish amount** and tint the coating with **Coating color**. Zero amount restores the original material. Explicit mesh finishes take precedence.
 

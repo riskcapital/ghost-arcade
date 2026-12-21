@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "id": "selvedge",
+  "label": "Selvedge",
+  "author": "",
+  "description": "A fan of bias-cut indigo. Topstitched edges turn into the light and the panels bend like a deck of cards under a thumb.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Selvedge",
+      "kind": "strip",
+      "maxStrips": 18,
+      "steps": 88,
+      "lanes": 29,
+      "count": 18,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0,
+        "finish": "denim",
+        "finishAmount": 0.94
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.4,
+      "max": 1.8,
+      "step": 0.006999999999999999,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "fanAngle",
+      "label": "Fan angle",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.54
+    },
+    {
+      "kind": "slider",
+      "key": "flex",
+      "label": "Flex",
+      "group": "Motion",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.65
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.59
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.94
+    },
+    {
+      "kind": "color",
+      "key": "groundDye",
+      "label": "Ground dye",
+      "group": "Color",
+      "default": [
+        18,
+        34,
+        82
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "secondDye",
+      "label": "Second dye",
+      "group": "Color",
+      "default": [
+        38,
+        102,
+        172
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "accentDye",
+      "label": "Accent dye",
+      "group": "Color",
+      "default": [
+        162,
+        199,
+        228
+      ]
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 3.52,
+      "height": 0,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 36,
+      "focus": 3.21,
+      "fStop": 5.6
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 8
+    },
+    "lights": [
+      {
+        "position": [
+          -2.6,
+          4.3,
+          2.7
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1040,
+        "angle": 1.12,
+        "softness": 2.7
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          1,
+          0.7372047873606051,
+          0.5795466117825252
+        ],
+        "intensity": 790,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.024,
+      "exposure": 1,
+      "ssr": 0.85,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0,
+      "dispersion": 0.003,
+      "vignette": 0.16,
+      "shutter": 0
+    }
+  }
+}

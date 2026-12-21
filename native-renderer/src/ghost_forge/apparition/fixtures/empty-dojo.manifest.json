@@ -1,0 +1,240 @@
+{
+  "schemaVersion": 1,
+  "id": "empty-dojo",
+  "label": "Empty Dojo",
+  "author": "",
+  "description": "A wind-filled robe with no wearer. A leather obi binds the coat while four red ties trace the wake of each turn.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Empty Dojo",
+      "kind": "strip",
+      "maxStrips": 23,
+      "steps": 96,
+      "lanes": 33,
+      "count": 23,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0,
+        "finish": "felt",
+        "finishAmount": 0.94
+      }
+    },
+    {
+      "name": "Empty Dojo",
+      "kind": "strip",
+      "maxStrips": 4,
+      "steps": 100,
+      "lanes": 17,
+      "count": 4,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0,
+        "finish": "leather",
+        "finishAmount": 0.94
+      }
+    },
+    {
+      "name": "Empty Dojo",
+      "kind": "strip",
+      "maxStrips": 5,
+      "steps": 128,
+      "lanes": 17,
+      "count": 5,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.85,
+        "clearcoat": 0,
+        "glow": 0,
+        "finish": "corduroy",
+        "finishAmount": 0.94
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.4,
+      "max": 1.8,
+      "step": 0.006999999999999999,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "turn",
+      "label": "Turn",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.54
+    },
+    {
+      "kind": "slider",
+      "key": "gale",
+      "label": "Gale",
+      "group": "Motion",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.65
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 0.94
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.94
+    },
+    {
+      "kind": "color",
+      "key": "groundDye",
+      "label": "Ground dye",
+      "group": "Color",
+      "default": [
+        13,
+        23,
+        46
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "secondDye",
+      "label": "Second dye",
+      "group": "Color",
+      "default": [
+        35,
+        95,
+        113
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "accentDye",
+      "label": "Accent dye",
+      "group": "Color",
+      "default": [
+        245,
+        42,
+        20
+      ]
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 4.48,
+      "height": 0,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 36,
+      "focus": 4.170000000000001,
+      "fStop": 5.6
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 95,
+      "strips": 8
+    },
+    "lights": [
+      {
+        "position": [
+          -2.6,
+          4.3,
+          2.7
+        ],
+        "color": [
+          1,
+          0.8751375823652049,
+          0.6661169687758508
+        ],
+        "intensity": 1690,
+        "angle": 1.12,
+        "softness": 2.7
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.10363409665513738,
+          0.7299188933520706,
+          1
+        ],
+        "intensity": 1960,
+        "angle": 0.47
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.024,
+      "exposure": 1,
+      "ssr": 0.85,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0,
+      "dispersion": 0.003,
+      "vignette": 0.16,
+      "shutter": 0
+    }
+  }
+}

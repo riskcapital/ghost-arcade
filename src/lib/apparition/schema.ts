@@ -48,7 +48,7 @@ export interface MaterialFinish {
   sss?: number;
   sheen?: number;
   anisotropyRotation?: number;
-  microPattern?: 'brushed' | 'hammered' | 'frost' | 'stone' | 'liquid';
+  microPattern?: 'brushed' | 'hammered' | 'frost' | 'stone' | 'liquid' | 'felt' | 'corduroy' | 'leather' | 'denim';
   microScale?: number;
   microStrength?: number;
   /** Coating over the base: how much of it, its tint, roughness, glaze, metal. */
@@ -67,8 +67,8 @@ const FINISH_NUMBERS: Record<string, [number, number]> = {
 const FINISH_COLORS = ['coatTint', 'sssColor'];
 /** The named finishes earlier bundles stored as a string (`finish: "mercury"`).
  *  They still load: the scene converts them to the object form when it renders. */
-export const FINISH_PRESETS = ['polished', 'porcelain', 'velvet', 'opal', 'wax', 'wet-rock', 'mercury', 'brushed', 'turned', 'hammered', 'iridescent', 'frosted'] as const;
-const MICRO_PATTERNS = ['brushed', 'hammered', 'frost', 'stone', 'liquid'];
+export const FINISH_PRESETS = ['polished', 'porcelain', 'velvet', 'opal', 'wax', 'wet-rock', 'mercury', 'brushed', 'turned', 'hammered', 'iridescent', 'frosted', 'felt', 'corduroy', 'leather', 'denim'] as const;
+const MICRO_PATTERNS = ['brushed', 'hammered', 'frost', 'stone', 'liquid', 'felt', 'corduroy', 'leather', 'denim'];
 
 export interface MeshMaterial {
   /** The finish as plain settings; a preset name from older bundles (with

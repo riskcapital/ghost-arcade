@@ -26,6 +26,7 @@ import { FX_NODES } from './fxNodes';
 import { FORM_NODES } from './formNodes';
 import { PHASE_FORMS } from './phaseForms';
 import { negativePlate } from './negativePlate';
+import { TEXTILE_NODES } from './textiles';
 import { STUDY_NODES } from './fieldStudies';
 import { MATERIAL_FORMS } from './materialForms';
 import { MEDIA_NODES, type MediaKind } from './mediaNodes';
@@ -122,6 +123,8 @@ export interface NodeDef {
   params: ParamDef[];
   /** Emitters: the mesh they start. */
   shape?(c: EmitContext): MeshShape;
+  /** Evaluate the strand chain across an open sheet at panelV, with clothUV in rest space. */
+  panelMaterial?(c: EmitContext): MeshMaterial;
   /** Strip-mesh code (emitter or deformer). */
   strand?(c: EmitContext): string;
   /** Block-mesh code (emitter or deformer). */
@@ -174,6 +177,7 @@ const FINISH_OPTIONS: Array<[string, string]> = [
   ['polished', 'Polished'], ['brushed', 'Brushed metal'], ['turned', 'Turned'], ['hammered', 'Hammered'],
   ['iridescent', 'Iridescent'], ['frosted', 'Frosted'], ['porcelain', 'Porcelain'], ['velvet', 'Velvet'],
   ['opal', 'Opal'], ['wax', 'Wax'], ['wet-rock', 'Wet rock'], ['mercury', 'Mercury'],
+  ['felt', 'Felt'], ['corduroy', 'Corduroy'], ['leather', 'Leather'], ['denim', 'Denim'],
 ];
 
 const GEO_IN: PortDef[] = [{ key: 'in', label: 'Mesh', type: 'geo' }];
@@ -190,6 +194,7 @@ const stripShape = (c: EmitContext): MeshShape => ({ kind: 'strip', maxStrips: N
 const forms: NodeDef[] = [
   ...MATERIAL_FORMS,
   ...STUDY_NODES,
+  ...TEXTILE_NODES,
   ...PHASE_FORMS,
 
   {

@@ -516,7 +516,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     var bitangent = cross(n, tangent);
     let micro = i32(draw.finish1.z + 0.5);
     var micro_h = 0.0;
-    if (micro > 0) {
+    if (micro > 0 && micro < 8) {
         // Bend the normal by the pattern's gradient (finite differences).
         let s = max(draw.finish1.w, 0.1);
         let p = in.world * s;
@@ -888,7 +888,46 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
             cc = 0.0;
         }
     }
-    if (micro > 0) {
+    // Open sheets carry sqrt(linear dye) in the colour stream, tagged
+    // separately from legacy glow. Dye remains lit even on a smooth finish.
+    let panel = mode < 0 && abs(in.color.a - 127./255.) < .0001;
+    if panel {
+        albedo *= in.color.rgb*in.color.rgb;
+        if dot(n,v)<0. { n = -n; }
+    }
+    if (micro >= 8) {
+        let strength = draw.finish2.w;
+        let scale = draw.finish1.w;
+        let det = duv1.x*duv2.y-duv1.y*duv2.x;
+        var uv = in.uv;
+        var pixel = max(length(duv1),length(duv2));
+        var warp = tangent * select(-1.,1.,det>=0.);
+        var weft = cross(n,warp);
+        if abs(det)<1e-14 {
+            // A legacy mesh without texture coordinates.
+            let axis = abs(n);
+            uv = select(in.world.xy, in.world.zy, axis.x>axis.z);
+            if axis.y>max(axis.x,axis.z) { uv=in.world.xz; }
+            pixel = max(length(dp1),length(dp2));
+        } else if dot(weft,dp2*duv1.x-dp1*duv2.x)*det < 0. { weft = -weft; }
+        let cloth = textile(micro,uv*scale,pixel*scale);
+        n = normalize(n-strength*(cloth.slope.x*warp+cloth.slope.y*weft));
+        tangent = normalize(tangent-n*dot(n,tangent));
+        bitangent = cross(n,tangent);
+        albedo = mix(albedo,mix(albedo*cloth.shade,vec3f(.88,.83,.73),cloth.cotton),strength);
+        rough = mix(rough,cloth.roughness,strength);
+        metal *= 1.-strength;
+        cc *= 1.-strength;
+        // Double topstitch just inside the cut edges of hide and denim.
+        if panel && micro>=10 {
+            let edge = min(uv.y,1.-uv.y);
+            let e = abs(abs(edge-.067)-.018);
+            let width = max(uvWidth.y,.001);
+            let stitch = (1.-smoothstep(.004,.009+width,e))*(1.-smoothstep(.01,.035,width))
+                *(.5+.5*smoothstep(-.88,-.53,cos(uv.x*scale*5.))*(1.-smoothstep(.12,.6,pixel*scale)));
+            albedo = mix(albedo,vec3f(.86,.43,.13),strength*stitch);
+        }
+    } else if (micro > 0) {
         // Pits and streaks hold a little more roughness; frost much more.
         rough = clamp(rough * (1.0 + (micro_h - 0.5) * 0.4 * draw.finish2.w) + select(0.0, 0.35 * draw.finish2.w * micro_h, micro == 6), 0.03, 1.0);
     }
@@ -1056,7 +1095,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     let tint = select(select(vec3f(1.),vec3f(0.),mode==45), in.color.rgb, mode < 0 && any(in.color != vec4f(0.0)));
     // Luminous polar strips use uv.y = -128. The impact parameter of
     // the viewing ray gives the optical path through a smaller hot sphere.
-    let radiance = draw.emissive_metal.rgb * tint;
+    let radiance = draw.emissive_metal.rgb * select(tint, tint*tint, panel);
     if (mode < 0 && abs(in.uv.y+128.) < .01 && in.uv.x > .09 && in.uv.x < .66) {
         let impact = max(0., 1.-n_v*n_v);
         let core = impact / (in.uv.x*in.uv.x);
@@ -1105,7 +1144,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
 
 /// The mesh pass's own WGSL (with Map Blocks, SSR, clustered lighting and finishes).
 fn mesh_shader_body() -> String {
-    format!("{}{}{}{}{}{}{MESH_SHADER}", include_str!("pelagic.wgsl"), super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::lighting::LIGHTING_WGSL, super::gtao::GTAO_WGSL, super::finish::FINISH_WGSL)
+    format!("{}{}{}{}{}{}{}{MESH_SHADER}", include_str!("textile.wgsl"), include_str!("pelagic.wgsl"), super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::lighting::LIGHTING_WGSL, super::gtao::GTAO_WGSL, super::finish::FINISH_WGSL)
 }
 
 /// The look a draw takes the lean mesh pipeline for: plain materials (no

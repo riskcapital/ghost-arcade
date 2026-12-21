@@ -491,7 +491,8 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
       collectSignalFields(node.id);
     }
     const { material, surfaceCode } = materialOf(dressNode, dressNode ? undefined : fallbackPort);
-    meshes.push({ shape, chain, material, name: headDef.label, surfaceCode, ...(kind === 'sim' && headDef.sim ? { sim: headDef.sim(ctx(head)) } : {}) });
+    const dressed = headDef.panelMaterial && !Object.keys(material).length ? headDef.panelMaterial(ctx(head)) : material;
+    meshes.push({ shape, chain, material: dressed, name: headDef.label, surfaceCode, ...(kind === 'sim' && headDef.sim ? { sim: headDef.sim(ctx(head)) } : {}) });
   };
   for (const st of starts) walk(st.from, [], undefined, st.matPort ?? 'materialA', 0);
   if (meshes.length > MAX_MESHES) issues.push({ node: out.id, message: `${meshes.length} meshes; a system can draw ${MAX_MESHES}` });
@@ -521,12 +522,35 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
   const simFns = sims.length ? `fn spawn(i: u32) -> Particle {\n    ${sims[0].sim!.spawn}\n}\nfn step(i: u32, p_in: Particle) -> Particle {\n    var p = p_in;\n    ${sims[0].sim!.step}\n    return p;\n}\n` : '';
   // Identical helpers (passes of one system sharing a plan) are declared once.
   const helperCode = [...new Set([...new Set(meshes.flatMap((m) => m.chain))].map((n) => defs.get(n.id)?.helpers?.(ctx(n)) ?? '').filter(Boolean))].join('');
-  const chainFns = meshes.map((m, i) => m.shape.kind === 'sdf' || m.shape.kind === 'sim' ? '' : m.shape.kind === 'strip'
+  const panelForm = (m: Mesh) => m.shape.kind === 'strip' && !!defs.get(m.chain[0].id)?.panelMaterial;
+  const chainFns = meshes.map((m, i) => m.shape.kind === 'sdf' || m.shape.kind === 'sim' || panelForm(m) ? '' : m.shape.kind === 'strip'
     ? `fn mesh${i}(strip: u32, t: f32) -> StrandState {\n    var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(0.0), 0.0);\n${m.chain.map((n) => step(n, 'strip')).join('')}    return s;\n}\n`
     : `fn mesh${i}(index: u32) -> BlockState {\n    let strip = index;\n    let t = 0.0;\n    var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));\n${m.chain.map((n) => step(n, 'blocks')).join('')}    return b;\n}\n`);
   const strips = meshes.map((m, i) => ({ m, i })).filter((x) => x.m.shape.kind === 'strip');
   const blocks = meshes.map((m, i) => ({ m, i })).filter((x) => x.m.shape.kind === 'blocks');
   let entries = '';
+  // An open sheet uses the same index grid as a tube. Run the entire
+  // deformer chain at each material coordinate, keeping UVs at rest.
+  const panels = strips.filter(({ m }) => panelForm(m));
+  if (panels.length) {
+    for (const { m, i } of panels) {
+      chainFns[i] = `fn panel${i}(strip: u32, t: f32, panelV: f32) -> Panel {
+    var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(1.0), 0.0);
+    var clothUV = vec2f(t, panelV);
+${m.chain.map((n) => step(n, 'strip')).join('')}    return Panel(s.p, clothUV, s.glow);
+}
+fn mesh${i}(strip: u32, t: f32) -> StrandState {
+    let mid = panel${i}(strip, t, 0.5);
+    return StrandState(mid.p, mid.p, vec3f(0.,1.,0.), .003, mid.dye, 0.);
+}
+`;
+    }
+    entries += `fn hasPanel(i: u32) -> bool { return ${panels.map(({ i }) => `i == ${i}u`).join(' || ')}; }
+fn panelPoint(strip: u32, t: f32, v: f32) -> Panel {
+${panels.slice(1).map(({ i }) => `    if (u.meshIndex == ${i}u) { return panel${i}(strip,t,v); }\n`).join('')}    return panel${panels[0].i}(strip,t,v);
+}
+`;
+  }
   const profiles = blocks.map(({ m, i }) => {
     const form = m.chain[0];
     const profile = defs.get(form.id)?.prism?.(ctx(form));
@@ -557,7 +581,7 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
 struct StrandState { p: vec3f, root: vec3f, dir: vec3f, radius: f32, glow: vec3f, flat: f32 };
 struct BlockState { center: vec3f, size: vec3f, rotation: vec3f, glow: vec3f, root: vec3f };
 
-${helperCode}${chainFns.join('\n')}
+${panels.length ? 'struct Panel { p: vec3f, uv: vec2f, dye: vec3f };\n' : ''}${helperCode}${chainFns.join('\n')}
 ${entries}${surfaceFn}${simFns}`;
 
   // field.wgsl: one or more SDF fields. Single glassCore keeps default empty field.wgsl.

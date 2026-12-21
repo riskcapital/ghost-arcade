@@ -35,6 +35,7 @@ function roomControls(m?: ApparitionManifest): ParamControl[] {
     { kind: 'slider', key: 'mirrorOrders', group: 'Reflections', label: 'Reflections per side', min: 1, max: 4, step: 1, default: o.mirrorOrders ?? 2, showWhen: { ...room, mirrorCeiling: true } },
   ];
 }
+const FABRICS = ['felt', 'corduroy', 'leather', 'denim'];
 const ROOM_KEYS = roomControls().map((c) => c.key);
 
 function hasMirrorRoom(m: ApparitionManifest) {
@@ -82,6 +83,13 @@ export function stageControls(manifest: ApparitionManifest): ParamControl[] {
     const patterned = menu.options.map(o => String(o.value)).filter(v => v !== 'polished');
     controls.push({ ...menu, key, label: 'Finish' + which, default: 'authored',
       options: [{ value: 'authored', label: 'As designed' }, { value: 'mirror', label: 'Mirror' }, ...menu.options] });
+    const authored = manifest.meshes[i].material.finish;
+    const fabric = typeof authored === 'string' ? authored : authored?.microPattern;
+    const showFabrics = fabric && FABRICS.includes(fabric) ? ['authored', ...FABRICS] : FABRICS;
+    if (!manifest.controls.some(c => c.key === 'meshWeave' + i)) controls.push({
+      kind: 'slider', group: menu.group, key: 'meshWeave' + i, label: 'Weave size' + which,
+      min: 0.25, max: 4, step: 0.01, default: 1, showWhen: { [key]: showFabrics },
+    });
     if (!manifest.controls.some(c => c.key === 'meshFinishAmount' + i)) controls.push({
       kind: 'slider', group: menu.group, key: 'meshFinishAmount' + i, label: 'Finish amount' + which, min: 0, max: 1, step: 0.01,
       default: typeof manifest.meshes[i].material.finishAmount === 'number' ? manifest.meshes[i].material.finishAmount as number : 0.65,
@@ -442,6 +450,13 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       const key = 'meshFinish' + i;
       const finish = manifest.controls.some(c => c.key === key) ? undefined : value(key);
       const amount = value('meshFinishAmount' + i);
+      const surface: Record<string, unknown> = finish === 'mirror'
+        ? { metallic: 1, roughness: 0.025, albedo: [0.95, 0.97, 1] }
+        : finishOf(typeof finish === 'string' && finish !== 'authored'
+          ? { ...m.material, finish, ...(typeof amount === 'number' ? { finishAmount: amount } : {}) } : m.material);
+      if (FABRICS.includes(String(surface.microPattern))) {
+        surface.microScale = Number(surface.microScale ?? 16) / Math.max(0.25, n('meshWeave' + i, 1));
+      }
       let count = m.maxStrips;
       if (typeof m.count === 'number') count = m.count;
       else if (typeof m.count === 'string') {
@@ -457,9 +472,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
           albedo: resolve<unknown>(m.material.albedo, [0.7, 0.72, 0.75]),
           metallic: num(m.material.metallic, 1), roughness: num(m.material.roughness, 0.12),
           clearcoat: num(m.material.clearcoat, 0.25), glow: num(m.material.glow, 4),
-          ...(finish === 'mirror' ? { metallic: 1, roughness: 0.025, albedo: [0.95, 0.97, 1] }
-            : finishOf(typeof finish === 'string' && finish !== 'authored'
-              ? { ...m.material, finish, ...(typeof amount === 'number' ? { finishAmount: amount } : {}) } : m.material)),
+          ...surface,
         },
       };
     }),
