@@ -38,8 +38,6 @@
     scaleUniform: number;
     orbitX: number;
     orbitY: number;
-    stageOrbit: number;
-    stageHeight: number;
   };
 
   let mode: GizmoMode = 'move';
@@ -55,12 +53,11 @@
   $: stageParams = isStage ? ((layer!.gpuLayerContent?.params ?? {}) as Record<string, unknown>) : null;
   $: stageList = isStage && stageParams ? stageInstances(stageParams) : [];
   $: stageActive = isStage && layer ? resolveStageSelection(stageList, $stageSelection[layer.id]) : null;
-  $: stageRig = isStage ? String(stageParams?.rig ?? 'orbit') : '';
-  // Splat "Enable orbit controls" or Apparition Stage in Orbit rig:
-  // an Orbit mode that turns the camera (drag) and moves it in and out (wheel).
-  $: canOrbit =
-    (layer?.type === 'splat' && layer.splatContent?.cameraOrbitEnabled !== false)
-    || (isStage && stageRig === 'orbit');
+  // Splat "Enable orbit controls": an Orbit mode that turns the camera
+  // around the splat (drag) and moves it in and out (wheel).
+  // Apparition Stage intentionally excludes Orbit so the gizmo only ever
+  // transforms the selected Specter, never the whole Stage camera.
+  $: canOrbit = layer?.type === 'splat' && layer.splatContent?.cameraOrbitEnabled !== false;
   $: if (mode === 'orbit' && !canOrbit) mode = 'move';
   $: isSvg = layer?.type === 'svg';
   // An SVG layer reads through the same fields: pan is its position, Scale
@@ -216,16 +213,6 @@
     for (const [key, value] of Object.entries(updates)) recordAutomatable(key, value);
   }
 
-  function updateStageCamera(updates: { orbit?: number; height?: number; distance?: number }) {
-    if (!layer || !isStage) return;
-    project.updateGPULayerParams(layer.id, updates);
-    for (const [key, value] of Object.entries(updates)) {
-      if (typeof value === 'number') {
-        keyframeTimeline.autoRecord(layer.id, `gpu:${key}`, value, `gpu:${key}`, 'number');
-      }
-    }
-  }
-
   function selectMode(nextMode: GizmoMode) {
     mode = nextMode;
     axis = nextMode === 'rotate' ? 'y' : 'free';
@@ -273,8 +260,6 @@
       scaleUniform: content.scaleUniform,
       orbitX: layer.type === 'splat' ? Number(layer.splatContent?.cameraOrbitX ?? 0) : 0,
       orbitY: layer.type === 'splat' ? Number(layer.splatContent?.cameraOrbitY ?? 0) : 0,
-      stageOrbit: isStage ? Number(stageParams?.orbit ?? 0.25) : 0.25,
-      stageHeight: isStage ? Number(stageParams?.height ?? 1.1) : 1.1,
     };
     dragMoved = false;
     // The whole drag is one undo step, however long it rests on the way:
@@ -299,15 +284,6 @@
 
     if (mode === 'orbit') {
       if (!canOrbit) return;
-      if (isStage) {
-        const rawOrbit = drag.stageOrbit - dx * 0.007;
-        const wrappedOrbit = ((((rawOrbit + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
-        updateStageCamera({
-          orbit: Math.round(wrappedOrbit * 1000) / 1000,
-          height: Math.round(Math.max(-1, Math.min(5, drag.stageHeight + dy * 0.012)) * 1000) / 1000,
-        });
-        return;
-      }
       updateSplatCamera({
         cameraOrbitY: wrapDegrees(drag.orbitY - dx * 0.4),
         cameraOrbitX: Math.max(-89, Math.min(89, drag.orbitX + dy * 0.4)),
@@ -392,16 +368,7 @@
   }
 
   function orbitWheel(event: WheelEvent) {
-    if (mode !== 'orbit' || !canOrbit) return;
-    if (isStage) {
-      event.preventDefault();
-      event.stopPropagation();
-      const current = Number(stageParams?.distance ?? 7.5);
-      const next = Math.round(Math.max(2, Math.min(14, current * Math.exp(event.deltaY * 0.0015))) * 1000) / 1000;
-      if (Math.abs(next - current) > 1e-4) updateStageCamera({ distance: next });
-      return;
-    }
-    if (layer?.type !== 'splat') return;
+    if (mode !== 'orbit' || !canOrbit || layer?.type !== 'splat') return;
     event.preventDefault();
     event.stopPropagation();
     const current = Number(layer.splatContent?.cameraDistance ?? 5);

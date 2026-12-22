@@ -193,4 +193,49 @@ describe('Stage instances', () => {
     const d = (v: number[]) => Math.hypot(...v);
     expect(d(rel(moved))).toBeCloseTo(d(rel(stageParams(p).forge)), 4);
   });
+
+  it('keeps sibling objects frozen in camera view space when the volume owner pitches, turns, and rolls', () => {
+    // Replicate native-renderer/src/ghost_forge/camera.rs::Camera::view verbatim:
+    // rotation_z(-roll) * look_at(position, target, [0, 1, 0])
+    const viewPoint = (cam: { position: number[]; target: number[]; roll: number }, pt: number[]) => {
+      const sub = (a: number[], b: number[]) => a.map((v, i) => v - b[i]);
+      const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      const norm = (v: number[]) => { const l = Math.hypot(v[0], v[1], v[2]); return v.map((x) => x / l); };
+      const f = norm(sub(cam.target, cam.position));
+      const s = norm(cross(f, [0, 1, 0]));
+      const u = cross(s, f);
+      const rel = sub(pt, cam.position);
+      const vx0 = dot(s, rel);
+      const vy0 = dot(u, rel);
+      const vz = -dot(f, rel);
+      const r = (cam.roll * Math.PI) / 180;
+      const c = Math.cos(r);
+      const sn = Math.sin(r);
+      // rotation_z(-r) on (vx0, vy0): (c*vx0 + sn*vy0, -sn*vx0 + c*vy0)
+      return [c * vx0 + sn * vy0, -sn * vx0 + c * vy0, vz];
+    };
+
+    const sibling = { id: 'sib', system: 'forge-tectonic', place: { position: [2.2, 0.3, -0.4], turn: 15, scale: 1 } };
+    const baseline = stageParams({
+      systems: [
+        { id: 'own', system: 'forge-orrery', place: { position: [0, 0, 0], turn: 0, pitch: 0, roll: 0, scale: 1 } },
+        sibling,
+      ],
+    }).forge;
+    const rotated = stageParams({
+      systems: [
+        { id: 'own', system: 'forge-orrery', place: { position: [0.4, -0.2, 0.5], turn: 55, pitch: 38, roll: -47, scale: 1 } },
+        sibling,
+      ],
+    }).forge;
+
+    const sibMatA = baseline.producers.find((q: any) => q.kind === 'tectonic').place.matrix;
+    const sibMatB = rotated.producers.find((q: any) => q.kind === 'tectonic').place.matrix;
+    for (const localPt of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+      const a = viewPoint(baseline.camera, at(sibMatA, localPt));
+      const b = viewPoint(rotated.camera, at(sibMatB, localPt));
+      for (let i = 0; i < 3; i++) expect(b[i]).toBeCloseTo(a[i], 3);
+    }
+  });
 });

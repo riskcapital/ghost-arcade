@@ -360,6 +360,32 @@ function mul3(a: Mat3, b: Mat3): Mat3 {
 }
 const apply3 = (m: Mat3, v: Vec3): Vec3 => [0, 1, 2].map((r) => m[r] * v[0] + m[3 + r] * v[1] + m[6 + r] * v[2]) as Vec3;
 const transpose3 = (m: Mat3): Mat3 => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
+const sub3 = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot3 = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm3 = (v: Vec3): Vec3 => {
+  const l = Math.hypot(v[0], v[1], v[2]);
+  return l > 1e-6 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 0, 0];
+};
+const wrapDeg = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
+
+/**
+ * When the stage renders in a pitched/rolled volume owner's local frame, the
+ * render core still builds `look_at(eye_local, target_local, [0, 1, 0])`.
+ * Adding this roll (degrees) cancels the tilt of `[0, 1, 0]` so every sibling
+ * stays locked in world orientation while only the owner rotates.
+ */
+function frameCompensatingRollDeg(toLocalRot: Mat3, eyeWorld: Vec3, targetWorld: Vec3): number {
+  const fW = norm3(sub3(targetWorld, eyeWorld));
+  const sW = norm3(cross3(fW, [0, 1, 0]));
+  if (Math.hypot(sW[0], sW[1], sW[2]) < 1e-5) return 0;
+  const fL = apply3(toLocalRot, fW);
+  const sWant = apply3(toLocalRot, sW);
+  const s0 = norm3(cross3(fL, [0, 1, 0]));
+  if (Math.hypot(s0[0], s0[1], s0[2]) < 1e-5) return 0;
+  const u0 = cross3(s0, fL);
+  return (Math.atan2(dot3(sWant, u0), dot3(sWant, s0)) * 180) / Math.PI;
+}
 
 /** A similarity transform: world = position + scale · R · local. */
 interface Similarity {
@@ -494,26 +520,38 @@ export function stageParams(
     },
     { position: [position[0] * 0.5, target[1] + height + 3, position[2] * 0.5] as Vec3, target },
   ];
+  const cameraAngle = num(p.cameraAngle, 0, 0, 3);
+  const activeCamWorld = (() => {
+    const a = Math.max(0, Math.min(angles.length - 1, cameraAngle));
+    const i = Math.floor(a);
+    const j = Math.min(angles.length - 1, i + 1);
+    const t = a - i;
+    const f = t * t * (3 - 2 * t);
+    const lerp = (u: Vec3, v: Vec3): Vec3 => [u[0] + (v[0] - u[0]) * f, u[1] + (v[1] - u[1]) * f, u[2] + (v[2] - u[2]) * f];
+    return { position: lerp(angles[i].position, angles[j].position), target: lerp(angles[i].target, angles[j].target) };
+  })();
+  const compensatingRoll = ownerPlace ? frameCompensatingRollDeg(toLocal.r, activeCamWorld.position, activeCamWorld.target) : 0;
+  const totalRoll = Math.round(wrapDeg(num(p.cameraRoll, 0) + compensatingRoll) * 1000) / 1000;
   return {
     forge: {
       secondaryGlass: p.secondaryGlass ?? 'full',
       camera: {
         position: local(position),
         target: local(target),
-        roll: num(p.cameraRoll, 0),
+        roll: totalRoll,
         focalLength: num(p.lens, 35, 18, 135),
         fStop: num(p.aperture, 4, 0.7, 16),
         focusDistance: distance / ownerScale,
         rig: {
           kind: rig,
           angles: angles.map((a) => ({ position: local(a.position), target: local(a.target) })),
-          angle: num(p.cameraAngle, 0, 0, 3),
+          angle: cameraAngle,
           rackFocus: p.rackFocus !== false,
           handheld: rig === 'handheld' ? num(p.handheld, 0.35, 0, 1) : 0,
           // Dolly: a slow loop round the stage at the orbit's height.
           points:
             rig === 'dolly'
-              ? [0, 1.6, 3.2, 4.7].map((a) => at(orbit + a, distance * (0.85 + 0.15 * Math.cos(a * 2))))
+              ? [0, 1.6, 3.2, 4.7].map((a) => local(at(orbit + a, distance * (0.85 + 0.15 * Math.cos(a * 2)))))
               : [],
           period: num(p.dollyPeriod, 24, 4, 120),
           lookAtLight: rig === 'look' ? 0 : -1,
