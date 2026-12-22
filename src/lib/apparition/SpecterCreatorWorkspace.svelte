@@ -30,13 +30,13 @@
     STAGE_LIGHTING_PRESETS,
     STAGE_SENSOR_OPTIONS,
     aimStageLightInCameraSpace,
+    applyLightGizmoPatch,
     buildLightingPresetParams,
     createDefaultStageLight,
     focusDistanceToStageObject,
     stageEnvironmentOf,
     stageLightSwatch,
     stageLightsOf,
-    transformStageLight,
     type StageEnvironmentConfig,
     type StageLight,
     type StageLightKind,
@@ -719,7 +719,7 @@
         else if (dragState.axis === 'y') ny += proj;
         else nz += proj;
       }
-      const nextL = transformStageLight(dragState.startLight, {
+      const nextL = applyLightGizmoPatch(dragState.startLight, {
         position: [
           Number(Math.max(-10, Math.min(10, nx)).toFixed(2)),
           Number(Math.max(-1, Math.min(10, ny)).toFixed(2)),
@@ -736,7 +736,7 @@
       patchLight(dragState.id, nextL);
     } else if (dragState.mode === 'scaleLight') {
       const factor = Math.exp((dx - dy) * 0.005);
-      const nextL = transformStageLight(dragState.startLight, { scaleUniform: factor });
+      const nextL = applyLightGizmoPatch(dragState.startLight, { scaleUniform: factor });
       patchLight(dragState.id, nextL);
     } else if (dragState.mode === 'moveCam') {
       const b = dragState.basis;
