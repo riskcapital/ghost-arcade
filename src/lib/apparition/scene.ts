@@ -469,6 +469,66 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       ...(matter.floor !== undefined ? { floor: matter.floor } : {}),
     });
   }
+  if (manifest.stage.lenses?.length) {
+    const lensMatrix = (pos: [number, number, number], turnDeg: number, pitchDeg: number, rollDeg: number, sc: number): number[] => {
+      const r = (d: number) => (d * Math.PI) / 180;
+      const [sy, cy] = [Math.sin(r(turnDeg)), Math.cos(r(turnDeg))];
+      const [sx, cx] = [Math.sin(r(pitchDeg)), Math.cos(r(pitchDeg))];
+      const [sz, cz] = [Math.sin(r(rollDeg)), Math.cos(r(rollDeg))];
+      // R = R_y(turn) * R_x(pitch) * R_z(roll), column-major 4x4 with uniform scale and translation.
+      const m00 = cy * cz + sy * sx * sz;
+      const m10 = cx * sz;
+      const m20 = -sy * cz + cy * sx * sz;
+      const m01 = -cy * sz + sy * sx * cz;
+      const m11 = cx * cz;
+      const m21 = sy * sz + cy * sx * cz;
+      const m02 = sy * cx;
+      const m12 = -sx;
+      const m22 = cy * cx;
+      return [
+        m00 * sc, m10 * sc, m20 * sc, 0,
+        m01 * sc, m11 * sc, m21 * sc, 0,
+        m02 * sc, m12 * sc, m22 * sc, 0,
+        pos[0], pos[1], pos[2], 1,
+      ];
+    };
+    manifest.stage.lenses.slice(0, 7).forEach((lens, idx) => {
+      const pos: [number, number, number] = lens.position ?? [0, 0, 0];
+      const turn = Number(lens.turn ?? 0);
+      const pitch = Number(lens.pitch ?? 0);
+      const roll = Number(lens.roll ?? 0);
+      const scale = Math.max(0.15, Math.min(4, Number(lens.scale ?? 1)));
+      const tint = lens.tint ? resolve<unknown>(lens.tint, [1, 1, 1]) : undefined;
+      producers.push({
+        kind: 'matter',
+        preset: 'gyroid-glass',
+        stageCore: `${manifest.id}#lens-${idx}`,
+        crownRadius: num(lens.radius, 0.56),
+        lensStyle: lens.style ?? 'biconvex',
+        lensThickness: num(lens.thickness, 1.0),
+        lensWarp: num(lens.warp, 0.0),
+        lensWarpFreq: num(lens.warpFreq, 2.2),
+        lensWarpSpeed: num(lens.warpSpeed, 0.55),
+        lensErode: num(lens.erode, 0.0),
+        lensSpin: num(lens.spin, 0.0),
+        twist: num(lens.twist, 1.2),
+        goo: num(lens.goo, 1.0),
+        drift: num(lens.drift, 1.0),
+        ior: num(lens.ior, 1.54),
+        dispersion: num(lens.dispersion, 0.032),
+        frost: num(lens.frost, 0.02),
+        ...(tint ? { tint, tintAmount: num(lens.tintAmount, 0.16) } : {}),
+        backdrop: lens.backdrop ?? 'black',
+        morphSpeed: num(manifest.motion.speed, 1),
+        place: {
+          position: pos,
+          rotationY: turn,
+          scale,
+          matrix: lensMatrix(pos, turn, pitch, roll, scale),
+        },
+      });
+    });
+  }
   if (manifest.meshes.length) producers.push({
     kind: 'apparition',
     id: manifest.id,

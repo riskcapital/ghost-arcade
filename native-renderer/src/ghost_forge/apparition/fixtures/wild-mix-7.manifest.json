@@ -3,20 +3,76 @@
   "id": "wild-mix-7",
   "label": "Wild mix 1N",
   "author": "",
-  "description": "A Wild mix draw: goo crossed with other families.",
+  "description": "A Wild mix draw: specter crossed with other families.",
   "category": "Studio",
   "tags": [
     "studio"
   ],
   "meshes": [
     {
-      "name": "SDF surface",
-      "kind": "sdf",
-      "maxStrips": 48,
+      "name": "Ferro Needles",
+      "kind": "strip",
+      "maxStrips": 177,
+      "steps": 24,
+      "lanes": 6,
+      "count": 177,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0415,
+          0.0446,
+          0.0582
+        ],
+        "metallic": 1,
+        "roughness": 0.129,
+        "clearcoat": 0.6,
+        "glow": 5,
+        "finish": {
+          "iridescence": 0.9,
+          "filmThicknessNm": 520,
+          "anisotropy": 0,
+          "sss": 0,
+          "sheen": 0
+        }
+      }
+    },
+    {
+      "name": "Arch Strings",
+      "kind": "strip",
+      "maxStrips": 71,
+      "steps": 96,
+      "lanes": 8,
+      "count": 71,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.8122,
+          0.5114,
+          0.1636
+        ],
+        "metallic": 1,
+        "roughness": 0.133,
+        "clearcoat": 0.2,
+        "glow": 3,
+        "finish": {
+          "iridescence": 0,
+          "filmThicknessNm": 450,
+          "anisotropy": 0.7,
+          "sss": 0,
+          "sheen": 0,
+          "microPattern": "brushed",
+          "microStrength": 0.45,
+          "microScale": 90
+        }
+      }
+    },
+    {
+      "name": "Media form",
+      "kind": "blocks",
+      "maxStrips": 1536,
       "steps": 1,
       "lanes": 1,
-      "extent": 1.1801763135474175,
-      "count": 48,
+      "count": 1536,
       "castsShadow": true,
       "material": {
         "albedo": [
@@ -24,10 +80,10 @@
           0.5114,
           0.5605
         ],
-        "metallic": 0.025181248784065247,
-        "roughness": 0.12672475297003985,
+        "metallic": 0.2820919658988714,
+        "roughness": 0.2330833399668336,
         "clearcoat": 0.3,
-        "glow": 1.450185010675341
+        "glow": 0.07534145226236433
       }
     }
   ],
@@ -43,11 +99,11 @@
   "signals": [
     {
       "kind": "source",
-      "source": "onset:hat",
+      "source": "dancer:aist-waack/spread",
       "feel": {
-        "smooth": 0.33,
-        "punch": 0.57,
-        "threshold": 0.04,
+        "smooth": 0.34,
+        "punch": 0.24,
+        "threshold": 0,
         "beatLock": 0
       }
     },
@@ -63,23 +119,293 @@
       "kind": "map",
       "of": 0,
       "range": [
-        0.099,
-        0.473
+        9.923,
+        19.104
       ]
     },
     {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 0
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 1
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 2
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 3
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 4
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 5
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 6
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 7
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 8
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 9
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 10
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 11
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 12
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 13
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 14
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 15
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 16
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 17
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 18
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 19
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 20
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 21
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 22
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 23
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 24
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 25
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 26
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 27
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 28
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 29
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 30
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 31
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 32
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 33
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 34
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 35
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 36
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 37
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 38
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 39
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 40
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 41
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 42
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 43
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 44
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 45
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 46
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 47
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 48
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 49
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 50
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 51
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 52
+    },
+    {
+      "kind": "joint",
+      "dancer": "aist-house",
+      "index": 53
+    },
+    {
       "kind": "source",
-      "source": "motion:swell",
+      "source": "clock:bar",
       "feel": {
-        "smooth": 0.43,
-        "punch": 0.46,
-        "threshold": 0.04,
-        "beatLock": 0
+        "smooth": 0.13,
+        "punch": 0.59,
+        "threshold": 0,
+        "beatLock": 4
       }
     },
     {
       "kind": "map",
-      "of": 3,
+      "of": 57,
       "range": [
         0,
         1
@@ -87,25 +413,25 @@
     },
     {
       "kind": "map",
-      "of": 3,
+      "of": 57,
       "range": [
-        0.02,
-        0.514
+        0.51,
+        0.915
       ]
     },
     {
       "kind": "source",
-      "source": "motion:energy",
+      "source": "dancer:aist-waack/hands",
       "feel": {
-        "smooth": 0.43,
-        "punch": 0.46,
-        "threshold": 0.04,
+        "smooth": 0.34,
+        "punch": 0.24,
+        "threshold": 0,
         "beatLock": 0
       }
     },
     {
       "kind": "map",
-      "of": 6,
+      "of": 60,
       "range": [
         0,
         1
@@ -113,52 +439,67 @@
     },
     {
       "kind": "map",
-      "of": 6,
+      "of": 60,
       "range": [
-        2.955,
-        6.769
+        0.475,
+        1.107
+      ]
+    },
+    {
+      "kind": "source",
+      "source": "dancer:aist-waack/kick",
+      "feel": {
+        "smooth": 0.34,
+        "punch": 0.24,
+        "threshold": 0,
+        "beatLock": 0
+      }
+    },
+    {
+      "kind": "map",
+      "of": 63,
+      "range": [
+        0,
+        1
       ]
     },
     {
       "kind": "map",
-      "of": 6,
+      "of": 63,
       "range": [
-        0.346,
-        0.919
+        0,
+        1.963
       ]
     }
   ],
   "stage": {
     "camera": {
-      "orbit": 0.2,
-      "distance": 4.2,
-      "height": 0.35,
+      "orbit": -0.121,
+      "distance": 4.055,
+      "height": 0.339,
       "target": [
         0,
-        1.1,
+        0.9,
         0
       ],
-      "lens": 40,
-      "focus": {
-        "$sig": 8
-      },
-      "fStop": 3.2,
-      "orbitSpeed": 0.08
+      "lens": 42,
+      "focus": 3.8,
+      "fStop": 2.8
     },
     "lights": [
       {
         "position": [
-          -2.2,
-          4.2,
-          2.4
+          -1.2,
+          4.204,
+          1.452
         ],
         "color": [
           1,
-          0.8751375823652049,
-          0.6661169687758508
+          0.7667436168621613,
+          0.6800203421720954
         ],
-        "intensity": 1600,
-        "angle": 0.47
+        "intensity": 926.796,
+        "angle": 0.437
       },
       {
         "position": [
@@ -167,43 +508,76 @@
           -2.3
         ],
         "color": [
-          0.3111804990579844,
-          0.5234431552143247,
+          0.1904628788224093,
+          0.7226724536002546,
           1
         ],
-        "intensity": 1800,
+        "intensity": 1907.389,
         "angle": 0.47
       }
     ],
-    "surfaces": [
+    "lenses": [
       {
-        "shape": "plane",
+        "style": "droplet",
+        "radius": 0.47,
+        "thickness": 1.18,
+        "warp": 0,
+        "warpFreq": 2.26,
+        "warpSpeed": 1.1,
+        "erode": 0,
+        "spin": 0.09,
+        "twist": 1.2,
+        "ior": 1.5,
+        "dispersion": 0.045,
+        "frost": 0.018,
+        "tint": [
+          0.8751,
+          0.9406,
+          1
+        ],
+        "tintAmount": 0.18,
+        "backdrop": "black",
         "position": [
-          0,
-          0,
-          0
+          -0.85,
+          -0.1,
+          0.76
         ],
-        "scale": [
-          24,
-          1,
-          24
+        "turn": 3,
+        "pitch": 2,
+        "roll": 0,
+        "scale": 0.87
+      },
+      {
+        "style": "pill",
+        "radius": 0.6,
+        "thickness": 0.88,
+        "warp": {
+          "$sig": 59
+        },
+        "warpFreq": 2.34,
+        "warpSpeed": 0.6,
+        "erode": 0,
+        "spin": -0.22,
+        "twist": 1.2,
+        "ior": 1.66,
+        "dispersion": 0.031,
+        "frost": 0.018,
+        "tint": [
+          0.2674,
+          0.687,
+          1
         ],
-        "spin": 0,
-        "material": {
-          "albedo": [
-            0.0017,
-            0.002,
-            0.0033
-          ],
-          "metallic": {
-            "$sig": 2
-          },
-          "roughness": {
-            "$sig": 5
-          },
-          "clearcoat": 0.95,
-          "glow": 0
-        }
+        "tintAmount": 0.2,
+        "backdrop": "black",
+        "position": [
+          0.85,
+          0.04,
+          0.81
+        ],
+        "turn": 0,
+        "pitch": -6,
+        "roll": 0,
+        "scale": 0.78
       }
     ],
     "goo": {
@@ -250,16 +624,18 @@
       "floor": true,
       "swirl": 0.6,
       "swirlScale": 1.6,
-      "count": 72,
+      "count": 54,
       "sizeMin": 0.05,
       "sizeMax": 0.22,
-      "spread": 1.1,
+      "spread": 1.2687329169362784,
       "flow": 1.2,
       "flowScale": 1.3,
       "speed": 1,
       "cohesion": 0.9,
       "merge": 0.12,
-      "stretch": 0.5,
+      "stretch": {
+        "$sig": 62
+      },
       "wobble": 0.6,
       "gravity": 0,
       "drag": 0.9,
@@ -273,9 +649,7 @@
       "seed": 7,
       "flatten": 0,
       "beads": 0,
-      "beadMetal": {
-        "$sig": 9
-      },
+      "beadMetal": 0.5,
       "backdrop": 1,
       "tip": 0.12,
       "beadSize": 1.3,
@@ -285,53 +659,53 @@
       "centreHeight": -0.1,
       "centreSpin": 0,
       "centreReact": 0.8,
-      "centreGlow": 0
+      "centreGlow": {
+        "$sig": 65
+      }
     },
     "post": {
       "passes": [
         {
           "kind": "feedback",
           "params": [
-            0.9141185407806187,
-            0.20867286905646326,
-            0.15400964375585316,
-            0.6687329169362783,
-            -0.24258376462385056,
-            0
+            0.9654768384527415,
+            -0.12493456449359655,
+            -0.2970575303770602,
+            0.7113552737981081,
+            -0.11882172846235334,
+            1
           ],
-          "mix": 0.8823794041294604
+          "mix": 0.9323625033721328
         },
         {
           "kind": "warp",
           "params": [
             3,
-            0.47716355938464405,
-            2.2658797218464315,
-            0.5980041087605059,
-            4
+            0.6749100940302015,
+            2.120639067143202,
+            0.9633773611858487,
+            6
           ],
-          "mix": 0.7248923772014677
+          "mix": 0.6197354823350906
         },
         {
-          "kind": "feedback",
+          "kind": "warp",
           "params": [
-            0.9062879197951406,
-            -0.07824019655585289,
-            -0.10777708170935511,
-            0.46364196427166465,
-            0.07080955551937222,
-            1
+            4,
+            0.8130624691024424,
+            1.7917449274100363,
+            0.6306465470697731,
+            4
           ],
-          "mix": 0.934172272705473
+          "mix": 0.6371528228744864
         }
-      ],
-      "picture": "fft"
+      ]
     },
     "fog": {
-      "density": 0.008
+      "density": 0.02
     },
     "optics": {
-      "bloom": 0.07,
+      "bloom": 0.037,
       "exposure": 1
     }
   }

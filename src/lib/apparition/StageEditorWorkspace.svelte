@@ -19,8 +19,10 @@
   import StageObjects from './StageObjects.svelte';
   import StageLighting from './StageLighting.svelte';
   import StageViewportOverlay from './StageViewportOverlay.svelte';
+  import SpecterCreatorWorkspace from './SpecterCreatorWorkspace.svelte';
   import { openStudio } from './actions';
-  import { STAGE_SHADER_ID, stageInstances, type StageInstance } from '../forge/apparitionStage';
+  import { STAGE_SHADER_ID, cannotAdd, stageInstances, writeInstances, type StageInstance } from '../forge/apparitionStage';
+  import { freeSpot } from './stageEdit';
   import { getShaderDef } from '../renderer/gpuShaderCatalog';
   import {
     STAGE_CAMERA_PRESETS,
@@ -32,7 +34,13 @@
   import { stageWorldCamera } from './stageProjection';
   import { isStageExactLoop, stageNonExactSystems } from '../recording/loopCapability';
   import { requestPerfectLoopExport } from '../recording/perfectLoop';
-  import { closeStageEditor, stageGizmoKind } from './stageSelection';
+  import {
+    DEFAULT_STAGE_CAMERA_RESET,
+    closeStageEditor,
+    selectStageInstance,
+    stageEditorInitialMode,
+    stageGizmoKind,
+  } from './stageSelection';
 
   interface Props {
     layerId: string;
@@ -56,10 +64,16 @@
     Math.max(0.25, Number($settings.output?.width || 1920) / Math.max(1, Number($settings.output?.height || 1080))),
   );
 
+  let workspaceMode = $state<'stage' | 'creator'>(get(stageEditorInitialMode));
   let showGrid = $state(true);
   let showHandles = $state(true);
   let showGizmo = $state(true);
   let inspectorTab = $state<'auto' | 'camera'>('auto');
+
+  // Auto-open the Camera & Lens inspector tab whenever the user picks Camera in the 3D gizmo.
+  $effect(() => {
+    if (activeKind === 'camera') inspectorTab = 'camera';
+  });
 
   // Keep the selected layer synced so Object3DTransformGizmo drives this Stage.
   $effect(() => {
@@ -120,7 +134,7 @@
   });
 
   $effect(() => {
-    if (!nativePreview || !hole) return;
+    if (!nativePreview || !hole || workspaceMode !== 'stage') return;
     const el = hole;
     previousHost = get(nativePreviewHostEl);
     nativePreviewClaim.set('stage-editor');
@@ -164,6 +178,27 @@
     recordDiscreteAction();
   }
 
+  function addCreatedSpecterToStage(shaderId: string, label: string) {
+    const existing = stageInstances(params);
+    if (!cannotAdd(existing, shaderId)) {
+      const id = `obj-${Date.now().toString(36)}`;
+      const next: StageInstance[] = [
+        ...existing,
+        {
+          id,
+          system: shaderId,
+          label,
+          params: {},
+          place: { position: freeSpot(existing), turn: 0, scale: 1 },
+        },
+      ];
+      project.updateGPULayerParams(layerId, writeInstances(next));
+      selectStageInstance(layerId, id);
+      recordDiscreteAction();
+    }
+    workspaceMode = 'stage';
+  }
+
   function onKeydown(e: KeyboardEvent) {
     const target = e.target as HTMLElement | null;
     if (target?.matches('input, textarea, select, [contenteditable="true"]')) return;
@@ -187,10 +222,24 @@
   <div class="stage-editor-app" use:portal role="dialog" aria-label="Apparition Stage 3D Editor">
     <header class="top-bar">
       <div class="brand">
-        <span class="badge">STAGE 3D</span>
+        <span class="badge">{workspaceMode === 'creator' ? 'CREATOR 3D' : 'STAGE 3D'}</span>
         <strong>{layer.name}</strong>
       </div>
 
+      <div class="bar-group" aria-label="3D editor mode">
+        <button
+          class:on={workspaceMode === 'stage'}
+          onclick={() => (workspaceMode = 'stage')}
+          title="Arrange Specters, Optical Lenses, Cinema Lights, and Camera in Stage 3D"
+        >Stage 3D</button>
+        <button
+          class:on={workspaceMode === 'creator'}
+          onclick={() => (workspaceMode = 'creator')}
+          title="Build new 3D Specters visually with Optical Lenses, Forms, Swarms, and Random Mode"
+        >Build Specter 3D</button>
+      </div>
+
+      {#if workspaceMode === 'stage'}
       <div class="bar-group" aria-label="Stage camera mode">
         <button
           class:on={cameraMode === 'single'}
@@ -236,10 +285,11 @@
         <button class:on={showHandles} onclick={() => (showHandles = !showHandles)} title="Toggle 3D light cones and object handles">Lights &amp; Handles</button>
         <button class:on={showGizmo} onclick={() => (showGizmo = !showGizmo)} title="Toggle 3D transform gizmo">Gizmo</button>
       </div>
+      {/if}
 
       <span class="spacer"></span>
 
-      {#if isDesktopApp}
+      {#if workspaceMode === 'stage' && isDesktopApp}
         <button
           class="studio-btn loop-btn"
           disabled={!exactLoopReady}
@@ -254,11 +304,18 @@
       <button
         class="studio-btn"
         onclick={() => { closeStageEditor(); openStudio(); }}
-        title="Open Apparition Studio to build a custom Specter"
-      >Build Specter…</button>
+        title="Open the Apparition Node Editor"
+      >Node Editor…</button>
       <button class="done-btn" onclick={closeStageEditor} title="Return to Mapping (Esc)">Done</button>
     </header>
 
+    {#if workspaceMode === 'creator'}
+      <SpecterCreatorWorkspace
+        onAddToStage={addCreatedSpecterToStage}
+        onBackToStage={() => (workspaceMode = 'stage')}
+        onClose={closeStageEditor}
+      />
+    {:else}
     <div class="workspace-body">
       <aside class="rail left-rail" aria-label="Stage scene outliner">
         <StageObjects {layerId} {params} setParam={(k, v) => setStageParam(k, v, true)} inStageEditor />
@@ -295,7 +352,7 @@
             Lighting &amp; Atmosphere {activeKind === 'light' ? '●' : ''}
           </button>
           <button class:on={inspectorTab === 'camera'} onclick={() => (inspectorTab = 'camera')}>
-            Camera &amp; Lens
+            Camera &amp; Lens {activeKind === 'camera' ? '●' : ''}
           </button>
         </div>
 
@@ -304,6 +361,14 @@
         {:else}
           <section class="cam-panel">
             <span class="sub">Cinema camera &amp; lens presets</span>
+            <button
+              class="cam-preset-btn"
+              onclick={() => {
+                project.updateGPULayerParams(layerId, { ...DEFAULT_STAGE_CAMERA_RESET });
+                recordDiscreteAction();
+              }}
+              title="Reset camera position, target, orbit, roll, and focal length"
+            >⌖ Reset Camera Position &amp; Target</button>
             <div class="cam-presets">
               {#each STAGE_CAMERA_PRESETS as p (p.id)}
                 <button
@@ -499,6 +564,7 @@
         {/if}
       </aside>
     </div>
+    {/if}
   </div>
 {/if}
 

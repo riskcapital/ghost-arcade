@@ -13,7 +13,7 @@
  */
 import { POUR_SETTINGS } from '../schema';
 import { ENVIRONMENT_ROOMS } from '$lib/forge/environmentRooms';
-import type { AreaLightDecl, ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
+import type { AreaLightDecl, ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LensDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
 import { CLOTH_FABRIC_OPTIONS, apparitionControls, clothFinish, type ClothFabric, type ClothWeave } from '../../forge/apparitionLook';
 import { THEATRICAL_GELS } from '../../forge/colorScience';
 import { CINEMA_LIGHTING_RIGS, getLightingRig } from '../../forge/lightingRigs';
@@ -144,6 +144,7 @@ export interface NodeDef {
   bus?: true;
   material?(c: EmitContext): MeshMaterial;
   glass?(c: EmitContext): GlassDecl;
+  lens?(c: EmitContext): LensDecl;
   matter?(c: EmitContext): MatterDecl;
   cloth?(c: EmitContext): ClothDecl;
   surface?(c: EmitContext): SurfaceDecl;
@@ -976,6 +977,64 @@ const looks: NodeDef[] = [
     field: () => 'glassField(v)',
   },
   {
+    type: 'crownLens', label: 'Optical Lens', family: 'form',
+    description: 'Volumetric crown-glass optical lens (Chrono Orrery family). Add multiple independent lenses with 7 optical cuts, live 4D curl warp, prism dispersion, and full 3D placement.',
+    inputs: [], outputs: [{ key: 'out', label: 'Optical Lens', type: 'lens' }],
+    params: [
+      select('style', 'Lens style', [
+        ['biconvex', 'Crown Biconvex'],
+        ['concave', 'Gravity Meniscus'],
+        ['toric', 'Halo Torus'],
+        ['prism', 'Twisted Prism'],
+        ['droplet', 'Droplet Cluster'],
+        ['pill', 'Anamorphic Rod'],
+        ['eye', 'Compound Eye'],
+      ], 'biconvex'),
+      num('radius', 'Lens radius', 0.25, 1.35, 0.58),
+      num('thickness', 'Thickness', 0.35, 2.0, 1.0),
+      num('warp', 'Surface warp', 0, 1, 0.14),
+      num('warpFreq', 'Warp detail', 0.5, 6.0, 2.2, 0.05),
+      num('warpSpeed', 'Warp speed', 0, 2.5, 0.55, 0.05),
+      num('erode', 'Hammered relief', 0, 0.45, 0),
+      num('spin', 'Spin', -3, 3, 0.2, 0.05),
+      num('twist', 'Prism twist', -4, 4, 1.2, 0.05),
+      num('ior', 'Refraction (IOR)', 1.04, 2.25, 1.56),
+      num('dispersion', 'Prism rainbow', 0, 0.12, 0.036, 0.002),
+      num('frost', 'Frost', 0, 0.55, 0.02, 0.005),
+      color('tint', 'Glass tint', [236, 245, 255]),
+      num('tintAmount', 'Tint strength', 0, 1, 0.14),
+      num('x', 'Pos X (m)', -5, 5, 0),
+      num('y', 'Pos Y (m)', -2, 4, 0),
+      num('z', 'Pos Z (m)', -5, 5, 0),
+      num('turn', 'Turn (°)', -180, 180, 0, 1),
+      num('pitch', 'Pitch (°)', -180, 180, 0, 1),
+      num('roll', 'Roll (°)', -180, 180, 0, 1),
+      num('scale', 'Scale', 0.2, 3.0, 1.0),
+    ],
+    lens: (c) => ({
+      style: String(c.v('style')) as LensDecl['style'],
+      radius: c.m('radius'),
+      thickness: c.m('thickness'),
+      warp: c.m('warp'),
+      warpFreq: c.m('warpFreq'),
+      warpSpeed: c.m('warpSpeed'),
+      erode: c.m('erode'),
+      spin: c.m('spin'),
+      twist: c.m('twist'),
+      ior: c.m('ior'),
+      dispersion: c.m('dispersion'),
+      frost: c.m('frost'),
+      tint: c.mc('tint') as never,
+      tintAmount: c.m('tintAmount'),
+      backdrop: 'black',
+      position: [Number(c.v('x')), Number(c.v('y')), Number(c.v('z'))],
+      turn: Number(c.v('turn')),
+      pitch: Number(c.v('pitch')),
+      roll: Number(c.v('roll')),
+      scale: Number(c.v('scale')),
+    }),
+  },
+  {
     type: 'matterSystem', label: 'Liquid / Morph Matter', family: 'look',
     description: 'MLS-MPM liquid pours (molten gold, viscous ink, gold over glass) or morphing dispersive glass. Connect to Matter on Output.',
     inputs: [], outputs: [{ key: 'out', label: 'Matter', type: 'matter' }],
@@ -1445,7 +1504,7 @@ const output: NodeDef = {
   inputs: [
     { key: 'meshA', label: 'Mesh 1', type: 'geo' }, { key: 'materialA', label: 'Material 1', type: 'material' },
     { key: 'meshB', label: 'Mesh 2', type: 'geo' }, { key: 'materialB', label: 'Material 2', type: 'material' },
-    { key: 'glass', label: 'Glass', type: 'glass' }, { key: 'matter', label: 'Matter', type: 'matter' },
+    { key: 'glass', label: 'Glass', type: 'glass' }, { key: 'lenses', label: 'Optical Lenses', type: 'lens', multi: true }, { key: 'matter', label: 'Matter', type: 'matter' },
     { key: 'cloth', label: 'Cloth', type: 'cloth', multi: true },
     { key: 'surfaces', label: 'Stage', type: 'surface', multi: true },
     { key: 'particles', label: 'Swarm', type: 'particles' },

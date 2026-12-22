@@ -22,15 +22,22 @@
   } from '../forge/stageLighting';
   import { stageCameraBasis, stageWorldCamera } from '../apparition/stageProjection';
   import {
+    DEFAULT_STAGE_CAMERA_RESET,
     clampStagePlacePatch,
+    moveStageCameraInCameraSpace,
     resolveStageLightSelection,
     resolveStageSelection,
+    rotateStageCamera,
     rotateStagePlaceInCameraSpace,
+    selectStageCamera,
     selectStageInstance,
     selectStageLight,
+    stageCameraSnapshot,
     stageGizmoKind,
     stageLightSelection,
     stageSelection,
+    zoomStageCameraLens,
+    type StageCameraSnapshot,
   } from '../apparition/stageSelection';
   import { getShaderDef } from '../renderer/gpuShaderCatalog';
   import type { Model3DContent, SplatContent, SVGContent } from '../types';
@@ -59,6 +66,7 @@
     orbitX: number;
     orbitY: number;
     stageStartLight?: StageLight;
+    stageStartCam?: StageCameraSnapshot;
     stageCamBasis?: { right: [number, number, number]; up: [number, number, number]; forward: [number, number, number] };
   };
 
@@ -78,13 +86,18 @@
   $: stageLightsList = isStage && stageParams && stageLightingModeOf(stageParams) !== 'specters'
     ? stageLightsOf(stageParams)
     : [];
-  $: activeGizmoKind = isStage && layer && $stageGizmoKind[layer.id] === 'light' && stageLightsList.length > 0
-    ? 'light'
+  $: activeGizmoKind = isStage && layer
+    ? $stageGizmoKind[layer.id] === 'camera'
+      ? 'camera'
+      : $stageGizmoKind[layer.id] === 'light' && stageLightsList.length > 0
+        ? 'light'
+        : 'object'
     : 'object';
   $: stageActive = isStage && layer ? resolveStageSelection(stageList, $stageSelection[layer.id]) : null;
   $: stagePickedLight = isStage && layer ? resolveStageLightSelection(stageLightsList, $stageLightSelection[layer.id]) : null;
   $: stageActiveLight = isStage && layer && activeGizmoKind === 'light' ? stagePickedLight : null;
   $: isStageLight = isStage && !!stageActiveLight;
+  $: isStageCamera = isStage && activeGizmoKind === 'camera';
   $: if (!isStage) openStageMenu = null;
   // Splat "Enable orbit controls": an Orbit mode that turns the camera
   // around the splat (drag) and moves it in and out (wheel).
@@ -101,13 +114,15 @@
       ? layer.model3dContent
       : layer?.type === 'svg' && layer.svgContent
         ? svgAsTransform(layer.svgContent)
-        : stageActiveLight
-          ? stageLightAsGizmoTransform(stageActiveLight)
-          : stageActive
-            ? stageAsTransform(stageActive.place)
-            : inkParams
-              ? inkAsTransform(inkParams)
-              : null;
+        : isStageCamera && stageParams
+          ? stageCamAsTransform(stageParams)
+          : stageActiveLight
+            ? stageLightAsGizmoTransform(stageActiveLight)
+            : stageActive
+              ? stageAsTransform(stageActive.place)
+              : inkParams
+                ? inkAsTransform(inkParams)
+                : null;
   // A Glass & Liquid ink layer pouring over a model or logo: the gizmo
   // places that (its Move X / Height / Move Z, Tilt / Turn / Roll, Size).
   $: inkParams = layer && hasShaderContent(layer.type)
@@ -142,6 +157,19 @@
       rotationY: place.turn ?? 0,
       rotationZ: place.roll ?? 0,
       scaleUniform: place.scale ?? 1,
+    };
+  }
+
+  function stageCamAsTransform(p: Record<string, unknown>) {
+    const c = stageCameraSnapshot(p);
+    return {
+      positionX: c.targetX,
+      positionY: c.targetY,
+      positionZ: c.distance,
+      rotationX: c.height,
+      rotationY: (c.orbit * 180) / Math.PI,
+      rotationZ: c.roll,
+      scaleUniform: c.lens / 35,
     };
   }
 
@@ -268,6 +296,20 @@
     event.preventDefault();
     event.stopPropagation();
     if (!content) return;
+    if (isStageCamera && layer && stageParams) {
+      const snap = stageCameraSnapshot(stageParams);
+      const patch =
+        rotationAxis === 'y'
+          ? rotateStageCamera(snap, { yawRad: (degrees * Math.PI) / 180 })
+          : rotationAxis === 'x'
+            ? rotateStageCamera(snap, { elevM: degrees * 0.025 })
+            : rotateStageCamera(snap, { rollDeg: degrees });
+      project.updateGPULayerParams(layer.id, patch);
+      mode = 'rotate';
+      axis = rotationAxis;
+      recordDiscreteAction();
+      return;
+    }
     const key = rotationAxis === 'x' ? 'rotationX' : rotationAxis === 'y' ? 'rotationY' : 'rotationZ';
     const current = Number.isFinite(content[key]) ? content[key] : 0;
     updateTransform({ [key]: current + degrees });
@@ -302,6 +344,7 @@
       orbitX: layer.type === 'splat' ? Number(layer.splatContent?.cameraOrbitX ?? 0) : 0,
       orbitY: layer.type === 'splat' ? Number(layer.splatContent?.cameraOrbitY ?? 0) : 0,
       ...(isStage && stageParams ? { stageCamBasis: stageCameraBasis(stageWorldCamera(stageParams)) } : {}),
+      ...(isStageCamera && stageParams ? { stageStartCam: stageCameraSnapshot(stageParams) } : {}),
       ...(isStageLight && stageActiveLight ? { stageStartLight: JSON.parse(JSON.stringify(stageActiveLight)) as StageLight } : {}),
     };
     dragMoved = false;
@@ -336,7 +379,20 @@
 
     if (mode === 'move') {
       const unitsPerPixel = 1 / positionScale;
-      if (drag.axis === 'x') {
+      if (isStageCamera && drag.stageStartCam && drag.stageCamBasis && layer) {
+        const patch =
+          drag.axis === 'x'
+            ? moveStageCameraInCameraSpace(drag.stageStartCam, drag.stageCamBasis, { rightM: -dx * unitsPerPixel })
+            : drag.axis === 'y'
+              ? moveStageCameraInCameraSpace(drag.stageStartCam, drag.stageCamBasis, { upM: dy * unitsPerPixel })
+              : drag.axis === 'z'
+                ? moveStageCameraInCameraSpace(drag.stageStartCam, drag.stageCamBasis, { dollyM: -dy * unitsPerPixel * 1.4 })
+                : moveStageCameraInCameraSpace(drag.stageStartCam, drag.stageCamBasis, {
+                    rightM: -dx * unitsPerPixel,
+                    upM: dy * unitsPerPixel,
+                  });
+        if (Object.keys(patch).length > 0) project.updateGPULayerParams(layer.id, patch);
+      } else if (drag.axis === 'x') {
         updateTransform({ positionX: drag.positionX + dx * unitsPerPixel });
       } else if (drag.axis === 'y') {
         updateTransform({ positionY: drag.positionY - dy * unitsPerPixel });
@@ -349,7 +405,21 @@
         });
       }
     } else if (mode === 'rotate') {
-      if (isStageLight && drag.stageStartLight && drag.stageCamBasis && stageParams && layer) {
+      if (isStageCamera && drag.stageStartCam && layer) {
+        let patch: Record<string, number>;
+        if (drag.axis === 'x') {
+          patch = rotateStageCamera(drag.stageStartCam, { elevM: dy * 0.015 });
+        } else if (drag.axis === 'y') {
+          patch = rotateStageCamera(drag.stageStartCam, { yawRad: dx * 0.008 });
+        } else if (drag.axis === 'z') {
+          const angle = Math.atan2(event.clientY - drag.centerClientY, event.clientX - drag.centerClientX);
+          const cwDeg = ((angle - drag.startAngle) * 180) / Math.PI;
+          patch = rotateStageCamera(drag.stageStartCam, { rollDeg: cwDeg });
+        } else {
+          patch = rotateStageCamera(drag.stageStartCam, { yawRad: dx * 0.008, elevM: dy * 0.015 });
+        }
+        if (Object.keys(patch).length > 0) project.updateGPULayerParams(layer.id, patch);
+      } else if (isStageLight && drag.stageStartLight && drag.stageCamBasis && stageParams && layer) {
         // Camera-space beam aiming: drag right -> beam moves right, drag down -> beam moves down,
         // drag clockwise on blue ring -> rolls area light clockwise (never inverted from any angle).
         const sens = 0.008;
@@ -408,9 +478,13 @@
       }
     } else {
       const distance = dx - dy;
-      updateTransform({
-        scaleUniform: Math.max(0.02, Math.min(50, drag.scaleUniform * Math.exp(distance * 0.008))),
-      });
+      if (isStageCamera && drag.stageStartCam && layer) {
+        project.updateGPULayerParams(layer.id, zoomStageCameraLens(drag.stageStartCam.lens, Math.exp(distance * 0.006)));
+      } else {
+        updateTransform({
+          scaleUniform: Math.max(0.02, Math.min(50, drag.scaleUniform * Math.exp(distance * 0.008))),
+        });
+      }
     }
   }
 
@@ -483,6 +557,11 @@
     event.preventDefault();
     event.stopPropagation();
     if (!layer) return;
+    if (isStageCamera) {
+      project.updateGPULayerParams(layer.id, { ...DEFAULT_STAGE_CAMERA_RESET });
+      recordDiscreteAction();
+      return;
+    }
     if (isStageLight && stageActiveLight && stageParams) {
       const nextLights = stageLightsOf(stageParams).map((l) =>
         l.id === stageActiveLight.id
@@ -582,11 +661,13 @@
     class="object-gizmo"
     class:dragging={!!drag}
     style="left: {centerX}px; top: {centerY}px; --gizmo-scale: {displayScale};"
-    aria-label={isStageLight && stageActiveLight
-      ? `Stage light transform: ${stageActiveLight.label}`
-      : isStage && stageActive
-        ? `Stage transform: ${stageLabel(stageActive)}`
-        : '3D object transform'}
+    aria-label={isStageCamera
+      ? 'Stage camera transform'
+      : isStageLight && stageActiveLight
+        ? `Stage light transform: ${stageActiveLight.label}`
+        : isStage && stageActive
+          ? `Stage transform: ${stageLabel(stageActive)}`
+          : '3D object transform'}
   >
     {#if isStage && (stageList.length > 0 || stageLightsList.length > 0)}
       <div class="stage-strip" role="group" aria-label="Stage object or light to transform">
@@ -680,6 +761,20 @@
             {/if}
           </div>
         {/if}
+
+        <button
+          class="stage-dd-trigger"
+          class:active={activeGizmoKind === 'camera'}
+          on:pointerdown|stopPropagation
+          on:click|stopPropagation={() => {
+            openStageMenu = null;
+            selectStageCamera(layer.id);
+          }}
+          title="Move, orbit, roll, or zoom the Stage Camera with the 3D gizmo"
+        >
+          <span class="stage-idx" aria-hidden="true">◎</span>
+          <span class="stage-name">Camera</span>
+        </button>
       </div>
     {/if}
     <div class="mode-strip">
@@ -695,17 +790,17 @@
         class:active={mode === 'rotate'}
         on:pointerdown|stopPropagation
         on:click|stopPropagation={() => selectMode('rotate')}
-        title={isStageLight ? 'Aim light beam (E)' : 'Rotate object (E)'}
-        aria-label={isStageLight ? 'Aim light' : 'Rotate object'}
+        title={isStageCamera ? 'Orbit or roll camera (E)' : isStageLight ? 'Aim light beam (E)' : 'Rotate object (E)'}
+        aria-label={isStageCamera ? 'Rotate camera' : isStageLight ? 'Aim light' : 'Rotate object'}
         ><span class="tool-icon" aria-hidden="true">↻</span><span>{isStageLight ? 'Aim' : 'Rotate'}</span><kbd>E</kbd></button
       >
       <button
         class:active={mode === 'scale'}
         on:pointerdown|stopPropagation
         on:click|stopPropagation={() => selectMode('scale')}
-        title={isStageLight ? (stageActiveLight?.kind === 'spot' ? 'Widen or narrow spot cone (S)' : 'Resize area light (S)') : 'Scale object (S)'}
-        aria-label={isStageLight ? 'Resize light beam' : 'Scale object'}
-        ><span class="tool-icon" aria-hidden="true">↗</span><span>{isStageLight ? (stageActiveLight?.kind === 'spot' ? 'Cone' : 'Size') : 'Scale'}</span><kbd>S</kbd></button
+        title={isStageCamera ? 'Zoom camera focal length (S)' : isStageLight ? (stageActiveLight?.kind === 'spot' ? 'Widen or narrow spot cone (S)' : 'Resize area light (S)') : 'Scale object (S)'}
+        aria-label={isStageCamera ? 'Zoom camera lens' : isStageLight ? 'Resize light beam' : 'Scale object'}
+        ><span class="tool-icon" aria-hidden="true">↗</span><span>{isStageCamera ? 'Lens' : isStageLight ? (stageActiveLight?.kind === 'spot' ? 'Cone' : 'Size') : 'Scale'}</span><kbd>S</kbd></button
       >
       {#if canOrbit}
         <button

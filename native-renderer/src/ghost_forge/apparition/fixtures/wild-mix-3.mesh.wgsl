@@ -3,29 +3,87 @@
 struct StrandState { p: vec3f, root: vec3f, dir: vec3f, radius: f32, glow: vec3f, flat: f32 };
 struct BlockState { center: vec3f, size: vec3f, rotation: vec3f, glow: vec3f, root: vec3f };
 
-fn mesh0(index: u32) -> BlockState {
-    let strip = index;
-    let t = 0.0;
-    var b = BlockState(vec3f(0.0, 1.0, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0), vec3f(0.0));
-    // Fault Slabs (relic)
+fn mesh0(strip: u32, t: f32) -> StrandState {
+    var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(0.0), 0.0);
+    // Peeling Foils (foils)
     {
-    let lanes = 9u;
-    let rings = max(1.0, ceil(f32(u.stripCount) / f32(lanes)));
-    let ri = f32(index / lanes);
-    let h = (ri + 0.5) / rings;
-    let shift = 0.7 * select(0.0, 0.5, (index / lanes) % 2u == 1u) + 0.15 * hashU(index / lanes + 40u);
-    let a = (f32(index % lanes) + shift) / f32(lanes) * TAU;
-    let r = 0.26 * (1.0 - 0.7 * h);
-    let ringH = 1.15 / rings;
-    b.center = vec3f(cos(a) * r, 0.08 + (ri + 0.5) * ringH, sin(a) * r);
-    b.size = vec3f(TAU * r / f32(lanes) * (1.0 - 0.006), ringH * (1.0 - 0.006), 0.08);
-    b.rotation = vec3f(0.0, 1.5707963 - a, 0.0);
-    b.root = b.center;
+    let k = f32(strip);
+    let n = max(f32(u.stripCount), 1.0);
+    let y0 = 1.0 - 2.0 * (k + 0.5) / n;
+    let ring = sqrt(max(0.0, 1.0 - y0 * y0));
+    let a = k * 2.39996323;
+    let normal = vec3f(cos(a) * ring, y0, sin(a) * ring);
+    let fam = f32(strip % max(1u, u32(4.0)));
+    let side = normalize(cross(normal, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4, 0.0, 0.0));
+    let yaw = (fam / max(1.0, 4.0) - 0.5) * 1.4;
+    let along = rotY(side, yaw);
+    let bendA = 0.121 * t * t * (0.7 + 0.6 * hashU(strip + 9u));
+    s.dir = normalize(normal * cos(bendA) + along * sin(bendA));
+    s.root = vec3f(0.0, 0.9, 0.0) + normal * 0.48;
+    s.p = s.root + (normal * t * (1.0 - 0.3 * abs(bendA)) + along * 0.45 * bendA * t) * 1.182;
+    let wire = hashU(strip + 31u) < sig(2u);
+    s.radius = select(14.0 * 0.001 * pow(sin(PI * clamp(t, 0.02, 0.98)), 0.5), 0.0012, wire);
+    s.flat = select(1.0, 0.0, wire);
+    if (hashU(strip + 77u) < 0.077) { s.glow += vec3f(1.0, 0.4098, 0.0415) * 0.8; }
     }
-    return b;
+    // Curl Noise Flow (curl)
+    {
+    s.p += curl3(s.p * 1.427 + vec3f(0.0, u.phase * 0.204, 0.0)) * (u.audio.y * 1.0) * t;
+    }
+    // Kick Burst (burst)
+    {
+    s.p += s.dir * kick() * 0.066 * t;
+    }
+    // Inner Reveal Glow (pulse)
+    {
+    s.glow += vec3f(1.0, 0.4098, 0.0415) * exp(-abs(t - fract(u.phase * 0.196 + hashU(strip + 3u))) * 14.0) * 0.405;
+    }
+    return s;
 }
 
-fn block(index: u32) -> Block {
-    let b = mesh0(index);
-    return Block(b.center, b.size, b.rotation, b.glow);
+fn mesh1(strip: u32, t: f32) -> StrandState {
+    var s = StrandState(vec3f(0.0), vec3f(0.0), vec3f(0.0, 1.0, 0.0), 0.003, vec3f(0.0), 0.0);
+    // Arch Strings (b_strings)
+    {
+    let banks = max(1u, u32(2.0));
+    let perBank = max(1u, u.stripCount / banks);
+    let b = f32(strip % banks);
+    let i = f32(strip / banks);
+    let x = (i / max(1.0, f32(perBank) - 1.0) - 0.5) * 2.855;
+    let z = (b - (f32(banks) - 1.0) * 0.5) * 0.115;
+    let top = 1.976 - 0.375 * x * x;
+    s.root = vec3f(x, 0.05, z);
+    s.dir = vec3f(0.0, 1.0, 0.0);
+    s.p = mix(s.root, vec3f(x, top, z), t) + vec3f(0.0, 0.0, sig(5u) * sin(PI * t));
+    s.radius = 1.584 * 0.001;
+    }
+    // Pluck (b_pluck)
+    {
+    let side = normalize(cross(s.dir, vec3f(0.0, 0.0, 1.0)) + vec3f(1e-4, 0.0, 0.0));
+    let hit = max(kick(), 0.0) * sig(6u) * (0.6 + 0.4 * hashU(strip + 61u));
+    s.p += side * sin(round(1.0) * PI * t) * sin(u.time * 16.229 + f32(strip)) * hit * 0.059;
+    s.glow += vec3f(0.9, 0.75, 0.5) * hit * 0.08 * sin(PI * t);
+    }
+    // Standing-Wave Harmonics (b_ring)
+    {
+    let side = normalize(cross(s.dir, vec3f(0.0, 0.0, 1.0)) + vec3f(1e-4, 0.0, 0.0));
+    s.p += side * sin(round(2.0) * PI * t) * sin(u.phase * 1.267 + f32(strip) * 0.37) * 0.022;
+    }
+    // Inner Reveal Glow (b_pulse)
+    {
+    s.glow += vec3f(1.0, 0.4098, 0.0415) * exp(-abs(t - fract(u.phase * 0.484 + hashU(strip + 3u))) * 35.0) * sig(9u);
+    }
+    // Move / Scale / Turn (b_place)
+    {
+    s.p = rotY(s.p * 0.358, 0.0) + vec3f(-1.359, -0.087, -1.071);
+    s.root = rotY(s.root * 0.358, 0.0) + vec3f(-1.359, -0.087, -1.071);
+    s.radius *= 0.358;
+    }
+    return s;
+}
+
+fn weave(strip: u32, t: f32) -> Strand {
+    var s = mesh0(strip, t);
+    if (u.meshIndex == 1u) { s = mesh1(strip, t); }
+    return Strand(s.p, s.radius, s.glow, s.flat);
 }

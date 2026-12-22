@@ -43,7 +43,11 @@ export function stageWorldCamera(p: Record<string, unknown> = {}): StageCameraVi
   const orbit = num(p.orbit, 0.25, -3.14, 3.14);
   const distance = num(p.distance, 7.5, 2, 14);
   const height = num(p.height, 1.1, -1, 5);
-  const target: Vec3 = [0, 1, 0];
+  const target: Vec3 = [
+    num(p.cameraTargetX, 0, -8, 8),
+    num(p.cameraTargetY, 1, -3, 6),
+    num(p.cameraTargetZ, 0, -8, 8),
+  ];
   const at = (a: number, d: number): Vec3 => [
     target[0] + d * Math.sin(a),
     target[1] + height,

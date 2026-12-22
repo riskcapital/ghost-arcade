@@ -12,16 +12,23 @@ export const stageSelection = writable<Record<string, string | null>>({});
 /** Maps Stage layerId -> selected StageLight.id (or null). */
 export const stageLightSelection = writable<Record<string, string | null>>({});
 /** Which kind of Stage entity the 3D gizmo is currently driving per layer. */
-export const stageGizmoKind = writable<Record<string, 'object' | 'light'>>({});
+export const stageGizmoKind = writable<Record<string, 'object' | 'light' | 'camera'>>({});
 /** Layer ID currently open in the full-screen 3D Stage Editor workspace, or null. */
 export const stageEditorLayerId = writable<string | null>(null);
+/** Initial tab when opening the full-screen 3D Editor ('stage' or 'creator'). */
+export const stageEditorInitialMode = writable<'stage' | 'creator'>('stage');
 
-export function openStageEditor(layerId: string): void {
+export function openStageEditor(layerId: string, mode: 'stage' | 'creator' = 'stage'): void {
+  stageEditorInitialMode.set(mode);
   stageEditorLayerId.set(layerId);
 }
 
 export function closeStageEditor(): void {
   stageEditorLayerId.set(null);
+}
+
+export function selectStageCamera(layerId: string): void {
+  stageGizmoKind.update((map) => (map[layerId] === 'camera' ? map : { ...map, [layerId]: 'camera' }));
 }
 
 export function selectStageInstance(layerId: string, instanceId: string | null): void {
@@ -196,3 +203,88 @@ export function clampStagePlacePatch(
   if (updates.scaleUniform !== undefined) patch.scale = round(clamp(updates.scaleUniform, STAGE_SCALE_MIN, STAGE_SCALE_MAX));
   return patch;
 }
+
+export interface StageCameraSnapshot {
+  orbit: number;
+  distance: number;
+  height: number;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  roll: number;
+  lens: number;
+}
+
+export function stageCameraSnapshot(p: Record<string, unknown> = {}): StageCameraSnapshot {
+  const n = (v: unknown, fb: number, lo: number, hi: number) => {
+    const x = Number(v ?? fb);
+    return Number.isFinite(x) ? clamp(x, lo, hi) : fb;
+  };
+  return {
+    orbit: n(p.orbit, 0.25, -Math.PI, Math.PI),
+    distance: n(p.distance, 7.5, 2, 14),
+    height: n(p.height, 1.1, -1, 5),
+    targetX: n(p.cameraTargetX, 0, -8, 8),
+    targetY: n(p.cameraTargetY, 1, -3, 6),
+    targetZ: n(p.cameraTargetZ, 0, -8, 8),
+    roll: n(p.cameraRoll, 0, -360, 360),
+    lens: n(p.lens, 35, 18, 135),
+  };
+}
+
+/** Move the Stage camera in camera-aligned space: X trucks right/left, Y pedestals up/down, Z dollies in/out. */
+export function moveStageCameraInCameraSpace(
+  start: StageCameraSnapshot,
+  basis: CameraBasis,
+  delta: { rightM?: number; upM?: number; dollyM?: number },
+): Record<string, number> {
+  const rx = delta.rightM ?? 0;
+  const uy = delta.upM ?? 0;
+  const dz = delta.dollyM ?? 0;
+  const out: Record<string, number> = {};
+  if (rx !== 0 || uy !== 0) {
+    out.cameraTargetX = round(clamp(start.targetX + basis.right[0] * rx + basis.up[0] * uy, -8, 8));
+    out.cameraTargetY = round(clamp(start.targetY + basis.right[1] * rx + basis.up[1] * uy, -3, 6));
+    out.cameraTargetZ = round(clamp(start.targetZ + basis.right[2] * rx + basis.up[2] * uy, -8, 8));
+  }
+  if (dz !== 0) {
+    out.distance = round(clamp(start.distance - dz, 2, 14));
+  }
+  return out;
+}
+
+/** Rotate the Stage camera smoothly: yaw orbits horizontally, pitch raises/lowers height, roll tilts horizon. */
+export function rotateStageCamera(
+  start: StageCameraSnapshot,
+  delta: { yawRad?: number; elevM?: number; rollDeg?: number },
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (delta.yawRad) {
+    const raw = start.orbit - delta.yawRad;
+    const wrapped = ((((raw + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
+    out.orbit = round(wrapped);
+  }
+  if (delta.elevM) {
+    out.height = round(clamp(start.height + delta.elevM, -1, 5));
+  }
+  if (delta.rollDeg) {
+    out.cameraRoll = round(wrapDeg(start.roll + delta.rollDeg), 1);
+  }
+  return out;
+}
+
+/** Zoom the Stage camera focal length (mm) smoothly via the Scale/Lens gizmo mode. */
+export function zoomStageCameraLens(startLens: number, expFactor: number): Record<string, number> {
+  return { lens: Math.round(clamp(startLens * expFactor, 18, 135)) };
+}
+
+export const DEFAULT_STAGE_CAMERA_RESET: Record<string, number> = {
+  orbit: 0.25,
+  distance: 7.5,
+  height: 1.1,
+  cameraTargetX: 0,
+  cameraTargetY: 1,
+  cameraTargetZ: 0,
+  cameraRoll: 0,
+  lens: 35,
+};

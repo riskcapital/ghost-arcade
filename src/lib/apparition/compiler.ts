@@ -505,7 +505,7 @@ function emitGraph(graph: ApparitionGraph, plan?: LayerSetting[]): CompileResult
     const v = meshVertices(m.shape.kind, m.shape.maxStrips, m.shape.steps, m.shape.lanes);
     if (v > MAX_MESH_VERTICES) issues.push({ node: m.chain[0].id, message: `${m.name} needs ${v.toLocaleString('en-US')} vertices; one mesh can hold ${MAX_MESH_VERTICES.toLocaleString('en-US')}` });
   }
-  const hasSubsystem = !!(source(out.id, 'pelagic') || source(out.id, 'matter') || source(out.id, 'glass') ||
+  const hasSubsystem = !!(source(out.id, 'pelagic') || source(out.id, 'matter') || source(out.id, 'glass') || (into.get(`${out.id}:lenses`)?.length) ||
     (into.get(`${out.id}:cloth`)?.length) || (into.get(`${out.id}:surfaces`)?.length) || (into.get(`${out.id}:media`)?.length) || source(out.id, 'particles') || source(out.id, 'goo') || source(out.id, 'field') || source(out.id, 'ink'));
   if (!meshes.length && !hasSubsystem)
     issues.push({ node: out.id, message: graph.nodes.some(n => n.type === 'inkPlate')
@@ -677,6 +677,10 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const surfaces = (into.get(`${out.id}:surfaces`) ?? []).map((f) => {
     stageNodes.add(f.node);
     return defs.get(f.node)?.surface?.(ctx(nodes.get(f.node)!));
+  }).filter(Boolean);
+  const lenses = (into.get(`${out.id}:lenses`) ?? []).slice(0, 7).map((f) => {
+    stageNodes.add(f.node);
+    return defs.get(f.node)?.lens?.(ctx(nodes.get(f.node)!));
   }).filter(Boolean);
   // Typed world branches lower to one native simulation. Only traverse
   // connected pins so deleting a cable also retires its layer bindings.
@@ -866,6 +870,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       ...(fluid ? { smoke: fluid } : {}),
       ...(worldLook ? { worldLook } : {}),
       ...(matter ? { matter } : {}),
+      ...(lenses.length ? { lenses } : {}),
       ...(cloths.length ? { cloth: cloths } : {}),
       ...(surfaces.length ? { surfaces } : {}),
       ...(particles ? { particles } : {}),

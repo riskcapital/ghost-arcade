@@ -7,6 +7,7 @@ import { choreographParams } from '$lib/forge/choreograph';
 import { isChoreo } from '$lib/forge/choreographIds';
 import { stageParams } from '$lib/forge/apparitionStage';
 import { orreryParams } from '$lib/forge/chronoOrrery';
+import { opticalLensParams } from '$lib/forge/opticalLens';
 import { planetSceneParams } from '$lib/forge/planetScene';
 import { volumetricNodesSceneParams } from '$lib/forge/volumetricNodesScene';
 import { particleFieldSceneParams } from '$lib/forge/particleFieldScene';
@@ -918,6 +919,10 @@ function forgeShaderLayerParams(
   if (forgeShader === 'smoke-3d') return withQualityTier(withAudioMotion(smoke3dSceneParams(resolveNativeGraphInstrumentParams('smoke-3d', 'smoke-3d', layer.gpuLayerContent?.params ?? {}, quality).params), motion), quality);
   if (forgeShader === 'flythrough') return withQualityTier(withAudioMotion(flythroughSceneParams(layer.gpuLayerContent?.params), motion), quality);
   if (forgeShader === 'forge-orrery') return withQualityTier(withAudioMotion(orreryParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
+  if (forgeShader === 'forge-lens') {
+    const belowId = forgeLayerBelow(layer.id, layers);
+    return withQualityTier(withAudioMotion(opticalLensParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id), belowId ? `layer-frame:${belowId}` : undefined), motion), quality);
+  }
   if (forgeShader === 'forge-bloom') return withQualityTier(withAudioMotion(floraParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
   if (forgeShader === 'forge-tectonic') return withQualityTier(withAudioMotion(tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
   if (forgeShader === 'forge-loom') return withQualityTier(withAudioMotion(loomParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);

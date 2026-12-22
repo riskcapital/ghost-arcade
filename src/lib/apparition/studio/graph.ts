@@ -5,7 +5,7 @@
 
 export type PortType =
   | 'strands' | 'blocks' | 'geo' | 'scalar' | 'color' | 'field'
-  | 'material' | 'glass' | 'matter' | 'cloth' | 'surface' | 'particles' | 'goo' | 'environment'
+  | 'material' | 'glass' | 'lens' | 'matter' | 'cloth' | 'surface' | 'particles' | 'goo' | 'environment'
   | 'light' | 'camera' | 'smoke' | 'fluid'
   | 'fur' | 'artMedium' | 'opticalLens'
   | 'pelagic' | 'plankton' | 'thermocline' | 'school'
@@ -42,7 +42,7 @@ export const CATEGORY_COLORS: Record<Category, string> = {
 
 const PORT_CATEGORY: Record<PortType, Category> = {
   scalar: 'sound', inkMusic: 'sound', response: 'sound',
-  strands: 'forms', blocks: 'forms', geo: 'forms', field: 'forms', matter: 'forms', cloth: 'forms', particles: 'forms', goo: 'forms',
+  strands: 'forms', blocks: 'forms', geo: 'forms', field: 'forms', lens: 'forms', matter: 'forms', cloth: 'forms', particles: 'forms', goo: 'forms',
   pfield: 'forms', pemit: 'forms', pforce: 'forms',
   pelagic: 'forms', plankton: 'forms', thermocline: 'forms', school: 'forms', mercury: 'forms', creatures: 'forms', tendrils: 'forms',
   relics: 'forms', garden: 'forms', flight: 'forms',

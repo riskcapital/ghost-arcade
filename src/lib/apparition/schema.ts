@@ -282,6 +282,32 @@ export interface MatterDecl {
   floor?: boolean;
 }
 
+/** A placed volumetric refractive Optical Lens (Chrono Orrery crown-glass family). */
+export interface LensDecl {
+  style?: 'biconvex' | 'concave' | 'toric' | 'prism' | 'droplet' | 'pill' | 'eye';
+  radius?: Ref<number>;
+  thickness?: Ref<number>;
+  warp?: Ref<number>;
+  warpFreq?: Ref<number>;
+  warpSpeed?: Ref<number>;
+  erode?: Ref<number>;
+  spin?: Ref<number>;
+  twist?: Ref<number>;
+  goo?: Ref<number>;
+  drift?: Ref<number>;
+  ior?: Ref<number>;
+  dispersion?: Ref<number>;
+  frost?: Ref<number>;
+  tint?: Ref<[number, number, number]>;
+  tintAmount?: Ref<number>;
+  backdrop?: 'black' | 'layer' | 'space';
+  position?: [number, number, number];
+  turn?: number;
+  pitch?: number;
+  roll?: number;
+  scale?: number;
+}
+
 /** A stage primitive (reflective floor, plinth, backdrop, orb) sharing the G-buffer. */
 export interface SurfaceDecl {
   shape: 'plane' | 'cube' | 'sphere';
@@ -435,6 +461,8 @@ export interface StageDecl {
   thermocline?: Record<string, Ref<number>>;
   cloth?: ClothDecl[];
   matter?: MatterDecl;
+  /** Placed refractive optical lenses (up to 7 independent crown-glass cores). */
+  lenses?: LensDecl[];
   surfaces?: SurfaceDecl[];
   particles?: ParticlesDecl;
   goo?: GooDecl;
@@ -667,7 +695,7 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
 
   const stage: StageDecl = isObject(raw.stage) ? normalizeStage(raw.stage, bad, refOk) : {};
   const hasWorld = !!(stage.pelagic && ['mirrors', 'medusae', 'crystals', 'plants'].some(k => stage.pelagic?.[k] !== undefined));
-  const hasSubsystem = !!(stage.matter || stage.cloth?.length || stage.surfaces?.length || stage.particles || stage.goo || stage.field || stage.inkPlate || stage.media?.length);
+  const hasSubsystem = !!(stage.matter || stage.lenses?.length || stage.cloth?.length || stage.surfaces?.length || stage.particles || stage.goo || stage.field || stage.inkPlate || stage.media?.length);
   if (!rawMeshes.length && !hasWorld && !hasSubsystem)
     bad('declares no meshes or Mercurial world');
   const capabilities: ApparitionCapability[] = (Array.isArray(raw.capabilities) ? raw.capabilities : []).flatMap((c: unknown) => {
@@ -911,6 +939,43 @@ function normalizeStage(
       ...(['black', 'layer', 'space', 'room'].includes(m.backdrop) ? { backdrop: m.backdrop } : {}),
       ...(typeof m.floor === 'boolean' ? { floor: m.floor } : {}),
     };
+  }
+  if (Array.isArray(s.lenses)) {
+    const LENS_STYLES = ['biconvex', 'concave', 'toric', 'prism', 'droplet', 'pill', 'eye'];
+    out.lenses = s.lenses.slice(0, 7).flatMap((raw: unknown, i: number) => {
+      if (!isObject(raw)) {
+        bad(`stage.lenses[${i}]: must be an object`);
+        return [];
+      }
+      for (const k of ['radius', 'thickness', 'warp', 'warpFreq', 'warpSpeed', 'erode', 'spin', 'twist', 'goo', 'drift', 'ior', 'dispersion', 'frost', 'tintAmount']) {
+        refOk(`stage.lenses[${i}].${k}`, raw[k], isNum);
+      }
+      refOk(`stage.lenses[${i}].tint`, raw.tint, isVec3);
+      return [{
+        ...(typeof raw.style === 'string' && LENS_STYLES.includes(raw.style) ? { style: raw.style as LensDecl['style'] } : {}),
+        ...(raw.radius !== undefined ? { radius: raw.radius } : {}),
+        ...(raw.thickness !== undefined ? { thickness: raw.thickness } : {}),
+        ...(raw.warp !== undefined ? { warp: raw.warp } : {}),
+        ...(raw.warpFreq !== undefined ? { warpFreq: raw.warpFreq } : {}),
+        ...(raw.warpSpeed !== undefined ? { warpSpeed: raw.warpSpeed } : {}),
+        ...(raw.erode !== undefined ? { erode: raw.erode } : {}),
+        ...(raw.spin !== undefined ? { spin: raw.spin } : {}),
+        ...(raw.twist !== undefined ? { twist: raw.twist } : {}),
+        ...(raw.goo !== undefined ? { goo: raw.goo } : {}),
+        ...(raw.drift !== undefined ? { drift: raw.drift } : {}),
+        ...(raw.ior !== undefined ? { ior: raw.ior } : {}),
+        ...(raw.dispersion !== undefined ? { dispersion: raw.dispersion } : {}),
+        ...(raw.frost !== undefined ? { frost: raw.frost } : {}),
+        ...(raw.tint !== undefined ? { tint: raw.tint } : {}),
+        ...(raw.tintAmount !== undefined ? { tintAmount: raw.tintAmount } : {}),
+        ...(['black', 'layer', 'space'].includes(String(raw.backdrop)) ? { backdrop: raw.backdrop as LensDecl['backdrop'] } : {}),
+        ...(isVec3(raw.position) ? { position: raw.position as [number, number, number] } : {}),
+        ...(isNum(raw.turn) ? { turn: raw.turn } : {}),
+        ...(isNum(raw.pitch) ? { pitch: raw.pitch } : {}),
+        ...(isNum(raw.roll) ? { roll: raw.roll } : {}),
+        ...(isNum(raw.scale) ? { scale: raw.scale } : {}),
+      } as LensDecl];
+    });
   }
   if (Array.isArray(s.surfaces)) {
     out.surfaces = s.surfaces.slice(0, 8).flatMap((sf: unknown, i: number) => {

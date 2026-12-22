@@ -27,6 +27,7 @@ import { apparitionParams } from '../apparition/scene';
 import { millParams } from './moltingMill';
 import { loomParams } from './cathedralLoom';
 import { orreryParams } from './chronoOrrery';
+import { opticalLensParams } from './opticalLens';
 import { floraParams } from './obsidianFlora';
 import { tectonicParams } from './fractureEngine';
 import {
@@ -41,6 +42,10 @@ import {
 
 export const STAGE_SHADER_ID = 'apparition-stage';
 export const STAGE_SLOTS = 4;
+export const STAGE_MAX_OBJECTS = 8;
+
+/** Built-in Specters that can be placed multiple independent times on the same Stage. */
+const MULTI_INSTANCE_BUILT_INS = new Set(['forge-lens']);
 
 type Vec3 = [number, number, number];
 type Scene = { forge: Record<string, any> };
@@ -52,6 +57,7 @@ export const BUILT_INS: Record<
   'forge-mill': { label: 'Molting Mill', scene: (v) => millParams(v) as Scene },
   'forge-loom': { label: 'Cathedral Loom', scene: (v, l) => loomParams(v, l) as Scene },
   'forge-orrery': { label: 'Chrono Orrery', scene: (v, l) => orreryParams(v, l) as Scene },
+  'forge-lens': { label: 'Optical Lens', scene: (v, l) => opticalLensParams(v, l, undefined, { inStage: true }) as Scene },
   'forge-bloom': { label: 'Obsidian Flora', scene: (v, l) => floraParams(v, l) as Scene },
   'forge-tectonic': { label: 'Fracture Engine', scene: (v, l) => tectonicParams(v, l) as Scene },
 };
@@ -159,6 +165,9 @@ export const stageControls: ParamControl[] = [
   slider('Camera', 'orbit', 'Orbit', -3.14, 3.14, 0.25),
   slider('Camera', 'distance', 'Distance (m)', 2, 14, 7.5),
   slider('Camera', 'height', 'Height (m)', -1, 5, 1.1),
+  slider('Camera', 'cameraTargetX', 'Look X (m)', -8, 8, 0),
+  slider('Camera', 'cameraTargetY', 'Look Y (m)', -3, 6, 1),
+  slider('Camera', 'cameraTargetZ', 'Look Z (m)', -8, 8, 0),
   slider('Camera', 'lens', 'Lens', 18, 135, 35, 1),
   slider('Camera', 'sensorWidth', 'Sensor width (mm)', 12, 70, 36, 1),
   slider('Camera', 'aperture', 'Aperture (f-stop)', 0.7, 16, 4, 0.1),
@@ -347,11 +356,11 @@ export function duplicateInstance(list: StageInstance[], id: string): StageInsta
 
 /** Why an object cannot join this stage, or null. */
 export function cannotAdd(list: StageInstance[], system: string): string | null {
-  if (list.length >= STAGE_SLOTS) return `This Stage already holds ${STAGE_SLOTS} objects`;
+  if (list.length >= STAGE_MAX_OBJECTS) return `This Stage already holds ${STAGE_MAX_OBJECTS} objects`;
   if (isInk(system) || getApparitionSystem(system)?.bundle?.manifest.stage.inkPlate)
     return 'Ink worlds fill the frame. Add one as its own layer.';
   if (system === STAGE_SHADER_ID) return 'A Stage cannot hold another Stage';
-  if (Object.hasOwn(BUILT_INS, system) && list.some((s) => s.system === system))
+  if (Object.hasOwn(BUILT_INS, system) && !MULTI_INSTANCE_BUILT_INS.has(system) && list.some((s) => s.system === system))
     return `${BUILT_INS[system].label} runs once per Stage; duplicate a Studio system instead`;
   return null;
 }
@@ -363,7 +372,7 @@ export function stageSystems(p: Record<string, unknown>, draft?: string): StageS
   const solo = typeof p.stageSolo === 'string' && list.some((s) => s.id === p.stageSolo) ? p.stageSolo : null;
   return list
     .filter((s) => (solo ? s.id === solo : !s.hidden) && !s.broken && supported(s.system, draft))
-    .slice(0, STAGE_SLOTS);
+    .slice(0, STAGE_MAX_OBJECTS);
 }
 
 // ── Transforms: uniform-scale similarity, rotation applied Y, X, Z ──────
@@ -646,7 +655,11 @@ export function stageParams(
     ...(stageAtmos.fogAlbedo ? { albedo: stageAtmos.fogAlbedo } : {}),
     ...(stageAtmos.mist !== undefined ? { mist: stageAtmos.mist } : {}),
   };
-  const target: Vec3 = [0, 1, 0];
+  const target: Vec3 = [
+    num(p.cameraTargetX, 0, -8, 8),
+    num(p.cameraTargetY, 1, -3, 6),
+    num(p.cameraTargetZ, 0, -8, 8),
+  ];
   const orbit = num(p.orbit, 0.25);
   const distance = num(p.distance, 7.5, 2, 14);
   const height = num(p.height, 1.1, -1, 5);

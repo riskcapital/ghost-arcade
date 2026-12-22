@@ -16,7 +16,7 @@ export const LOOP_EXACT_TYPES = new Set([
   'phasePod', 'glowChase', 'phaseCells', 'phaseGeometry', 'phaseCity', 'orbitFold', 'splitLattice', 'emberStream',
   // Surfaces, dressing, light, camera, sky and controls.
   'pbrMetal', 'surface', 'materialLayer', 'dressForm', 'output', 'camera', 'spotlight', 'rimLight', 'areaLight',
-  'environment', 'physicalSky', 'lightingRig', 'hairFur', 'artMedium', 'opticalLens', 'smoke', 'stageSurface',
+  'environment', 'physicalSky', 'lightingRig', 'hairFur', 'artMedium', 'opticalLens', 'crownLens', 'smoke', 'stageSurface',
   'expose', 'colorControl', 'midiCc', 'menuControl', 'toggleControl', 'audioBands', 'practicalLamp',
 ]);
 

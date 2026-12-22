@@ -42,7 +42,13 @@
   const projector = $derived(createStageProjector(cam, Math.max(1, width), Math.max(1, height)));
   const objects = $derived(stageInstances(params).filter((s) => !s.broken));
   const lights = $derived(stageLightingModeOf(params) !== 'specters' ? stageLightsOf(params) : []);
-  const activeKind = $derived($stageGizmoKind[layerId] === 'light' && lights.length > 0 ? 'light' : 'object');
+  const activeKind = $derived(
+    $stageGizmoKind[layerId] === 'camera'
+      ? 'camera'
+      : $stageGizmoKind[layerId] === 'light' && lights.length > 0
+        ? 'light'
+        : 'object',
+  );
   const activeObj = $derived(resolveStageSelection(objects, $stageSelection[layerId]));
   const activeLight = $derived(resolveStageLightSelection(lights, $stageLightSelection[layerId]));
 

@@ -88,7 +88,7 @@ impl MatterPreset {
     }
 
     /// The liquid it pours, if any.
-    fn liquid(self) -> Option<Liquid> {
+    pub(super) fn liquid(self) -> Option<Liquid> {
         match self {
             Self::GoldPour | Self::GoldOverGlass => Some(Liquid::Gold),
             Self::ViscousInk => Some(Liquid::Ink),
@@ -140,6 +140,13 @@ pub(crate) struct GlassShape {
     pub(crate) over_black: bool,
     mill: [f32; 3],
     crown: f32,
+    lens_style: u8,
+    lens_thickness: f32,
+    lens_warp: f32,
+    lens_warp_freq: f32,
+    lens_warp_speed: f32,
+    lens_erode: f32,
+    lens_spin: f32,
     flora: bool,
     tectonic: bool,
     core_form: u8,
@@ -154,7 +161,7 @@ pub(crate) struct GlassShape {
 
 impl Default for GlassShape {
     fn default() -> Self {
-        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, crown: 0., flora: false, tectonic: false, core_form: 0, core_size: 1., wrapped: false, loom: false, loom_form: 0, mill_scale: 1. }
+        Self { size: 1.0, deform: 0.0, detail: None, drift: 1.0, goo: 1.0, twist: 1.0, offset: [0.0; 2], frost: None, tint: None, over_layer: false, over_space: false, over_black: false, mill: [0.; 3], mill_grid: 144, crown: 0., lens_style: 0, lens_thickness: 1.0, lens_warp: 0.0, lens_warp_freq: 2.2, lens_warp_speed: 0.55, lens_erode: 0.0, lens_spin: 0.0, flora: false, tectonic: false, core_form: 0, core_size: 1., wrapped: false, loom: false, loom_form: 0, mill_scale: 1. }
     }
 }
 
@@ -189,7 +196,22 @@ impl GlassShape {
             },
             core_size: num(v,"coreSize",0.45,1.15,1.),
             wrapped: v.get("wrapped").and_then(Value::as_bool).unwrap_or(false),
-            crown: num(v,"crownRadius",0.,0.59,0.),
+            crown: num(v, "crownRadius", 0., 1.4, 0.),
+            lens_style: match v.get("lensStyle").and_then(Value::as_str) {
+                Some("concave") | Some("meniscus") => 1,
+                Some("toric") | Some("halo") => 2,
+                Some("prism") => 3,
+                Some("droplet") | Some("cluster") => 4,
+                Some("pill") | Some("anamorphic") => 5,
+                Some("eye") | Some("compound") => 6,
+                _ => v.get("lensStyle").and_then(Value::as_u64).unwrap_or(0).min(6) as u8,
+            },
+            lens_thickness: num(v, "lensThickness", 0.35, 2.0, 1.0),
+            lens_warp: num(v, "lensWarp", 0.0, 1.0, 0.0),
+            lens_warp_freq: num(v, "lensWarpFreq", 0.5, 6.0, 2.2),
+            lens_warp_speed: num(v, "lensWarpSpeed", 0.0, 2.5, 0.55),
+            lens_erode: num(v, "lensErode", 0.0, 0.45, 0.0),
+            lens_spin: num(v, "lensSpin", -3.0, 3.0, 0.0),
             flora: v.get("floraHeart").and_then(Value::as_bool).unwrap_or(false),
             tectonic: v.get("tectonicCore").and_then(Value::as_bool).unwrap_or(false),
             loom_form: match v.get("loomForm").and_then(Value::as_str) {
@@ -927,19 +949,151 @@ fn shape_glass(desc: &MatterDesc, dims: [u32; 3], mut sdf: SdfDesc, phase: f32, 
     let mut mill_core_loop_period = 0.0;
     let [mode, rotation, evolution] = desc.glass.mill;
     let dims = if desc.glass.crown > 0. && desc.preset == MatterPreset::GyroidGlass {
-        // Two spherical caps intersect on the equator of the optical crown.
-        let r = desc.glass.crown.max(0.22);
-        let span = 1.08*r;
-        let cap = Shape::Sphere {radius:r*1.25};
-        sdf.min = [-span,0.94-span,-0.6*span];
-        sdf.max = [span,0.94+span,0.6*span];
+        // Optical Crown Lens family: biconvex (Chrono Orrery default), concave meniscus,
+        // toric halo, twisted prism bar, morphing droplet cluster, anamorphic pill, compound eye.
+        let g = &desc.glass;
+        let r = g.crown.max(0.22);
+        let thick = g.lens_thickness.clamp(0.35, 2.0);
+        let warp = g.lens_warp.clamp(0.0, 1.0);
+        let erode = g.lens_erode.clamp(0.0, 0.45);
+        let spin_w = if g.lens_spin.abs() > 1e-4 { super::loop_freq(g.lens_spin, loop_period) } else { 0.0 };
+        let center_y = 0.94;
         sdf.sculpt = Sculpt::default();
-        sdf.forms = vec![
-            Form::new(cap,[0.,0.94,-0.75*r]),
-            Form::new(cap,[0.,0.94,0.75*r]).blend(Blend::Intersect,0.012),
-        ];
-        sdf.look.absorption=[0.28,0.16,0.1];
-        [120,120,72]
+        if warp > 1e-4 {
+            sdf.sculpt.curl = warp * 0.16 * r;
+            sdf.sculpt.curl_frequency = g.lens_warp_freq / r.max(0.35);
+            sdf.sculpt.curl_speed = g.lens_warp_speed;
+        }
+        if erode > 1e-4 {
+            sdf.sculpt.erosion = erode * 0.12 * r;
+            sdf.sculpt.erosion_frequency = g.lens_warp_freq * 1.4 / r.max(0.35);
+        }
+        let grow = sdf.sculpt.curl * 2.2 + sdf.sculpt.erosion * 1.5;
+        let dims = match g.lens_style {
+            1 => {
+                // Concave meniscus gravity dish: wide lens carved out on the front face.
+                let span = 1.12 * r + grow;
+                let zspan = (0.68 * thick * r).max(0.25 * r) + grow;
+                sdf.min = [-span, center_y - span, -zspan];
+                sdf.max = [span, center_y + span, zspan];
+                let outer = Shape::Sphere { radius: r * 1.18 };
+                let carve = Shape::Sphere { radius: r * 1.05 };
+                let off = (0.78 / thick.sqrt()).clamp(0.35, 1.05) * r;
+                sdf.forms = vec![
+                    Form::new(outer, [0., center_y, -0.45 * r]).spin(spin_w),
+                    Form::new(outer, [0., center_y, 0.45 * r]).blend(Blend::Intersect, 0.02 * r).spin(spin_w),
+                    Form::new(carve, [0., center_y, off + 0.52 * r]).blend(Blend::Subtract, 0.03 * r).spin(spin_w),
+                ];
+                [120, 120, 80]
+            }
+            2 => {
+                // Toric optical halo ring: crystal doughnut lens with crisp annular refraction.
+                let major = r * 0.82;
+                let minor = (r * 0.24 * thick).clamp(0.06 * r, 0.42 * r);
+                let span = major + minor + 0.12 * r + grow;
+                let zspan = minor + 0.14 * r + grow;
+                sdf.min = [-span, center_y - span, -zspan];
+                sdf.max = [span, center_y + span, zspan];
+                let torus = Form::new(Shape::Torus { major, minor }, [0., center_y, 0.])
+                    .rotate([1., 0., 0.], std::f32::consts::FRAC_PI_2)
+                    .spin(spin_w);
+                sdf.forms = vec![torus];
+                [120, 120, 72]
+            }
+            3 => {
+                // Twisted crystalline optical prism bar.
+                let hx = (0.34 * thick * r).clamp(0.14 * r, 0.65 * r);
+                let hy = 1.12 * r;
+                let hz = (0.28 * thick * r).clamp(0.12 * r, 0.55 * r);
+                let span_x = (hx.hypot(hz) * 1.15) + grow + 0.08 * r;
+                let span_y = hy + grow + 0.1 * r;
+                sdf.min = [-span_x, center_y - span_y, -span_x];
+                sdf.max = [span_x, center_y + span_y, span_x];
+                let twist = (g.twist * 1.8) / r.max(0.3);
+                sdf.forms = vec![
+                    Form::new(Shape::TwistBox { half: [hx, hy, hz], round: 0.055 * r, twist }, [0., center_y, 0.]).spin(spin_w),
+                ];
+                [96, 136, 96]
+            }
+            4 => {
+                // Gravity droplet cluster: central optical sphere + 3 smooth-min orbiting drops.
+                let orbit_r = (0.62 * r * g.drift.clamp(0.2, 1.8)).min(1.15 * r);
+                let drop_r = 0.34 * r * thick.sqrt();
+                let span = orbit_r + drop_r + 0.16 * r + grow;
+                sdf.min = [-span, center_y - span, -span];
+                sdf.max = [span, center_y + span, span];
+                let orb_w = if spin_w.abs() > 1e-4 { spin_w } else { super::loop_freq(0.65, loop_period) };
+                let k = 0.24 * r * g.goo.clamp(0.3, 2.0);
+                sdf.forms = vec![
+                    Form::new(Shape::Sphere { radius: 0.56 * r * thick.sqrt().min(1.3) }, [0., center_y, 0.]),
+                    Form::new(Shape::Sphere { radius: drop_r }, [0., center_y + 0.18 * r, 0.]).orbit(orbit_r, orb_w, 0.0).blend(Blend::Union, k),
+                    Form::new(Shape::Sphere { radius: drop_r * 0.85 }, [0., center_y - 0.16 * r, 0.]).orbit(orbit_r * 0.9, -orb_w * 0.85, 2.094).blend(Blend::Union, k),
+                    Form::new(Shape::Sphere { radius: drop_r * 0.72 }, [0., center_y + 0.06 * r, 0.]).orbit(orbit_r * 0.8, orb_w * 1.15, 4.188).blend(Blend::Union, k),
+                ];
+                [108, 108, 108]
+            }
+            5 => {
+                // Anamorphic cylindrical bar lens (horizontal optical rod).
+                let half_len = 0.95 * r;
+                let rad = (0.28 * thick * r).clamp(0.1 * r, 0.52 * r);
+                let span_x = half_len + rad + 0.12 * r + grow;
+                let span_yz = rad + 0.16 * r + grow;
+                sdf.min = [-span_x, center_y - span_yz, -span_yz];
+                sdf.max = [span_x, center_y + span_yz, span_yz];
+                sdf.forms = vec![
+                    Form::new(Shape::Capsule { half_axis: [half_len, 0., 0.], radius: rad }, [0., center_y, 0.]).spin(spin_w),
+                ];
+                [136, 80, 80]
+            }
+            6 => {
+                // Compound optical eye: biconvex core framed by a concentric glass halo ring.
+                let ring_major = r * 0.96;
+                let ring_minor = (0.12 * r * thick).clamp(0.05 * r, 0.22 * r);
+                let span = ring_major + ring_minor + 0.12 * r + grow;
+                let zspan = (0.62 * r * thick).max(ring_minor + 0.12 * r) + grow;
+                sdf.min = [-span, center_y - span, -zspan];
+                sdf.max = [span, center_y + span, zspan];
+                let core_r = r * 0.62;
+                let cap = Shape::Sphere { radius: core_r * 1.25 };
+                let cap_off = (0.75 / thick.sqrt()).clamp(0.32, 1.05) * core_r;
+                sdf.forms = vec![
+                    Form::new(cap, [0., center_y, -cap_off]).spin(spin_w),
+                    Form::new(cap, [0., center_y, cap_off]).blend(Blend::Intersect, 0.012 * r).spin(spin_w),
+                    Form::new(Shape::Torus { major: ring_major, minor: ring_minor }, [0., center_y, 0.])
+                        .rotate([1., 0., 0.], std::f32::consts::FRAC_PI_2)
+                        .blend(Blend::Union, 0.02 * r)
+                        .spin(-spin_w),
+                ];
+                [120, 120, 76]
+            }
+            _ => {
+                // Classic biconvex crown lens (exact Chrono Orrery geometry at thickness=1, warp=0).
+                let span = 1.08 * r + grow;
+                let zspan = (0.6 * 1.08 * r * thick.sqrt()).max(0.35 * r) + grow;
+                let cap_r = r * (1.25 / thick.sqrt()).max(0.75);
+                let cap_off = (0.75 * r / thick.sqrt()).clamp(0.2 * r, cap_r * 0.9);
+                let cap = Shape::Sphere { radius: cap_r };
+                sdf.min = [-span, center_y - span, -zspan];
+                sdf.max = [span, center_y + span, zspan];
+                sdf.forms = vec![
+                    Form::new(cap, [0., center_y, -cap_off]).spin(spin_w),
+                    Form::new(cap, [0., center_y, cap_off]).blend(Blend::Intersect, 0.012).spin(spin_w),
+                ];
+                [120, 120, 72]
+            }
+        };
+        sdf.look.absorption = if let Some((rgb, amount)) = g.tint {
+            let base = [0.28f32, 0.16, 0.1];
+            let rate = 3.2 * amount / r.max(0.45);
+            [
+                base[0] + (1.0 - rgb[0]) * rate,
+                base[1] + (1.0 - rgb[1]) * rate,
+                base[2] + (1.0 - rgb[2]) * rate,
+            ]
+        } else {
+            [0.28, 0.16, 0.1]
+        };
+        dims
     } else if desc.glass.flora && desc.preset == MatterPreset::GyroidGlass {
         sdf.min = [-0.34,0.60,-0.34];
         sdf.max = [0.34,1.28,0.34];
@@ -1022,8 +1176,8 @@ fn shape_glass(desc: &MatterDesc, dims: [u32; 3], mut sdf: SdfDesc, phase: f32, 
         }
         [desc.glass.mill_grid; 3]
     } else { dims };
-    // Glass ripples while a kick plays out.
-    if kick > 0.01 && sdf.look.glass && desc.glass.crown == 0. && !desc.glass.flora && !desc.glass.tectonic {
+    // Glass ripples while a kick plays out (also ripples warped optical lenses).
+    if kick > 0.01 && sdf.look.glass && (desc.glass.crown == 0. || desc.glass.lens_warp > 0.01) && !desc.glass.flora && !desc.glass.tectonic {
         sdf.sculpt.curl += 0.05 * desc.glass.size * kick / KICK_PHASE;
     }
     if !sdf.moves() {
@@ -1233,11 +1387,22 @@ impl MatterLayer {
         }
     }
 
+    pub(super) fn set_primary_place(&mut self, queue: &wgpu::Queue, place: super::camera::Mat4) {
+        if let Some((_, v)) = self.volume.as_mut() {
+            if v.place != place {
+                v.place = place;
+                if let Some(sdf) = v.desc().cloned() {
+                    v.update(queue, &sdf);
+                }
+            }
+        }
+    }
+
     pub(super) fn stage_cores<'a>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder, time: f32,
         quality: u32, extras: impl Iterator<Item = (&'a MatterDesc, super::camera::Mat4)>) {
         let mut old = std::mem::take(&mut self.cores);
-        for (desc, place) in extras.take(3) {
+        for (desc, place) in extras.take(7) {
             let Some(key) = &desc.stage_key else { continue };
             if desc.preset != MatterPreset::GyroidGlass { continue; }
             let mut core = match old.iter().position(|c| &c.key == key) {
@@ -2056,5 +2221,45 @@ mod tests {
         // Unhiding slot-0 recovers its parked clock.
         let restored = parked.remove("forge-mill#slot-0").unwrap();
         assert_eq!(restored.phase, 9.5);
+    }
+
+    #[test]
+    fn optical_lens_variations_and_warp_shape_cleanly() {
+        for style in ["biconvex", "concave", "toric", "prism", "droplet", "pill", "eye"] {
+            let desc = MatterDesc::parse(&serde_json::json!({
+                "preset": "gyroid-glass",
+                "crownRadius": 0.65,
+                "lensStyle": style,
+                "lensThickness": 1.15,
+                "lensWarp": 0.45,
+                "lensWarpFreq": 2.6,
+                "lensWarpSpeed": 0.8,
+                "lensErode": 0.12,
+                "lensSpin": 0.5,
+                "tint": [0.4, 0.7, 1.0],
+                "tintAmount": 0.5,
+                "ior": 1.56,
+                "dispersion": 0.045,
+            }));
+            let (dims, sdf) = preset_volume(desc.preset, 1.0);
+            let (out_dims, out_sdf, _, _) = shape_glass(&desc, dims, sdf, 1.0, 0.0, 0.0);
+            assert!(out_dims[0] >= 72 && out_dims[1] >= 72 && out_dims[2] >= 72, "valid dims for {style}");
+            assert!(!out_sdf.forms.is_empty(), "forms populated for {style}");
+            assert!(out_sdf.sculpt.curl > 0.0, "warp applied for {style}");
+            assert!(out_sdf.sculpt.erosion > 0.0, "erode applied for {style}");
+            assert!(out_sdf.max[0] > out_sdf.min[0] && out_sdf.max[1] > out_sdf.min[1] && out_sdf.max[2] > out_sdf.min[2]);
+            assert!((out_sdf.look.ior - 1.56).abs() < 1e-4);
+            assert!((out_sdf.look.dispersion - 0.045).abs() < 1e-4);
+        }
+        // Default Chrono Orrery crown lens has zero warp and exact classic absorption.
+        let classic = MatterDesc::parse(&serde_json::json!({
+            "preset": "gyroid-glass",
+            "crownRadius": 0.48,
+        }));
+        let (dims, sdf) = preset_volume(classic.preset, 0.0);
+        let (_, out_sdf, _, _) = shape_glass(&classic, dims, sdf, 0.0, 0.0, 0.0);
+        assert_eq!(out_sdf.forms.len(), 2);
+        assert_eq!(out_sdf.sculpt.curl, 0.0);
+        assert!((out_sdf.look.absorption[0] - 0.28).abs() < 1e-4);
     }
 }

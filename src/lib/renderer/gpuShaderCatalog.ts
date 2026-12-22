@@ -5,6 +5,7 @@ import { REEL_IDS } from '../forge/particleForms';
 import { choreographDefs } from '../forge/choreograph';
 import { CHOREO_IDS } from '../forge/choreographIds';
 import { orreryDef } from '$lib/forge/chronoOrrery';
+import { opticalLensDef } from '$lib/forge/opticalLens';
 import { floraDef } from '$lib/forge/obsidianFlora';
 import { tectonicDef } from '$lib/forge/fractureEngine';
 import { loomDef } from '$lib/forge/cathedralLoom';
@@ -909,6 +910,7 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   SMOKE_3D_DEF,
   DEPTH_FX_DEF,
   orreryDef,
+  opticalLensDef,
   floraDef,
   tectonicDef,
   loomDef,
@@ -929,6 +931,7 @@ export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'depth-fx',
   'forge-matter',
   'forge-orrery',
+  'forge-lens',
   'forge-bloom',
   'forge-tectonic',
   'forge-loom',

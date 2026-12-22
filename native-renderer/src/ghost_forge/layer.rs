@@ -1865,6 +1865,9 @@ impl ForgeLayer {
                     }
                 }
                 matter.step(device, queue, encoder, m, time, mesh, &solids);
+                if m.preset.liquid().is_none() {
+                    matter.set_primary_place(queue, desc.places.instance("matter", 0));
+                }
                 let extras = desc.producers.iter().filter_map(|p| match p {
                     Producer::Matter(d) => Some(d), _ => None,
                 }).enumerate().skip(1).map(|(i, d)| (d, desc.places.instance("matter", i)));

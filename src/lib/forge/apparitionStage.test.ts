@@ -162,9 +162,15 @@ describe('Stage instances', () => {
     expect(stageSystems(p).map((s) => s.system)).toEqual(['forge-loom']);
   });
 
-  it('refuses a fifth object, a second built-in of a kind and a nested stage', () => {
+  it('refuses a ninth object, a second single-instance built-in, and a nested stage while allowing multiple Optical Lenses', () => {
+    const eight = Array.from({ length: 8 }, (_, i) => ({
+      id: `o-${i}`,
+      system: 'forge-lens',
+      place: { position: [i * 0.5, 0, 0] as [number, number, number], turn: 0, scale: 1 },
+    }));
+    expect(cannotAdd(eight, 'apparition:x')).toMatch(/already holds 8/);
+    expect(cannotAdd(eight.slice(0, 2), 'forge-lens')).toBeNull();
     const list = stageInstances({ stage2System: 'forge-loom', stage3System: 'forge-bloom' });
-    expect(cannotAdd(list, 'apparition:x')).toMatch(/already holds 4/);
     expect(cannotAdd(list.slice(0, 2), 'forge-orrery')).toMatch(/once per Stage/);
     expect(cannotAdd([], STAGE_SHADER_ID)).toMatch(/another Stage/);
   });

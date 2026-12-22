@@ -132,8 +132,94 @@ function particleBase(rand: Rand, seed: number): ApparitionGraph {
 const GOO_TEMPLATES = GRAPH_TEMPLATES.filter((t) => t.id.startsWith('goo-'));
 const SERIES_TEMPLATES = GRAPH_TEMPLATES.filter((t) => (SERIES_IDS as readonly string[]).includes(t.id) || t.id === 'nocturne-borough');
 
+const LENS_STYLES = ['biconvex', 'concave', 'toric', 'prism', 'droplet', 'pill', 'eye'] as const;
+const LENS_TINTS: Array<[number, number, number]> = [
+  [240, 248, 255],
+  [140, 215, 255],
+  [255, 200, 150],
+  [255, 165, 225],
+  [165, 255, 225],
+  [200, 180, 255],
+];
+
+/** Independent refractive Optical Lenses (1..3 lenses with varied cuts, warps, and 3D positions). */
+function lensBase(rand: Rand): ApparitionGraph {
+  const g: ApparitionGraph = { version: 1, id: 'wild-lenses', label: 'Optical Lenses', nodes: [], wires: [] };
+  const out = addNode(g, 'output');
+  const count = 1 + Math.floor(rand() * 3);
+  for (let i = 0; i < count; i++) {
+    const spread = count === 1 ? 0 : (i - (count - 1) * 0.5) * (0.95 + rand() * 0.45);
+    const lens = addNode(g, 'crownLens', {
+      style: pick(rand, LENS_STYLES),
+      radius: Number((0.45 + rand() * 0.42).toFixed(2)),
+      thickness: Number((0.7 + rand() * 0.7).toFixed(2)),
+      warp: Number((rand() < 0.7 ? 0.12 + rand() * 0.55 : 0).toFixed(2)),
+      warpFreq: Number((1.4 + rand() * 2.4).toFixed(2)),
+      warpSpeed: Number((0.35 + rand() * 0.9).toFixed(2)),
+      erode: Number((rand() < 0.35 ? rand() * 0.22 : 0).toFixed(2)),
+      spin: Number(((rand() - 0.5) * 1.1).toFixed(2)),
+      ior: Number((1.38 + rand() * 0.56).toFixed(2)),
+      dispersion: Number((0.025 + rand() * 0.07).toFixed(3)),
+      frost: Number((rand() < 0.25 ? 0.04 + rand() * 0.14 : 0.015).toFixed(3)),
+      tint: pick(rand, LENS_TINTS),
+      tintAmount: Number((0.08 + rand() * 0.32).toFixed(2)),
+      x: Number(spread.toFixed(2)),
+      y: Number(((rand() - 0.5) * 0.45).toFixed(2)),
+      z: Number((i === 0 ? 0.25 : -0.35 + rand() * 0.8).toFixed(2)),
+      turn: Math.round((rand() - 0.5) * 45),
+      pitch: Math.round((rand() - 0.5) * 28),
+      roll: Math.round((rand() - 0.5) * 25),
+      scale: Number((0.8 + rand() * 0.45).toFixed(2)),
+    });
+    connect(g, { from: { node: lens.id, port: 'out' }, to: { node: out.id, port: 'lenses' } });
+  }
+  const key = addNode(g, 'spotlight', { intensity: 1100 + rand() * 1400 });
+  const rim = addNode(g, 'rimLight');
+  const cam = addNode(g, 'camera', { orbitSpeed: (rand() - 0.5) * 0.35, distance: 3.4 + rand() * 1.2 });
+  connect(g, { from: { node: key.id, port: 'out' }, to: { node: out.id, port: 'lights' } });
+  connect(g, { from: { node: rim.id, port: 'out' }, to: { node: out.id, port: 'lights' } });
+  connect(g, { from: { node: cam.id, port: 'out' }, to: { node: out.id, port: 'camera' } });
+  return g;
+}
+
+/** Add 1..2 independent floating Optical Lenses in front of / around any random Specter. */
+export function addOpticalLensCompanion(g: ApparitionGraph, rand: Rand): boolean {
+  return attempt(g, (next) => {
+    const out = next.nodes.find((n) => n.type === 'output');
+    if (!out || next.wires.some((w) => w.to.node === out.id && w.to.port === 'ink')) return false;
+    const count = rand() < 0.45 ? 2 : 1;
+    let added = false;
+    for (let i = 0; i < count; i++) {
+      const side = count === 1 ? (rand() < 0.5 ? 0 : (rand() - 0.5) * 1.1) : (i === 0 ? -0.85 : 0.85);
+      const lens = addNode(next, 'crownLens', {
+        style: pick(rand, LENS_STYLES),
+        radius: Number((0.36 + rand() * 0.34).toFixed(2)),
+        thickness: Number((0.75 + rand() * 0.6).toFixed(2)),
+        warp: Number((rand() < 0.65 ? 0.1 + rand() * 0.48 : 0).toFixed(2)),
+        warpFreq: Number((1.5 + rand() * 2.2).toFixed(2)),
+        warpSpeed: Number((0.35 + rand() * 0.85).toFixed(2)),
+        spin: Number(((rand() - 0.5) * 0.9).toFixed(2)),
+        ior: Number((1.42 + rand() * 0.48).toFixed(2)),
+        dispersion: Number((0.025 + rand() * 0.065).toFixed(3)),
+        frost: 0.018,
+        tint: pick(rand, LENS_TINTS),
+        tintAmount: Number((0.08 + rand() * 0.25).toFixed(2)),
+        x: Number(side.toFixed(2)),
+        y: Number(((rand() - 0.5) * 0.35).toFixed(2)),
+        z: Number((0.55 + rand() * 0.65).toFixed(2)),
+        turn: Math.round((rand() - 0.5) * 35),
+        pitch: Math.round((rand() - 0.5) * 20),
+        roll: 0,
+        scale: Number((0.75 + rand() * 0.35).toFixed(2)),
+      });
+      if (connect(next, { from: { node: lens.id, port: 'out' }, to: { node: out.id, port: 'lenses' } })) added = true;
+    }
+    return added;
+  });
+}
+
 function base(rand: Rand, intensity: 'low' | 'medium' | 'wild', seed: number): { g: ApparitionGraph; kind: string } {
-  const kind = pick(rand, ['ink', 'ink', 'particles', 'particles', 'goo', 'specter', 'world', 'sculpture', 'sdf', 'sdf', 'series'] as const);
+  const kind = pick(rand, ['ink', 'ink', 'particles', 'particles', 'goo', 'specter', 'world', 'sculpture', 'sdf', 'sdf', 'series', 'lens', 'lens'] as const);
   switch (kind) {
     case 'ink': return { g: inkBase(rand), kind };
     case 'particles': return { g: particleBase(rand, seed), kind };
@@ -142,6 +228,7 @@ function base(rand: Rand, intensity: 'low' | 'medium' | 'wild', seed: number): {
     case 'specter': return { g: recipeGraph(rand, intensity, seed), kind };
     case 'world': return { g: randomGraph(seed, pick(rand, ['wild', 'ocean', 'space'] as const)), kind };
     case 'sculpture': return { g: randomGraph(seed, 'sculpture'), kind };
+    case 'lens': return { g: lensBase(rand), kind };
     default: return { g: sdfBase(rand), kind };
   }
 }
@@ -301,6 +388,8 @@ export function wildMixGraph(rand: Rand, intensity: 'low' | 'medium' | 'wild', s
   g.description = 'A Wild mix draw: ' + kind + ' crossed with other families.';
   const n = intensity === 'low' ? 1 : intensity === 'medium' ? 2 : 3;
   if (kind !== 'ink' && rand() < 0.5) addCompanion(g, rand);
+  // Independent floating Optical Lenses join non-ink random draws so glass optics appear across worlds.
+  if (kind !== 'ink' && kind !== 'lens' && rand() < 0.42) addOpticalLensCompanion(g, rand);
   // The person's own models, splats and logos (or a word) join some draws.
   if (kind !== 'ink' && rand() < (media.length ? 0.45 : 0.15)) addMedia(g, rand, media);
   for (let i = 0; i < n + Math.floor(rand() * 2); i++) wireSound(g, rand);

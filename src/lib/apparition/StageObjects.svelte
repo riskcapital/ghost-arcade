@@ -13,7 +13,7 @@
   import {
     BUILT_INS,
     STAGE_SHADER_ID,
-    STAGE_SLOTS,
+    STAGE_MAX_OBJECTS,
     cannotAdd,
     duplicateInstance,
     placeUpdate,
@@ -152,7 +152,7 @@
   <header>
     <strong>Stage objects</strong>
     <span class="head-right">
-      <small>{list.length}/{STAGE_SLOTS}</small>
+      <small>{list.length}/{STAGE_MAX_OBJECTS}</small>
       {#if !inStageEditor}
         <button class="edit-stage-btn" onclick={() => openStageEditor(layerId)} title="Open the full-screen 3D Stage Editor with viewport light cones, floor grid, and direct orbit">Edit Stage ⤢</button>
       {/if}
@@ -197,17 +197,24 @@
       </li>
     {/each}
   </ul>
-  {#if list.length < STAGE_SLOTS}
-    <div class="add">
-      <GpuShaderPicker
-        shaders={stageLibrary}
-        currentId={null}
-        title="Add object to Stage"
-        triggerLabel="+ Add object…"
-        allowReselect
-        disabledReason={(id) => cannotAdd(list, id)}
-        onPick={addSystem}
-      />
+  {#if list.length < STAGE_MAX_OBJECTS}
+    <div class="add add-row">
+      <div class="add-picker">
+        <GpuShaderPicker
+          shaders={stageLibrary}
+          currentId={null}
+          title="Add object to Stage"
+          triggerLabel="+ Add object…"
+          allowReselect
+          disabledReason={(id) => cannotAdd(list, id)}
+          onPick={addSystem}
+        />
+      </div>
+      <button
+        class="quick-lens-btn"
+        onclick={() => addSystem('forge-lens')}
+        title="Add an independent refractive Optical Lens to this Stage (stack multiple!)"
+      >+ Optical Lens</button>
     </div>
   {/if}
   {#if message}<p class="msg" role="status">{message}</p>{/if}
@@ -435,6 +442,31 @@
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
+  }
+  .add-row {
+    flex-wrap: nowrap;
+    align-items: stretch;
+  }
+  .add-picker {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .quick-lens-btn {
+    flex: 0 0 auto;
+    padding: 0 9px;
+    border-radius: 6px;
+    border: 1px solid rgba(95, 201, 214, 0.42);
+    background: rgba(95, 201, 214, 0.14);
+    color: #c2f7ff;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .quick-lens-btn:hover {
+    background: rgba(95, 201, 214, 0.24);
+    border-color: rgba(95, 201, 214, 0.72);
   }
   .grid {
     display: grid;
