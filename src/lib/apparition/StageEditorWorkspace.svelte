@@ -133,16 +133,23 @@
     return () => ro.disconnect();
   });
 
-  $effect(() => {
-    if (!nativePreview || !hole || workspaceMode !== 'stage') return;
-    const el = hole;
+  onMount(() => {
     previousHost = get(nativePreviewHostEl);
-    nativePreviewClaim.set('stage-editor');
-    nativePreviewHostEl.set(el);
     return () => {
       nativePreviewClaim.set(null);
-      if (get(nativePreviewHostEl) === el) nativePreviewHostEl.set(previousHost);
+      if (previousHost) nativePreviewHostEl.set(previousHost);
     };
+  });
+
+  $effect(() => {
+    if (!nativePreview) return;
+    nativePreviewClaim.set('stage-editor');
+    if (workspaceMode === 'stage' && hole) {
+      nativePreviewHostEl.set(hole);
+    } else {
+      // In Build Specter 3D mode, hide the Stage's native Metal subview so Monitor renders cleanly.
+      nativePreviewHostEl.set(null);
+    }
   });
 
   onDestroy(() => {

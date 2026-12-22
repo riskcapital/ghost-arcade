@@ -562,6 +562,7 @@
       >
         <div class="monitor-wrap">
           <Monitor
+            chromeless
             scene={liveSceneJson}
             label={scene.name || '3D Specter'}
             onframe={(jpeg) => { latestThumb = jpeg; }}
@@ -1272,14 +1273,9 @@
   .monitor-wrap {
     position: absolute;
     inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
-  }
-  .monitor-wrap :global(*) {
-    max-width: 100%;
-    max-height: 100%;
   }
   .vp-overlay {
     position: absolute;

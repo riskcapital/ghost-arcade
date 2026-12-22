@@ -30,8 +30,10 @@
     /** Each new frame with the scene it shows. `jpeg()` builds the JPEG data
      *  URL only when it is asked for (a library thumbnail), not every frame. */
     onframe?: (jpeg: () => string, scene: string) => void;
+    /** Fill parent container edge-to-edge without the floating mini toolbar (for 3D Creator viewport). */
+    chromeless?: boolean;
   }
-  let { scene, liveScene, liveAudio, label, warning = '', onwarning, still = '', hold = false, onframe }: Props = $props();
+  let { scene, liveScene, liveAudio, label, warning = '', onwarning, still = '', hold = false, onframe, chromeless = false }: Props = $props();
 
   let session = crypto.randomUUID();
   let image = $state('');
@@ -156,27 +158,42 @@
   }
 </script>
 
-<div class="monitor" class:full>
+<div class="monitor" class:full class:chromeless>
   <div class="frame" class:native bind:this={frameEl}>
     {#if still}<img src={'data:image/jpeg;base64,' + still} alt="Random candidate" />
     {:else if image}<img src={image} alt="Draft preview" />{:else if !starting}<span class="empty">{message}</span>{/if}
     <ApparitionLoader active={starting} since={openedAt} />
-    <span class="badge">{label}{paused ? ' · paused' : ''}</span>
+    {#if !chromeless}<span class="badge">{label}{paused ? ' · paused' : ''}</span>{/if}
     {#if warning}<button class="amber" onclick={() => onwarning?.()}>{warning}</button>{/if}
     <span class="meta">640×360 · {fps} fps preview{message && image ? ' · ' + message : ''}</span>
   </div>
-  <div class="bar">
-    <button onclick={() => ((paused = !paused), (sent = -1))} title={paused ? 'Resume' : 'Pause'}>{paused ? '▶' : '❚❚'}</button>
-    <button onclick={restart} title="Restart the clock">⟲</button>
-    <button class:on={native} onclick={() => (native = !native)} title="Native resolution (1:1)">1:1</button>
-    <button class:on={full} onclick={() => (full = !full)} title="Large view">⤢</button>
-  </div>
+  {#if !chromeless}
+    <div class="bar">
+      <button onclick={() => ((paused = !paused), (sent = -1))} title={paused ? 'Resume' : 'Pause'}>{paused ? '▶' : '❚❚'}</button>
+      <button onclick={restart} title="Restart the clock">⟲</button>
+      <button class:on={native} onclick={() => (native = !native)} title="Native resolution (1:1)">1:1</button>
+      <button class:on={full} onclick={() => (full = !full)} title="Large view">⤢</button>
+    </div>
+  {/if}
 </div>
 
 <style>
   .monitor {
     display: grid;
     gap: 6px;
+  }
+  .monitor.chromeless {
+    width: 100%;
+    height: 100%;
+    gap: 0;
+    grid-template-rows: 1fr;
+  }
+  .monitor.chromeless .frame {
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    border-radius: 0;
+    background: #05070b;
   }
   .monitor.full {
     position: fixed;

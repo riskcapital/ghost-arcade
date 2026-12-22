@@ -177,7 +177,7 @@ fn splat_photons(@builtin(global_invocation_id) id: vec3u) {
     let vox = vol.bmin.w * vol.mill_scale.y;
     let ior = max(vol.glass.x, 1.01);
     let disp = vol.glass.y * 6.0;
-    let tint = max(vol.tint.rgb, vec3f(0.05));
+    let tint = max(exp(-vol.absorb.rgb * 0.35), vec3f(0.05));
 
     // Reflective caustic bounce (Fresnel-weighted specular reflection off curved surface)
     let fres = 0.04 + 0.96 * pow(1.0 - clamp(dot(-rd, n), 0.0, 1.0), 5.0);
