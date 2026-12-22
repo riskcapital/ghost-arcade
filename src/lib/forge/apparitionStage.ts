@@ -160,8 +160,18 @@ export const stageControls: ParamControl[] = [
   slider('Camera', 'distance', 'Distance (m)', 2, 14, 7.5),
   slider('Camera', 'height', 'Height (m)', -1, 5, 1.1),
   slider('Camera', 'lens', 'Lens', 18, 135, 35, 1),
+  slider('Camera', 'sensorWidth', 'Sensor width (mm)', 12, 70, 36, 1),
   slider('Camera', 'aperture', 'Aperture (f-stop)', 0.7, 16, 4, 0.1),
-  { kind: 'toggle', group: 'Camera', key: 'rackFocus', label: 'Auto rack focus', default: true },
+  { kind: 'toggle', group: 'Camera', key: 'rackFocus', label: 'Auto focus', default: true },
+  { ...slider('Camera', 'focusDistance', 'Manual focus (m)', 0.4, 24, 7.5, 0.05), showWhen: { rackFocus: false } },
+  slider('Camera', 'maxCoc', 'Bokeh blur (px)', 0, 48, 16, 1),
+  slider('Camera', 'catsEye', "Cat's-eye bokeh", 0, 1, 0, 0.02),
+  slider('Camera', 'shutter', 'Motion blur', 0, 1, 0, 0.02),
+  slider('Camera', 'dispersion', 'Lens dispersion', 0, 0.03, 0.002, 0.001),
+  slider('Camera', 'vignette', 'Vignette', 0, 1.5, 0.25, 0.02),
+  slider('Camera', 'streak', 'Anamorphic streak', 0, 1, 0, 0.02),
+  slider('Camera', 'halation', 'Film halation', 0, 1.5, 0, 0.02),
+  slider('Camera', 'starburst', 'Starburst', 0, 1.5, 0, 0.02),
   { ...slider('Camera', 'handheld', 'Handheld amount', 0, 1, 0.35), showWhen: { rig: 'handheld' } },
   { ...slider('Camera', 'dollyPeriod', 'Dolly period (s)', 4, 120, 24, 1), showWhen: { rig: 'dolly' } },
   // The 4-camera switcher: only active when Camera mode = 4-angle switcher.
@@ -586,14 +596,25 @@ export function stageParams(
   }
   const smoke = entries.find((e) => e.scene.smoke)?.scene.smoke;
   const f = first ?? {};
+  const optNum = (v: unknown, fallback: number | undefined, lo: number, hi: number) =>
+    v !== undefined && Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : fallback;
+  const halation = optNum(p.halation, stageAtmos.halation, 0, 2);
+  const starburst = optNum(p.starburst, stageAtmos.starburst, 0, 2);
+  const streak = optNum(p.streak, stageAtmos.streak, 0, 1);
   const optics = {
     ...(f.optics ?? {}),
     exposure: num(p.exposure, 1, 0.1, 3),
     bloom: num(p.bloom, 0.04, 0, 0.6),
     ...apparitionOptics(p),
-    ...(stageAtmos.halation !== undefined ? { halation: stageAtmos.halation } : {}),
-    ...(stageAtmos.starburst !== undefined ? { starburst: stageAtmos.starburst } : {}),
-    ...(stageAtmos.streak !== undefined ? { streak: stageAtmos.streak } : {}),
+    ...(p.rackTime !== undefined ? { rackTime: num(p.rackTime, 0.6, 0, 10) } : {}),
+    ...(p.maxCoc !== undefined ? { maxCoc: num(p.maxCoc, 16, 0, 64) } : {}),
+    ...(p.catsEye !== undefined ? { catsEye: num(p.catsEye, 0, 0, 1) } : {}),
+    ...(p.shutter !== undefined ? { shutter: num(p.shutter, 0, 0, 1) } : {}),
+    ...(p.dispersion !== undefined ? { dispersion: num(p.dispersion, 0.002, 0, 0.05) } : {}),
+    ...(p.vignette !== undefined ? { vignette: num(p.vignette, 0.25, 0, 2) } : {}),
+    ...(halation !== undefined ? { halation } : {}),
+    ...(starburst !== undefined ? { starburst } : {}),
+    ...(streak !== undefined ? { streak } : {}),
     reactiveGlass: entries.some(({ scene }) => scene.optics?.reactiveGlass === true),
   };
   const environment =
@@ -665,6 +686,8 @@ export function stageParams(
   })();
   const compensatingRoll = ownerPlace ? frameCompensatingRollDeg(toLocal.r, activeCamWorld.position, activeCamWorld.target) : 0;
   const totalRoll = Math.round(wrapDeg(num(p.cameraRoll, 0) + compensatingRoll) * 1000) / 1000;
+  const autoFocus = p.rackFocus !== false;
+  const focusDistWorld = autoFocus ? distance : num(p.focusDistance, distance, 0.4, 50);
   return {
     forge: {
       secondaryGlass: p.secondaryGlass ?? 'full',
@@ -673,13 +696,14 @@ export function stageParams(
         target: local(target),
         roll: totalRoll,
         focalLength: num(p.lens, 35, 18, 135),
+        sensorWidth: num(p.sensorWidth, 36, 12, 70),
         fStop: num(p.aperture, 4, 0.7, 16),
-        focusDistance: distance / ownerScale,
+        focusDistance: focusDistWorld / ownerScale,
         rig: {
           kind: rig,
           angles: useSwitcher ? angles.map((a) => ({ position: local(a.position), target: local(a.target) })) : [],
           angle: cameraAngle,
-          rackFocus: p.rackFocus !== false,
+          rackFocus: autoFocus,
           handheld: rig === 'handheld' ? num(p.handheld, 0.35, 0, 1) : 0,
           // Dolly: a slow loop round the stage at the orbit's height.
           points:

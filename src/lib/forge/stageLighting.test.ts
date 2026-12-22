@@ -8,6 +8,7 @@ import {
   applyLightGizmoPatch,
   buildLightingPresetParams,
   createDefaultStageLight,
+  focusDistanceToStageObject,
   isStageOverriddenCameraParam,
   isStageOverriddenLightParam,
   lightAimFromPoints,
@@ -149,5 +150,36 @@ describe('Stage unified lighting & packages', () => {
     // Stage exact-loop capability: true when all visible Specters support exactLoop.
     expect(isStageExactLoop({ systems: [{ id: 'a', system: 'forge-orrery', place: { position: [0, 0, 0], turn: 0, scale: 1 } }] })).toBe(true);
     expect(isStageExactLoop({ systems: [] })).toBe(false);
+  });
+
+  it('forwards manual focusDistance, sensorWidth, bokeh/catsEye, shutter, anamorphic streak and all 9 cinema camera presets', () => {
+    expect(STAGE_CAMERA_PRESETS.length).toBe(9);
+    const scope = STAGE_CAMERA_PRESETS.find((p) => p.id === 'anamorphic-cinemascope')!;
+    const forge = stageParams({
+      ...scope.params,
+      rackFocus: false,
+      focusDistance: 4.2,
+      systems: [{ id: 'a', system: 'forge-orrery', place: { position: [0, 0, 0], turn: 0, scale: 2 } }],
+    }).forge;
+    expect(forge.camera.sensorWidth).toBe(65);
+    expect(forge.camera.fStop).toBe(1.8);
+    expect(forge.camera.rig.rackFocus).toBe(false);
+    // Manual focus scaled into owner local frame (4.2 / 2 = 2.1).
+    expect(forge.camera.focusDistance).toBeCloseTo(2.1, 3);
+    expect(forge.optics).toMatchObject({
+      maxCoc: 28,
+      catsEye: 0.65,
+      shutter: 0.25,
+      dispersion: 0.008,
+      vignette: 0.45,
+      streak: 0.34,
+      halation: 0.36,
+      cinematic: true,
+      grain: 0.2,
+      tone: 'punchy',
+    });
+
+    // Helper calculates exact 3D distance from camera to Stage object center.
+    expect(focusDistanceToStageObject([0, 1, 5], [0, 0, 0])).toBeCloseTo(5, 2);
   });
 });

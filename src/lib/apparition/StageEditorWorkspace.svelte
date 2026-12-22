@@ -12,7 +12,7 @@
   import { get } from 'svelte/store';
   import { invoke, isDesktopApp, isElectron } from '../bridge';
   import { NATIVE_ENGINE_ONLY, settings } from '../stores/settings';
-  import { getNativeRendererCapabilities } from '../renderer/nativeRenderer';
+  import { getNativeRendererCapabilities } from '$lib/api/native-renderer';
   import { nativePreviewClaim, nativePreviewHostEl } from '../stores/nativePreviewHost';
   import { project, recordDiscreteAction, scheduleHistorySnapshot } from '../stores/layers';
   import Object3DTransformGizmo from '../components/Object3DTransformGizmo.svelte';
@@ -20,8 +20,16 @@
   import StageLighting from './StageLighting.svelte';
   import StageViewportOverlay from './StageViewportOverlay.svelte';
   import { openStudio } from './actions';
-  import { STAGE_SHADER_ID } from '../forge/apparitionStage';
-  import { STAGE_CAMERA_PRESETS, stageCameraModeOf, type StageCameraPreset } from '../forge/stageLighting';
+  import { STAGE_SHADER_ID, stageInstances, type StageInstance } from '../forge/apparitionStage';
+  import { getShaderDef } from '../renderer/gpuShaderCatalog';
+  import {
+    STAGE_CAMERA_PRESETS,
+    STAGE_SENSOR_OPTIONS,
+    focusDistanceToStageObject,
+    stageCameraModeOf,
+    type StageCameraPreset,
+  } from '../forge/stageLighting';
+  import { stageWorldCamera } from './stageProjection';
   import { isStageExactLoop, stageNonExactSystems } from '../recording/loopCapability';
   import { requestPerfectLoopExport } from '../recording/perfectLoop';
   import { closeStageEditor, stageGizmoKind } from './stageSelection';
@@ -39,6 +47,11 @@
   const activeCamPreset = $derived(typeof params.stageCameraPreset === 'string' ? params.stageCameraPreset : '');
   const exactLoopReady = $derived(isStageExactLoop(params));
   const nonExactNames = $derived(stageNonExactSystems(params));
+  const stageObjects = $derived(stageInstances(params).filter((s) => !s.broken));
+  const worldCam = $derived(stageWorldCamera(params));
+  const autoFocusOn = $derived(params.rackFocus !== false);
+  const manualFocusDist = $derived(Number(params.focusDistance ?? params.distance ?? 7.5));
+  const objLabel = (s: StageInstance) => s.label || getShaderDef(s.system)?.label || s.system;
   const outputAspect = $derived(
     Math.max(0.25, Number($settings.output?.width || 1920) / Math.max(1, Number($settings.output?.height || 1080))),
   );
@@ -138,6 +151,16 @@
 
   function applyCameraPreset(preset: StageCameraPreset) {
     project.updateGPULayerParams(layerId, { ...preset.params });
+    recordDiscreteAction();
+  }
+
+  function focusOnObject(inst: StageInstance) {
+    const d = focusDistanceToStageObject(worldCam.position, inst.place.position);
+    project.updateGPULayerParams(layerId, {
+      rackFocus: false,
+      focusDistance: d,
+      rackTime: Math.max(0.4, Number(params.rackTime ?? 0.75)),
+    });
     recordDiscreteAction();
   }
 
@@ -280,7 +303,7 @@
           <StageLighting {layerId} {params} />
         {:else}
           <section class="cam-panel">
-            <span class="sub">Camera presets</span>
+            <span class="sub">Cinema camera &amp; lens presets</span>
             <div class="cam-presets">
               {#each STAGE_CAMERA_PRESETS as p (p.id)}
                 <button
@@ -291,6 +314,80 @@
                 >{p.label}</button>
               {/each}
             </div>
+
+            <span class="sub">Focus &amp; depth of field</span>
+            <div class="focus-mode-bar" role="radiogroup" aria-label="Focus mode">
+              <button
+                class:on={autoFocusOn}
+                onclick={() => setStageParam('rackFocus', true)}
+                title="Automatically track the camera target distance"
+              >Auto Focus</button>
+              <button
+                class:on={!autoFocusOn}
+                onclick={() => {
+                  project.updateGPULayerParams(layerId, {
+                    rackFocus: false,
+                    focusDistance: manualFocusDist,
+                    rackTime: Number(params.rackTime ?? 0.75),
+                  });
+                  recordDiscreteAction();
+                }}
+                title="Manually pull focus distance or tap a Specter below"
+              >Manual Focus</button>
+            </div>
+
+            {#if stageObjects.length > 0}
+              <div class="focus-targets" aria-label="Rack focus to a Specter">
+                {#each stageObjects as inst, idx (inst.id)}
+                  <button
+                    class="focus-chip"
+                    onclick={() => focusOnObject(inst)}
+                    title="Rack manual focus smoothly onto {objLabel(inst)} ({focusDistanceToStageObject(worldCam.position, inst.place.position).toFixed(1)}m)"
+                  >⌖ {idx + 1} · {objLabel(inst)}</button>
+                {/each}
+              </div>
+            {/if}
+
+            <label class="param">
+              <span>Focus (m)</span>
+              <input
+                type="range"
+                min="0.4"
+                max="20"
+                step="0.05"
+                value={manualFocusDist}
+                oninput={(e) => {
+                  project.updateGPULayerParams(layerId, {
+                    rackFocus: false,
+                    focusDistance: e.currentTarget.valueAsNumber,
+                  });
+                  scheduleHistorySnapshot(`stage-cam:${layerId}:focusDistance`);
+                }}
+              />
+              <output>{manualFocusDist.toFixed(1)}m</output>
+            </label>
+            <label class="param">
+              <span>Focus pull</span>
+              <input type="range" min="0" max="3" step="0.05" value={Number(params.rackTime ?? 0.75)} oninput={(e) => setStageParam('rackTime', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.rackTime ?? 0.75).toFixed(2)}s</output>
+            </label>
+            <label class="param">
+              <span>Aperture</span>
+              <input type="range" min="0.7" max="16" step="0.1" value={Number(params.aperture ?? 4)} oninput={(e) => setStageParam('aperture', e.currentTarget.valueAsNumber, true)} />
+              <output>f/{Number(params.aperture ?? 4).toFixed(1)}</output>
+            </label>
+            <label class="param">
+              <span>Bokeh blur</span>
+              <input type="range" min="0" max="48" step="1" value={Number(params.maxCoc ?? 16)} oninput={(e) => setStageParam('maxCoc', e.currentTarget.valueAsNumber, true)} />
+              <output>{Math.round(Number(params.maxCoc ?? 16))}px</output>
+            </label>
+            <label class="param">
+              <span>Cat&apos;s-eye</span>
+              <input type="range" min="0" max="1" step="0.02" value={Number(params.catsEye ?? 0)} oninput={(e) => setStageParam('catsEye', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.catsEye ?? 0).toFixed(2)}</output>
+            </label>
+
+            <span class="sub">Camera &amp; sensor</span>
             <label class="param">
               <span>Camera rig</span>
               <select value={params.rig ?? 'orbit'} onchange={(e) => setStageParam('rig', e.currentTarget.value)}>
@@ -300,6 +397,20 @@
                 <option value="handheld">Handheld</option>
               </select>
               <span></span>
+            </label>
+            <label class="param">
+              <span>Sensor</span>
+              <select value={Number(params.sensorWidth ?? 36)} onchange={(e) => setStageParam('sensorWidth', Number(e.currentTarget.value))}>
+                {#each STAGE_SENSOR_OPTIONS as s (s.value)}
+                  <option value={s.value}>{s.label}</option>
+                {/each}
+              </select>
+              <span></span>
+            </label>
+            <label class="param">
+              <span>Lens (mm)</span>
+              <input type="range" min="18" max="135" step="1" value={Number(params.lens ?? 35)} oninput={(e) => setStageParam('lens', e.currentTarget.valueAsNumber, true)} />
+              <output>{Math.round(Number(params.lens ?? 35))}</output>
             </label>
             <label class="param">
               <span>Orbit</span>
@@ -317,19 +428,41 @@
               <output>{Number(params.height ?? 1.1).toFixed(1)}</output>
             </label>
             <label class="param">
-              <span>Lens (mm)</span>
-              <input type="range" min="18" max="135" step="1" value={Number(params.lens ?? 35)} oninput={(e) => setStageParam('lens', e.currentTarget.valueAsNumber, true)} />
-              <output>{Math.round(Number(params.lens ?? 35))}</output>
-            </label>
-            <label class="param">
-              <span>Aperture</span>
-              <input type="range" min="0.7" max="16" step="0.1" value={Number(params.aperture ?? 4)} oninput={(e) => setStageParam('aperture', e.currentTarget.valueAsNumber, true)} />
-              <output>f/{Number(params.aperture ?? 4).toFixed(1)}</output>
-            </label>
-            <label class="param">
               <span>Roll (°)</span>
               <input type="range" min="-180" max="180" step="0.5" value={Number(params.cameraRoll ?? 0)} oninput={(e) => setStageParam('cameraRoll', e.currentTarget.valueAsNumber, true)} />
               <output>{Number(params.cameraRoll ?? 0).toFixed(1)}°</output>
+            </label>
+
+            <span class="sub">Optical character &amp; film</span>
+            <label class="param">
+              <span>Motion blur</span>
+              <input type="range" min="0" max="1" step="0.02" value={Number(params.shutter ?? 0)} oninput={(e) => setStageParam('shutter', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.shutter ?? 0).toFixed(2)}</output>
+            </label>
+            <label class="param">
+              <span>Anamorphic</span>
+              <input type="range" min="0" max="1" step="0.02" value={Number(params.streak ?? 0)} oninput={(e) => setStageParam('streak', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.streak ?? 0).toFixed(2)}</output>
+            </label>
+            <label class="param">
+              <span>Halation</span>
+              <input type="range" min="0" max="1.5" step="0.02" value={Number(params.halation ?? 0)} oninput={(e) => setStageParam('halation', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.halation ?? 0).toFixed(2)}</output>
+            </label>
+            <label class="param">
+              <span>Starburst</span>
+              <input type="range" min="0" max="1.5" step="0.02" value={Number(params.starburst ?? 0)} oninput={(e) => setStageParam('starburst', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.starburst ?? 0).toFixed(2)}</output>
+            </label>
+            <label class="param">
+              <span>Dispersion</span>
+              <input type="range" min="0" max="0.03" step="0.001" value={Number(params.dispersion ?? 0.002)} oninput={(e) => setStageParam('dispersion', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.dispersion ?? 0.002).toFixed(3)}</output>
+            </label>
+            <label class="param">
+              <span>Vignette</span>
+              <input type="range" min="0" max="1.5" step="0.02" value={Number(params.vignette ?? 0.25)} oninput={(e) => setStageParam('vignette', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.vignette ?? 0.25).toFixed(2)}</output>
             </label>
             <label class="param">
               <span>Exposure</span>
@@ -342,10 +475,26 @@
               <output>{Number(params.bloom ?? 0.04).toFixed(2)}</output>
             </label>
             <label class="param">
-              <span>Auto focus</span>
-              <input type="checkbox" checked={params.rackFocus !== false} onchange={(e) => setStageParam('rackFocus', e.currentTarget.checked)} />
+              <span>Cinema AgX</span>
+              <input type="checkbox" checked={params.cinematic === true} onchange={(e) => setStageParam('cinematic', e.currentTarget.checked)} />
               <span></span>
             </label>
+            {#if params.cinematic === true}
+              <label class="param">
+                <span>Tone</span>
+                <select value={params.tone ?? 'punchy'} onchange={(e) => setStageParam('tone', e.currentTarget.value)}>
+                  <option value="punchy">AgX Punchy</option>
+                  <option value="base">AgX Neutral</option>
+                  <option value="soft">AgX Soft</option>
+                </select>
+                <span></span>
+              </label>
+              <label class="param">
+                <span>Film grain</span>
+                <input type="range" min="0" max="1" step="0.02" value={Number(params.grain ?? 0.2)} oninput={(e) => setStageParam('grain', e.currentTarget.valueAsNumber, true)} />
+                <output>{Number(params.grain ?? 0.2).toFixed(2)}</output>
+              </label>
+            {/if}
           </section>
         {/if}
       </aside>
@@ -483,6 +632,58 @@
     font-size: 10px;
     text-transform: uppercase;
     letter-spacing: 0.06em;
+    margin-top: 4px;
+  }
+
+  .focus-mode-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+  }
+
+  .focus-mode-bar button {
+    height: 26px;
+    border-radius: 6px;
+    border: 1px solid #2c303b;
+    background: #1d2028;
+    color: #b9bdc8;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .focus-mode-bar button.on {
+    border-color: #6ea8ff;
+    background: #1e2840;
+    color: #e4ecff;
+  }
+
+  .focus-targets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .focus-chip {
+    padding: 3px 7px;
+    border-radius: 5px;
+    border: 1px solid #2c303b;
+    background: #1b202b;
+    color: #cdd6ea;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    max-width: 145px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .focus-chip:hover {
+    border-color: #6ea8ff;
+    color: #fff;
   }
 
   .spacer {

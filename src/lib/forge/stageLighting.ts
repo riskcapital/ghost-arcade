@@ -711,64 +711,166 @@ export interface StageCameraPreset {
     distance: number;
     height: number;
     lens: number;
+    sensorWidth: number;
     aperture: number;
+    rackFocus: boolean;
+    focusDistance: number;
+    rackTime: number;
     cameraRoll: number;
     cameraAngle: number;
+    maxCoc: number;
+    catsEye: number;
+    shutter: number;
+    dispersion: number;
+    vignette: number;
+    streak: number;
+    halation: number;
+    starburst: number;
+    bloom: number;
+    exposure: number;
+    cinematic: boolean;
+    grain: number;
+    tone: 'punchy' | 'base' | 'soft';
     handheld?: number;
     dollyPeriod?: number;
   };
 }
 
+export const STAGE_SENSOR_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 16, label: 'Super 16 (16mm)' },
+  { value: 24, label: 'APS-C / Super 35 (24mm)' },
+  { value: 36, label: 'Full Frame (36mm)' },
+  { value: 54, label: 'Medium Format (54mm)' },
+  { value: 65, label: 'IMAX 70mm (65mm)' },
+];
+
 export const STAGE_CAMERA_PRESETS: readonly StageCameraPreset[] = [
   {
     id: 'hero-establishing',
     label: 'Hero Establishing',
-    hint: '35mm balanced stage hero framing',
-    params: { stageCameraMode: 'single', stageCameraPreset: 'hero-establishing', rig: 'orbit', orbit: 0.25, distance: 7.5, height: 1.1, lens: 35, aperture: 4.0, cameraRoll: 0, cameraAngle: 0 },
+    hint: '35mm Full Frame balanced hero shot with subtle optical depth',
+    params: {
+      stageCameraMode: 'single', stageCameraPreset: 'hero-establishing', rig: 'orbit',
+      orbit: 0.25, distance: 7.5, height: 1.1, lens: 35, sensorWidth: 36, aperture: 4.0,
+      rackFocus: true, focusDistance: 7.5, rackTime: 0.6, cameraRoll: 0, cameraAngle: 0,
+      maxCoc: 16, catsEye: 0.1, shutter: 0, dispersion: 0.002, vignette: 0.25,
+      streak: 0, halation: 0.1, starburst: 0, bloom: 0.04, exposure: 1.0,
+      cinematic: true, grain: 0.08, tone: 'punchy',
+    },
   },
   {
-    id: 'low-monument',
-    label: 'Low Monument',
-    hint: '24mm dramatic low-angle looking up',
-    params: { stageCameraMode: 'single', stageCameraPreset: 'low-monument', rig: 'orbit', orbit: -0.35, distance: 6.2, height: -0.55, lens: 24, aperture: 2.8, cameraRoll: 0, cameraAngle: 0 },
+    id: 'anamorphic-cinemascope',
+    label: 'Anamorphic Scope',
+    hint: '40mm 65mm sensor, f/1.8, horizontal flare streak, cat-eye bokeh & warm halation',
+    params: {
+      stageCameraMode: 'single', stageCameraPreset: 'anamorphic-cinemascope', rig: 'orbit',
+      orbit: 0.18, distance: 6.6, height: 0.9, lens: 40, sensorWidth: 65, aperture: 1.8,
+      rackFocus: false, focusDistance: 6.6, rackTime: 0.85, cameraRoll: 0, cameraAngle: 0,
+      maxCoc: 28, catsEye: 0.65, shutter: 0.25, dispersion: 0.008, vignette: 0.45,
+      streak: 0.34, halation: 0.36, starburst: 0.12, bloom: 0.08, exposure: 1.02,
+      cinematic: true, grain: 0.2, tone: 'punchy',
+    },
+  },
+  {
+    id: 'vintage-35mm',
+    label: 'Vintage 35mm Film',
+    hint: '50mm f/1.4 soft film glow, warm halation, corner bokeh & 35mm grain',
+    params: {
+      stageCameraMode: 'single', stageCameraPreset: 'vintage-35mm', rig: 'orbit',
+      orbit: -0.22, distance: 6.8, height: 1.0, lens: 50, sensorWidth: 36, aperture: 1.4,
+      rackFocus: false, focusDistance: 6.8, rackTime: 0.9, cameraRoll: 0, cameraAngle: 0,
+      maxCoc: 30, catsEye: 0.55, shutter: 0.35, dispersion: 0.007, vignette: 0.62,
+      streak: 0.08, halation: 0.62, starburst: 0.0, bloom: 0.09, exposure: 1.04,
+      cinematic: true, grain: 0.38, tone: 'soft',
+    },
+  },
+  {
+    id: 'imax-monument',
+    label: 'IMAX 70mm Low',
+    hint: '28mm 65mm large-format low angle looking up with crisp depth',
+    params: {
+      stageCameraMode: 'single', stageCameraPreset: 'imax-monument', rig: 'orbit',
+      orbit: -0.35, distance: 6.2, height: -0.55, lens: 28, sensorWidth: 65, aperture: 2.2,
+      rackFocus: true, focusDistance: 6.2, rackTime: 0.7, cameraRoll: 0, cameraAngle: 0,
+      maxCoc: 24, catsEye: 0.2, shutter: 0.15, dispersion: 0.003, vignette: 0.32,
+      streak: 0.1, halation: 0.2, starburst: 0.18, bloom: 0.06, exposure: 1.02,
+      cinematic: true, grain: 0.1, tone: 'punchy',
+    },
   },
   {
     id: 'telephoto-macro',
-    label: 'Telephoto Macro',
-    hint: '85mm compressed shallow-DOF cinema close-up',
-    params: { stageCameraMode: 'single', stageCameraPreset: 'telephoto-macro', rig: 'orbit', orbit: 0.15, distance: 9.5, height: 0.85, lens: 85, aperture: 1.8, cameraRoll: 0, cameraAngle: 0 },
+    label: 'Telephoto Bokeh',
+    hint: '85mm Medium Format f/1.2 ultra-shallow manual focus with creamy bokeh',
+    params: {
+      stageCameraMode: 'single', stageCameraPreset: 'telephoto-macro', rig: 'orbit',
+      orbit: 0.15, distance: 9.2, height: 0.85, lens: 85, sensorWidth: 54, aperture: 1.2,
+      rackFocus: false, focusDistance: 9.2, rackTime: 0.85, cameraRoll: 0, cameraAngle: 0,
+      maxCoc: 36, catsEye: 0.48, shutter: 0, dispersion: 0.004, vignette: 0.38,
+      streak: 0.06, halation: 0.22, starburst: 0.0, bloom: 0.06, exposure: 1.0,
+      cinematic: true, grain: 0.12, tone: 'base',
+    },
   },
   {
     id: 'dutch-drama',
-    label: 'Dutch Tilt Drama',
-    hint: '32mm dynamic cinema canted horizon',
-    params: { stageCameraMode: 'single', stageCameraPreset: 'dutch-drama', rig: 'orbit', orbit: 0.55, distance: 6.8, height: 0.65, lens: 32, aperture: 2.4, cameraRoll: -12, cameraAngle: 0 },
+    label: 'Dutch Tilt Noir',
+    hint: '32mm f/2.0 canted horizon with dramatic vignette & halation',
+    params: {
+      stageCameraMode: 'single', stageCameraPreset: 'dutch-drama', rig: 'orbit',
+      orbit: 0.55, distance: 6.8, height: 0.65, lens: 32, sensorWidth: 36, aperture: 2.0,
+      rackFocus: true, focusDistance: 6.8, rackTime: 0.65, cameraRoll: -12, cameraAngle: 0,
+      maxCoc: 22, catsEye: 0.35, shutter: 0.2, dispersion: 0.005, vignette: 0.78,
+      streak: 0.14, halation: 0.42, starburst: 0.12, bloom: 0.07, exposure: 0.98,
+      cinematic: true, grain: 0.28, tone: 'punchy',
+    },
   },
   {
     id: 'overhead-crane',
     label: 'Overhead Crane',
-    hint: '28mm elevated architectural view',
-    params: { stageCameraMode: 'single', stageCameraPreset: 'overhead-crane', rig: 'orbit', orbit: 0.0, distance: 7.0, height: 4.4, lens: 28, aperture: 4.0, cameraRoll: 0, cameraAngle: 0 },
+    hint: '28mm elevated architectural vista',
+    params: {
+      stageCameraMode: 'single', stageCameraPreset: 'overhead-crane', rig: 'orbit',
+      orbit: 0.0, distance: 7.0, height: 4.4, lens: 28, sensorWidth: 36, aperture: 4.0,
+      rackFocus: true, focusDistance: 7.0, rackTime: 0.5, cameraRoll: 0, cameraAngle: 0,
+      maxCoc: 14, catsEye: 0, shutter: 0, dispersion: 0.001, vignette: 0.2,
+      streak: 0, halation: 0.1, starburst: 0, bloom: 0.04, exposure: 1.0,
+      cinematic: true, grain: 0.06, tone: 'base',
+    },
   },
   {
     id: 'cinema-dolly',
     label: 'Slow Cinema Dolly',
-    hint: '45mm continuous orbital crane sweep',
-    params: { stageCameraMode: 'single', stageCameraPreset: 'cinema-dolly', rig: 'dolly', orbit: 0.2, distance: 7.2, height: 1.0, lens: 45, aperture: 2.2, cameraRoll: 0, cameraAngle: 0, dollyPeriod: 28 },
+    hint: '45mm f/2.0 sweeping loop-safe orbital crane with motion blur',
+    params: {
+      stageCameraMode: 'single', stageCameraPreset: 'cinema-dolly', rig: 'dolly',
+      orbit: 0.2, distance: 7.2, height: 1.0, lens: 45, sensorWidth: 36, aperture: 2.0,
+      rackFocus: true, focusDistance: 7.2, rackTime: 0.8, cameraRoll: 0, cameraAngle: 0,
+      maxCoc: 22, catsEye: 0.3, shutter: 0.28, dispersion: 0.003, vignette: 0.3,
+      streak: 0.12, halation: 0.24, starburst: 0.08, bloom: 0.06, exposure: 1.0,
+      cinematic: true, grain: 0.14, tone: 'punchy', dollyPeriod: 28,
+    },
   },
   {
-    id: 'handheld-docu',
-    label: 'Handheld Cinema',
-    hint: '50mm intimate living handheld camera',
-    params: { stageCameraMode: 'single', stageCameraPreset: 'handheld-docu', rig: 'handheld', orbit: -0.2, distance: 6.0, height: 0.9, lens: 50, aperture: 2.0, cameraRoll: 0, cameraAngle: 0, handheld: 0.45 },
-  },
-  {
-    id: 'anamorphic-wide',
-    label: 'Ultra-Wide Stage',
-    hint: '21mm immersive full-stage vista',
-    params: { stageCameraMode: 'single', stageCameraPreset: 'anamorphic-wide', rig: 'orbit', orbit: 0.0, distance: 5.8, height: 0.55, lens: 21, aperture: 2.0, cameraRoll: 0, cameraAngle: 0 },
+    id: 'handheld-super16',
+    label: 'Handheld Super 16',
+    hint: '28mm Super16 organic loop-safe handheld sway, film grain & halation',
+    params: {
+      stageCameraMode: 'single', stageCameraPreset: 'handheld-super16', rig: 'handheld',
+      orbit: -0.2, distance: 6.0, height: 0.9, lens: 28, sensorWidth: 16, aperture: 1.8,
+      rackFocus: false, focusDistance: 6.0, rackTime: 0.75, cameraRoll: 0, cameraAngle: 0,
+      maxCoc: 18, catsEye: 0.35, shutter: 0.35, dispersion: 0.006, vignette: 0.52,
+      streak: 0.06, halation: 0.45, starburst: 0, bloom: 0.07, exposure: 1.02,
+      cinematic: true, grain: 0.52, tone: 'soft', handheld: 0.45,
+    },
   },
 ];
+
+/** Euclidean distance (m) from a camera position to a Stage object's center `[x, y + 1, z]`. */
+export function focusDistanceToStageObject(camPos: Vec3, objectPosition: Vec3): number {
+  const dx = objectPosition[0] - camPos[0];
+  const dy = objectPosition[1] + 1 - camPos[1];
+  const dz = objectPosition[2] - camPos[2];
+  return round(clamp(Math.hypot(dx, dy, dz), 0.4, 30), 2);
+}
 
 export function stageCameraModeOf(p: Record<string, unknown> = {}): StageCameraMode {
   return p.stageCameraMode === 'switcher' ? 'switcher' : 'single';
