@@ -445,6 +445,7 @@ export interface StageDecl {
     halation?: Ref<number> | SigRef;
     starburst?: Ref<number> | SigRef;
     catsEye?: Ref<number> | SigRef;
+    denoise?: Ref<number> | SigRef;
     sssss?: Ref<number> | SigRef | Record<string, unknown>;
     hrc?: Record<string, unknown>;
     nrc?: Record<string, unknown>;
@@ -834,6 +835,7 @@ function normalizeStage(
       ...(isNum(o.halation) || isSigRef(o.halation) || (typeof o.halation === 'string' && o.halation.startsWith('$')) ? { halation: o.halation } : {}),
       ...(isNum(o.starburst) || isSigRef(o.starburst) || (typeof o.starburst === 'string' && o.starburst.startsWith('$')) ? { starburst: o.starburst } : {}),
       ...(isNum(o.catsEye) || isSigRef(o.catsEye) || (typeof o.catsEye === 'string' && o.catsEye.startsWith('$')) ? { catsEye: o.catsEye } : {}),
+      ...(isNum(o.denoise) || isSigRef(o.denoise) || (typeof o.denoise === 'string' && o.denoise.startsWith('$')) ? { denoise: o.denoise } : {}),
       ...(isNum(o.sssss) || isSigRef(o.sssss) || (typeof o.sssss === 'string' && o.sssss.startsWith('$')) || isObject(o.sssss) ? { sssss: o.sssss } : {}),
       ...(isObject(o.hrc) ? { hrc: o.hrc } : {}),
       ...(isObject(o.nrc) ? { nrc: o.nrc } : {}),

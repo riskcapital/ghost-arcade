@@ -275,14 +275,14 @@
   .look:hover { color: var(--ga-ink-0, #eee); border-color: var(--ga-line-3, #4a4a52); }
   .create-3d-btn {
     margin-left: auto;
-    border-color: rgba(95, 201, 214, 0.48) !important;
-    background: rgba(95, 201, 214, 0.14) !important;
-    color: #c2f7ff !important;
+    border-color: var(--ga-selection-line, var(--ga-blue-500, #5278ff)) !important;
+    background: var(--ga-selection-bg, var(--ga-blue-700, #1c2a5c)) !important;
+    color: var(--ga-selection-ink, #e0e8ff) !important;
     font-weight: 700 !important;
   }
   .create-3d-btn:hover {
-    background: rgba(95, 201, 214, 0.25) !important;
-    border-color: rgba(95, 201, 214, 0.8) !important;
+    background: var(--ga-blue-600, #2b48a8) !important;
+    border-color: var(--ga-blue-400, #6d92ff) !important;
   }
   .look img { height: 18px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 2px; }
 </style>

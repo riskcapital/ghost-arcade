@@ -661,11 +661,13 @@ pub(crate) struct OpticsSettings {
     pub(crate) starburst: f32,
     /// Swirled radial Cat's-Eye anamorphic bokeh corner clipping (0..1).
     pub(crate) cats_eye: f32,
+    /// Edge-preserving HDR firefly suppression & joint bilateral denoise (0..1).
+    pub(crate) denoise: f32,
 }
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, mirrors: [0.; 4], reactive_glass: false, render_scale: 1.0, cutout: false, clear_color: None, background: [0.0; 8], cinematic: false, grain: 0.0, tone: optics::ToneLook::Punchy, rack_time: 0.0, cinema: cinema::CinemaLighting::default(), halation: 0.0, starburst: 0.0, cats_eye: 0.0 }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, mirrors: [0.; 4], reactive_glass: false, render_scale: 1.0, cutout: false, clear_color: None, background: [0.0; 8], cinematic: false, grain: 0.0, tone: optics::ToneLook::Punchy, rack_time: 0.0, cinema: cinema::CinemaLighting::default(), halation: 0.0, starburst: 0.0, cats_eye: 0.0, denoise: 0.0 }
     }
 }
 
@@ -1500,6 +1502,7 @@ impl GhostForge {
         self.optics.halation = scene.optics.halation;
         self.optics.starburst = scene.optics.starburst;
         self.optics.cats_eye = scene.optics.cats_eye;
+        self.optics.denoise = scene.optics.denoise;
         self.optics.aa = scene.optics.aa;
         self.last_inv_view_proj = uniforms.inv_view_proj;
         if self.art_medium_params.active() || self.sssss_params.active() {

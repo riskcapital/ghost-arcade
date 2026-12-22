@@ -46,6 +46,87 @@ const TILE: u32 = 16;
 const SHADER: &str = r#"
 fn texel_a() -> vec2f { return 1.0 / vec2f(textureDimensions(tex_a)); }
 
+// --- edge-preserving HDR firefly suppression & 5x5 joint bilateral denoise
+// Runs after TAA / CAS and before DoF + Bloom so refraction/goo/volumetric
+// speckles never explode into bloom while geometric & depth edges stay sharp.
+fn dn_tm(c: vec3f) -> vec3f {
+    let l = max(luma(c), 0.0);
+    return c / (1.0 + l);
+}
+fn dn_itm(c: vec3f) -> vec3f {
+    let l = clamp(luma(c), 0.0, 0.996);
+    return max(c / max(1.0 - l, 0.004), vec3f(0.0));
+}
+fn dn_linear_depth(p: vec2i, dsize: vec2i) -> f32 {
+    let dp = clamp(p, vec2i(0), dsize - 1);
+    let d = textureLoad(depth_tex, dp, 0);
+    if (d >= 0.99995) { return 1e5; }
+    return linear_depth(d);
+}
+
+@fragment
+fn fs_denoise(in: FullOut) -> @location(0) vec4f {
+    let strength = clamp(params[0].x, 0.0, 1.0);
+    let size = vec2i(textureDimensions(tex_a));
+    let dsize = vec2i(textureDimensions(depth_tex));
+    let p = clamp(vec2i(in.pos.xy), vec2i(0), size - 1);
+    let center = textureLoad(tex_a, p, 0);
+    if (strength <= 0.001) { return center; }
+
+    // 1. Firefly suppression: clamp isolated 1px HDR spikes to the 3x3 neighbor envelope.
+    var nb_max = 0.0;
+    var nb_sum = vec3f(0.0);
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            if (dx == 0 && dy == 0) { continue; }
+            let q = clamp(p + vec2i(dx, dy), vec2i(0), size - 1);
+            let s = max(textureLoad(tex_a, q, 0).rgb, vec3f(0.0));
+            nb_max = max(nb_max, luma(s));
+            nb_sum += s;
+        }
+    }
+    let c_luma = max(luma(center.rgb), 0.0);
+    let cap = max(nb_max * mix(1.9, 1.25, strength), 0.35);
+    var base_rgb = max(center.rgb, vec3f(0.0));
+    if (c_luma > cap) {
+        let clamped = base_rgb * (cap / max(c_luma, 1e-5));
+        base_rgb = mix(base_rgb, clamped, clamp(strength * 1.25, 0.0, 1.0));
+    }
+
+    // 2. Depth- and chroma-guided 5x5 joint bilateral filter in compressed HDR space.
+    let c_tm = dn_tm(base_rgb);
+    let d_scale = vec2f(dsize) / max(vec2f(size), vec2f(1.0));
+    let d_c = dn_linear_depth(vec2i(vec2f(p) * d_scale), dsize);
+    let depth_sigma = max(0.035 * d_c, 0.015);
+    let color_sigma = mix(0.045, 0.165, strength);
+    let inv_c2 = 1.0 / (color_sigma * color_sigma);
+    let inv_d2 = 1.0 / (depth_sigma * depth_sigma);
+    let k5 = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625);
+
+    var acc = c_tm * (k5[2] * k5[2]);
+    var wsum = k5[2] * k5[2];
+    for (var oy = -2; oy <= 2; oy++) {
+        let wy = k5[oy + 2];
+        for (var ox = -2; ox <= 2; ox++) {
+            if (ox == 0 && oy == 0) { continue; }
+            let q = clamp(p + vec2i(ox, oy), vec2i(0), size - 1);
+            let s_rgb = max(textureLoad(tex_a, q, 0).rgb, vec3f(0.0));
+            let s_tm = dn_tm(s_rgb);
+            let diff = s_tm - c_tm;
+            let wc = exp(-dot(diff, diff) * inv_c2);
+            let d_q = dn_linear_depth(vec2i(vec2f(q) * d_scale), dsize);
+            let dd = d_q - d_c;
+            let wd = exp(-(dd * dd) * inv_d2);
+            let w = k5[ox + 2] * wy * wc * wd;
+            acc += s_tm * w;
+            wsum += w;
+        }
+    }
+    let filtered_hdr = dn_itm(acc / max(wsum, 1e-5));
+    let out_rgb = mix(base_rgb, filtered_hdr, clamp(strength * 0.92, 0.0, 0.92));
+    return vec4f(out_rgb, center.a);
+}
+
 // --- contrast-adaptive sharpening of a temporally upscaled frame
 // (resolution.rs): a cross of five taps, sharpened less where the
 // neighbourhood already has contrast (so edges do not ring). The amount
@@ -859,10 +940,13 @@ pub(crate) struct Optics {
     pub(crate) focus_on: bool,
     pub(crate) bloom_on: bool,
     pub(crate) streak_on: bool,
-    /// Film halation (0..1), aperture diffraction starbursts (0..1), swirled cat's-eye bokeh (0..1).
+    /// Film halation (0..1), aperture diffraction starbursts (0..1), swirled cat's-eye bokeh (0..1), HDR denoise (0..1).
     pub(crate) halation: f32,
     pub(crate) starburst: f32,
     pub(crate) cats_eye: f32,
+    pub(crate) denoise: f32,
+    denoise_pipe: wgpu::RenderPipeline,
+    denoise_out: Option<(wgpu::Texture, wgpu::TextureView)>,
     /// Full-res ping-pong for DoF, motion blur and FXAA.
     scene_a: (wgpu::Texture, wgpu::TextureView),
     scene_b: (wgpu::Texture, wgpu::TextureView),
@@ -951,6 +1035,9 @@ impl Optics {
             halation: 0.0,
             starburst: 0.0,
             cats_eye: 0.0,
+            denoise: 0.0,
+            denoise_pipe: pipeline("fs_denoise", HDR_FORMAT),
+            denoise_out: None,
             scene_a: hdr("Forge Scene A", width, height),
             scene_b: hdr("Forge Scene B", width, height),
             dof_source_half: hdr("Forge DoF Source", width.div_ceil(2), height.div_ceil(2)),
@@ -1079,6 +1166,20 @@ impl Optics {
                 let amount = ((1.0 - ratio) * 2.0).clamp(0.25, 0.8);
                 run(encoder, "forge-cas", &self.cas, Some(resolved), None, None, [amount, 0.0, 0.0, 0.0], sharpened);
                 sharpened
+            }
+            _ => resolved,
+        };
+        // Edge-preserving HDR denoise + firefly suppression before DoF & bloom.
+        let denoise_on = self.denoise > 0.001;
+        if denoise_on && self.denoise_out.as_ref().is_none_or(|t| t.0.size() != out_size) {
+            self.denoise_out = Some(target_texture(device, "Forge Denoised", out_size.width, out_size.height, HDR_FORMAT));
+        } else if !denoise_on {
+            self.denoise_out = None;
+        }
+        let resolved = match self.denoise_out.as_ref() {
+            Some((_, denoised)) if denoise_on => {
+                run(encoder, "forge-denoise", &self.denoise_pipe, Some(resolved), None, None, [self.denoise.clamp(0.0, 1.0), 0.0, 0.0, 0.0], denoised);
+                denoised
             }
             _ => resolved,
         };

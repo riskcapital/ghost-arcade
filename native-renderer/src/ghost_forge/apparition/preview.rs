@@ -6,9 +6,20 @@ use serde_json::{json, Value};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
-/// Editing resolution: 640 × 360 (rows are 2560 bytes, a multiple of 256).
-const W: u32 = 640;
-const H: u32 = 360;
+/// Default editing resolution: 640 × 360 (rows are 2560 bytes, a multiple of 256).
+/// HD 3D Creator requests 1280 × 720 (rows are 5120 bytes, also a multiple of 256).
+const DEFAULT_W: u32 = 640;
+const DEFAULT_H: u32 = 360;
+
+fn parse_preview_size(p: &Value) -> (u32, u32) {
+    let raw_w = p.get("width").and_then(Value::as_u64).unwrap_or(DEFAULT_W as u64) as u32;
+    let raw_h = p.get("height").and_then(Value::as_u64).unwrap_or(DEFAULT_H as u64) as u32;
+    // Snap width to a multiple of 64 pixels so RGBA8 bytes_per_row (w * 4) is always a multiple of 256.
+    let w = (raw_w.clamp(320, 1280) / 64).max(5) * 64;
+    let h = (raw_h.clamp(180, 720) / 8).max(22) * 8;
+    (w, h)
+}
+
 // Master bands travel on every poll, including frames without a graph edit.
 type Request = (u64, Option<Value>, [[f32; 4]; 3]);
 
@@ -21,6 +32,8 @@ enum Frame {
 
 struct Monitor {
     session: String,
+    width: u32,
+    height: u32,
     request: SyncSender<Request>,
     frame: Receiver<Frame>,
 }
@@ -35,14 +48,17 @@ pub(super) fn poll(device: &wgpu::Device, queue: &wgpu::Queue, p: &Value, audio:
             }
             return json!({});
         }
-        if slot.as_ref().is_none_or(|s| s.session != session) {
+        let (req_w, req_h) = parse_preview_size(p);
+        if slot.as_ref().is_none_or(|s| s.session != session || s.width != req_w || s.height != req_h) {
             let (request, rx) = sync_channel(1);
             let (tx, frame) = sync_channel(1);
             let d = device.clone();
             let q = queue.clone();
-            std::thread::spawn(move || run(d, q, rx, tx));
+            std::thread::spawn(move || run(d, q, req_w, req_h, rx, tx));
             *slot = Some(Monitor {
                 session: session.into(),
+                width: req_w,
+                height: req_h,
                 request,
                 frame,
             });
@@ -103,12 +119,14 @@ mod audition_tests {
 fn run(
     device: wgpu::Device,
     queue: wgpu::Queue,
+    w: u32,
+    h: u32,
     rx: Receiver<Request>,
     tx: SyncSender<Frame>,
 ) {
     let size = wgpu::Extent3d {
-        width: W,
-        height: H,
+        width: w,
+        height: h,
         depth_or_array_layers: 1,
     };
     let format = wgpu::TextureFormat::Rgba8Unorm;
@@ -126,15 +144,16 @@ fn run(
     let view = texture.create_view(&Default::default());
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Studio monitor"),
-        size: (W * H * 4) as u64,
+        size: (w * h * 4) as u64,
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
     let mut scene = None;
     let start = Instant::now();
     // Reused every frame: the packed RGB and the size the last JPEG needed.
-    let mut rgb: Vec<u8> = Vec::with_capacity((W * H * 3) as usize);
-    let mut jpeg_capacity = 64 * 1024;
+    let mut rgb: Vec<u8> = Vec::with_capacity((w * h * 3) as usize);
+    let mut jpeg_capacity = ((w * h) / 4).max(64 * 1024) as usize;
+    let jpeg_quality: u8 = if w >= 960 { 93 } else { 87 };
     while let Ok((revision, update, audio)) = rx.recv_timeout(Duration::from_secs(5)) {
         if let Some(value) = update {
             scene = Some((revision, ForgeSceneDesc::from_params(&value)));
@@ -173,8 +192,8 @@ fn run(
                 buffer: &buffer,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(W * 4),
-                    rows_per_image: Some(H),
+                    bytes_per_row: Some(w * 4),
+                    rows_per_image: Some(h),
                 },
             },
             size,
@@ -193,8 +212,8 @@ fn run(
             for p in bytes.chunks_exact(4) {
                 rgb.extend_from_slice(&p[..3]);
             }
-            if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 87)
-                .encode(&rgb, W, H, image::ExtendedColorType::Rgb8)
+            if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, jpeg_quality)
+                .encode(&rgb, w, h, image::ExtendedColorType::Rgb8)
                 .is_err()
             {
                 break;

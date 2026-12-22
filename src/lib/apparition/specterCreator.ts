@@ -266,6 +266,7 @@ export interface CreatorOptics {
   halation: number;
   starburst: number;
   catsEye: number;
+  denoise: number;
   streak: number;
   dispersion: number;
   vignette: number;
@@ -714,6 +715,7 @@ export function createStarterCreatorScene(): CreatorScene {
       halation: 0.22,
       starburst: 0.18,
       catsEye: 0.25,
+      denoise: 0.42,
       streak: 0.015,
       dispersion: 0.004,
       vignette: 0.28,
@@ -1452,6 +1454,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     halation: scene.optics.halation,
     starburst: scene.optics.starburst,
     catsEye: scene.optics.catsEye,
+    denoise: scene.optics.denoise ?? 0.42,
     streak: scene.optics.streak,
     dispersion: scene.optics.dispersion,
     vignette: scene.optics.vignette,
@@ -1462,6 +1465,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     halation: 'halation',
     starburst: 'starburst',
     catsEye: 'catsEye',
+    denoise: 'denoise',
   });
   connect(g, { from: { node: lensFx.id, port: 'out' }, to: { node: out.id, port: 'opticalLens' } });
 

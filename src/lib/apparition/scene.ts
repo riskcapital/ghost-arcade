@@ -890,6 +890,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       ...(opt?.halation !== undefined ? { halation: num(opt.halation, 0) } : {}),
       ...(opt?.starburst !== undefined ? { starburst: num(opt.starburst, 0) } : {}),
       ...(opt?.catsEye !== undefined ? { catsEye: num(opt.catsEye, 0) } : {}),
+      ...(opt?.denoise !== undefined ? { denoise: Math.min(1, Math.max(0, num(opt.denoise, 0))) } : {}),
       ...(opt?.sssss !== undefined ? { sssss: typeof opt.sssss === 'object' && opt.sssss && !('$sig' in opt.sssss) ? opt.sssss : num(opt.sssss as Ref<number>, 0) } : {}),
       ...(opt?.hrc ? { hrc: opt.hrc } : {}),
       ...(opt?.nrc ? { nrc: opt.nrc } : {}),

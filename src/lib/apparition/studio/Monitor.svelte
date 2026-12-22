@@ -32,8 +32,11 @@
     onframe?: (jpeg: () => string, scene: string) => void;
     /** Fill parent container edge-to-edge without the floating mini toolbar (for 3D Creator viewport). */
     chromeless?: boolean;
+    /** Optional preview render resolution (snapped to multiples of 64×8 in native core). */
+    width?: number;
+    height?: number;
   }
-  let { scene, liveScene, liveAudio, label, warning = '', onwarning, still = '', hold = false, onframe, chromeless = false }: Props = $props();
+  let { scene, liveScene, liveAudio, label, warning = '', onwarning, still = '', hold = false, onframe, chromeless = false, width = 640, height = 360 }: Props = $props();
 
   let session = crypto.randomUUID();
   let image = $state('');
@@ -54,7 +57,10 @@
 
   $effect(() => {
     void scene;
+    void width;
+    void height;
     revision++;
+    sent = -1;
     if (!scene) message = 'Nothing to show yet';
   });
 
@@ -66,7 +72,7 @@
   type Frame = { accepted?: boolean; restart?: boolean; jpeg?: string; jpeg_bytes?: Uint8Array; jpeg_b64?: string; revision?: number; error?: string };
   // Frames come as raw JPEG bytes and show as a blob, not a base64 data URL.
   const request = (data: Record<string, unknown>) =>
-    invoke<Frame | null>('native_renderer_apparition_validate', { studioPreview: { session, bytes: true, ...data }, reply_bytes: true });
+    invoke<Frame | null>('native_renderer_apparition_validate', { studioPreview: { session, bytes: true, width, height, ...data }, reply_bytes: true });
   let frameEl: HTMLDivElement | undefined = $state();
   /** On screen: the window is visible and the monitor is in view. A hidden
    *  monitor asks for no frames, so it costs the GPU and the worker nothing. */
@@ -165,7 +171,7 @@
     <ApparitionLoader active={starting} since={openedAt} />
     {#if !chromeless}<span class="badge">{label}{paused ? ' · paused' : ''}</span>{/if}
     {#if warning}<button class="amber" onclick={() => onwarning?.()}>{warning}</button>{/if}
-    <span class="meta">640×360 · {fps} fps preview{message && image ? ' · ' + message : ''}</span>
+    <span class="meta">{width}×{height} · {fps} fps preview{message && image ? ' · ' + message : ''}</span>
   </div>
   {#if !chromeless}
     <div class="bar">

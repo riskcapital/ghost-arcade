@@ -996,6 +996,7 @@ impl ForgeSceneDesc {
             halation: f(o, "halation", 0.0, 2.0, 0.0),
             starburst: f(o, "starburst", 0.0, 2.0, 0.0),
             cats_eye: f(o, "catsEye", 0.0, 1.0, 0.0),
+            denoise: f(o, "denoise", 0.0, 1.0, 0.0),
         };
         let a = p.get("ambient").unwrap_or(&null);
         let ambient = Ambient {

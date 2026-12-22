@@ -106,6 +106,7 @@
   let inspectorTab = $state<'item' | 'lighting' | 'camera'>('item');
   let showGrid = $state(true);
   let showHandles = $state(true);
+  let previewHd = $state(true);
   let addFormPick = $state<CreatorFormType>('attractor');
 
   let saving = $state(false);
@@ -562,36 +563,50 @@
         <option value={pr.id}>{pr.label}</option>
       {/each}
     </select>
-    <div class="bar-seg">
-      <button class:on={showGrid} onclick={() => (showGrid = !showGrid)}>Grid</button>
-      <button class:on={showHandles} onclick={() => (showHandles = !showHandles)}>3D Handles</button>
+    <div class="bar-seg" role="group" aria-label="Viewport guides">
+      <button class:on={showGrid} onclick={() => (showGrid = !showGrid)} title="Toggle 3D floor grid">
+        <svg class="ga-ic" viewBox="0 0 24 24"><path d="M3 15l9-5 9 5-9 5-9-5z"/><path d="M7.5 12.5l9 5M16.5 12.5l-9 5"/></svg>
+        Grid
+      </button>
+      <button class:on={showHandles} onclick={() => (showHandles = !showHandles)} title="Toggle draggable 3D handles">
+        <svg class="ga-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v5M12 16v5M3 12h5M16 12h5"/></svg>
+        Handles
+      </button>
+    </div>
+    <div class="bar-seg" role="group" aria-label="Preview resolution">
+      <button class:on={previewHd} onclick={() => (previewHd = true)} title="Crisp 1280×720 HD preview">HD</button>
+      <button class:on={!previewHd} onclick={() => (previewHd = false)} title="Fast 640×360 preview">360p</button>
     </div>
     <span
       class="pub-pill"
       title="Check the box beside any parameter in the Inspector to expose it as a live VJ / Mapping slider on the saved Specter"
     >
-      ✓ {publishedCount}/64 Published
+      <svg class="ga-ic" viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg>
+      {publishedCount}/64
     </span>
     {#if statusMsg}
-      <span class="status-pill">{statusMsg}</span>
+      <span class="status-pill" title={statusMsg}>{statusMsg}</span>
     {/if}
     <span class="spacer"></span>
     <button class="act-btn" onclick={openInNodeEditor} title="Switch to Node Graph to inspect or wire this exact Specter">
-      Node Graph ↗
+      <svg class="ga-ic" viewBox="0 0 24 24"><circle cx="5" cy="7" r="2.5"/><circle cx="19" cy="12" r="2.5"/><circle cx="5" cy="17" r="2.5"/><path d="M7.5 7h4c2 0 2.5 5 5 5M7.5 17h4c2 0 2.5-5 5-5"/></svg>
+      Nodes
     </button>
-    <button class="act-btn" disabled={saving || !compiledResult.bundle} onclick={() => void saveSpecter('library')}>
-      {saving ? 'Saving…' : 'Save Specter'}
+    <button class="act-btn" disabled={saving || !compiledResult.bundle} onclick={() => void saveSpecter('library')} title="Save Specter to library">
+      <svg class="ga-ic" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5V4z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg>
+      {saving ? 'Saving…' : 'Save'}
     </button>
-    <button class="act-btn" disabled={saving || !compiledResult.bundle} onclick={() => void saveSpecter('layer')}>
-      Save &amp; New Layer
+    <button class="act-btn primary" disabled={saving || !compiledResult.bundle} onclick={() => void saveSpecter('layer')} title="Save Specter and create a new Mapping layer">
+      <svg class="ga-ic" viewBox="0 0 24 24"><path d="M12 4l8 4.5-8 4.5-8-4.5L12 4z"/><path d="M4 13l8 4.5 8-4.5"/><path d="M4 17l8 4.5 8-4.5"/></svg>
+      Save &amp; Layer
     </button>
     {#if onAddToStage}
       <button class="act-btn primary" disabled={saving || !compiledResult.bundle} onclick={() => void saveSpecter('stage')}>
-        Save &amp; Add to Stage
+        Save &amp; Stage
       </button>
     {/if}
     {#if onBackToStage}
-      <button class="act-btn" onclick={onBackToStage}>Back to Stage</button>
+      <button class="act-btn" onclick={onBackToStage}>Stage</button>
     {/if}
   </div>
 
@@ -600,9 +615,15 @@
     <aside class="c-rail left">
       <section class="card random-card">
         <div class="card-head">
-          <span class="card-title">RANDOM MODE</span>
+          <span class="card-title">
+            <svg class="ga-ic" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/></svg>
+            RANDOM MODE
+          </span>
           {#if rollHistory.length > 0}
-            <button class="mini-btn" onclick={undoRoll} title="Step back to previous random roll">◀ Prev</button>
+            <button class="mini-btn" onclick={undoRoll} title="Step back to previous random roll">
+              <svg class="ga-ic" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+              Prev
+            </button>
           {/if}
         </div>
         <select
@@ -622,35 +643,50 @@
             </button>
           {/each}
         </div>
-        <button class="roll-btn" onclick={rollRandom}>🎲 Roll New Specter</button>
-        <p class="hint">Lock 🔒 any item below to keep it untouched across random rolls.</p>
+        <button class="roll-btn" onclick={rollRandom}>
+          <svg class="ga-ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1" fill="currentColor"/><circle cx="15" cy="9" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="9" cy="15" r="1" fill="currentColor"/><circle cx="15" cy="15" r="1" fill="currentColor"/></svg>
+          Roll New Specter
+        </button>
+        <p class="hint">Lock any item below to preserve it across random rolls.</p>
       </section>
 
       <section class="card">
         <div class="card-head">
-          <span class="card-title">OPTICAL LENSES</span>
+          <span class="card-title">
+            <svg class="ga-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="3.5" ry="8"/></svg>
+            OPTICAL LENSES
+          </span>
           <span class="badge-count">Multi</span>
         </div>
         <div class="chip-grid">
           {#each OPTICAL_LENS_STYLES as st (st.value)}
-            <button class="add-chip lens" onclick={() => addOpticalLens(st.value)}>+ {st.label}</button>
+            <button class="add-chip" onclick={() => addOpticalLens(st.value)}>+ {st.label}</button>
           {/each}
         </div>
       </section>
 
       <section class="card">
-        <div class="card-head"><span class="card-title">3D MODELS, SPLATS &amp; TEXT</span></div>
+        <div class="card-head">
+          <span class="card-title">
+            <svg class="ga-ic" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+            3D MODELS, SPLATS &amp; TEXT
+          </span>
+        </div>
         <div class="chip-grid">
-          <button class="add-chip media" disabled={loadingAsset} onclick={() => modelInputEl?.click()}>
-            {loadingAsset ? 'Loading…' : '+ Load 3D Model…'}
+          <button class="add-chip accent" disabled={loadingAsset} onclick={() => modelInputEl?.click()}>
+            <svg class="ga-ic" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
+            {loadingAsset ? 'Loading…' : 'Load 3D Model…'}
           </button>
-          <button class="add-chip media" onclick={() => splatInputEl?.click()}>+ Load Splat…</button>
+          <button class="add-chip accent" onclick={() => splatInputEl?.click()}>
+            <svg class="ga-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><circle cx="7" cy="8" r="1.2"/><circle cx="17" cy="9" r="1.4"/><circle cx="8" cy="16" r="1.4"/><circle cx="16.5" cy="16" r="1.1"/></svg>
+            Load Splat…
+          </button>
           <button class="add-chip" onclick={() => addMedia('text')}>+ 3D Text</button>
         </div>
         {#if $creatorAssets.length > 0 || mediaPool.length > 0}
           <div class="chip-grid" style="margin-top:2px;">
             {#each $creatorAssets.slice(0, 4) as a (a.id)}
-              <button class="add-chip media-saved" onclick={() => addAssetFromRegistry(a)} title="Reuse loaded {a.kind}">
+              <button class="add-chip" onclick={() => addAssetFromRegistry(a)} title="Reuse loaded {a.kind}">
                 + {a.name}
               </button>
             {/each}
@@ -664,14 +700,19 @@
       </section>
 
       <section class="card">
-        <div class="card-head"><span class="card-title">PROCEDURAL FORMS (20)</span></div>
+        <div class="card-head">
+          <span class="card-title">
+            <svg class="ga-ic" viewBox="0 0 24 24"><polygon points="12 3 21 8.5 21 15.5 12 21 3 15.5 3 8.5 12 3"/><circle cx="12" cy="12" r="2.5"/></svg>
+            PROCEDURAL FORMS (20)
+          </span>
+        </div>
         <div class="add-form-row">
           <select class="c-select" bind:value={addFormPick} aria-label="Pick procedural form">
             {#each CREATOR_FORM_OPTIONS as f (f.value)}
               <option value={f.value}>{f.label} ({f.category})</option>
             {/each}
           </select>
-          <button class="add-chip" onclick={() => addForm(addFormPick)}>+ Add</button>
+          <button class="add-chip accent" onclick={() => addForm(addFormPick)}>+ Add</button>
         </div>
         <div class="chip-grid">
           {#each CREATOR_FORM_OPTIONS.slice(0, 6) as f (f.value)}
@@ -681,14 +722,19 @@
       </section>
 
       <section class="card">
-        <div class="card-head"><span class="card-title">PHYSICS, MATTER &amp; SURFACES</span></div>
+        <div class="card-head">
+          <span class="card-title">
+            <svg class="ga-ic" viewBox="0 0 24 24"><path d="M3 12c2.5-4 5.5-4 8 0s5.5 4 10 0"/><path d="M3 17c2.5-3 5.5-3 8 0s5.5 3 10 0" opacity=".55"/></svg>
+            PHYSICS, MATTER &amp; SURFACES
+          </span>
+        </div>
         <div class="chip-grid">
-          <button class="add-chip swarm" onclick={() => addParticles('field')}>+ 4M Particle Field</button>
-          <button class="add-chip swarm" onclick={() => addParticles('swarm')}>+ Dust Swarm</button>
-          <button class="add-chip phys" onclick={addSdf}>+ Boolean SDF</button>
-          <button class="add-chip phys" onclick={addGoo}>+ Zero-G Goo</button>
-          <button class="add-chip phys" onclick={addCloth}>+ XPBD Cloth</button>
-          <button class="add-chip phys" onclick={addLiquid}>+ Liquid Pour</button>
+          <button class="add-chip" onclick={() => addParticles('field')}>+ 4M Particle Field</button>
+          <button class="add-chip" onclick={() => addParticles('swarm')}>+ Dust Swarm</button>
+          <button class="add-chip" onclick={addSdf}>+ Boolean SDF</button>
+          <button class="add-chip" onclick={addGoo}>+ Zero-G Goo</button>
+          <button class="add-chip" onclick={addCloth}>+ XPBD Cloth</button>
+          <button class="add-chip" onclick={addLiquid}>+ Liquid Pour</button>
           <button class="add-chip" onclick={() => addSurface('plane')}>+ Mirror Floor</button>
           <button class="add-chip" onclick={() => addSurface('cube')}>+ Plinth</button>
           <button class="add-chip" onclick={() => addSurface('sphere')}>+ Mirror Orb</button>
@@ -697,7 +743,10 @@
 
       <section class="card outliner">
         <div class="card-head">
-          <span class="card-title">SCENE ITEMS ({scene.items.length})</span>
+          <span class="card-title">
+            <svg class="ga-ic" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+            SCENE ITEMS ({scene.items.length})
+          </span>
         </div>
         {#each scene.items as item (item.id)}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -713,7 +762,19 @@
               inspectorTab = 'item';
             }}
           >
-            <span class="kind-dot {item.kind}"></span>
+            <svg class="ga-ic kind-ic" viewBox="0 0 24 24">
+              {#if item.kind === 'lens'}
+                <circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="3.2" ry="8"/>
+              {:else if item.kind === 'particles'}
+                <circle cx="12" cy="12" r="2"/><circle cx="6.5" cy="8" r="1.3"/><circle cx="17.5" cy="9" r="1.3"/><circle cx="8" cy="17" r="1.3"/><circle cx="16.5" cy="16.5" r="1.2"/>
+              {:else if item.kind === 'media'}
+                <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/>
+              {:else if item.kind === 'goo' || item.kind === 'liquid' || item.kind === 'cloth'}
+                <path d="M3 13c3-4 6-4 9 0s6 4 9 0"/>
+              {:else}
+                <polygon points="12 4 20 8.5 20 15.5 12 20 4 15.5 4 8.5"/>
+              {/if}
+            </svg>
             <span class="item-label">{item.label}</span>
             {#if interactionTag(item)}
               <span class="int-tag" title="Interaction: {item.interaction}">{interactionTag(item)}</span>
@@ -723,22 +784,42 @@
               class:locked={item.locked}
               title={item.locked ? 'Locked (kept in Random Mode)' : 'Lock for Random Mode'}
               onclick={(e) => { e.stopPropagation(); patchItem(item.id, { locked: !item.locked }); }}
-            >{item.locked ? '🔒' : '🔓'}</button>
+            >
+              <svg class="ga-ic" viewBox="0 0 24 24">
+                {#if item.locked}
+                  <rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>
+                {:else}
+                  <rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.6-1.7"/>
+                {/if}
+              </svg>
+            </button>
             <button
               class="icon-btn"
               title={item.enabled ? 'Hide item' : 'Show item'}
               onclick={(e) => { e.stopPropagation(); patchItem(item.id, { enabled: !item.enabled }); }}
-            >{item.enabled ? '👁' : '–'}</button>
+            >
+              <svg class="ga-ic" viewBox="0 0 24 24">
+                {#if item.enabled}
+                  <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.8"/>
+                {:else}
+                  <path d="M3 3l18 18M10.6 10.6a2.5 2.5 0 0 0 2.8 2.8M6.5 6.8C4.3 8.3 2.5 12 2.5 12s3.5 6 9.5 6c1.8 0 3.4-.5 4.8-1.3M14.5 6.4c3.5.9 7 5.6 7 5.6s-1.2 2.1-3.2 3.8"/>
+                {/if}
+              </svg>
+            </button>
             <button
               class="icon-btn"
               title="Duplicate item"
               onclick={(e) => { e.stopPropagation(); duplicateItem(item); }}
-            >⧉</button>
+            >
+              <svg class="ga-ic" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+            </button>
             <button
               class="icon-btn danger"
               title="Remove item"
               onclick={(e) => { e.stopPropagation(); deleteItem(item.id); }}
-            >✕</button>
+            >
+              <svg class="ga-ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
           </div>
         {/each}
       </section>
@@ -756,6 +837,8 @@
         <div class="monitor-wrap">
           <Monitor
             chromeless
+            width={previewHd ? 1280 : 640}
+            height={previewHd ? 720 : 360}
             scene={liveSceneJson}
             label={scene.name || '3D Specter'}
             onframe={(jpeg) => { latestThumb = jpeg; }}
@@ -807,7 +890,7 @@
                     {/if}
                     <circle cx={p.x} cy={p.y} r={item.kind === 'lens' ? 12 : 10} class="ring" />
                     <circle cx={p.x} cy={p.y} r="3.5" class="core" />
-                    <text x={p.x + 14} y={p.y + 4}>{item.label}{item.locked ? ' 🔒' : ''}</text>
+                    <text x={p.x + 14} y={p.y + 4}>{item.label}{item.locked ? ' · locked' : ''}</text>
                   </g>
                 {/if}
               {/if}
@@ -1297,6 +1380,7 @@
               <input type="checkbox" checked={scene.furEnabled} onchange={(e) => (scene = { ...scene, furEnabled: e.currentTarget.checked })} />
               <span>GPU Strand Fur / Hair</span>
             </label>
+            <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.denoise} onchange={() => togglePublishGlobal('denoise')} /> HDR Denoise <b>{Math.round((scene.optics.denoise ?? 0.42) * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={scene.optics.denoise ?? 0.42} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, denoise: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span>Haze <b>{scene.optics.haze.toFixed(3)}</b></span><input type="range" min="0" max="0.08" step="0.002" value={scene.optics.haze} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, haze: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.halation} onchange={() => togglePublishGlobal('halation')} /> Halation <b>{scene.optics.halation.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={scene.optics.halation} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, halation: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.starburst} onchange={() => togglePublishGlobal('starburst')} /> Starburst <b>{scene.optics.starburst.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={scene.optics.starburst} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, starburst: Number(e.currentTarget.value) } })} /></div>
@@ -1347,6 +1431,7 @@
             <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.drift} onchange={() => togglePublishGlobal('drift')} /> Handheld Drift <b>{(scene.camera.drift ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={scene.camera.drift ?? 0} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, drift: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span>Exposure <b>{scene.optics.exposure.toFixed(2)}</b></span><input type="range" min="0.2" max="2.5" step="0.02" value={scene.optics.exposure} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, exposure: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span>Bloom <b>{scene.optics.bloom.toFixed(3)}</b></span><input type="range" min="0" max="0.4" step="0.005" value={scene.optics.bloom} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, bloom: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.denoise} onchange={() => togglePublishGlobal('denoise')} /> HDR Denoise <b>{Math.round((scene.optics.denoise ?? 0.42) * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={scene.optics.denoise ?? 0.42} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, denoise: Number(e.currentTarget.value) } })} /></div>
           </section>
         {/if}
       </div>
@@ -1357,248 +1442,345 @@
 <style>
   .creator-root {
     flex: 1 1 auto;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     min-height: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
-    background: #090b10;
-    color: var(--ga-ink-0, #f3f0ea);
+    background: var(--ga-slot, #07090e);
+    color: var(--ga-ink-0, #f2ede4);
+    box-sizing: border-box;
+  }
+  .creator-root *,
+  .creator-root *::before,
+  .creator-root *::after {
+    box-sizing: border-box;
+  }
+  .ga-ic {
+    width: 13px;
+    height: 13px;
+    flex: none;
+    display: inline-block;
+    fill: none;
+    stroke: var(--ga-blue-400, #6d92ff);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   .creator-subbar {
     flex: 0 0 40px;
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 12px;
-    background: #0d1018;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    gap: 6px;
+    padding: 0 10px;
+    background: var(--ga-bar, #0e1014);
+    border-bottom: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.11));
   }
   .name-input {
-    width: 170px;
+    width: 148px;
+    min-width: 96px;
+    flex: 0 1 148px;
     height: 26px;
-    padding: 0 9px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 5px;
-    background: rgba(255, 255, 255, 0.05);
-    color: inherit;
-    font: 600 12px/1 var(--ga-font-ui, system-ui, sans-serif);
+    padding: 0 8px;
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+    border-radius: var(--ga-r-hard, 6px);
+    background: var(--ga-slot, #07090e);
+    color: var(--ga-ink-0, #f2ede4);
+    font: 600 var(--ga-text-control, 12px)/1 var(--ga-font-ui, system-ui, sans-serif);
+  }
+  .name-input:focus {
+    outline: none;
+    border-color: var(--ga-selection-line, var(--ga-blue-500, #5278ff));
   }
   .preset-select {
     height: 26px;
+    max-width: 150px;
+    flex: 0 1 150px;
     padding: 0 7px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 5px;
-    background: #141925;
-    color: #dbe8f8;
-    font-size: 11px;
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+    border-radius: var(--ga-r-hard, 6px);
+    background: var(--ga-sub, #14171f);
+    color: var(--ga-ink-1, #d4d1c9);
+    font-size: var(--ga-text-meta, 11px);
     font-weight: 600;
   }
   .bar-seg {
     display: inline-flex;
+    align-items: center;
     gap: 2px;
     padding: 2px;
-    background: rgba(255, 255, 255, 0.05);
-    border-radius: 5px;
+    background: var(--ga-slot, #07090e);
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.11));
+    border-radius: var(--ga-r-hard, 6px);
+    flex: 0 0 auto;
   }
   .bar-seg button {
-    height: 22px;
-    padding: 0 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 7px;
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: rgba(255, 255, 255, 0.65);
-    font-size: 11px;
+    color: var(--ga-ink-2, #8e8b84);
+    font-size: var(--ga-text-meta, 11px);
     font-weight: 600;
     cursor: pointer;
+    white-space: nowrap;
+  }
+  .bar-seg button:hover {
+    color: var(--ga-ink-0, #f2ede4);
   }
   .bar-seg button.on {
-    background: rgba(95, 201, 214, 0.22);
-    color: #b7f6ff;
+    background: var(--ga-selection-bg, #1c2a5c);
+    color: var(--ga-selection-ink, #e0e8ff);
   }
   .pub-pill {
-    font-size: 10.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: var(--ga-text-eyebrow, 10px);
     font-weight: 700;
-    color: #9bf2cf;
-    background: rgba(92, 194, 154, 0.12);
-    border: 1px solid rgba(92, 194, 154, 0.3);
+    color: var(--ga-selection-ink, #e0e8ff);
+    background: var(--ga-blue-a16, rgba(82, 120, 255, 0.14));
+    border: 1px solid var(--ga-selection-line, rgba(82, 120, 255, 0.42));
     padding: 3px 8px;
     border-radius: 99px;
     white-space: nowrap;
+    flex: 0 0 auto;
   }
   .status-pill {
-    font-size: 11px;
-    color: #9be7f2;
-    background: rgba(95, 201, 214, 0.12);
-    border: 1px solid rgba(95, 201, 214, 0.25);
+    font-size: var(--ga-text-meta, 11px);
+    color: var(--ga-ink-1, #d4d1c9);
+    background: var(--ga-sub, #14171f);
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
     padding: 3px 8px;
     border-radius: 99px;
-    max-width: 280px;
+    max-width: 190px;
+    min-width: 0;
+    flex: 0 1 190px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .spacer { flex: 1 1 auto; }
+  .spacer { flex: 1 1 auto; min-width: 4px; }
   .act-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     height: 26px;
-    padding: 0 10px;
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    border-radius: 5px;
-    background: rgba(255, 255, 255, 0.06);
-    color: inherit;
-    font-size: 11px;
+    padding: 0 9px;
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.13));
+    border-radius: var(--ga-r-hard, 6px);
+    background: var(--ga-sub, #14171f);
+    color: var(--ga-ink-0, #f2ede4);
+    font-size: var(--ga-text-meta, 11px);
     font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
+    flex: 0 0 auto;
   }
-  .act-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.13); }
+  .act-btn:hover:not(:disabled) {
+    background: var(--ga-raise, #1c202b);
+    border-color: var(--ga-line-3, rgba(255, 255, 255, 0.22));
+  }
   .act-btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .act-btn.primary {
-    background: #2b7cf6;
-    border-color: #4f96ff;
-    color: #fff;
+    background: var(--ga-selection-bg, #1c2a5c);
+    border-color: var(--ga-selection-line, #5278ff);
+    color: var(--ga-selection-ink, #e0e8ff);
+  }
+  .act-btn.primary:hover:not(:disabled) {
+    background: var(--ga-blue-600, #2b48a8);
+    border-color: var(--ga-blue-400, #6d92ff);
   }
   .creator-body {
     flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
     min-height: 0;
+    overflow: hidden;
     display: grid;
-    grid-template-columns: 286px minmax(0, 1fr) 304px;
+    grid-template-columns: 264px minmax(0, 1fr) 292px;
   }
   .c-rail {
-    background: #0d1017;
-    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    min-width: 0;
+    min-height: 0;
+    background: var(--ga-bar, #0e1014);
+    border-right: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.1));
     overflow-y: auto;
-    padding: 10px;
+    overflow-x: hidden;
+    padding: 9px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
   }
   .c-rail.right {
     border-right: 0;
-    border-left: 1px solid rgba(255, 255, 255, 0.08);
+    border-left: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.1));
     padding: 0;
   }
   .tab-bar {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    background: #0a0d14;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-bottom: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.1));
+    background: var(--ga-slot, #080a0f);
+    flex: 0 0 auto;
   }
   .tab-bar button {
     height: 32px;
     border: 0;
     background: transparent;
-    color: rgba(255, 255, 255, 0.58);
-    font-size: 11px;
+    color: var(--ga-ink-2, #8e8b84);
+    font-size: var(--ga-text-meta, 11px);
     font-weight: 600;
     cursor: pointer;
     border-bottom: 2px solid transparent;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0 4px;
+  }
+  .tab-bar button:hover {
+    color: var(--ga-ink-0, #f2ede4);
   }
   .tab-bar button.on {
-    color: #fff;
-    border-bottom-color: #5fc9d6;
+    color: var(--ga-selection-ink, #e0e8ff);
+    border-bottom-color: var(--ga-blue-500, #5278ff);
+    background: var(--ga-blue-a08, rgba(82, 120, 255, 0.08));
   }
   .rail-scroll {
     flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
     overflow-y: auto;
-    padding: 10px;
+    overflow-x: hidden;
+    padding: 9px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
   }
   .card {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 7px;
-    padding: 9px;
+    min-width: 0;
+    background: var(--ga-sub, #13161d);
+    border: 1px solid var(--ga-line-1, rgba(255, 255, 255, 0.08));
+    border-radius: var(--ga-r-hard, 6px);
+    padding: 8px;
     display: flex;
     flex-direction: column;
     gap: 7px;
   }
   .random-card {
-    background: linear-gradient(155deg, rgba(95, 201, 214, 0.11), rgba(167, 139, 250, 0.07));
-    border-color: rgba(95, 201, 214, 0.28);
+    background: var(--ga-sub, #13161d);
+    border-color: var(--ga-selection-line, rgba(82, 120, 255, 0.35));
   }
   .card-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+    min-width: 0;
   }
   .card-title {
-    font-size: 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--ga-text-eyebrow, 10px);
     font-weight: 700;
-    letter-spacing: 0.08em;
-    color: rgba(255, 255, 255, 0.6);
+    letter-spacing: var(--ga-eyebrow-tracking, 0.08em);
+    color: var(--ga-ink-2, #9b9993);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .pub-legend {
     font-size: 9.5px;
-    color: #8ee7c4;
+    color: var(--ga-blue-300, #8aa4ff);
     margin-left: auto;
+    white-space: nowrap;
   }
   .card-sub {
-    margin-top: 6px;
+    margin-top: 5px;
     font-size: 9px;
     font-weight: 700;
-    letter-spacing: 0.09em;
-    color: rgba(255, 255, 255, 0.45);
+    letter-spacing: 0.08em;
+    color: var(--ga-ink-2, #8e8b84);
   }
   .badge-count {
     font-size: 9px;
     font-weight: 700;
     padding: 1px 6px;
     border-radius: 99px;
-    background: rgba(95, 201, 214, 0.2);
-    color: #9ff0fa;
+    background: var(--ga-blue-a16, rgba(82, 120, 255, 0.16));
+    border: 1px solid var(--ga-selection-line, rgba(82, 120, 255, 0.35));
+    color: var(--ga-selection-ink, #e0e8ff);
   }
   .add-form-row {
     display: flex;
     gap: 5px;
+    min-width: 0;
   }
   .c-select, .c-input {
     width: 100%;
+    min-width: 0;
     height: 26px;
     padding: 0 7px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 5px;
-    background: #141925;
-    color: #f3f0ea;
-    font-size: 11px;
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+    border-radius: var(--ga-r-hard, 6px);
+    background: var(--ga-slot, #07090e);
+    color: var(--ga-ink-0, #f2ede4);
+    font-size: var(--ga-text-meta, 11px);
   }
   .seg-row {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 3px;
   }
   .seg-row button {
     height: 23px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.1));
     border-radius: 4px;
-    background: rgba(0, 0, 0, 0.25);
-    color: rgba(255, 255, 255, 0.68);
+    background: var(--ga-slot, #07090e);
+    color: var(--ga-ink-2, #8e8b84);
     font-size: 10px;
     font-weight: 600;
     cursor: pointer;
   }
   .seg-row button.on {
-    background: rgba(95, 201, 214, 0.25);
-    border-color: rgba(95, 201, 214, 0.55);
-    color: #fff;
+    background: var(--ga-selection-bg, #1c2a5c);
+    border-color: var(--ga-selection-line, #5278ff);
+    color: var(--ga-selection-ink, #e0e8ff);
   }
   .roll-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
     height: 30px;
-    border: 1px solid rgba(114, 215, 232, 0.6);
-    border-radius: 6px;
-    background: linear-gradient(135deg, #257a93, #5548b8);
-    color: #fff;
-    font-size: 12px;
-    font-weight: 700;
+    border: 1px solid var(--ga-selection-line, #5278ff);
+    border-radius: var(--ga-r-hard, 6px);
+    background: var(--ga-selection-bg, #1c2a5c);
+    color: var(--ga-selection-ink, #e0e8ff);
+    font-size: var(--ga-text-control, 12px);
+    font-weight: 650;
     cursor: pointer;
   }
-  .roll-btn:hover { filter: brightness(1.12); }
+  .roll-btn:hover {
+    background: var(--ga-blue-600, #2b48a8);
+    border-color: var(--ga-blue-400, #6d92ff);
+  }
   .hint {
     margin: 0;
     font-size: 10px;
     line-height: 1.35;
-    color: rgba(255, 255, 255, 0.52);
+    color: var(--ga-ink-2, #8e8b84);
   }
   .chip-grid {
     display: flex;
@@ -1606,78 +1788,69 @@
     gap: 4px;
   }
   .add-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     padding: 4px 7px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.04);
-    color: rgba(255, 255, 255, 0.84);
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.11));
+    border-radius: 5px;
+    background: var(--ga-slot, #090c12);
+    color: var(--ga-ink-1, #d4d1c9);
     font-size: 10.5px;
     font-weight: 600;
     cursor: pointer;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .add-chip:hover { background: rgba(255, 255, 255, 0.11); }
-  .add-chip.lens {
-    border-color: rgba(95, 201, 214, 0.32);
-    background: rgba(95, 201, 214, 0.09);
-    color: #bff6ff;
+  .add-chip:hover {
+    background: var(--ga-raise, #1b202c);
+    border-color: var(--ga-line-3, rgba(255, 255, 255, 0.22));
+    color: var(--ga-ink-0, #f2ede4);
   }
-  .add-chip.swarm {
-    border-color: rgba(167, 139, 250, 0.35);
-    background: rgba(167, 139, 250, 0.1);
-    color: #ddd0ff;
+  .add-chip.accent {
+    border-color: var(--ga-selection-line, rgba(82, 120, 255, 0.45));
+    background: var(--ga-blue-a12, rgba(82, 120, 255, 0.11));
+    color: var(--ga-selection-ink, #e0e8ff);
   }
-  .add-chip.phys {
-    border-color: rgba(92, 194, 154, 0.35);
-    background: rgba(92, 194, 154, 0.09);
-    color: #b7f5db;
-  }
-  .add-chip.media {
-    border-color: rgba(251, 191, 36, 0.38);
-    background: rgba(251, 191, 36, 0.11);
-    color: #ffe399;
-  }
-  .add-chip.media-saved {
-    border-color: rgba(251, 191, 36, 0.24);
-    background: rgba(251, 191, 36, 0.05);
-    color: #f4d68c;
+  .add-chip.accent:hover {
+    background: var(--ga-selection-bg, #1c2a5c);
   }
   .add-chip.on {
-    border-color: #5fc9d6;
-    background: rgba(95, 201, 214, 0.24);
-    color: #fff;
+    border-color: var(--ga-selection-line, #5278ff);
+    background: var(--ga-selection-bg, #1c2a5c);
+    color: var(--ga-selection-ink, #e0e8ff);
   }
   .item-row {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     padding: 4px 6px;
     border-radius: 5px;
     border: 1px solid transparent;
-    background: rgba(255, 255, 255, 0.02);
+    background: var(--ga-slot, #090c12);
     cursor: pointer;
+    min-width: 0;
   }
-  .item-row:hover { background: rgba(255, 255, 255, 0.06); }
+  .item-row:hover {
+    background: var(--ga-raise, #191d27);
+    border-color: var(--ga-line-1, rgba(255, 255, 255, 0.08));
+  }
   .item-row.selected {
-    background: rgba(95, 201, 214, 0.16);
-    border-color: rgba(95, 201, 214, 0.45);
+    background: var(--ga-selection-bg, #1c2a5c);
+    border-color: var(--ga-selection-line, #5278ff);
   }
   .item-row.dim { opacity: 0.45; }
-  .kind-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex: 0 0 auto;
-    background: #8aa4ff;
+  .kind-ic {
+    width: 13px;
+    height: 13px;
   }
-  .kind-dot.lens { background: #5fc9d6; box-shadow: 0 0 6px #5fc9d6; }
-  .kind-dot.particles { background: #c084fc; }
-  .kind-dot.media { background: #fbbf24; }
-  .kind-dot.sdf, .kind-dot.goo, .kind-dot.cloth, .kind-dot.liquid { background: #5cc29a; }
-  .kind-dot.surface { background: #94a3b8; }
   .int-tag {
     font-size: 10px;
-    color: #8ee7c4;
-    padding: 0 3px;
+    color: var(--ga-blue-300, #8aa4ff);
+    padding: 0 2px;
+    flex: none;
   }
   .light-sw {
     width: 8px;
@@ -1691,7 +1864,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 11px;
+    font-size: var(--ga-text-meta, 11px);
     font-weight: 600;
     background: transparent;
     border: 0;
@@ -1701,61 +1874,95 @@
     padding: 0;
   }
   .icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 20px;
     height: 20px;
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: rgba(255, 255, 255, 0.6);
-    font-size: 11px;
+    color: var(--ga-ink-2, #8e8b84);
     cursor: pointer;
     padding: 0;
+    flex: none;
   }
-  .icon-btn:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
-  .icon-btn.locked { color: #ffd166; }
-  .icon-btn.danger:hover { color: #ff7b7b; }
+  .icon-btn .ga-ic {
+    stroke: var(--ga-blue-400, #6d92ff);
+    opacity: 0.78;
+  }
+  .icon-btn:hover {
+    background: var(--ga-raise, #1e2433);
+  }
+  .icon-btn:hover .ga-ic {
+    opacity: 1;
+  }
+  .icon-btn.locked .ga-ic {
+    stroke: var(--ga-selection-ink, #e0e8ff);
+    opacity: 1;
+  }
+  .icon-btn.danger:hover .ga-ic {
+    stroke: var(--tl-on, #ff725f);
+  }
   .mini-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
     height: 20px;
     padding: 0 6px;
-    border: 1px solid rgba(255, 255, 255, 0.15);
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.13));
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.06);
-    color: inherit;
+    background: var(--ga-slot, #090c12);
+    color: var(--ga-ink-1, #d4d1c9);
     font-size: 10px;
     font-weight: 600;
     cursor: pointer;
+    white-space: nowrap;
+    flex: none;
+  }
+  .mini-btn:hover {
+    border-color: var(--ga-selection-line, #5278ff);
+    color: var(--ga-ink-0, #f2ede4);
   }
   .f-row {
     display: flex;
     flex-direction: column;
     gap: 3px;
     font-size: 10.5px;
-    color: rgba(255, 255, 255, 0.65);
+    color: var(--ga-ink-2, #9b9993);
+    min-width: 0;
   }
   .s-row {
     display: flex;
     flex-direction: column;
     gap: 2px;
     font-size: 10.5px;
-    color: rgba(255, 255, 255, 0.72);
+    color: var(--ga-ink-1, #c8c4bc);
+    min-width: 0;
   }
   .s-row span {
     display: flex;
     align-items: center;
     gap: 5px;
+    min-width: 0;
   }
   .s-row b {
     margin-left: auto;
     font-family: var(--ga-font-mono, ui-monospace, monospace);
     font-weight: 600;
-    color: #fff;
+    color: var(--ga-ink-0, #f2ede4);
+    flex: none;
   }
-  .s-row input[type='range'] { width: 100%; accent-color: #5fc9d6; }
+  .s-row input[type='range'] {
+    width: 100%;
+    min-width: 0;
+    accent-color: var(--ga-blue-500, #5278ff);
+  }
   .pub-chk {
     width: 13px;
     height: 13px;
     margin: 0;
-    accent-color: #5cc29a;
+    accent-color: var(--ga-blue-500, #5278ff);
     cursor: pointer;
     flex: 0 0 auto;
   }
@@ -1764,25 +1971,31 @@
     align-items: center;
     gap: 7px;
     font-size: 10.5px;
-    color: rgba(255, 255, 255, 0.72);
+    color: var(--ga-ink-1, #c8c4bc);
   }
   .chk-row {
     display: flex;
     align-items: center;
     gap: 7px;
     font-size: 11px;
+    color: var(--ga-ink-1, #c8c4bc);
     cursor: pointer;
+  }
+  .chk-row input[type='checkbox'] {
+    accent-color: var(--ga-blue-500, #5278ff);
   }
   .c-viewport {
     display: flex;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    background: #05070b;
+    overflow: hidden;
+    background: var(--ga-slot, #05070b);
   }
   .vp-stage {
     position: relative;
     flex: 1 1 auto;
+    min-width: 0;
     min-height: 0;
     overflow: hidden;
     cursor: grab;
@@ -1803,38 +2016,38 @@
     z-index: 4;
   }
   .grid line {
-    stroke: rgba(255, 255, 255, 0.08);
+    stroke: rgba(140, 168, 255, 0.09);
     stroke-width: 1;
   }
-  .grid line.ax { stroke: rgba(255, 96, 96, 0.35); }
-  .grid line.az { stroke: rgba(96, 165, 255, 0.35); }
+  .grid line.ax { stroke: rgba(255, 114, 95, 0.38); }
+  .grid line.az { stroke: rgba(82, 120, 255, 0.45); }
   .handle { cursor: move; }
   .handle text {
-    fill: rgba(255, 255, 255, 0.78);
+    fill: var(--ga-ink-0, #e8ecf5);
     font-size: 10.5px;
     font-weight: 600;
     paint-order: stroke;
-    stroke: rgba(0, 0, 0, 0.8);
+    stroke: rgba(5, 7, 11, 0.85);
     stroke-width: 3px;
     user-select: none;
   }
   .item-h .ring {
-    fill: rgba(95, 201, 214, 0.14);
-    stroke: rgba(255, 255, 255, 0.55);
+    fill: rgba(82, 120, 255, 0.12);
+    stroke: rgba(138, 164, 255, 0.72);
     stroke-width: 1.5;
   }
   .item-h.lens .ring {
-    stroke: #5fc9d6;
+    stroke: #6d92ff;
     stroke-dasharray: 4 2;
   }
   .item-h.sel .ring {
-    fill: rgba(95, 201, 214, 0.3);
-    stroke: #9ff4ff;
+    fill: rgba(82, 120, 255, 0.28);
+    stroke: #9fb8ff;
     stroke-width: 2.2;
   }
-  .item-h .core { fill: #fff; }
+  .item-h .core { fill: #e0e8ff; }
   .item-h .drop {
-    stroke: rgba(255, 255, 255, 0.22);
+    stroke: rgba(138, 164, 255, 0.25);
     stroke-dasharray: 3 3;
     stroke-width: 1;
   }
@@ -1858,17 +2071,26 @@
   }
   .c-hud {
     flex: 0 0 28px;
+    min-width: 0;
+    overflow: hidden;
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 10px;
     padding: 0 12px;
-    background: #0b0e15;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--ga-bar, #0e1014);
+    border-top: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.1));
     font-size: 10.5px;
-    color: rgba(255, 255, 255, 0.55);
+    color: var(--ga-ink-2, #8e8b84);
+    white-space: nowrap;
+  }
+  .c-hud > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .mono {
     font-family: var(--ga-font-mono, ui-monospace, monospace);
-    color: rgba(255, 255, 255, 0.78);
+    color: var(--ga-ink-1, #c8c4bc);
+    flex: none;
   }
 </style>
