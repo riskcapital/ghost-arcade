@@ -61,6 +61,7 @@
   let axis: GizmoAxis = 'free';
   let hoverAxis: GizmoAxis | null = null;
   let drag: DragState | null = null;
+  let openStageMenu: 'object' | 'light' | null = null;
   /** Set once a drag has changed something, so a click that never moved
    *  leaves no undo step. */
   let dragMoved = false;
@@ -76,10 +77,10 @@
     ? 'light'
     : 'object';
   $: stageActive = isStage && layer ? resolveStageSelection(stageList, $stageSelection[layer.id]) : null;
-  $: stageActiveLight = isStage && layer && activeGizmoKind === 'light'
-    ? resolveStageLightSelection(stageLightsList, $stageLightSelection[layer.id])
-    : null;
+  $: stagePickedLight = isStage && layer ? resolveStageLightSelection(stageLightsList, $stageLightSelection[layer.id]) : null;
+  $: stageActiveLight = isStage && layer && activeGizmoKind === 'light' ? stagePickedLight : null;
   $: isStageLight = isStage && !!stageActiveLight;
+  $: if (!isStage) openStageMenu = null;
   // Splat "Enable orbit controls": an Orbit mode that turns the camera
   // around the splat (drag) and moves it in and out (wheel).
   // Apparition Stage intentionally excludes Orbit so the gizmo only ever
@@ -495,6 +496,11 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && openStageMenu) {
+      openStageMenu = null;
+      event.preventDefault();
+      return;
+    }
     if (!layer || !content) return;
     const target = event.target as HTMLElement | null;
     if (target?.matches('input, textarea, select, [contenteditable="true"]')) return;
@@ -507,12 +513,20 @@
     event.preventDefault();
   }
 
+  function handleWindowPointerDown(event: PointerEvent) {
+    if (!openStageMenu) return;
+    const el = event.target as HTMLElement | null;
+    if (!el?.closest('.stage-strip')) openStageMenu = null;
+  }
+
   onMount(() => {
     window.addEventListener('keydown', handleKeydown);
+    window.addEventListener('pointerdown', handleWindowPointerDown);
   });
 
   onDestroy(() => {
     window.removeEventListener('keydown', handleKeydown);
+    window.removeEventListener('pointerdown', handleWindowPointerDown);
     window.removeEventListener('pointermove', handleDrag);
     window.removeEventListener('pointerup', endDrag);
     window.removeEventListener('pointercancel', endDrag);
@@ -538,30 +552,96 @@
   >
     {#if isStage && (stageList.length > 0 || stageLightsList.length > 0)}
       <div class="stage-strip" role="group" aria-label="Stage object or light to transform">
-        {#each stageList as inst, idx (inst.id)}
-          {#if !inst.broken}
+        {#if stageList.length > 0}
+          {@const activeIdx = stageActive ? stageList.findIndex((s) => s.id === stageActive.id) : 0}
+          <div class="stage-dropdown">
             <button
-              class:active={activeGizmoKind === 'object' && stageActive?.id === inst.id}
-              class:dim={!!inst.hidden}
+              class="stage-dd-trigger"
+              class:active={activeGizmoKind === 'object'}
+              aria-expanded={openStageMenu === 'object'}
+              aria-haspopup="listbox"
               on:pointerdown|stopPropagation
-              on:click|stopPropagation={() => selectStageInstance(layer.id, inst.id)}
-              title="Select {stageLabel(inst)} for the 3D gizmo"
-            ><span class="stage-idx">{idx + 1}</span><span class="stage-name">{stageLabel(inst)}</span></button>
-          {/if}
-        {/each}
-        {#if stageList.length > 0 && stageLightsList.length > 0}
-          <span class="stage-sep" aria-hidden="true"></span>
+              on:click|stopPropagation={() => {
+                if (activeGizmoKind !== 'object' && stageActive) {
+                  selectStageInstance(layer.id, stageActive.id);
+                }
+                openStageMenu = openStageMenu === 'object' ? null : 'object';
+              }}
+              title="Choose which Specter in the Stage the 3D gizmo transforms"
+            >
+              <span class="stage-idx">{Math.max(0, activeIdx) + 1}</span>
+              <span class="stage-name">{stageActive ? stageLabel(stageActive) : 'Specter'}</span>
+              <span class="stage-caret" aria-hidden="true">▾</span>
+            </button>
+            {#if openStageMenu === 'object'}
+              <div class="stage-menu" role="listbox" aria-label="Stage Specters" on:pointerdown|stopPropagation>
+                {#each stageList as inst, idx (inst.id)}
+                  {#if !inst.broken}
+                    <button
+                      role="option"
+                      aria-selected={activeGizmoKind === 'object' && stageActive?.id === inst.id}
+                      class:active={activeGizmoKind === 'object' && stageActive?.id === inst.id}
+                      class:dim={!!inst.hidden}
+                      on:click|stopPropagation={() => {
+                        selectStageInstance(layer.id, inst.id);
+                        openStageMenu = null;
+                      }}
+                    >
+                      <span class="stage-idx">{idx + 1}</span>
+                      <span class="stage-name">{stageLabel(inst)}</span>
+                    </button>
+                  {/if}
+                {/each}
+              </div>
+            {/if}
+          </div>
         {/if}
-        {#each stageLightsList as light (light.id)}
-          <button
-            class="stage-light-btn"
-            class:active={activeGizmoKind === 'light' && stageActiveLight?.id === light.id}
-            class:dim={!light.enabled}
-            on:pointerdown|stopPropagation
-            on:click|stopPropagation={() => selectStageLight(layer.id, light.id)}
-            title="Transform light: {light.label} (Move position, Rotate aim, Scale {light.kind === 'spot' ? 'cone' : 'size'})"
-          ><span class="light-dot" style="background: {stageLightSwatch(light)};"></span><span class="stage-name">{light.label}</span></button>
-        {/each}
+
+        {#if stageLightsList.length > 0}
+          <div class="stage-dropdown">
+            <button
+              class="stage-dd-trigger"
+              class:active={activeGizmoKind === 'light'}
+              aria-expanded={openStageMenu === 'light'}
+              aria-haspopup="listbox"
+              on:pointerdown|stopPropagation
+              on:click|stopPropagation={() => {
+                if (activeGizmoKind !== 'light' && stagePickedLight) {
+                  selectStageLight(layer.id, stagePickedLight.id);
+                }
+                openStageMenu = openStageMenu === 'light' ? null : 'light';
+              }}
+              title="Choose which Stage Light the 3D gizmo moves, aims, or resizes"
+            >
+              {#if stagePickedLight}
+                <span class="light-dot" style="background: {stageLightSwatch(stagePickedLight)};"></span>
+                <span class="stage-name">{stagePickedLight.label}</span>
+              {:else}
+                <span class="stage-name">Lights</span>
+              {/if}
+              <span class="stage-caret" aria-hidden="true">▾</span>
+            </button>
+            {#if openStageMenu === 'light'}
+              <div class="stage-menu" role="listbox" aria-label="Stage Lights" on:pointerdown|stopPropagation>
+                {#each stageLightsList as light (light.id)}
+                  <button
+                    role="option"
+                    aria-selected={activeGizmoKind === 'light' && stageActiveLight?.id === light.id}
+                    class:active={activeGizmoKind === 'light' && stageActiveLight?.id === light.id}
+                    class:dim={!light.enabled}
+                    on:click|stopPropagation={() => {
+                      selectStageLight(layer.id, light.id);
+                      openStageMenu = null;
+                    }}
+                  >
+                    <span class="light-dot" style="background: {stageLightSwatch(light)};"></span>
+                    <span class="stage-name">{light.label}</span>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/if}
       </div>
     {/if}
     <div class="mode-strip">
@@ -792,21 +872,25 @@
     right: 34px;
     top: -109px;
     display: flex;
-    gap: 2px;
+    gap: 3px;
     padding: 3px;
     border: 1px solid var(--ga-line-2);
     border-radius: var(--ga-r-hard, 5px);
     background: color-mix(in srgb, var(--ga-panel, #100f0d) 94%, transparent);
     box-shadow: 0 5px 18px rgba(0, 0, 0, 0.45);
     pointer-events: auto;
-    z-index: 20;
+    z-index: 25;
     white-space: nowrap;
   }
 
-  .stage-strip button {
+  .stage-dropdown {
+    position: relative;
+  }
+
+  .stage-dd-trigger {
     height: var(--ga-control-h-sm, 24px);
-    max-width: 150px;
-    padding: 0 8px;
+    max-width: 170px;
+    padding: 0 6px 0 8px;
     border: 1px solid transparent;
     border-radius: calc(var(--ga-r-hard, 5px) - 1px);
     color: var(--ga-ink-1);
@@ -820,37 +904,87 @@
     gap: 5px;
   }
 
-  .stage-strip button:hover {
+  .stage-dd-trigger:hover {
     color: var(--ga-ink-0);
     border-color: var(--ga-line-3);
   }
 
-  .stage-strip button.active {
+  .stage-dd-trigger.active {
     color: var(--ga-selection-ink);
     border-color: var(--ga-selection-line);
     background: var(--ga-selection-bg);
   }
 
-  .stage-strip button.dim {
-    opacity: 0.55;
+  .stage-caret {
+    font-size: 10px;
+    opacity: 0.75;
+    padding: 0 2px;
+    line-height: 1;
+  }
+
+  .stage-menu {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 6px);
+    min-width: 172px;
+    max-width: 240px;
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 3px;
+    border: 1px solid var(--ga-line-2);
+    border-radius: var(--ga-r-hard, 6px);
+    background: color-mix(in srgb, var(--ga-panel, #100f0d) 98%, transparent);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    z-index: 30;
+  }
+
+  .stage-menu button {
+    width: 100%;
+    height: 26px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: calc(var(--ga-r-hard, 5px) - 1px);
+    color: var(--ga-ink-1);
+    background: transparent;
+    font: inherit;
+    font-size: var(--ga-text-meta, 11px);
+    font-weight: var(--ga-weight-control, 600);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    text-align: left;
+  }
+
+  .stage-menu button:hover {
+    color: var(--ga-ink-0);
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .stage-menu button.active {
+    color: var(--ga-selection-ink);
+    border-color: var(--ga-selection-line);
+    background: var(--ga-selection-bg);
+  }
+
+  .stage-menu button.dim {
+    opacity: 0.5;
   }
 
   .stage-idx {
     font-family: var(--ga-font-mono, ui-monospace, monospace);
     font-size: var(--ga-text-micro, 9px);
     opacity: 0.75;
+    flex: 0 0 auto;
   }
 
   .stage-name {
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .stage-sep {
-    width: 1px;
-    align-self: stretch;
-    margin: 3px 3px;
-    background: var(--ga-line-2);
+    min-width: 0;
   }
 
   .light-dot {

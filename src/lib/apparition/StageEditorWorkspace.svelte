@@ -1,0 +1,539 @@
+<!--
+  Full-screen 3D Stage Editor workspace:
+  - Left rail: Scene Outliner (Specters with thumbnails + Stage Lights & Packages)
+  - Center: Full-viewport live native Metal preview (via nativePreviewHostEl) +
+    3D wireframe overlays (floor grid, clickable object handles, spotlight cones,
+    softbox/tube frames) + 3D Transform Gizmo + direct camera orbit/zoom
+  - Right rail: Contextual Inspector (Specter transform/params, Light rig/shaping,
+    Environment/Sky/Atmosphere, and Stage Camera & Lens)
+-->
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import { get } from 'svelte/store';
+  import { invoke, isDesktopApp, isElectron } from '../bridge';
+  import { NATIVE_ENGINE_ONLY, settings } from '../stores/settings';
+  import { getNativeRendererCapabilities } from '../renderer/nativeRenderer';
+  import { nativePreviewClaim, nativePreviewHostEl } from '../stores/nativePreviewHost';
+  import { project, recordDiscreteAction, scheduleHistorySnapshot } from '../stores/layers';
+  import Object3DTransformGizmo from '../components/Object3DTransformGizmo.svelte';
+  import StageObjects from './StageObjects.svelte';
+  import StageLighting from './StageLighting.svelte';
+  import StageViewportOverlay from './StageViewportOverlay.svelte';
+  import { openStudio } from './actions';
+  import { STAGE_SHADER_ID } from '../forge/apparitionStage';
+  import { closeStageEditor, stageGizmoKind } from './stageSelection';
+
+  interface Props {
+    layerId: string;
+  }
+  let { layerId }: Props = $props();
+
+  const layer = $derived($project.layers.find((l) => l.id === layerId) ?? null);
+  const isStillStage = $derived(!!layer && layer.gpuLayerContent?.shaderId === STAGE_SHADER_ID);
+  const params = $derived(((layer?.gpuLayerContent?.params ?? {}) as Record<string, any>));
+  const activeKind = $derived($stageGizmoKind[layerId] ?? 'object');
+  const outputAspect = $derived(
+    Math.max(0.25, Number($settings.output?.width || 1920) / Math.max(1, Number($settings.output?.height || 1080))),
+  );
+
+  let showGrid = $state(true);
+  let showHandles = $state(true);
+  let showGizmo = $state(true);
+  let inspectorTab = $state<'auto' | 'camera'>('auto');
+
+  // Keep the selected layer synced so Object3DTransformGizmo drives this Stage.
+  $effect(() => {
+    if (!isStillStage) {
+      closeStageEditor();
+      return;
+    }
+    if ($project.selectedLayerId !== layerId) {
+      project.selectLayer(layerId);
+    }
+  });
+
+  // ── Native Metal preview host claim (zero-copy direct IOSurface in the center viewport) ──
+  let nativePreview = $state(false);
+  let hole: HTMLDivElement | undefined = $state();
+  let vpWidth = $state(1280);
+  let vpHeight = $state(720);
+  let previousHost: HTMLElement | null = null;
+
+  onMount(() => {
+    document.body.classList.add('stage-editor-open');
+    if (isElectron) {
+      void invoke('window_buttons_visible', { visible: false }).catch(() => {});
+    }
+    if (!(isDesktopApp && NATIVE_ENGINE_ONLY)) return;
+    let cancelled = false;
+    void (async () => {
+      while (!cancelled) {
+        try {
+          const caps = (await getNativeRendererCapabilities()) as { output_shared_texture_export?: { platform?: string } } | null;
+          const platform = caps?.output_shared_texture_export?.platform;
+          if (platform) {
+            nativePreview = platform !== 'unsupported';
+            return;
+          }
+        } catch {
+          /* core starting */
+        }
+        await new Promise((r) => setTimeout(r, 800));
+      }
+    })();
+    return () => { cancelled = true; };
+  });
+
+  $effect(() => {
+    if (!hole) return;
+    const el = hole;
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect();
+      vpWidth = Math.max(1, Math.round(r.width));
+      vpHeight = Math.max(1, Math.round(r.height));
+    });
+    ro.observe(el);
+    const r = el.getBoundingClientRect();
+    vpWidth = Math.max(1, Math.round(r.width));
+    vpHeight = Math.max(1, Math.round(r.height));
+    return () => ro.disconnect();
+  });
+
+  $effect(() => {
+    if (!nativePreview || !hole) return;
+    const el = hole;
+    previousHost = get(nativePreviewHostEl);
+    nativePreviewClaim.set('stage-editor');
+    nativePreviewHostEl.set(el);
+    return () => {
+      nativePreviewClaim.set(null);
+      if (get(nativePreviewHostEl) === el) nativePreviewHostEl.set(previousHost);
+    };
+  });
+
+  onDestroy(() => {
+    document.body.classList.remove('stage-editor-open');
+    if (isElectron) {
+      void invoke('window_buttons_visible', { visible: true }).catch(() => {});
+    }
+  });
+
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return { destroy: () => node.remove() };
+  }
+
+  function setStageParam(key: string, value: unknown, continuous = false) {
+    project.updateGPULayerParams(layerId, { [key]: value });
+    if (continuous) scheduleHistorySnapshot(`stage-cam:${layerId}:${key}`);
+    else recordDiscreteAction();
+  }
+
+  function onKeydown(e: KeyboardEvent) {
+    const target = e.target as HTMLElement | null;
+    if (target?.matches('input, textarea, select, [contenteditable="true"]')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeStageEditor();
+    }
+  }
+
+  const CAM_ANGLES = [
+    { value: 0, label: '1 · Front' },
+    { value: 1, label: '2 · Focus 1' },
+    { value: 2, label: '3 · Focus 2' },
+    { value: 3, label: '4 · High' },
+  ];
+</script>
+
+<svelte:window onkeydown={onKeydown} />
+
+{#if isStillStage && layer}
+  <div class="stage-editor-app" use:portal role="dialog" aria-label="Apparition Stage 3D Editor">
+    <header class="top-bar">
+      <div class="brand">
+        <span class="badge">STAGE 3D</span>
+        <strong>{layer.name}</strong>
+      </div>
+
+      <div class="bar-group" aria-label="Camera angles">
+        {#each CAM_ANGLES as a (a.value)}
+          <button
+            class:on={Math.round(Number(params.cameraAngle ?? 0)) === a.value}
+            onclick={() => setStageParam('cameraAngle', a.value)}
+            title="Cut to camera angle {a.label}"
+          >{a.label}</button>
+        {/each}
+      </div>
+
+      <div class="bar-group" aria-label="Viewport overlays">
+        <button class:on={showGrid} onclick={() => (showGrid = !showGrid)} title="Toggle 3D floor reference grid">Grid</button>
+        <button class:on={showHandles} onclick={() => (showHandles = !showHandles)} title="Toggle 3D light cones and object handles">Lights &amp; Handles</button>
+        <button class:on={showGizmo} onclick={() => (showGizmo = !showGizmo)} title="Toggle 3D transform gizmo">Gizmo</button>
+      </div>
+
+      <span class="spacer"></span>
+
+      <button
+        class="studio-btn"
+        onclick={() => { closeStageEditor(); openStudio(); }}
+        title="Open Apparition Studio to build a custom Specter"
+      >Build Specter…</button>
+      <button class="done-btn" onclick={closeStageEditor} title="Return to Mapping (Esc)">Done</button>
+    </header>
+
+    <div class="workspace-body">
+      <aside class="rail left-rail" aria-label="Stage scene outliner">
+        <StageObjects {layerId} {params} setParam={(k, v) => setStageParam(k, v, true)} inStageEditor />
+      </aside>
+
+      <main class="viewport-stage">
+        <div class="viewport-canvas-wrap">
+          <div class="viewport-frame" style="aspect-ratio: {outputAspect};" bind:this={hole}>
+            <StageViewportOverlay
+              {layerId}
+              {params}
+              width={vpWidth}
+              height={vpHeight}
+              {showGrid}
+              {showHandles}
+            />
+            {#if showGizmo}
+              <Object3DTransformGizmo containerWidth={vpWidth} containerHeight={vpHeight} zoom={1} />
+            {/if}
+          </div>
+        </div>
+        <footer class="vp-hud">
+          <span>Drag viewport: Orbit camera · Scroll: Zoom</span>
+          <span>Click any Specter or Light in 3D · W Move · E Rotate/Aim · S Scale/Cone · F Reset</span>
+          <span class="cam-readout">
+            {Math.round(Number(params.lens ?? 35))}mm · f/{Number(params.aperture ?? 4).toFixed(1)} · {Number(params.distance ?? 7.5).toFixed(1)}m
+          </span>
+        </footer>
+      </main>
+
+      <aside class="rail right-rail" aria-label="Stage lighting and camera inspector">
+        <div class="rail-tabs">
+          <button class:on={inspectorTab === 'auto'} onclick={() => (inspectorTab = 'auto')}>
+            Lighting &amp; Atmosphere {activeKind === 'light' ? '●' : ''}
+          </button>
+          <button class:on={inspectorTab === 'camera'} onclick={() => (inspectorTab = 'camera')}>
+            Camera &amp; Lens
+          </button>
+        </div>
+
+        {#if inspectorTab === 'auto'}
+          <StageLighting {layerId} {params} />
+        {:else}
+          <section class="cam-panel">
+            <label class="param">
+              <span>Camera rig</span>
+              <select value={params.rig ?? 'orbit'} onchange={(e) => setStageParam('rig', e.currentTarget.value)}>
+                <option value="orbit">Orbit</option>
+                <option value="dolly">Spline dolly</option>
+                <option value="look">Follow the lamp</option>
+                <option value="handheld">Handheld</option>
+              </select>
+              <span></span>
+            </label>
+            <label class="param">
+              <span>Orbit</span>
+              <input type="range" min="-3.14" max="3.14" step="0.01" value={Number(params.orbit ?? 0.25)} oninput={(e) => setStageParam('orbit', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.orbit ?? 0.25).toFixed(2)}</output>
+            </label>
+            <label class="param">
+              <span>Distance (m)</span>
+              <input type="range" min="2" max="14" step="0.05" value={Number(params.distance ?? 7.5)} oninput={(e) => setStageParam('distance', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.distance ?? 7.5).toFixed(1)}</output>
+            </label>
+            <label class="param">
+              <span>Height (m)</span>
+              <input type="range" min="-1" max="5" step="0.05" value={Number(params.height ?? 1.1)} oninput={(e) => setStageParam('height', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.height ?? 1.1).toFixed(1)}</output>
+            </label>
+            <label class="param">
+              <span>Lens (mm)</span>
+              <input type="range" min="18" max="135" step="1" value={Number(params.lens ?? 35)} oninput={(e) => setStageParam('lens', e.currentTarget.valueAsNumber, true)} />
+              <output>{Math.round(Number(params.lens ?? 35))}</output>
+            </label>
+            <label class="param">
+              <span>Aperture</span>
+              <input type="range" min="0.7" max="16" step="0.1" value={Number(params.aperture ?? 4)} oninput={(e) => setStageParam('aperture', e.currentTarget.valueAsNumber, true)} />
+              <output>f/{Number(params.aperture ?? 4).toFixed(1)}</output>
+            </label>
+            <label class="param">
+              <span>Roll (°)</span>
+              <input type="range" min="-180" max="180" step="0.5" value={Number(params.cameraRoll ?? 0)} oninput={(e) => setStageParam('cameraRoll', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.cameraRoll ?? 0).toFixed(1)}°</output>
+            </label>
+            <label class="param">
+              <span>Exposure</span>
+              <input type="range" min="0.1" max="3" step="0.02" value={Number(params.exposure ?? 1)} oninput={(e) => setStageParam('exposure', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.exposure ?? 1).toFixed(2)}</output>
+            </label>
+            <label class="param">
+              <span>Bloom</span>
+              <input type="range" min="0" max="0.6" step="0.01" value={Number(params.bloom ?? 0.04)} oninput={(e) => setStageParam('bloom', e.currentTarget.valueAsNumber, true)} />
+              <output>{Number(params.bloom ?? 0.04).toFixed(2)}</output>
+            </label>
+            <label class="param">
+              <span>Auto focus</span>
+              <input type="checkbox" checked={params.rackFocus !== false} onchange={(e) => setStageParam('rackFocus', e.currentTarget.checked)} />
+              <span></span>
+            </label>
+          </section>
+        {/if}
+      </aside>
+    </div>
+  </div>
+{/if}
+
+<style>
+  /* Hide the underlying app while keeping layout & native render sync running,
+     so the Metal IOSurface shows cleanly through the transparent center viewport. */
+  :global(body.stage-editor-open > :not(.stage-editor-app)) {
+    visibility: hidden;
+  }
+
+  .stage-editor-app {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: grid;
+    grid-template-rows: 46px minmax(0, 1fr);
+    background: transparent;
+    color: #e6ebf5;
+    font-family: var(--ga-font-ui, system-ui, sans-serif);
+    user-select: none;
+  }
+
+  .top-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px;
+    background: #101218;
+    border-bottom: 1px solid #242834;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-right: 6px;
+  }
+
+  .badge {
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: #1f3170;
+    border: 1px solid #5278ff;
+    color: #dfe8ff;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+  }
+
+  .bar-group {
+    display: flex;
+    gap: 3px;
+    padding: 2px;
+    background: #171a22;
+    border: 1px solid #262a36;
+    border-radius: 6px;
+  }
+
+  .bar-group button {
+    height: 26px;
+    padding: 0 9px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: #a9b1c2;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .bar-group button:hover {
+    color: #fff;
+  }
+
+  .bar-group button.on {
+    background: #233368;
+    border-color: #5a82ff;
+    color: #eef3ff;
+  }
+
+  .spacer {
+    flex: 1;
+  }
+
+  .studio-btn,
+  .done-btn {
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 6px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .studio-btn {
+    background: #1a1f2b;
+    border: 1px solid #30384a;
+    color: #d6ddf0;
+  }
+
+  .studio-btn:hover {
+    border-color: #6ea8ff;
+    color: #fff;
+  }
+
+  .done-btn {
+    background: #2b47a8;
+    border: 1px solid #5a82ff;
+    color: #fff;
+  }
+
+  .done-btn:hover {
+    background: #3557cc;
+  }
+
+  .workspace-body {
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr) 320px;
+    min-height: 0;
+  }
+
+  .rail {
+    background: #101218;
+    padding: 10px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+
+  .left-rail {
+    border-right: 1px solid #242834;
+  }
+
+  .right-rail {
+    border-left: 1px solid #242834;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .rail-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+  }
+
+  .rail-tabs button {
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid #282d3a;
+    background: #171a22;
+    color: #a9b1c2;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .rail-tabs button.on {
+    border-color: #5a82ff;
+    background: #1f2b4b;
+    color: #eef3ff;
+  }
+
+  .viewport-stage {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) 28px;
+    min-height: 0;
+    min-width: 0;
+    background: transparent;
+  }
+
+  .viewport-canvas-wrap {
+    display: grid;
+    place-items: center;
+    min-height: 0;
+    min-width: 0;
+    padding: 8px;
+    background: transparent;
+    overflow: hidden;
+  }
+
+  .viewport-frame {
+    position: relative;
+    max-width: 100%;
+    max-height: 100%;
+    width: 100%;
+    background: transparent;
+    border: 1px solid #262b38;
+    border-radius: 4px;
+    box-shadow: 0 0 0 9999px #090b10;
+    overflow: hidden;
+  }
+
+  .vp-hud {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 12px;
+    background: #101218;
+    border-top: 1px solid #242834;
+    color: #8b93a5;
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .cam-readout {
+    font-family: var(--ga-font-mono, ui-monospace, monospace);
+    color: #c2cbe0;
+  }
+
+  .cam-panel {
+    padding: 10px;
+    background: #15171d;
+    border: 1px solid #23262f;
+    border-radius: 8px;
+    display: grid;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .param {
+    display: grid;
+    grid-template-columns: 84px 1fr 44px;
+    align-items: center;
+    gap: 6px;
+    color: #b9bdc8;
+  }
+
+  .param output {
+    text-align: right;
+    font-size: 11px;
+    color: #9aa1b0;
+  }
+
+  .param select {
+    font: inherit;
+    color: inherit;
+    background: #1d2028;
+    border: 1px solid #2c303b;
+    border-radius: 6px;
+    padding: 4px 6px;
+  }
+
+  .param input[type='range'] {
+    accent-color: #6ea8ff;
+    min-width: 0;
+  }
+</style>

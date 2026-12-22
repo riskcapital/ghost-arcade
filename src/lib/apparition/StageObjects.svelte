@@ -25,14 +25,16 @@
   import { apparitionSystems } from './registry';
   import { studioTarget } from './actions';
   import { addToStage, commitInstances } from './stageEdit';
-  import { STAGE_POS_MAX, STAGE_POS_MIN, STAGE_SCALE_MAX, STAGE_SCALE_MIN, selectStageInstance, stageSelection } from './stageSelection';
+  import { STAGE_POS_MAX, STAGE_POS_MIN, STAGE_SCALE_MAX, STAGE_SCALE_MIN, openStageEditor, selectStageInstance, stageSelection } from './stageSelection';
 
   interface Props {
     layerId: string;
     params: Record<string, any>;
     setParam: (key: string, value: any) => void;
+    /** True when hosted inside the full-screen StageEditorWorkspace (hides redundant Edit Stage button). */
+    inStageEditor?: boolean;
   }
-  let { layerId, params }: Props = $props();
+  let { layerId, params, inStageEditor = false }: Props = $props();
 
   let renaming = $state<string | null>(null);
   let message = $state('');
@@ -142,7 +144,12 @@
 <section aria-label="Stage objects">
   <header>
     <strong>Stage objects</strong>
-    <small>{list.length}/{STAGE_SLOTS}</small>
+    <span class="head-right">
+      <small>{list.length}/{STAGE_SLOTS}</small>
+      {#if !inStageEditor}
+        <button class="edit-stage-btn" onclick={() => openStageEditor(layerId)} title="Open the full-screen 3D Stage Editor with viewport light cones, floor grid, and direct orbit">Edit Stage ⤢</button>
+      {/if}
+    </span>
   </header>
   <ul>
     {#each list as s, i (s.id)}
@@ -295,7 +302,24 @@
   header {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
+    align-items: center;
+    gap: 6px;
+  }
+  .head-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .edit-stage-btn {
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    border-color: #5278ff;
+    background: #1d2b5c;
+    color: #e2ebff;
+  }
+  .edit-stage-btn:hover {
+    background: #273c82;
   }
   small {
     color: #9aa1b0;

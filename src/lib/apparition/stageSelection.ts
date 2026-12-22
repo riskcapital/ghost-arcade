@@ -13,6 +13,16 @@ export const stageSelection = writable<Record<string, string | null>>({});
 export const stageLightSelection = writable<Record<string, string | null>>({});
 /** Which kind of Stage entity the 3D gizmo is currently driving per layer. */
 export const stageGizmoKind = writable<Record<string, 'object' | 'light'>>({});
+/** Layer ID currently open in the full-screen 3D Stage Editor workspace, or null. */
+export const stageEditorLayerId = writable<string | null>(null);
+
+export function openStageEditor(layerId: string): void {
+  stageEditorLayerId.set(layerId);
+}
+
+export function closeStageEditor(): void {
+  stageEditorLayerId.set(null);
+}
 
 export function selectStageInstance(layerId: string, instanceId: string | null): void {
   stageSelection.update((map) => (map[layerId] === instanceId ? map : { ...map, [layerId]: instanceId }));

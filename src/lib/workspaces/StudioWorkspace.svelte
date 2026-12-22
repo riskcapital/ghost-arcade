@@ -11,6 +11,7 @@
   import KeyframeTimeline from '../components/KeyframeTimeline.svelte';
   import { sketchEditorTarget } from '../sketchEditor/sketchEditorStore';
   import { generatorOpen, studioTarget } from '../apparition/actions';
+  import { stageEditorLayerId } from '../apparition/stageSelection';
   import { onApparitionReload, startApparitionSystems } from '../apparition/registry';
   import { startFeaturedSpecters } from '../apparition/featured';
   import { getActiveNativeRendererSync } from '../sync/nativeRendererSync';
@@ -99,7 +100,12 @@
   });
 </script>
 
-<!-- Apparition Studio and the 3D system generator, loaded on first use. -->
+<!-- Apparition Studio, full-screen Stage 3D Editor, and the 3D system generator, loaded on first use. -->
+{#if $stageEditorLayerId}
+  {#await import('../apparition/StageEditorWorkspace.svelte') then { default: StageEditorWorkspace }}
+    <StageEditorWorkspace layerId={$stageEditorLayerId} />
+  {/await}
+{/if}
 {#if $studioTarget}
   {#await import('../apparition/studio/ApparitionStudio.svelte') then { default: ApparitionStudio }}
     <ApparitionStudio graph={$studioTarget.graph} />
