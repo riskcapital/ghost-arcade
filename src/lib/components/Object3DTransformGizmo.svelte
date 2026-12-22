@@ -12,6 +12,7 @@
   import { layerUsesPerspective } from '../utils/layerQuad';
   import { STAGE_SHADER_ID, placeUpdate, stageInstances, type StageInstance, type StagePlace } from '../forge/apparitionStage';
   import {
+    aimStageLightInCameraSpace,
     applyLightGizmoPatch,
     stageLightAsGizmoTransform,
     stageLightSwatch,
@@ -19,10 +20,12 @@
     stageLightsOf,
     type StageLight,
   } from '../forge/stageLighting';
+  import { stageCameraBasis, stageWorldCamera } from '../apparition/stageProjection';
   import {
     clampStagePlacePatch,
     resolveStageLightSelection,
     resolveStageSelection,
+    rotateStagePlaceInCameraSpace,
     selectStageInstance,
     selectStageLight,
     stageGizmoKind,
@@ -55,6 +58,8 @@
     scaleUniform: number;
     orbitX: number;
     orbitY: number;
+    stageStartLight?: StageLight;
+    stageCamBasis?: { right: [number, number, number]; up: [number, number, number]; forward: [number, number, number] };
   };
 
   let mode: GizmoMode = 'move';
@@ -296,6 +301,8 @@
       scaleUniform: content.scaleUniform,
       orbitX: layer.type === 'splat' ? Number(layer.splatContent?.cameraOrbitX ?? 0) : 0,
       orbitY: layer.type === 'splat' ? Number(layer.splatContent?.cameraOrbitY ?? 0) : 0,
+      ...(isStage && stageParams ? { stageCamBasis: stageCameraBasis(stageWorldCamera(stageParams)) } : {}),
+      ...(isStageLight && stageActiveLight ? { stageStartLight: JSON.parse(JSON.stringify(stageActiveLight)) as StageLight } : {}),
     };
     dragMoved = false;
     // The whole drag is one undo step, however long it rests on the way:
@@ -342,7 +349,46 @@
         });
       }
     } else if (mode === 'rotate') {
-      if (drag.axis === 'x') {
+      if (isStageLight && drag.stageStartLight && drag.stageCamBasis && stageParams && layer) {
+        // Camera-space beam aiming: drag right -> beam moves right, drag down -> beam moves down,
+        // drag clockwise on blue ring -> rolls area light clockwise (never inverted from any angle).
+        const sens = 0.008;
+        let updated: StageLight;
+        if (drag.axis === 'x') {
+          updated = aimStageLightInCameraSpace(drag.stageStartLight, drag.stageCamBasis, { downRad: dy * sens });
+        } else if (drag.axis === 'y') {
+          updated = aimStageLightInCameraSpace(drag.stageStartLight, drag.stageCamBasis, { rightRad: dx * sens });
+        } else if (drag.axis === 'z') {
+          const angle = Math.atan2(event.clientY - drag.centerClientY, event.clientX - drag.centerClientX);
+          const cwDeg = ((angle - drag.startAngle) * 180) / Math.PI;
+          updated = aimStageLightInCameraSpace(drag.stageStartLight, drag.stageCamBasis, { rollDeltaDeg: -cwDeg });
+        } else {
+          updated = aimStageLightInCameraSpace(drag.stageStartLight, drag.stageCamBasis, { rightRad: dx * sens, downRad: dy * sens });
+        }
+        const nextLights = stageLightsOf(stageParams).map((l) => (l.id === drag!.stageStartLight!.id ? updated : l));
+        project.updateGPULayerParams(layer.id, { stageLights: nextLights });
+      } else if (isStage && drag.stageCamBasis) {
+        // Camera-space Stage object rotation: drag right -> turns front right,
+        // drag down -> pitches front down, drag CW on Z ring -> rolls CW on screen.
+        const start = { turn: drag.rotationY, pitch: drag.rotationX, roll: drag.rotationZ };
+        let nextEuler: { turn: number; pitch: number; roll: number };
+        if (drag.axis === 'x') {
+          nextEuler = rotateStagePlaceInCameraSpace(start, drag.stageCamBasis, { pitchDeg: dy * 0.45 });
+        } else if (drag.axis === 'y') {
+          nextEuler = rotateStagePlaceInCameraSpace(start, drag.stageCamBasis, { yawDeg: dx * 0.45 });
+        } else if (drag.axis === 'z') {
+          const angle = Math.atan2(event.clientY - drag.centerClientY, event.clientX - drag.centerClientX);
+          const cwDeg = ((angle - drag.startAngle) * 180) / Math.PI;
+          nextEuler = rotateStagePlaceInCameraSpace(start, drag.stageCamBasis, { rollDeg: cwDeg });
+        } else {
+          nextEuler = rotateStagePlaceInCameraSpace(start, drag.stageCamBasis, { yawDeg: dx * 0.45, pitchDeg: dy * 0.45 });
+        }
+        updateTransform({
+          rotationX: nextEuler.pitch,
+          rotationY: nextEuler.turn,
+          rotationZ: nextEuler.roll,
+        });
+      } else if (drag.axis === 'x') {
         updateTransform({ rotationX: drag.rotationX + dy * 0.45 });
       } else if (drag.axis === 'z') {
         const angle = Math.atan2(event.clientY - drag.centerClientY, event.clientX - drag.centerClientX);
@@ -350,21 +396,13 @@
           rotationZ: drag.rotationZ + ((angle - drag.startAngle) * 180) / Math.PI,
         });
       } else if (drag.axis === 'free') {
-        if (isStage) {
-          // Stage place uses Y=turn (yaw) and X=pitch (tilt): horizontal drags turn, vertical drags tilt.
-          updateTransform({
-            rotationY: drag.rotationY + dx * 0.45,
-            rotationX: drag.rotationX + dy * 0.45,
-          });
-        } else {
-          // Native renderer axis calibration: horizontal drag yaws (rotationX
-          // slot), vertical drag pitches (rotationY slot) — matches the ring
-          // and step-button behavior under the native packers.
-          updateTransform({
-            rotationX: drag.rotationX + dx * 0.45,
-            rotationY: drag.rotationY + dy * 0.45,
-          });
-        }
+        // Native renderer axis calibration: horizontal drag yaws (rotationX
+        // slot), vertical drag pitches (rotationY slot) — matches the ring
+        // and step-button behavior under the native packers.
+        updateTransform({
+          rotationX: drag.rotationX + dx * 0.45,
+          rotationY: drag.rotationY + dy * 0.45,
+        });
       } else {
         updateTransform({ rotationY: drag.rotationY + dx * 0.45 });
       }

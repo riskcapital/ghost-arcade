@@ -61,7 +61,8 @@ export function stageWorldCamera(p: Record<string, unknown> = {}): StageCameraVi
     { position: at(orbit + 1.0, distance * 0.8), target: objCenter(1) },
     { position: [position[0] * 0.5, target[1] + height + 3, position[2] * 0.5], target },
   ];
-  const angle = num(p.cameraAngle, 0, 0, 3);
+  const useSwitcher = p.stageCameraMode === 'switcher';
+  const angle = useSwitcher ? num(p.cameraAngle, 0, 0, 3) : 0;
   const i = Math.floor(angle);
   const j = Math.min(angles.length - 1, i + 1);
   const t = angle - i;
@@ -72,6 +73,22 @@ export function stageWorldCamera(p: Record<string, unknown> = {}): StageCameraVi
     target: lerp(angles[i].target, angles[j].target),
     focalLengthMm: num(p.lens, 35, 18, 135),
     rollDeg: num(p.cameraRoll, 0, -360, 360),
+  };
+}
+
+/** Orthonormal world-space camera basis `(right, up, forward)` including camera roll. */
+export function stageCameraBasis(cam: StageCameraView): { right: Vec3; up: Vec3; forward: Vec3 } {
+  const forward = norm(sub(cam.target, cam.position));
+  const upRef: Vec3 = Math.abs(forward[1]) > 0.995 ? [1, 0, 0] : [0, 1, 0];
+  const right0 = norm(cross(forward, upRef));
+  const up0 = cross(right0, forward);
+  const r = (cam.rollDeg * Math.PI) / 180;
+  const cr = Math.cos(r);
+  const sr = Math.sin(r);
+  return {
+    right: add(scale(right0, cr), scale(up0, sr)),
+    up: add(scale(right0, -sr), scale(up0, cr)),
+    forward,
   };
 }
 

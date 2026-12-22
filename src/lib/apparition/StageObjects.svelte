@@ -26,6 +26,11 @@
   import { studioTarget } from './actions';
   import { addToStage, commitInstances } from './stageEdit';
   import { STAGE_POS_MAX, STAGE_POS_MIN, STAGE_SCALE_MAX, STAGE_SCALE_MIN, openStageEditor, selectStageInstance, stageSelection } from './stageSelection';
+  import {
+    isStageOverriddenCameraParam,
+    isStageOverriddenLightParam,
+    stageLightingModeOf,
+  } from '../forge/stageLighting';
 
   interface Props {
     layerId: string;
@@ -65,6 +70,8 @@
     ).filter((d) => d.id !== STAGE_SHADER_ID),
   );
   const thumbFor = (system: string) => specterThumbUrl(system, baked, null, customThumbs);
+  const lightingMode = $derived(stageLightingModeOf(params));
+  const stageRigOwnsLight = $derived(lightingMode === 'stage');
   const name = (s: StageInstance) => s.label || getShaderDef(s.system)?.label || s.system;
 
   function commit(next: StageInstance[]) {
@@ -241,36 +248,47 @@
         {#each def.looks ?? [] as look}
           <button onclick={() => patch(current.id, { params: { ...def.defaultParams, ...look.params } })}>{look.label}</button>
         {/each}
-        {@const visible = def.paramSchema.filter((c) => c.group !== 'Camera')}
+        {@const visible = def.paramSchema.filter((c) => !isStageOverriddenCameraParam(c))}
+        {@const hiddenCameraCount = def.paramSchema.length - visible.length}
+        {#if hiddenCameraCount > 0}
+          <small class="stage-owned-note">Camera &amp; Lens ({hiddenCameraCount}) are controlled by the single Stage camera.</small>
+        {/if}
         {#each visible as c, ci (c.key)}
-          {#if c.group && visible[ci - 1]?.group !== c.group}<strong class="group">{c.group}</strong>{/if}
+          {@const lightMuted = stageRigOwnsLight && isStageOverriddenLightParam(c)}
+          {#if c.group && visible[ci - 1]?.group !== c.group}
+            <strong class="group" class:muted-group={lightMuted}>
+              {c.group}{#if lightMuted} <span class="override-pill">Stage Rig</span>{/if}
+            </strong>
+          {/if}
           {@const val = current.params?.[c.key] ?? def.defaultParams[c.key]}
           {#if c.kind === 'slider'}
-            <label class="param"
+            <label class="param" class:overridden={lightMuted} title={lightMuted ? 'Overridden by Stage Rig lighting — switch to Blend or Specters Only in Stage Lighting to edit' : undefined}
               ><span>{c.label}</span><input
                 type="range"
                 min={c.min}
                 max={c.max}
                 step={c.step}
                 value={val}
+                disabled={lightMuted}
                 oninput={(e) => setValue(c.key, e.currentTarget.valueAsNumber)}
               /><output>{Number(val).toFixed(2)}</output></label
             >
           {:else if c.kind === 'toggle'}
-            <label class="param"
-              ><span>{c.label}</span><input type="checkbox" checked={!!val} onchange={(e) => setValue(c.key, e.currentTarget.checked)} /></label
+            <label class="param" class:overridden={lightMuted} title={lightMuted ? 'Overridden by Stage Rig lighting — switch to Blend or Specters Only in Stage Lighting to edit' : undefined}
+              ><span>{c.label}</span><input type="checkbox" checked={!!val} disabled={lightMuted} onchange={(e) => setValue(c.key, e.currentTarget.checked)} /></label
             >
           {:else if c.kind === 'select'}
-            <label class="param"
-              ><span>{c.label}</span><select value={val} onchange={(e) => setValue(c.key, e.currentTarget.value)}
+            <label class="param" class:overridden={lightMuted} title={lightMuted ? 'Overridden by Stage Rig lighting — switch to Blend or Specters Only in Stage Lighting to edit' : undefined}
+              ><span>{c.label}</span><select value={val} disabled={lightMuted} onchange={(e) => setValue(c.key, e.currentTarget.value)}
                 >{#each c.options as o}<option value={o.value}>{o.label}</option>{/each}</select
               ></label
             >
           {:else if c.kind === 'color' && Array.isArray(val)}
-            <label class="param"
+            <label class="param" class:overridden={lightMuted} title={lightMuted ? 'Overridden by Stage Rig lighting — switch to Blend or Specters Only in Stage Lighting to edit' : undefined}
               ><span>{c.label}</span><input
                 type="color"
                 value={hex(val)}
+                disabled={lightMuted}
                 oninput={(e) => setValue(c.key, e.currentTarget.value.slice(1).match(/../g)?.map((x) => parseInt(x, 16)))}
               /></label
             >
@@ -298,6 +316,29 @@
     text-transform: uppercase;
     letter-spacing: 0.06em;
     margin-top: 4px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .group.muted-group {
+    opacity: 0.5;
+  }
+  .override-pill {
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: #1d263b;
+    border: 1px solid #3c5694;
+    color: #9cbcff;
+    font-size: 9px;
+    letter-spacing: 0.04em;
+  }
+  .stage-owned-note {
+    font-size: 11px;
+    color: #7f8899;
+    font-style: italic;
+  }
+  .param.overridden {
+    opacity: 0.36;
   }
   header {
     display: flex;

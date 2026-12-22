@@ -2,15 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { get } from 'svelte/store';
 import { stageParams } from './apparitionStage';
 import {
+  STAGE_CAMERA_PRESETS,
   STAGE_LIGHTING_PRESETS,
+  aimStageLightInCameraSpace,
   applyLightGizmoPatch,
   buildLightingPresetParams,
   createDefaultStageLight,
+  isStageOverriddenCameraParam,
+  isStageOverriddenLightParam,
   lightAimFromPoints,
   stageLightAsGizmoTransform,
   stageLightsOf,
   targetFromLightAim,
 } from './stageLighting';
+import { isStageExactLoop } from '../recording/loopCapability';
 import {
   selectStageInstance,
   selectStageLight,
@@ -109,5 +114,40 @@ describe('Stage unified lighting & packages', () => {
     expect(get(stageLightSelection)['stage-layer']).toBe('lt-spot-1');
     selectStageInstance('stage-layer', 'obj-2');
     expect(get(stageGizmoKind)['stage-layer']).toBe('object');
+  });
+
+  it('aims Stage lights in camera space consistently from front or back, supports Single Camera presets, and checks exact loop', () => {
+    const camBasis = {
+      right: [1, 0, 0] as [number, number, number],
+      up: [0, 1, 0] as [number, number, number],
+      forward: [0, 0, -1] as [number, number, number],
+    };
+    // Front light looking into -Z: dragging right moves target +X, dragging down moves target -Y.
+    const front = { ...createDefaultStageLight('spot'), position: [0, 3, 4] as [number, number, number], target: [0, 1, 0] as [number, number, number] };
+    const frontMoved = aimStageLightInCameraSpace(front, camBasis, { rightRad: 0.3, downRad: 0.25 });
+    expect(frontMoved.target[0]).toBeGreaterThan(0.5);
+    expect(frontMoved.target[1]).toBeLessThan(1.0);
+
+    // Back light looking toward +Z: dragging right STILL moves target +X and down moves target -Y.
+    const back = { ...createDefaultStageLight('spot'), position: [0, 3, -4] as [number, number, number], target: [0, 1, 0] as [number, number, number] };
+    const backMoved = aimStageLightInCameraSpace(back, camBasis, { rightRad: 0.3, downRad: 0.25 });
+    expect(backMoved.target[0]).toBeGreaterThan(0.5);
+    expect(backMoved.target[1]).toBeLessThan(1.0);
+
+    // Single camera mode omits switcher angles; switcher mode keeps them.
+    const singleForge = stageParams({ ...STAGE_CAMERA_PRESETS[1].params }).forge;
+    expect(singleForge.camera.rig.angles).toEqual([]);
+    const switcherForge = stageParams({ stageCameraMode: 'switcher', cameraAngle: 2 }).forge;
+    expect(switcherForge.camera.rig.angles).toHaveLength(4);
+
+    // Overridden param classifiers
+    expect(isStageOverriddenCameraParam({ key: 'lens', group: 'Lens' })).toBe(true);
+    expect(isStageOverriddenCameraParam({ key: 'cameraX', group: 'Other' })).toBe(true);
+    expect(isStageOverriddenLightParam({ key: 'spotColor', group: 'Lighting' })).toBe(true);
+    expect(isStageOverriddenLightParam({ key: 'speed', group: 'Molting' })).toBe(false);
+
+    // Stage exact-loop capability: true when all visible Specters support exactLoop.
+    expect(isStageExactLoop({ systems: [{ id: 'a', system: 'forge-orrery', place: { position: [0, 0, 0], turn: 0, scale: 1 } }] })).toBe(true);
+    expect(isStageExactLoop({ systems: [] })).toBe(false);
   });
 });

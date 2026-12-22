@@ -151,8 +151,9 @@ impl CameraRig {
 
     /// The rig's camera at `time` from `base` (the scene's own camera after
     /// its `motion`); `lamps`: this frame's light positions; `focus`: the
-    /// eased focus distance it keeps between frames.
-    pub(crate) fn apply(&self, base: Camera, time: f32, lamps: &[Vec3], focus: &mut Option<f32>, dt: f32) -> Camera {
+    /// eased focus distance it keeps between frames. When `loop_period > 0`,
+    /// dolly and handheld sway snap to exact harmonics so frame N == frame 0.
+    pub(crate) fn apply(&self, base: Camera, time: f32, lamps: &[Vec3], focus: &mut Option<f32>, dt: f32, loop_period: f32) -> Camera {
         let mut cam = base;
         let lerp = |a: Vec3, b: Vec3, t: f32| -> Vec3 { std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t) };
         if !self.angles.is_empty() {
@@ -165,8 +166,15 @@ impl CameraRig {
             cam.position = lerp(self.angles[i].0, self.angles[j].0, f);
             cam.target = lerp(self.angles[i].1, self.angles[j].1, f);
         }
+        let t_loop = super::loop_time(time, loop_period);
         if self.kind == RigKind::Dolly && self.points.len() >= 2 {
-            cam.position = closed_spline(&self.points, (time / self.period).rem_euclid(1.0));
+            let period = if loop_period > 0.0 {
+                let cycles = (loop_period / self.period.max(1.0)).round().max(1.0);
+                loop_period / cycles
+            } else {
+                self.period.max(1.0)
+            };
+            cam.position = closed_spline(&self.points, (t_loop / period).rem_euclid(1.0));
         }
         if self.kind == RigKind::Look
             && let Some(lamp) = self.look_at_light.and_then(|i| lamps.get(i))
@@ -175,7 +183,7 @@ impl CameraRig {
         }
         if self.kind == RigKind::Handheld && self.handheld > 0.0 {
             let a = self.handheld;
-            let s = |f: f32, p: f32| (time * f + p).sin();
+            let s = |f: f32, p: f32| (t_loop * super::loop_freq(f, loop_period) + p).sin();
             cam.position = [
                 cam.position[0] + a * 0.03 * (s(1.1, 0.0) + 0.5 * s(2.7, 1.0)),
                 cam.position[1] + a * 0.02 * (s(1.7, 2.0) + 0.4 * s(3.1, 0.3)),
@@ -246,10 +254,10 @@ mod tests {
         ], "angle": 1, "rackFocus": true } })).unwrap();
         let base = Camera::default();
         let mut focus = None;
-        let cam = rig.apply(base, 0.0, &[], &mut focus, 1.0 / 60.0);
+        let cam = rig.apply(base, 0.0, &[], &mut focus, 1.0 / 60.0, 0.0);
         assert_eq!(cam.position, [5.0, 1.0, 0.0]);
         assert!((cam.focus_distance - 5.0).abs() < 1e-4);
-        let half = CameraRig { angle: 0.5, ..rig.clone() }.apply(base, 0.0, &[], &mut focus, 1.0 / 60.0);
+        let half = CameraRig { angle: 0.5, ..rig.clone() }.apply(base, 0.0, &[], &mut focus, 1.0 / 60.0, 0.0);
         assert!((half.position[0] - 2.5).abs() < 1e-4);
         // Focus eases toward the new distance instead of snapping.
         assert!(half.focus_distance < 5.0 && half.focus_distance > (12.5f32).sqrt());
@@ -261,7 +269,19 @@ mod tests {
         assert_eq!(closed_spline(&pts, 0.0), pts[0]);
         assert_eq!(closed_spline(&pts, 0.5), pts[2]);
         let look = CameraRig { kind: RigKind::Look, look_at_light: Some(1), ..Default::default() };
-        let cam = look.apply(Camera::default(), 0.0, &[[0.0; 3], [1.0, 2.0, 3.0]], &mut None, 0.0);
+        let cam = look.apply(Camera::default(), 0.0, &[[0.0; 3], [1.0, 2.0, 3.0]], &mut None, 0.0, 0.0);
         assert_eq!(cam.target, [1.0, 2.0, 3.0]);
+        // Exact loop closure for Dolly & Handheld at t = 0 and t = loop_period.
+        let dolly = CameraRig { kind: RigKind::Dolly, points: pts, period: 28.0, ..Default::default() };
+        let d0 = dolly.apply(Camera::default(), 0.0, &[], &mut None, 0.0, 12.0);
+        let d1 = dolly.apply(Camera::default(), 12.0, &[], &mut None, 0.0, 12.0);
+        for k in 0..3 { assert!((d0.position[k] - d1.position[k]).abs() < 1e-4); }
+        let hh = CameraRig { kind: RigKind::Handheld, handheld: 0.5, ..Default::default() };
+        let h0 = hh.apply(Camera::default(), 0.0, &[], &mut None, 0.0, 12.0);
+        let h1 = hh.apply(Camera::default(), 12.0, &[], &mut None, 0.0, 12.0);
+        for k in 0..3 {
+            assert!((h0.position[k] - h1.position[k]).abs() < 1e-4);
+            assert!((h0.target[k] - h1.target[k]).abs() < 1e-4);
+        }
     }
 }

@@ -6,8 +6,11 @@ import {
   STAGE_SCALE_MAX,
   STAGE_SCALE_MIN,
   clampStagePlacePatch,
+  mat3ToStageEuler,
   resolveStageSelection,
+  rotateStagePlaceInCameraSpace,
   selectStageInstance,
+  stageEulerToMat3,
   stageSelection,
 } from './stageSelection';
 import type { StageInstance } from '../forge/apparitionStage';
@@ -64,5 +67,39 @@ describe('stageSelection & gizmo transform helpers', () => {
 
     const tiny = clampStagePlacePatch(base, { scaleUniform: 0.01 });
     expect(tiny).toEqual({ scale: STAGE_SCALE_MIN });
+  });
+
+  it('rotates Stage objects in camera space without X/Y/Z inversion even after 180° turns', () => {
+    // Round-trip Euler <-> Mat3
+    const m = stageEulerToMat3(37, -24, 51);
+    const back = mat3ToStageEuler(m);
+    expect(back.turn).toBeCloseTo(37, 0);
+    expect(back.pitch).toBeCloseTo(-24, 0);
+    expect(back.roll).toBeCloseTo(51, 0);
+
+    // Front camera looking down -Z: right=+X, up=+Y, forward=-Z.
+    const camBasis = {
+      right: [1, 0, 0] as [number, number, number],
+      up: [0, 1, 0] as [number, number, number],
+      forward: [0, 0, -1] as [number, number, number],
+    };
+    const apply = (r: number[], v: [number, number, number]) => [
+      r[0] * v[0] + r[3] * v[1] + r[6] * v[2],
+      r[1] * v[0] + r[4] * v[1] + r[7] * v[2],
+      r[2] * v[0] + r[5] * v[1] + r[8] * v[2],
+    ];
+
+    // Even when an object starts turned 180°, dragging DOWN (+pitchDeg) must move
+    // its camera-facing side (+Z in world = -Z in local) DOWN (-Y in world).
+    const start = { turn: 180, pitch: 0, roll: 0 };
+    const pitched = rotateStagePlaceInCameraSpace(start, camBasis, { pitchDeg: 30 });
+    const rMat = stageEulerToMat3(pitched.turn, pitched.pitch, pitched.roll);
+    const frontPoint = apply(rMat, [0, 0, -1]); // local -Z faces the camera when turn=180
+    expect(frontPoint[1]).toBeLessThan(-0.4);
+
+    // Dragging clockwise (+rollDeg) around camera forward moves top (+Y) to the RIGHT (+X).
+    const rolled = rotateStagePlaceInCameraSpace({ turn: 0, pitch: 0, roll: 0 }, camBasis, { rollDeg: 30 });
+    const topAfterRoll = apply(stageEulerToMat3(rolled.turn, rolled.pitch, rolled.roll), [0, 1, 0]);
+    expect(topAfterRoll[0]).toBeGreaterThan(0.4);
   });
 });

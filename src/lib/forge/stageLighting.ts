@@ -650,6 +650,160 @@ export function applyLightGizmoPatch(
   return next;
 }
 
+/**
+ * Sweep a Stage light's aim target across the screen in camera space:
+ * dragging right (`dx > 0`) ALWAYS sweeps the beam right across the viewport,
+ * dragging down (`dy > 0`) ALWAYS sweeps the beam down, and dragging clockwise
+ * (`rollDeltaDeg > 0`) rolls area lights clockwise — regardless of where the
+ * light sits or where the Stage camera is orbited.
+ */
+export function aimStageLightInCameraSpace(
+  startLight: StageLight,
+  basis: { right: Vec3; up: Vec3; forward: Vec3 },
+  delta: { rightRad?: number; downRad?: number; rollDeltaDeg?: number },
+): StageLight {
+  const next: StageLight = {
+    ...startLight,
+    position: [...startLight.position],
+    target: [...startLight.target],
+  };
+  const dx = startLight.target[0] - startLight.position[0];
+  const dy = startLight.target[1] - startLight.position[1];
+  const dz = startLight.target[2] - startLight.position[2];
+  const dist = Math.max(0.5, Math.hypot(dx, dy, dz));
+  let ux = dx / dist;
+  let uy = dy / dist;
+  let uz = dz / dist;
+
+  const rAmt = delta.rightRad ?? 0;
+  const dAmt = delta.downRad ?? 0;
+  if (rAmt !== 0 || dAmt !== 0) {
+    ux += basis.right[0] * rAmt - basis.up[0] * dAmt;
+    uy += basis.right[1] * rAmt - basis.up[1] * dAmt;
+    uz += basis.right[2] * rAmt - basis.up[2] * dAmt;
+    const len = Math.max(1e-5, Math.hypot(ux, uy, uz));
+    next.target = [
+      round(startLight.position[0] + (ux / len) * dist, 3),
+      round(startLight.position[1] + (uy / len) * dist, 3),
+      round(startLight.position[2] + (uz / len) * dist, 3),
+    ];
+  }
+  if (delta.rollDeltaDeg && next.kind !== 'spot') {
+    const wrapped = ((((startLight.roll ?? 0) + delta.rollDeltaDeg + 180) % 360) + 360) % 360 - 180;
+    next.roll = round(wrapped, 1);
+  }
+  return next;
+}
+
+// ── Single Camera Mode & Curated Cinematography Camera Presets ───────────
+
+export type StageCameraMode = 'single' | 'switcher';
+
+export interface StageCameraPreset {
+  id: string;
+  label: string;
+  hint: string;
+  params: {
+    stageCameraMode: StageCameraMode;
+    stageCameraPreset: string;
+    rig: 'orbit' | 'dolly' | 'look' | 'handheld';
+    orbit: number;
+    distance: number;
+    height: number;
+    lens: number;
+    aperture: number;
+    cameraRoll: number;
+    cameraAngle: number;
+    handheld?: number;
+    dollyPeriod?: number;
+  };
+}
+
+export const STAGE_CAMERA_PRESETS: readonly StageCameraPreset[] = [
+  {
+    id: 'hero-establishing',
+    label: 'Hero Establishing',
+    hint: '35mm balanced stage hero framing',
+    params: { stageCameraMode: 'single', stageCameraPreset: 'hero-establishing', rig: 'orbit', orbit: 0.25, distance: 7.5, height: 1.1, lens: 35, aperture: 4.0, cameraRoll: 0, cameraAngle: 0 },
+  },
+  {
+    id: 'low-monument',
+    label: 'Low Monument',
+    hint: '24mm dramatic low-angle looking up',
+    params: { stageCameraMode: 'single', stageCameraPreset: 'low-monument', rig: 'orbit', orbit: -0.35, distance: 6.2, height: -0.55, lens: 24, aperture: 2.8, cameraRoll: 0, cameraAngle: 0 },
+  },
+  {
+    id: 'telephoto-macro',
+    label: 'Telephoto Macro',
+    hint: '85mm compressed shallow-DOF cinema close-up',
+    params: { stageCameraMode: 'single', stageCameraPreset: 'telephoto-macro', rig: 'orbit', orbit: 0.15, distance: 9.5, height: 0.85, lens: 85, aperture: 1.8, cameraRoll: 0, cameraAngle: 0 },
+  },
+  {
+    id: 'dutch-drama',
+    label: 'Dutch Tilt Drama',
+    hint: '32mm dynamic cinema canted horizon',
+    params: { stageCameraMode: 'single', stageCameraPreset: 'dutch-drama', rig: 'orbit', orbit: 0.55, distance: 6.8, height: 0.65, lens: 32, aperture: 2.4, cameraRoll: -12, cameraAngle: 0 },
+  },
+  {
+    id: 'overhead-crane',
+    label: 'Overhead Crane',
+    hint: '28mm elevated architectural view',
+    params: { stageCameraMode: 'single', stageCameraPreset: 'overhead-crane', rig: 'orbit', orbit: 0.0, distance: 7.0, height: 4.4, lens: 28, aperture: 4.0, cameraRoll: 0, cameraAngle: 0 },
+  },
+  {
+    id: 'cinema-dolly',
+    label: 'Slow Cinema Dolly',
+    hint: '45mm continuous orbital crane sweep',
+    params: { stageCameraMode: 'single', stageCameraPreset: 'cinema-dolly', rig: 'dolly', orbit: 0.2, distance: 7.2, height: 1.0, lens: 45, aperture: 2.2, cameraRoll: 0, cameraAngle: 0, dollyPeriod: 28 },
+  },
+  {
+    id: 'handheld-docu',
+    label: 'Handheld Cinema',
+    hint: '50mm intimate living handheld camera',
+    params: { stageCameraMode: 'single', stageCameraPreset: 'handheld-docu', rig: 'handheld', orbit: -0.2, distance: 6.0, height: 0.9, lens: 50, aperture: 2.0, cameraRoll: 0, cameraAngle: 0, handheld: 0.45 },
+  },
+  {
+    id: 'anamorphic-wide',
+    label: 'Ultra-Wide Stage',
+    hint: '21mm immersive full-stage vista',
+    params: { stageCameraMode: 'single', stageCameraPreset: 'anamorphic-wide', rig: 'orbit', orbit: 0.0, distance: 5.8, height: 0.55, lens: 21, aperture: 2.0, cameraRoll: 0, cameraAngle: 0 },
+  },
+];
+
+export function stageCameraModeOf(p: Record<string, unknown> = {}): StageCameraMode {
+  return p.stageCameraMode === 'switcher' ? 'switcher' : 'single';
+}
+
+const CAMERA_OWNED_GROUPS = new Set(['camera', 'lens', 'framing', 'view', 'optics']);
+const CAMERA_OWNED_KEYS = new Set([
+  'orbit', 'distance', 'height', 'lens', 'aperture', 'fov', 'exposure', 'bloom',
+  'vignette', 'cinematic', 'grain', 'tone', 'racktime', 'rackfocus', 'renderscale',
+  'taa', 'reflections', 'handheld', 'dollyperiod', 'camerax', 'cameray', 'cameraz',
+  'cameraroll', 'cameraangle', 'cameraorbit', 'cameradistance', 'cameraheight',
+]);
+
+const LIGHT_OWNED_GROUPS = new Set(['lighting', 'light', 'lights', 'beacon', 'pendulum', 'environment', 'sky', 'atmosphere']);
+const LIGHT_OWNED_KEYS = new Set([
+  'spotcolor', 'cone', 'reach', 'lamp', 'lampx', 'lampy', 'lampz', 'haze', 'smoke',
+  'caustics', 'causticstrength', 'kelvin', 'gel',
+]);
+
+/** True when a Specter param is overridden by the Stage's single shared camera/optics. */
+export function isStageOverriddenCameraParam(c: { key: string; group?: string }): boolean {
+  const g = String(c.group ?? '').trim().toLowerCase();
+  if (CAMERA_OWNED_GROUPS.has(g)) return true;
+  const k = c.key.trim().toLowerCase();
+  return CAMERA_OWNED_KEYS.has(k) || k.startsWith('camera');
+}
+
+/** True when a Specter param is overridden by Stage Rig lighting mode. */
+export function isStageOverriddenLightParam(c: { key: string; group?: string }): boolean {
+  const g = String(c.group ?? '').trim().toLowerCase();
+  if (LIGHT_OWNED_GROUPS.has(g)) return true;
+  const k = c.key.trim().toLowerCase();
+  return LIGHT_OWNED_KEYS.has(k) || k.startsWith('gobo') || k.startsWith('lamp');
+}
+
 /** Read a StageLight as the gizmo's uniform transform representation. */
 export function stageLightAsGizmoTransform(light: StageLight): {
   positionX: number;

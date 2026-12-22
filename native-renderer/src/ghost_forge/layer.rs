@@ -2404,7 +2404,7 @@ impl ForgeLayer {
         if let Some(rig) = desc.rig.as_ref().filter(|_| blocks_camera.is_none() && interactive_camera.is_none() && mercurial_camera.is_none() && creative_camera.is_none() && nodes_camera.is_none() && (desc.loop_period <= 0.0 || desc.loop_camera == LoopCamera::Scene)) {
             let lamps: Vec<[f32; 3]> = lights.iter().map(|l| l.position).collect();
             let dt = if self.prev.is_some() { frame_dt } else { 0.0 };
-            camera = rig.apply(camera, time, &lamps, &mut self.rig_focus, dt);
+            camera = rig.apply(camera, time, &lamps, &mut self.rig_focus, dt, desc.loop_period);
         }
         // Rack focus: the focus distance eases to a new mark over `rackTime`
         // seconds (in log distance, as a focus puller's ring turns), so a

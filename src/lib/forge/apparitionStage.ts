@@ -33,6 +33,7 @@ import {
   MAX_STAGE_AREAS,
   MAX_STAGE_SPOTS,
   stageAtmosphereOf,
+  stageCameraModeOf,
   stageEnvironmentOf,
   stageLightingModeOf,
   stageLightsOf,
@@ -146,6 +147,13 @@ export const stageControls: ParamControl[] = [
       { value: 'low', label: '50%' }, { value: 'auto', label: 'Auto' },
     ],
   },
+  {
+    kind: 'select', group: 'Camera', key: 'stageCameraMode', label: 'Camera mode',
+    default: 'single', options: [
+      { value: 'single', label: 'Single camera' },
+      { value: 'switcher', label: '4-angle switcher' },
+    ],
+  },
   { kind: 'select', group: 'Camera', key: 'rig', label: 'Camera rig', default: 'orbit', options: RIGS },
   slider('Camera', 'cameraRoll', 'Camera roll (°)', -360, 360, 0, 0.1),
   slider('Camera', 'orbit', 'Orbit', -3.14, 3.14, 0.25),
@@ -156,9 +164,8 @@ export const stageControls: ParamControl[] = [
   { kind: 'toggle', group: 'Camera', key: 'rackFocus', label: 'Auto rack focus', default: true },
   { ...slider('Camera', 'handheld', 'Handheld amount', 0, 1, 0.35), showWhen: { rig: 'handheld' } },
   { ...slider('Camera', 'dollyPeriod', 'Dolly period (s)', 4, 120, 24, 1), showWhen: { rig: 'dolly' } },
-  // The 4-camera switcher: 0..3 cuts between saved angles, fractions blend
-  // (drive it from MIDI or the Timeline).
-  slider('Camera', 'cameraAngle', 'Camera angle', 0, 3, 0),
+  // The 4-camera switcher: only active when Camera mode = 4-angle switcher.
+  { ...slider('Camera', 'cameraAngle', 'Camera angle', 0, 3, 0), showWhen: { stageCameraMode: 'switcher' } },
   slider('Camera', 'exposure', 'Exposure', 0.1, 3, 1),
   slider('Camera', 'bloom', 'Bloom', 0, 0.6, 0.04),
   ...apparitionControls,
@@ -642,8 +649,12 @@ export function stageParams(
     },
     { position: [position[0] * 0.5, target[1] + height + 3, position[2] * 0.5] as Vec3, target },
   ];
-  const cameraAngle = num(p.cameraAngle, 0, 0, 3);
+  const cameraMode = stageCameraModeOf(p);
+  const rawAngle = num(p.cameraAngle, 0, 0, 3);
+  const useSwitcher = cameraMode === 'switcher' || rawAngle > 0;
+  const cameraAngle = useSwitcher ? rawAngle : 0;
   const activeCamWorld = (() => {
+    if (!useSwitcher) return { position, target };
     const a = Math.max(0, Math.min(angles.length - 1, cameraAngle));
     const i = Math.floor(a);
     const j = Math.min(angles.length - 1, i + 1);
@@ -666,7 +677,7 @@ export function stageParams(
         focusDistance: distance / ownerScale,
         rig: {
           kind: rig,
-          angles: angles.map((a) => ({ position: local(a.position), target: local(a.target) })),
+          angles: useSwitcher ? angles.map((a) => ({ position: local(a.position), target: local(a.target) })) : [],
           angle: cameraAngle,
           rackFocus: p.rackFocus !== false,
           handheld: rig === 'handheld' ? num(p.handheld, 0.35, 0, 1) : 0,

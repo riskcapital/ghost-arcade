@@ -23,6 +23,18 @@ export interface StageLoopCapability {
   unsupportedLayers: string[];
 }
 
+/** True when an Apparition Stage layer holds at least one visible Specter and every one supports exact Perfect Loop. */
+export function isStageExactLoop(params: Record<string, unknown> | null | undefined): boolean {
+  const systems = stageSystems((params ?? {}) as Record<string, unknown>);
+  return systems.length > 0 && systems.every((s) => !!getShaderDef(s.system)?.exactLoop);
+}
+
+/** Non-exact Specter system ids currently visible on an Apparition Stage (empty when the Stage is exact-loop capable). */
+export function stageNonExactSystems(params: Record<string, unknown> | null | undefined): string[] {
+  const systems = stageSystems((params ?? {}) as Record<string, unknown>);
+  return systems.filter((s) => !getShaderDef(s.system)?.exactLoop).map((s) => getShaderDef(s.system)?.label ?? s.system);
+}
+
 export function classifyStageLoopCapability(layers: readonly Layer[]): StageLoopCapability {
   const visible = layers.filter((l) => l && l.visible !== false && (l.opacity ?? 1) > 0.001);
   if (visible.length === 0) {

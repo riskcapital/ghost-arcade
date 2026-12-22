@@ -12,6 +12,8 @@
   import FrameInspector from '../apparition/FrameInspector.svelte';
   import { APPARITION_CATEGORY } from '../forge/apparition';
   import { requestPerfectLoopExport } from '../recording/perfectLoop';
+  import { isStageExactLoop } from '../recording/loopCapability';
+  import { STAGE_SHADER_ID } from '../forge/apparitionStage';
   import StageObjects from "../apparition/StageObjects.svelte";
   import StageLighting from "../apparition/StageLighting.svelte";
   import { gpuLineValue } from '../keyframes/gpuParamValues';
@@ -219,6 +221,10 @@
   $: layerId = layer?.id ?? null;
   // Re-read when the user's Apparition systems (re)load.
   $: shaderDef = content && $apparitionSystems ? getShaderDef(content.shaderId) : null;
+  $: canExportPerfectLoop = !!shaderDef && !!content && (
+    !!shaderDef.exactLoop
+    || (content.shaderId === STAGE_SHADER_ID && isStageExactLoop(content.params))
+  );
   $: nativeOutputCoreEnabled = !!$settings.experimental?.outputNativeCore;
   $: nativeSourceInventoryLocked = NATIVE_ENGINE_ONLY && nativeOutputCoreEnabled;
   // Both surfaces exclude archived shaders; an archived id already saved in
@@ -543,11 +549,11 @@
       </div>
     {/if}
     <!-- Preset and loop export share one row of equal buttons. -->
-    <div class="preset-row" class:pair={shaderDef.exactLoop && isDesktopApp}>
+    <div class="preset-row" class:pair={canExportPerfectLoop && isDesktopApp}>
       <SpecterPresetSave shaderId={content.shaderId} lookId={content.lookId} params={content.params} layerIds={[layerId]} />
-      {#if shaderDef.exactLoop && isDesktopApp}
-        <!-- Perfect Loop: Render to video, this Specter alone, as an exact seamless loop. -->
-        <button class="look-btn perfect-loop-btn" onclick={() => layerId && requestPerfectLoopExport(layerId)} title="Render this Specter alone as a seamless video loop" data-export-perfect-loop>Export Perfect Loop…</button>
+      {#if canExportPerfectLoop && isDesktopApp}
+        <!-- Perfect Loop: Render to video, this Specter or Stage alone, as an exact seamless loop. -->
+        <button class="look-btn perfect-loop-btn" onclick={() => layerId && requestPerfectLoopExport(layerId)} title="Render this Specter or Stage as a seamless exact loop" data-export-perfect-loop>Export Perfect Loop…</button>
       {/if}
     </div>
     {#if kind === 'apparition' && shaderDef.category === APPARITION_CATEGORY}<FrameInspector />{/if}

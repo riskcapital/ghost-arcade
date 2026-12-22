@@ -21,6 +21,9 @@
   import StageViewportOverlay from './StageViewportOverlay.svelte';
   import { openStudio } from './actions';
   import { STAGE_SHADER_ID } from '../forge/apparitionStage';
+  import { STAGE_CAMERA_PRESETS, stageCameraModeOf, type StageCameraPreset } from '../forge/stageLighting';
+  import { isStageExactLoop, stageNonExactSystems } from '../recording/loopCapability';
+  import { requestPerfectLoopExport } from '../recording/perfectLoop';
   import { closeStageEditor, stageGizmoKind } from './stageSelection';
 
   interface Props {
@@ -32,6 +35,10 @@
   const isStillStage = $derived(!!layer && layer.gpuLayerContent?.shaderId === STAGE_SHADER_ID);
   const params = $derived(((layer?.gpuLayerContent?.params ?? {}) as Record<string, any>));
   const activeKind = $derived($stageGizmoKind[layerId] ?? 'object');
+  const cameraMode = $derived(stageCameraModeOf(params));
+  const activeCamPreset = $derived(typeof params.stageCameraPreset === 'string' ? params.stageCameraPreset : '');
+  const exactLoopReady = $derived(isStageExactLoop(params));
+  const nonExactNames = $derived(stageNonExactSystems(params));
   const outputAspect = $derived(
     Math.max(0.25, Number($settings.output?.width || 1920) / Math.max(1, Number($settings.output?.height || 1080))),
   );
@@ -129,6 +136,11 @@
     else recordDiscreteAction();
   }
 
+  function applyCameraPreset(preset: StageCameraPreset) {
+    project.updateGPULayerParams(layerId, { ...preset.params });
+    recordDiscreteAction();
+  }
+
   function onKeydown(e: KeyboardEvent) {
     const target = e.target as HTMLElement | null;
     if (target?.matches('input, textarea, select, [contenteditable="true"]')) return;
@@ -156,15 +168,45 @@
         <strong>{layer.name}</strong>
       </div>
 
-      <div class="bar-group" aria-label="Camera angles">
-        {#each CAM_ANGLES as a (a.value)}
-          <button
-            class:on={Math.round(Number(params.cameraAngle ?? 0)) === a.value}
-            onclick={() => setStageParam('cameraAngle', a.value)}
-            title="Cut to camera angle {a.label}"
-          >{a.label}</button>
-        {/each}
+      <div class="bar-group" aria-label="Stage camera mode">
+        <button
+          class:on={cameraMode === 'single'}
+          onclick={() => setStageParam('stageCameraMode', 'single')}
+          title="Single unified Stage camera with presets"
+        >Single Cam</button>
+        <button
+          class:on={cameraMode === 'switcher'}
+          onclick={() => setStageParam('stageCameraMode', 'switcher')}
+          title="4-angle camera switcher for live cuts"
+        >4-Cam</button>
       </div>
+
+      {#if cameraMode === 'single'}
+        <select
+          class="cam-preset-select"
+          aria-label="Camera preset"
+          value={activeCamPreset}
+          onchange={(e) => {
+            const p = STAGE_CAMERA_PRESETS.find((x) => x.id === e.currentTarget.value);
+            if (p) applyCameraPreset(p);
+          }}
+        >
+          <option value="" disabled>Camera preset…</option>
+          {#each STAGE_CAMERA_PRESETS as p (p.id)}
+            <option value={p.id}>{p.label}</option>
+          {/each}
+        </select>
+      {:else}
+        <div class="bar-group" aria-label="Camera angles">
+          {#each CAM_ANGLES as a (a.value)}
+            <button
+              class:on={Math.round(Number(params.cameraAngle ?? 0)) === a.value}
+              onclick={() => setStageParam('cameraAngle', a.value)}
+              title="Cut to camera angle {a.label}"
+            >{a.label}</button>
+          {/each}
+        </div>
+      {/if}
 
       <div class="bar-group" aria-label="Viewport overlays">
         <button class:on={showGrid} onclick={() => (showGrid = !showGrid)} title="Toggle 3D floor reference grid">Grid</button>
@@ -174,6 +216,18 @@
 
       <span class="spacer"></span>
 
+      {#if isDesktopApp}
+        <button
+          class="studio-btn loop-btn"
+          disabled={!exactLoopReady}
+          onclick={() => { closeStageEditor(); requestPerfectLoopExport(layerId); }}
+          title={exactLoopReady
+            ? 'Export this Stage as a mathematically seamless Perfect Loop video'
+            : nonExactNames.length > 0
+              ? `Perfect Loop unavailable while non-looping Specters are active: ${nonExactNames.join(', ')}`
+              : 'Add at least one Perfect Loop Specter to export an exact loop'}
+        >Perfect Loop…</button>
+      {/if}
       <button
         class="studio-btn"
         onclick={() => { closeStageEditor(); openStudio(); }}
@@ -226,6 +280,17 @@
           <StageLighting {layerId} {params} />
         {:else}
           <section class="cam-panel">
+            <span class="sub">Camera presets</span>
+            <div class="cam-presets">
+              {#each STAGE_CAMERA_PRESETS as p (p.id)}
+                <button
+                  class="cam-preset-btn"
+                  class:on={cameraMode === 'single' && activeCamPreset === p.id}
+                  onclick={() => applyCameraPreset(p)}
+                  title={p.hint}
+                >{p.label}</button>
+              {/each}
+            </div>
             <label class="param">
               <span>Camera rig</span>
               <select value={params.rig ?? 'orbit'} onchange={(e) => setStageParam('rig', e.currentTarget.value)}>
@@ -366,6 +431,60 @@
     color: #eef3ff;
   }
 
+  .cam-preset-select {
+    height: 30px;
+    padding: 0 9px;
+    border-radius: 6px;
+    border: 1px solid #262a36;
+    background: #171a22;
+    color: #d8dff0;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .cam-presets {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+
+  .cam-preset-btn {
+    padding: 5px 7px;
+    border-radius: 6px;
+    border: 1px solid #2c303b;
+    background: #1d2028;
+    color: #c8d0e0;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cam-preset-btn:hover {
+    border-color: #6ea8ff;
+    color: #fff;
+  }
+
+  .cam-preset-btn.on {
+    border-color: #6ea8ff;
+    background: #1e2840;
+    color: #e4ecff;
+  }
+
+  .sub {
+    color: #9aa1b0;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
   .spacer {
     flex: 1;
   }
@@ -387,9 +506,19 @@
     color: #d6ddf0;
   }
 
-  .studio-btn:hover {
+  .studio-btn:hover:not(:disabled) {
     border-color: #6ea8ff;
     color: #fff;
+  }
+
+  .studio-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  .loop-btn:not(:disabled) {
+    border-color: #3d7a64;
+    color: #b9f3dc;
   }
 
   .done-btn {
