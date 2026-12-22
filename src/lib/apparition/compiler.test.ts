@@ -127,8 +127,9 @@ const visualV3Kits = [
     ['fur', 'out.fur'], ['med', 'out.artMedium'], ['lens', 'out.opticalLens'],
   ]),
   buildGraph('visual-v3-kit-2', 'Visual Engine v3 Physical Sky', [
-    ['pod', 'phasePod'], ['sky', 'physicalSky', { sunElevationDeg: 8, turbidity: 3.2, eclipse: 0.5 }], ['out', 'output'],
-  ], [['pod', 'out.meshA'], ['sky', 'out.environment']]),
+    ['pod', 'phasePod'], ['sky', 'physicalSky', { sunElevationDeg: 8, turbidity: 3.2, eclipse: 0.5 }],
+    ['pf', 'prismaticFold', { fieldMix: 0 }], ['out', 'output'],
+  ], [['pod', 'out.meshA'], ['sky', 'out.environment'], ['pf', 'out.picture']]),
 ];
 
 /** Media forms: a word scattered into pieces, a model shown as itself, a text that becomes a particle field. */

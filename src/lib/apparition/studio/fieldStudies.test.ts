@@ -31,7 +31,7 @@ describe('field studies', () => {
     expect(packParams(bundle!.manifest, { [controls[index].key]: 0 })[index]).toBe(0);
   });
 
-  it.each(['white-rot', 'fault-jewel', 'fall-in'])(
+  it.each(['white-rot', 'fall-in'])(
     'routes %s field and motion controls into the native picture pass',
     (id) => {
       const graph = studies.find((s) => s.id === id)!.make();
@@ -54,6 +54,16 @@ describe('field studies', () => {
       expect(FEATURED_VERSIONS[id]).toBeGreaterThan(2);
     },
   );
+
+  it('keeps fault-jewel as its pure 3D octahedral geode without a masking picture pass', () => {
+    const graph = studies.find((s) => s.id === 'fault-jewel')!.make();
+    const { bundle, issues } = compileGraph(autoControls(graph));
+    expect(issues).toEqual([]);
+    const { forge } = apparitionParams(bundle!);
+    expect(forge.post).toBeUndefined();
+    expect(bundle!.manifest.meshes).toHaveLength(3);
+    expect(FEATURED_VERSIONS['fault-jewel']).toBeGreaterThanOrEqual(4);
+  });
 
   it('keeps detection before drawing, exposes real choices and drops the terrain', () => {
     const graph = autoControls(studies.find((s) => s.id === 'lichen-negative')!.make());

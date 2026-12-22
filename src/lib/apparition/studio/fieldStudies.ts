@@ -411,14 +411,14 @@ const jewel: Study = {
     [255, 58, 159],
   ],
   description:
-    'Look through a moving crystal void. Octahedral folds reflect a splitting geode across thousands of Voronoi facets.',
+    'An exploding geode cut along the eight faces of an octahedron. Thin gilded splinters hang where the heavy shards have left.',
   detail: 'Cleavage',
   motion: 'Shear',
   distance: 4.66,
   height: 0.46,
   lens: 37,
   bloom: 0.077,
-  speed: 0.25,
+  speed: 0.37,
   layers: [
     cut('Bismuth', 8 * 45, 3, 0, [119, 108, 155], 1.24),
     cut('Seams', 8 * 45, 3, 0.0023, [238, 185, 109], 1.4),
@@ -670,7 +670,7 @@ export function studySeries(build: typeof buildGraph): GraphTemplate[] {
         params.forEach((p) => links.push([p.key, id + '.' + p.key]));
         links.push([id, id + 'Dress.in'], [id + 'Mat', id + 'Dress.material'], [id + 'Dress', 'out.forms']);
       });
-      const field = depthNodes[study.id];
+      const field = study.id === 'fault-jewel' ? undefined : depthNodes[study.id];
       if (field) {
         specs.push(['depthField', field.type]);
         for (const p of field.params) {

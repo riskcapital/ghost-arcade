@@ -8,6 +8,7 @@ import { PARTICLE_LOOKS } from './particleTemplates';
 import { textileSeries } from './textiles';
 import { studySeries } from './fieldStudies';
 import { materialSeries } from './materialSeries';
+import { visualV3Series, VISUAL_V3_IDS } from './visualV3Showcases';
 import { cityscapes } from './cityscape';
 import { type ApparitionGraph, type GraphNode, type GraphWire, type ParamValue } from './graph';
 import { mercurialDef, mercurialLooks, SPECIES_OPTIONS } from '../../forge/mercurial';
@@ -303,6 +304,7 @@ export function inkGraph(id: string, values: Record<string, unknown> = {}): Appa
 }
 
 const materials = materialSeries(buildGraph);
+const showcasesV3 = visualV3Series(buildGraph);
 const textiles = textileSeries(buildGraph);
 const studies = studySeries(buildGraph);
 export const GRAPH_TEMPLATES: GraphTemplate[] = [
@@ -460,6 +462,7 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
       ['key', 'out.lights'], ['rim', 'out.lights'], ['cam', 'out.camera'],
     ], 'Molten liquid gold over glass framed by a torus-knot vortex, brutalist monolith ring, and velvet GPU cloth.'),
   },
+  ...showcasesV3,
   ...GOO_SPECTERS,
   ...materials,
   ...studies,
@@ -476,7 +479,7 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
 ];
 
 /** The featured Specters (featured.ts): template ids, in the order they install into the library. */
-export const FEATURED_SPECTERS = [...textiles.map(t => t.id), 'nocturne-borough', ...studies.map(t => t.id), ...materials.map(t => t.id), 'goo-milk', 'goo-chrome', 'goo-reliquary', 'goo-paint-splash', 'goo-pastel-vortex', 'attractor-loom', 'geo-suture', 'geo-fault-choir', 'geo-vesper', 'particles-pigment', 'particles-innerLight', 'particles-atoms'] as const;
+export const FEATURED_SPECTERS = [...VISUAL_V3_IDS, ...textiles.map(t => t.id), 'nocturne-borough', ...studies.map(t => t.id), ...materials.map(t => t.id), 'goo-milk', 'goo-chrome', 'goo-reliquary', 'goo-paint-splash', 'goo-pastel-vortex', 'attractor-loom', 'geo-suture', 'geo-fault-choir', 'geo-vesper', 'particles-pigment', 'particles-innerLight', 'particles-atoms'] as const;
 /** Each featured Specter's design version: raise it to update the library's copy. */
 export const FEATURED_VERSIONS: Record<string, number> = {
   ...Object.fromEntries(studies.map(t => [t.id, 2])),
@@ -484,7 +487,7 @@ export const FEATURED_VERSIONS: Record<string, number> = {
   ...Object.fromEntries(textiles.map(t => [t.id, 3])),
   'marigold-radio': 4,
   'velvet-leviathan': 4,
-  'lichen-negative': 3, 'white-rot': 3, 'fault-jewel': 3, 'fall-in': 3,
+  'lichen-negative': 3, 'white-rot': 3, 'fault-jewel': 4, 'fall-in': 3,
   'nocturne-borough': 2, 'phase-estate': 3, 'coal-bloom': 4, 'verdant-echo': 2, 'black-iris': 2, 'vitreous': 2, 'nerve-garden': 2,
   'split-equinox': 2, 'relay-vault': 2, 'bias-loop': 2, 'tidal-score': 2,
   'goo-milk': 2, 'goo-chrome': 2, 'goo-reliquary': 2, 'goo-paint-splash': 2, 'goo-pastel-vortex': 2,

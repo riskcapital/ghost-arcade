@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 vi.hoisted(() => {
   const style = { setProperty: () => {} };
@@ -24,6 +26,9 @@ import { exactLoopGraph } from './studio/loopSafe';
 import { NODE_BY_TYPE } from './studio/nodes';
 import type { ApparitionGraph } from './studio/graph';
 import { getSchema } from '../mcp/tools/schemaMcp';
+import { GRAPH_TEMPLATES } from './studio/templates';
+import { autoControls } from './studio/autoControls';
+import { VISUAL_V3_IDS } from './studio/visualV3Showcases';
 
 describe('Apparition Visual Engine v3', () => {
   it('computes physically ordered Kelvin / Blackbody colors and 18+ theatrical gels', () => {
@@ -226,6 +231,26 @@ describe('Apparition Visual Engine v3', () => {
     const types = new Set(data.nodes.map((n) => n.type));
     for (const type of ['areaLight', 'physicalSky', 'lightingRig', 'hairFur', 'materialLayer', 'artMedium', 'opticalLens']) {
       expect(types.has(type), `MCP schema look.${type}`).toBe(true);
+    }
+  });
+
+  it('compiles all 3 flagship showcase Specters and restored Fault Jewel cleanly', () => {
+    const dumpDir = process.env.DUMP_V3_AUDIT_SCENES;
+    if (dumpDir) mkdirSync(dumpDir, { recursive: true });
+    for (const id of [...VISUAL_V3_IDS, 'fault-jewel']) {
+      const tpl = GRAPH_TEMPLATES.find((t) => t.id === id);
+      expect(tpl, id).toBeDefined();
+      const graph = autoControls(tpl!.make());
+      const compiled = compileGraph(graph);
+      expect(compiled.issues, id).toEqual([]);
+      const bundle = compiled.bundle!;
+      if (id === 'fault-jewel') {
+        expect(bundle.manifest.stage.post).toBeUndefined();
+      }
+      const params = apparitionParams(bundle);
+      if (dumpDir) {
+        writeFileSync(join(dumpDir, `${id}.json`), JSON.stringify(params));
+      }
     }
   });
 });

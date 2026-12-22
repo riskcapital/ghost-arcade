@@ -1,0 +1,300 @@
+{
+  "schemaVersion": 1,
+  "id": "baroque-reliquary",
+  "label": "Baroque Reliquary",
+  "author": "",
+  "description": "Obsidian porcelain inlaid with living Kintsugi gold and crushed-diamond glitter inside bismuth diffraction rings, lit by a Caravaggio cinema rig with Kodak halation and starbursts.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Fault Slabs",
+      "kind": "blocks",
+      "maxStrips": 198,
+      "steps": 1,
+      "lanes": 1,
+      "count": 198,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0017,
+          0.0014,
+          0.0029
+        ],
+        "metallic": 0.24,
+        "roughness": 0.14,
+        "clearcoat": 0.92,
+        "glow": 1.15,
+        "finish": {
+          "sss": 0.06,
+          "glitter": 0.85,
+          "glitterScale": 195,
+          "glitterSpread": 0.22,
+          "glitterColor": [
+            1,
+            0.8122414898984895,
+            0.4534564754857306
+          ],
+          "growthMode": "kintsugi",
+          "growthAmount": 0.34,
+          "growthScale": 7.5,
+          "growthTint": [
+            1,
+            0.5859729839496614,
+            0.08241420588845924
+          ],
+          "pomScale": 0.04
+        }
+      }
+    },
+    {
+      "name": "Gimbal Rings",
+      "kind": "strip",
+      "maxStrips": 5,
+      "steps": 144,
+      "lanes": 9,
+      "count": 5,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.5732,
+          0.6253,
+          0.7519
+        ],
+        "metallic": 0.96,
+        "roughness": 0.1,
+        "clearcoat": 0.72,
+        "glow": 1.4,
+        "finish": {
+          "sss": 0,
+          "diffraction": 1.25,
+          "gratingSpacingNm": 1040,
+          "gratingAngle": 24
+        }
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "key": "node_10jb8ab",
+      "group": "Cinema Area Light",
+      "label": "Strip Kelvin",
+      "kind": "slider",
+      "min": 1500,
+      "max": 15000,
+      "step": 50,
+      "default": 2800
+    },
+    {
+      "key": "node_12y5ve1",
+      "group": "Cinema Area Light",
+      "label": "Strip light",
+      "kind": "slider",
+      "min": 0,
+      "max": 120,
+      "step": 0.5,
+      "default": 16
+    },
+    {
+      "key": "node_a5vcz3",
+      "group": "Cinema Lens & GI",
+      "label": "Film halation",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.48
+    },
+    {
+      "key": "node_1ihfuaf",
+      "group": "Cinema Lens & GI",
+      "label": "Starbursts",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.38
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": -0.24,
+      "distance": 4.25,
+      "height": 0.52,
+      "target": [
+        0,
+        1.02,
+        0
+      ],
+      "lens": 46,
+      "focus": 4.2,
+      "fStop": 2.8,
+      "orbitSpeed": 0.14,
+      "dolly": 0.18,
+      "dollyPeriod": 24
+    },
+    "environment": {
+      "preset": "void",
+      "intensity": 0.35
+    },
+    "lights": [
+      {
+        "position": [
+          -4.2,
+          5.4,
+          2.8
+        ],
+        "target": [
+          0,
+          1.15,
+          0
+        ],
+        "color": [
+          1,
+          0.30408423614826935,
+          0.05944907602537966
+        ],
+        "intensity": 1599,
+        "angle": 0.38,
+        "innerAngle": 0.16,
+        "softness": 1.6,
+        "shadow": true,
+        "iesProfile": "leko",
+        "barnDoors": [
+          0.18,
+          0.12,
+          0.2,
+          0.08
+        ],
+        "frost": 0.15
+      },
+      {
+        "position": [
+          4.6,
+          3.2,
+          -3.5
+        ],
+        "target": [
+          0,
+          1.1,
+          0
+        ],
+        "color": [
+          0.2844646870133118,
+          0.5142626007363111,
+          1
+        ],
+        "intensity": 344.4,
+        "angle": 0.45,
+        "innerAngle": 0.2,
+        "softness": 2.2,
+        "shadow": false,
+        "iesProfile": "soft-flood"
+      }
+    ],
+    "areaLights": [
+      {
+        "kind": "rect",
+        "position": [
+          -2.8,
+          3.1,
+          2.4
+        ],
+        "target": [
+          0,
+          1.1,
+          0
+        ],
+        "width": 1.8,
+        "height": 2.2,
+        "kelvin": 3000,
+        "gel": "warm-straw",
+        "intensity": 11.479999999999999,
+        "softFalloff": 0.35
+      },
+      {
+        "kind": "strip",
+        "position": [
+          0.2,
+          2.85,
+          -2.15
+        ],
+        "target": [
+          0,
+          1.05,
+          0
+        ],
+        "width": 3.1,
+        "height": 0.12,
+        "radius": 0.5,
+        "kelvin": "$node_10jb8ab",
+        "gel": "bastard-amber",
+        "intensity": "$node_12y5ve1",
+        "roll": 0,
+        "visible": 0.9,
+        "twoSided": false,
+        "softFalloff": 1
+      }
+    ],
+    "surfaces": [
+      {
+        "shape": "plane",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          28,
+          1,
+          28
+        ],
+        "spin": 0,
+        "material": {
+          "albedo": [
+            0.0008,
+            0.0008,
+            0.0017
+          ],
+          "metallic": 0.28,
+          "roughness": 0.08,
+          "clearcoat": 0.94,
+          "glow": 0
+        }
+      }
+    ],
+    "fog": {
+      "density": 0.022,
+      "heightFalloff": 0.22,
+      "anisotropy": 0.55,
+      "noise": 0.7,
+      "albedo": [
+        0.95,
+        0.85,
+        0.72
+      ]
+    },
+    "optics": {
+      "bloom": 0.05,
+      "exposure": 1.05,
+      "halation": "$node_a5vcz3",
+      "starburst": "$node_1ihfuaf",
+      "catsEye": 0.36,
+      "streak": 0.012,
+      "dispersion": 0.003,
+      "vignette": 0.36,
+      "caustics": "auto",
+      "causticStrength": 1.35
+    }
+  }
+}

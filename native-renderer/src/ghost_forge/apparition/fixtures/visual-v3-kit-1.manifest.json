@@ -169,14 +169,13 @@
     ],
     "fur": {
       "enabled": true,
-      "layers": 16,
+      "shells": 16,
       "length": 0.08,
       "density": 110,
       "thickness": 0.65,
       "gravity": 0.35,
       "curl": 0.25,
-      "windStrength": 0.25,
-      "windFreq": 2,
+      "wind": 0.25,
       "rootColor": [
         0.0152,
         0.0066,
@@ -188,12 +187,12 @@
         0.2508
       ],
       "roughness": 0.32,
-      "shift": 0.05
+      "rootAo": 0.78
     },
     "painterlySplats": {
       "enabled": true,
       "count": 48000,
-      "size": 0.06,
+      "length": 0.06,
       "impasto": 0.7
     },
     "fog": {

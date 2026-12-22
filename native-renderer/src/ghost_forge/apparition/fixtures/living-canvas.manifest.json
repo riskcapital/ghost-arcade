@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 1,
+  "id": "living-canvas",
+  "label": "Living Canvas",
+  "author": "",
+  "description": "Golden-hour Physical Atmospheric Sky over a kinetic sculpture painted live in Oil Impasto with Kubelka-Munk pigments.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Golden Whorl Blades",
+      "kind": "strip",
+      "maxStrips": 68,
+      "steps": 96,
+      "lanes": 9,
+      "count": 68,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.7818,
+          0.1166,
+          0.0303
+        ],
+        "metallic": 0.06,
+        "roughness": 0.44,
+        "clearcoat": 0.25,
+        "glow": 0.9,
+        "finish": {
+          "sss": 0.38,
+          "growthMode": "clay-thumbprint",
+          "growthAmount": 0.42,
+          "growthScale": 6.5,
+          "growthTint": [
+            0.940600707035753,
+            0.5731588750675233,
+            0.2195197180748679
+          ]
+        }
+      }
+    },
+    {
+      "name": "Torus Knot Braid",
+      "kind": "strip",
+      "maxStrips": 28,
+      "steps": 96,
+      "lanes": 9,
+      "count": 28,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.0135,
+          0.1332,
+          0.5605
+        ],
+        "metallic": 0.12,
+        "roughness": 0.36,
+        "clearcoat": 0.42,
+        "glow": 1.4,
+        "finish": {
+          "sss": 0
+        }
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "key": "node_ti1ax",
+      "group": "Physical Atmospheric",
+      "label": "Sun elevation",
+      "kind": "slider",
+      "min": -15,
+      "max": 90,
+      "step": 0.5,
+      "default": 9.5
+    },
+    {
+      "key": "node_7gnugv",
+      "group": "Physical Atmospheric",
+      "label": "Solar eclipse",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0
+    },
+    {
+      "key": "node_1882prq",
+      "group": "3D Art Medium",
+      "label": "Paint blend",
+      "kind": "slider",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.92
+    },
+    {
+      "key": "node_178fd2n",
+      "group": "3D Art Medium",
+      "label": "Brush scale",
+      "kind": "slider",
+      "min": 0.25,
+      "max": 4,
+      "step": 0.05,
+      "default": 1.35
+    },
+    {
+      "key": "node_1yzvyrr",
+      "group": "3D Art Medium",
+      "label": "Impasto relief",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.05,
+      "default": 1.15
+    },
+    {
+      "key": "node_wsoxkb",
+      "group": "3D Art Medium",
+      "label": "Outline ink",
+      "kind": "slider",
+      "min": 0,
+      "max": 2,
+      "step": 0.05,
+      "default": 0.28
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0.24,
+      "distance": 3.35,
+      "height": 0.44,
+      "target": [
+        0,
+        0.96,
+        0
+      ],
+      "lens": 44,
+      "focus": 3.3,
+      "fStop": 3.6,
+      "orbitSpeed": 0.12
+    },
+    "environment": {
+      "kind": "physical-sky",
+      "sunElevationDeg": "$node_ti1ax",
+      "sunAzimuthDeg": 52,
+      "turbidity": 3.4,
+      "ozone": 1.3,
+      "groundAlbedo": 0.16,
+      "eclipse": "$node_7gnugv",
+      "cloudCover": 0.32,
+      "intensity": 1.45,
+      "skyTint": [
+        1,
+        1,
+        1
+      ]
+    },
+    "lights": [
+      {
+        "position": [
+          -3.1,
+          3.3,
+          2.5
+        ],
+        "color": [
+          1,
+          0.6661169687758508,
+          0.2932161491323746
+        ],
+        "intensity": 2100,
+        "angle": 0.62,
+        "softness": 1.8
+      }
+    ],
+    "areaLights": [
+      {
+        "kind": "rect",
+        "position": [
+          2.8,
+          2.6,
+          1.4
+        ],
+        "target": [
+          0,
+          0.95,
+          0
+        ],
+        "width": 2.6,
+        "height": 1.8,
+        "radius": 0.5,
+        "kelvin": 8200,
+        "intensity": 14,
+        "roll": 0,
+        "visible": 0,
+        "twoSided": false,
+        "softFalloff": 1
+      }
+    ],
+    "surfaces": [
+      {
+        "shape": "plane",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          24,
+          1,
+          24
+        ],
+        "spin": 0,
+        "material": {
+          "albedo": [
+            0.0119,
+            0.0078,
+            0.0055
+          ],
+          "metallic": 0.04,
+          "roughness": 0.78,
+          "clearcoat": 0.08,
+          "glow": 0
+        }
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.045,
+      "exposure": 1.08,
+      "halation": 0.2,
+      "starburst": 0.08,
+      "catsEye": 0.18,
+      "streak": 0.004,
+      "dispersion": 0.0015,
+      "vignette": 0.26,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "medium": {
+        "kind": "oil",
+        "strength": "$node_1882prq",
+        "strokeScale": "$node_178fd2n",
+        "relief": "$node_1yzvyrr",
+        "inkWeight": "$node_wsoxkb",
+        "paperGrain": 0.42,
+        "boilFps": 12,
+        "pigment": 0.95
+      }
+    }
+  }
+}
