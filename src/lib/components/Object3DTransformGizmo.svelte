@@ -10,6 +10,9 @@
   import { SVG_AUTOMATABLE_PARAM_MAP } from '../svg/svgParamSchema';
   import { svgGizmoArtworkSpot, svgGizmoCornerSpot, svgGizmoPrefs } from '../svg/svgGizmoPrefs';
   import { layerUsesPerspective } from '../utils/layerQuad';
+  import { STAGE_SHADER_ID, placeUpdate, stageInstances, type StageInstance, type StagePlace } from '../forge/apparitionStage';
+  import { clampStagePlacePatch, resolveStageSelection, selectStageInstance, stageSelection } from '../apparition/stageSelection';
+  import { getShaderDef } from '../renderer/gpuShaderCatalog';
   import type { Model3DContent, SplatContent, SVGContent } from '../types';
 
   export let containerWidth = 1920;
@@ -35,6 +38,8 @@
     scaleUniform: number;
     orbitX: number;
     orbitY: number;
+    stageOrbit: number;
+    stageHeight: number;
   };
 
   let mode: GizmoMode = 'move';
@@ -46,9 +51,16 @@
   let dragMoved = false;
 
   $: layer = $selectedLayer;
-  // Splat "Enable orbit controls": an Orbit mode that turns the camera
-  // around the splat (drag) and moves it in and out (wheel).
-  $: canOrbit = layer?.type === 'splat' && layer.splatContent?.cameraOrbitEnabled !== false;
+  $: isStage = !!layer && hasShaderContent(layer.type) && layer.gpuLayerContent?.shaderId === STAGE_SHADER_ID;
+  $: stageParams = isStage ? ((layer!.gpuLayerContent?.params ?? {}) as Record<string, unknown>) : null;
+  $: stageList = isStage && stageParams ? stageInstances(stageParams) : [];
+  $: stageActive = isStage && layer ? resolveStageSelection(stageList, $stageSelection[layer.id]) : null;
+  $: stageRig = isStage ? String(stageParams?.rig ?? 'orbit') : '';
+  // Splat "Enable orbit controls" or Apparition Stage in Orbit rig:
+  // an Orbit mode that turns the camera (drag) and moves it in and out (wheel).
+  $: canOrbit =
+    (layer?.type === 'splat' && layer.splatContent?.cameraOrbitEnabled !== false)
+    || (isStage && stageRig === 'orbit');
   $: if (mode === 'orbit' && !canOrbit) mode = 'move';
   $: isSvg = layer?.type === 'svg';
   // An SVG layer reads through the same fields: pan is its position, Scale
@@ -59,9 +71,11 @@
       ? layer.model3dContent
       : layer?.type === 'svg' && layer.svgContent
         ? svgAsTransform(layer.svgContent)
-        : inkParams
-          ? inkAsTransform(inkParams)
-          : null;
+        : stageActive
+          ? stageAsTransform(stageActive.place)
+          : inkParams
+            ? inkAsTransform(inkParams)
+            : null;
   // A Glass & Liquid ink layer pouring over a model or logo: the gizmo
   // places that (its Move X / Height / Move Z, Tilt / Turn / Roll, Size).
   $: inkParams = layer && hasShaderContent(layer.type)
@@ -85,6 +99,22 @@
       rotationZ: inkNum(p.modelRoll, 0),
       scaleUniform: inkNum(p.modelSize, 1),
     };
+  }
+
+  function stageAsTransform(place: StagePlace) {
+    return {
+      positionX: place.position[0],
+      positionY: place.position[1],
+      positionZ: place.position[2],
+      rotationX: place.pitch ?? 0,
+      rotationY: place.turn ?? 0,
+      rotationZ: place.roll ?? 0,
+      scaleUniform: place.scale ?? 1,
+    };
+  }
+
+  function stageLabel(inst: StageInstance): string {
+    return inst.label || getShaderDef(inst.system)?.label || inst.system;
   }
 
   function svgAsTransform(svg: SVGContent) {
@@ -142,6 +172,18 @@
       for (const [key, value] of Object.entries(svg)) recordAutomatable(key, value);
       return;
     }
+    if (isStage && stageActive && stageParams) {
+      const patch = clampStagePlacePatch(stageActive.place, updates);
+      if (Object.keys(patch).length === 0) return;
+      const paramUpdate = placeUpdate(stageParams, stageActive.id, patch);
+      project.updateGPULayerParams(layer.id, paramUpdate);
+      for (const [key, value] of Object.entries(paramUpdate)) {
+        if (typeof value === 'number') {
+          keyframeTimeline.autoRecord(layer.id, `gpu:${key}`, value, `gpu:${key}`, 'number');
+        }
+      }
+      return;
+    }
     if (isInk) {
       const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
       const ink: Record<string, number> = {};
@@ -172,6 +214,16 @@
     if (!layer || layer.type !== 'splat') return;
     project.updateSplatContent(layer.id, updates);
     for (const [key, value] of Object.entries(updates)) recordAutomatable(key, value);
+  }
+
+  function updateStageCamera(updates: { orbit?: number; height?: number; distance?: number }) {
+    if (!layer || !isStage) return;
+    project.updateGPULayerParams(layer.id, updates);
+    for (const [key, value] of Object.entries(updates)) {
+      if (typeof value === 'number') {
+        keyframeTimeline.autoRecord(layer.id, `gpu:${key}`, value, `gpu:${key}`, 'number');
+      }
+    }
   }
 
   function selectMode(nextMode: GizmoMode) {
@@ -221,6 +273,8 @@
       scaleUniform: content.scaleUniform,
       orbitX: layer.type === 'splat' ? Number(layer.splatContent?.cameraOrbitX ?? 0) : 0,
       orbitY: layer.type === 'splat' ? Number(layer.splatContent?.cameraOrbitY ?? 0) : 0,
+      stageOrbit: isStage ? Number(stageParams?.orbit ?? 0.25) : 0.25,
+      stageHeight: isStage ? Number(stageParams?.height ?? 1.1) : 1.1,
     };
     dragMoved = false;
     // The whole drag is one undo step, however long it rests on the way:
@@ -245,6 +299,15 @@
 
     if (mode === 'orbit') {
       if (!canOrbit) return;
+      if (isStage) {
+        const rawOrbit = drag.stageOrbit - dx * 0.007;
+        const wrappedOrbit = ((((rawOrbit + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
+        updateStageCamera({
+          orbit: Math.round(wrappedOrbit * 1000) / 1000,
+          height: Math.round(Math.max(-1, Math.min(5, drag.stageHeight + dy * 0.012)) * 1000) / 1000,
+        });
+        return;
+      }
       updateSplatCamera({
         cameraOrbitY: wrapDegrees(drag.orbitY - dx * 0.4),
         cameraOrbitX: Math.max(-89, Math.min(89, drag.orbitX + dy * 0.4)),
@@ -275,13 +338,21 @@
           rotationZ: drag.rotationZ + ((angle - drag.startAngle) * 180) / Math.PI,
         });
       } else if (drag.axis === 'free') {
-        // Native renderer axis calibration: horizontal drag yaws (rotationX
-        // slot), vertical drag pitches (rotationY slot) — matches the ring
-        // and step-button behavior under the native packers.
-        updateTransform({
-          rotationX: drag.rotationX + dx * 0.45,
-          rotationY: drag.rotationY + dy * 0.45,
-        });
+        if (isStage) {
+          // Stage place uses Y=turn (yaw) and X=pitch (tilt): horizontal drags turn, vertical drags tilt.
+          updateTransform({
+            rotationY: drag.rotationY + dx * 0.45,
+            rotationX: drag.rotationX + dy * 0.45,
+          });
+        } else {
+          // Native renderer axis calibration: horizontal drag yaws (rotationX
+          // slot), vertical drag pitches (rotationY slot) — matches the ring
+          // and step-button behavior under the native packers.
+          updateTransform({
+            rotationX: drag.rotationX + dx * 0.45,
+            rotationY: drag.rotationY + dy * 0.45,
+          });
+        }
       } else {
         updateTransform({ rotationY: drag.rotationY + dx * 0.45 });
       }
@@ -321,7 +392,16 @@
   }
 
   function orbitWheel(event: WheelEvent) {
-    if (mode !== 'orbit' || !canOrbit || layer?.type !== 'splat') return;
+    if (mode !== 'orbit' || !canOrbit) return;
+    if (isStage) {
+      event.preventDefault();
+      event.stopPropagation();
+      const current = Number(stageParams?.distance ?? 7.5);
+      const next = Math.round(Math.max(2, Math.min(14, current * Math.exp(event.deltaY * 0.0015))) * 1000) / 1000;
+      if (Math.abs(next - current) > 1e-4) updateStageCamera({ distance: next });
+      return;
+    }
+    if (layer?.type !== 'splat') return;
     event.preventDefault();
     event.stopPropagation();
     const current = Number(layer.splatContent?.cameraDistance ?? 5);
@@ -360,7 +440,7 @@
       positionY: 0,
       positionZ: 0,
     };
-    if (layer.type === 'svg' || isInk) {
+    if (layer.type === 'svg' || isInk || isStage) {
       updateTransform(updates);
       recordDiscreteAction();
       return;
@@ -418,13 +498,28 @@
   });
 </script>
 
-{#if layer && content && (layer.type === 'splat' || layer.type === 'model3d' || (layer.type === 'svg' && $svgGizmoPrefs.visible))}
+{#if layer && content && (layer.type === 'splat' || layer.type === 'model3d' || (layer.type === 'svg' && $svgGizmoPrefs.visible) || isStage)}
   <div data-help-page="layers"
     class="object-gizmo"
     class:dragging={!!drag}
     style="left: {centerX}px; top: {centerY}px; --gizmo-scale: {displayScale};"
-    aria-label="3D object transform"
+    aria-label={isStage && stageActive ? `Stage transform: ${stageLabel(stageActive)}` : '3D object transform'}
   >
+    {#if isStage && stageList.length > 0}
+      <div class="stage-strip" role="group" aria-label="Stage object to transform">
+        {#each stageList as inst, idx (inst.id)}
+          {#if !inst.broken}
+            <button
+              class:active={stageActive?.id === inst.id}
+              class:dim={!!inst.hidden}
+              on:pointerdown|stopPropagation
+              on:click|stopPropagation={() => selectStageInstance(layer.id, inst.id)}
+              title="Select {stageLabel(inst)} for the 3D gizmo"
+            ><span class="stage-idx">{idx + 1}</span><span class="stage-name">{stageLabel(inst)}</span></button>
+          {/if}
+        {/each}
+      </div>
+    {/if}
     <div class="mode-strip">
       <button
         class:active={mode === 'move'}
@@ -627,6 +722,65 @@
     pointer-events: none;
     transform: translate(-50%, -50%);
     font-family: var(--ga-font-ui, system-ui, sans-serif);
+  }
+
+  .stage-strip {
+    position: absolute;
+    right: 34px;
+    top: -109px;
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--ga-line-2);
+    border-radius: var(--ga-r-hard, 5px);
+    background: color-mix(in srgb, var(--ga-panel, #100f0d) 94%, transparent);
+    box-shadow: 0 5px 18px rgba(0, 0, 0, 0.45);
+    pointer-events: auto;
+    z-index: 20;
+    white-space: nowrap;
+  }
+
+  .stage-strip button {
+    height: var(--ga-control-h-sm, 24px);
+    max-width: 150px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: calc(var(--ga-r-hard, 5px) - 1px);
+    color: var(--ga-ink-1);
+    background: transparent;
+    font: inherit;
+    font-size: var(--ga-text-meta, 11px);
+    font-weight: var(--ga-weight-control, 600);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .stage-strip button:hover {
+    color: var(--ga-ink-0);
+    border-color: var(--ga-line-3);
+  }
+
+  .stage-strip button.active {
+    color: var(--ga-selection-ink);
+    border-color: var(--ga-selection-line);
+    background: var(--ga-selection-bg);
+  }
+
+  .stage-strip button.dim {
+    opacity: 0.55;
+  }
+
+  .stage-idx {
+    font-family: var(--ga-font-mono, ui-monospace, monospace);
+    font-size: var(--ga-text-micro, 9px);
+    opacity: 0.75;
+  }
+
+  .stage-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .mode-strip {

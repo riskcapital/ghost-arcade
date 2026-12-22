@@ -5,6 +5,7 @@ import { hasShaderContent } from '$lib/types';
 import { get } from 'svelte/store';
 import { STAGE_SHADER_ID } from '$lib/forge/apparitionStage';
 import { addToStage, stageable } from '$lib/apparition/stageEdit';
+import { selectStageInstance } from '$lib/apparition/stageSelection';
 import { project, recordDiscreteAction } from '$lib/stores/layers';
 import { getShaderDef, layerTypeForShader } from '$lib/renderer/gpuShaderCatalog';
 import { lookEffects, specterContent, type SpecterPayload } from './specters';
@@ -39,7 +40,10 @@ export function putSpecterOnLayer(layerId: string, payload: Pick<SpecterPayload,
   // A Stage is never replaced: an Apparition system joins it as a new
   // object; anything else (or a full Stage) goes on a layer of its own.
   if (layer.gpuLayerContent.shaderId === STAGE_SHADER_ID) {
-    return stageable(payload.shaderId) && !!addToStage(layerId, payload.shaderId, { params: payload.params }).id;
+    if (!stageable(payload.shaderId)) return false;
+    const added = addToStage(layerId, payload.shaderId, { params: payload.params });
+    if (added.id) selectStageInstance(layerId, added.id);
+    return !!added.id;
   }
   const { content, look } = specterContent(payload.shaderId, payload.lookId, payload.params);
   // A layer still named after the Specter (and Look) it showed takes the new name.

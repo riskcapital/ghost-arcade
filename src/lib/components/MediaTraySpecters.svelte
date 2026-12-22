@@ -10,9 +10,11 @@
   import { addSpecterLayer, putSpecterOnLayer } from '../specters/specterMapping';
   import { gpuShaderFavourites, toggleGpuShaderFavourite } from '../stores/gpuShaderFavourites';
   import {
-    SPECTER_GROUPS, filterSpecters, specterCatalog, specterPayload, specterPresetPayload, specterThumbUrl,
+    SPECTER_GROUPS, apparitionThumbMap, filterSpecters, specterCatalogWithApparition, specterPayload, specterPresetPayload, specterThumbUrl,
     type SpecterGroup, type SpecterPayload,
   } from '../specters/specters';
+  import { apparitionSystems } from '../apparition/registry';
+  import { STAGE_SHADER_ID } from '../forge/apparitionStage';
   import type { GpuShaderDef, GpuShaderLook } from '../renderer/gpuShaderTypes';
   import { specterPresets, removeSpecterPreset } from '../stores/specterPresets';
 
@@ -23,7 +25,10 @@
   }
   let { vjMode = false, onVJAdd = null, compact = false }: Props = $props();
 
-  const specters = specterCatalog();
+  const specters = $derived(specterCatalogWithApparition($apparitionSystems));
+  const customThumbs = $derived(apparitionThumbMap($apparitionSystems));
+  const hasStudioSpecters = $derived($apparitionSystems.some((s) => !s.retired && !!s.def));
+  const onStageLayer = $derived($selectedLayer?.gpuLayerContent?.shaderId === STAGE_SHADER_ID);
 
   // The rendered pictures, listed once per session.
   let baked = $state<Set<string>>(new Set());
@@ -34,7 +39,7 @@
       .then((list) => { baked = new Set(Array.isArray(list) ? list : []); });
   });
 
-  let group = $state<SpecterGroup | 'all' | 'starred'>('all');
+  let group = $state<SpecterGroup | 'all' | 'starred' | 'studio'>('all');
   let query = $state('');
   let openLooks = $state<string | null>(null);
   const shown = $derived(filterSpecters(specters, { group, query, starred: $gpuShaderFavourites }));
@@ -43,7 +48,7 @@
   );
 
   function add(def: GpuShaderDef, look: GpuShaderLook | null) {
-    addPayload(specterPayload(def, look, baked));
+    addPayload(specterPayload(def, look, baked, customThumbs));
   }
 
   // A preset saved while the core gave no picture shows the Specter's (or Look's) own.
@@ -58,7 +63,7 @@
   }
 
   function dragStart(def: GpuShaderDef, look: GpuShaderLook | null, e: DragEvent) {
-    dragPayload(specterPayload(def, look, baked), e);
+    dragPayload(specterPayload(def, look, baked, customThumbs), e);
   }
 
   function dragPayload(payload: SpecterPayload, e: DragEvent) {
@@ -86,18 +91,21 @@
       {#each SPECTER_GROUPS as g (g.id)}
         <button class:active={group === g.id} onclick={() => (group = g.id)}>{g.label}</button>
       {/each}
+      {#if hasStudioSpecters}
+        <button class:active={group === 'studio'} onclick={() => (group = 'studio')} title="Featured & custom Studio Specters">Studio</button>
+      {/if}
       <button class:active={group === 'starred'} onclick={() => (group = 'starred')} title="Starred Specters">★</button>
     </div>
     <input class="search" type="search" placeholder="Search Specters" bind:value={query} />
   </div>
-  <p class="hint">{#if vjMode}Click or drag to add to VJ deck{:else}Click to put on the selected GPU layer, or drag onto the canvas{/if}</p>
+  <p class="hint">{#if vjMode}Click or drag to add to VJ deck{:else if onStageLayer}Click to add to the selected Stage, or drag onto the canvas{:else}Click to put on the selected GPU layer, or drag onto the canvas{/if}</p>
   {/if}
 
   {#if presets.length && (group === 'all' || compact)}
     <div class="section">My Specters</div>
     <div class="grid">
       {#each presets as preset (preset.id)}
-        {@const payload = specterPresetPayload(preset, specterThumbUrl(preset.shaderId, baked, preset.lookId))}
+        {@const payload = specterPresetPayload(preset, specterThumbUrl(preset.shaderId, baked, preset.lookId, customThumbs))}
         <div class="specter" data-specter-preset={preset.id}>
           <button class="card" draggable="true" ondragstart={(e) => dragPayload(payload, e)} ondragend={dragEnd} onclick={() => addPayload(payload)} title={preset.name}>
             <span class="pic">{#if payload.thumbnail}<img src={payload.thumbnail} alt="" draggable="false" />{/if}</span>
@@ -112,7 +120,7 @@
   {#if compact}<div class="section">Specters</div>{/if}
   <div class="grid">
     {#each shown as def (def.id)}
-      {@const thumb = specterThumbUrl(def.id, baked)}
+      {@const thumb = specterThumbUrl(def.id, baked, null, customThumbs)}
       {@const looks = def.looks ?? []}
       <div class="specter" class:expanded={openLooks === def.id} data-specter-id={def.id}>
         <button
@@ -144,7 +152,7 @@
       {#if openLooks === def.id}
         <div class="looks" data-specter-looks={def.id}>
           {#each looks as look (look.id)}
-            {@const lookThumb = specterThumbUrl(def.id, baked, look.id)}
+            {@const lookThumb = specterThumbUrl(def.id, baked, look.id, customThumbs)}
             <button
               class="look"
               draggable="true"

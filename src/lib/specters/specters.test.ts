@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'fs';
-import { filterSpecters, specterCatalog, specterClip, specterContent, specterGroup, specterPayload, specterPresetPayload, specterThumbUrl } from './specters';
+import {
+  apparitionThumbMap,
+  filterSpecters,
+  specterCatalog,
+  specterCatalogWithApparition,
+  specterClip,
+  specterContent,
+  specterGroup,
+  specterPayload,
+  specterPresetPayload,
+  specterThumbUrl,
+} from './specters';
+import type { InstalledSystem } from '$lib/apparition/registry';
 import { get } from 'svelte/store';
 import { removeSpecterPreset, saveSpecterPreset, specterPresets } from '$lib/stores/specterPresets';
 import { NATIVE_READY_GPU_SHADER_CATALOG, getShaderDef } from '$lib/renderer/gpuShaderCatalog';
@@ -84,5 +96,62 @@ describe('Specters', () => {
     expect(clip.gpuLayerContent!.params).toEqual({ ...mill.defaultParams, ...mill.looks!.find((l) => l.id === 'mercury')!.params, pressure: 0.9, accent: [1, 2, 3] });
     removeSpecterPreset(saved.id);
     expect(get(specterPresets).some((p) => p.id === saved.id)).toBe(false);
+  });
+
+  it('includes installed Apparition Studio Specters with flagship v3 first, studio filter, and thumbnails', () => {
+    const makeSys = (id: string, label: string, thumbnail?: string, retired = false): InstalledSystem => ({
+      id,
+      shaderId: `apparition:${id}`,
+      retired,
+      issues: [],
+      thumbnail,
+      def: {
+        id: `apparition:${id}`,
+        label,
+        description: `${label} desc`,
+        category: 'Apparition 3D',
+        paramSchema: [],
+        defaultParams: {},
+        nativeOnly: true,
+        needsSource: false,
+        create: () => { throw new Error('native'); },
+      },
+    });
+    const installed = [
+      makeSys('my-custom', 'My Custom Piece', 'data:image/jpeg;base64,CUSTOM'),
+      makeSys('soft-signal', 'Soft Signal', 'data:image/jpeg;base64,SOFT'),
+      makeSys('sun-eater', 'Sun Eater'),
+      makeSys('velvet-leviathan', 'Velvet Leviathan', 'data:image/jpeg;base64,VELVET'),
+      makeSys('living-canvas', 'Living Canvas', 'data:image/jpeg;base64,OLD', true),
+    ];
+
+    const list = specterCatalogWithApparition(installed);
+    // Flagship Visual v3 systems appear first in showcase order, retired excluded.
+    expect(list.slice(0, 2).map((d) => d.id)).toEqual(['apparition:sun-eater', 'apparition:soft-signal']);
+    expect(list.some((d) => d.id === 'apparition:living-canvas')).toBe(false);
+    expect(list.some((d) => d.id === 'apparition:velvet-leviathan')).toBe(true);
+    expect(list.some((d) => d.id === 'apparition:my-custom')).toBe(true);
+
+    // Grouping & Studio filter
+    expect(specterGroup('apparition:soft-signal')).toBe('apparition');
+    expect(specterGroup('apparition-stage')).toBe('apparition');
+    const studioOnly = filterSpecters(list, { group: 'studio', query: '', starred: [] });
+    expect(studioOnly.map((d) => d.id)).toEqual([
+      'apparition:sun-eater',
+      'apparition:soft-signal',
+      'apparition:velvet-leviathan',
+      'apparition:my-custom',
+    ]);
+
+    // Thumbnails resolve from installed bundle data URL or featured static jpg fallback
+    const thumbs = apparitionThumbMap(installed);
+    expect(specterThumbUrl('apparition:soft-signal', new Set(), null, thumbs)).toBe('data:image/jpeg;base64,SOFT');
+    expect(specterThumbUrl('apparition:sun-eater', new Set(), null, thumbs)).toBe('./apparition-featured/sun-eater.jpg');
+    const payload = specterPayload(list[0], null, new Set(), thumbs);
+    expect(payload).toMatchObject({
+      shaderId: 'apparition:sun-eater',
+      name: 'Sun Eater',
+      thumbnail: './apparition-featured/sun-eater.jpg',
+    });
   });
 });

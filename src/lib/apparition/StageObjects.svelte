@@ -21,6 +21,7 @@
   import { apparitionSystems } from './registry';
   import { studioTarget } from './actions';
   import { addToStage, commitInstances } from './stageEdit';
+  import { STAGE_POS_MAX, STAGE_POS_MIN, STAGE_SCALE_MAX, STAGE_SCALE_MIN, selectStageInstance, stageSelection } from './stageSelection';
 
   interface Props {
     layerId: string;
@@ -29,11 +30,12 @@
   }
   let { layerId, params }: Props = $props();
 
-  let selected = $state<string | null>(null);
   let renaming = $state<string | null>(null);
   let adding = $state('');
   let message = $state('');
 
+  const selected = $derived($stageSelection[layerId] ?? null);
+  const setSelected = (id: string | null) => selectStageInstance(layerId, id);
   const list = $derived(stageInstances(params));
   const current = $derived(list.find((s) => s.id === selected) ?? null);
   const asset = $derived(current ? $apparitionSystems.find((a) => a.shaderId === current.system) : undefined);
@@ -79,13 +81,13 @@
     const next = duplicateInstance(list, id);
     if (next) {
       commit(next);
-      selected = next[next.findIndex((s) => s.id === id) + 1].id;
+      setSelected(next[next.findIndex((s) => s.id === id) + 1].id);
     }
   }
   function remove(id: string) {
     commit(list.filter((s) => s.id !== id));
     if (params.stageSolo === id) project.updateGPULayerParams(layerId, { stageSolo: '' });
-    if (selected === id) selected = null;
+    if (selected === id) setSelected(null);
   }
   function reset(id: string) {
     move(id, { position: [0, 0, 0], turn: 0, scale: 1, pitch: 0, roll: 0 });
@@ -98,24 +100,24 @@
     if (!adding) return;
     const r = addToStage(layerId, adding);
     message = r.reason ?? '';
-    if (r.id) selected = r.id;
+    if (r.id) setSelected(r.id);
     adding = '';
   }
   function edit(s: StageInstance) {
     const a = $apparitionSystems.find((x) => x.shaderId === s.system);
     if (a?.graph) studioTarget.set({ graph: a.graph, edit: { layerId, instance: s.id, shader: s.system } });
-    else selected = s.id;
+    else setSelected(s.id);
   }
   const hex = (rgb: number[]) =>
     '#' + rgb.slice(0, 3).map((c) => Math.round(c).toString(16).padStart(2, '0')).join('');
   const AXES: { label: string; get: (p: StagePlace) => number; set: (p: StagePlace, v: number) => Partial<StagePlace>; min: number; max: number; step: number }[] = [
-    { label: 'X', get: (p) => p.position[0], set: (p, v) => ({ position: [v, p.position[1], p.position[2]] }), min: -5, max: 5, step: 0.05 },
-    { label: 'Y', get: (p) => p.position[1], set: (p, v) => ({ position: [p.position[0], v, p.position[2]] }), min: -5, max: 5, step: 0.05 },
-    { label: 'Z', get: (p) => p.position[2], set: (p, v) => ({ position: [p.position[0], p.position[1], v] }), min: -5, max: 5, step: 0.05 },
+    { label: 'X', get: (p) => p.position[0], set: (p, v) => ({ position: [v, p.position[1], p.position[2]] }), min: STAGE_POS_MIN, max: STAGE_POS_MAX, step: 0.05 },
+    { label: 'Y', get: (p) => p.position[1], set: (p, v) => ({ position: [p.position[0], v, p.position[2]] }), min: STAGE_POS_MIN, max: STAGE_POS_MAX, step: 0.05 },
+    { label: 'Z', get: (p) => p.position[2], set: (p, v) => ({ position: [p.position[0], p.position[1], v] }), min: STAGE_POS_MIN, max: STAGE_POS_MAX, step: 0.05 },
     { label: 'Turn°', get: (p) => p.turn, set: (_, v) => ({ turn: v }), min: -180, max: 180, step: 1 },
     { label: 'Tilt°', get: (p) => p.pitch ?? 0, set: (_, v) => ({ pitch: v }), min: -180, max: 180, step: 1 },
     { label: 'Roll°', get: (p) => p.roll ?? 0, set: (_, v) => ({ roll: v }), min: -180, max: 180, step: 1 },
-    { label: 'Scale', get: (p) => p.scale, set: (_, v) => ({ scale: v }), min: 0.25, max: 2, step: 0.05 },
+    { label: 'Scale', get: (p) => p.scale, set: (_, v) => ({ scale: v }), min: STAGE_SCALE_MIN, max: STAGE_SCALE_MAX, step: 0.05 },
   ];
 </script>
 
@@ -144,7 +146,7 @@
         {:else}
           <button
             class="name"
-            onclick={() => (selected = selected === s.id ? null : s.id)}
+            onclick={() => setSelected(selected === s.id ? null : s.id)}
             ondblclick={() => edit(s)}
             title="Double-click to edit"
           >

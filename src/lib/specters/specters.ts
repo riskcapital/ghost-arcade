@@ -6,6 +6,9 @@ import { INK_IDS } from '../forge/inkIds';
 import { REEL_IDS } from '../forge/particleForms';
 import { CHOREO_IDS } from '../forge/choreographIds';
 import { isUpgradedSpecterId } from '../forge/apparition';
+import { APPARITION_SHADER_PREFIX, type InstalledSystem } from '../apparition/registry';
+import { FEATURED_SPECTERS } from '../apparition/studio/templates';
+import { VISUAL_V3_IDS } from '../apparition/studio/visualV3Showcases';
 import {
   NATIVE_READY_GPU_SHADER_CATALOG,
   getShaderDef,
@@ -35,9 +38,11 @@ const FEATURED_ORDER = [
 
 const DATA_IDS = new Set(['forge-sculpture', 'forge-room', 'depth-fx']);
 
+const FEATURED_APPARITION_SET = new Set<string>(FEATURED_SPECTERS);
+
 export function specterGroup(id: string): SpecterGroup {
   if (DATA_IDS.has(id)) return 'data';
-  if (id.startsWith('forge-') || isUpgradedSpecterId(id)) return 'apparition';
+  if (id.startsWith('forge-') || id.startsWith(APPARITION_SHADER_PREFIX) || id === 'apparition-stage' || isUpgradedSpecterId(id)) return 'apparition';
   return 'fluids';
 }
 
@@ -53,28 +58,91 @@ export function specterCatalog(catalog: readonly GpuShaderDef[] = NATIVE_READY_G
     .map(({ def }) => def);
 }
 
+/**
+ * Full Media Library Specters list: newest flagship Studio Specters + signature
+ * built-ins + all remaining installed featured & custom Studio Specters.
+ */
+export function specterCatalogWithApparition(
+  installed: readonly InstalledSystem[],
+  catalog: readonly GpuShaderDef[] = NATIVE_READY_GPU_SHADER_CATALOG,
+): GpuShaderDef[] {
+  const builtIns = specterCatalog(catalog);
+  const valid = installed.filter((s): s is InstalledSystem & { def: GpuShaderDef } => !s.retired && !!s.def);
+  if (!valid.length) return builtIns;
+
+  const v3Ids = new Set<string>(VISUAL_V3_IDS);
+  const featuredRank = (id: string) => {
+    const i = (FEATURED_SPECTERS as readonly string[]).indexOf(id);
+    return i < 0 ? FEATURED_SPECTERS.length : i;
+  };
+  const sortApparition = (list: Array<InstalledSystem & { def: GpuShaderDef }>) =>
+    list
+      .slice()
+      .sort((a, b) => featuredRank(a.id) - featuredRank(b.id) || a.def.label.localeCompare(b.def.label))
+      .map((s) => s.def);
+
+  // Flagship Visual v3 Specters sit up front, followed by signature built-ins,
+  // followed by all other featured and custom Apparition Studio Specters.
+  const flagship = sortApparition(valid.filter((s) => v3Ids.has(s.id)));
+  const rest = sortApparition(valid.filter((s) => !v3Ids.has(s.id)));
+  const seen = new Set<string>();
+  return [...flagship, ...builtIns, ...rest].filter((def) => {
+    if (seen.has(def.id)) return false;
+    seen.add(def.id);
+    return true;
+  });
+}
+
+/** Lookup map of shaderId -> thumbnail URL/data-URI for installed Apparition Studio Specters. */
+export function apparitionThumbMap(installed: readonly InstalledSystem[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const s of installed) {
+    if (s.retired) continue;
+    if (s.thumbnail) map.set(s.shaderId, s.thumbnail);
+    else if (FEATURED_APPARITION_SET.has(s.id)) map.set(s.shaderId, `./apparition-featured/${s.id}.jpg`);
+  }
+  return map;
+}
+
 export function filterSpecters(
   specters: readonly GpuShaderDef[],
-  opts: { group: SpecterGroup | 'all' | 'starred'; query: string; starred: readonly string[] },
+  opts: { group: SpecterGroup | 'all' | 'starred' | 'studio'; query: string; starred: readonly string[] },
 ): GpuShaderDef[] {
   const q = opts.query.trim().toLowerCase();
   return specters.filter((s) =>
     (opts.group === 'all'
-      || (opts.group === 'starred' ? opts.starred.includes(s.id) : specterGroup(s.id) === opts.group))
+      || (opts.group === 'starred'
+        ? opts.starred.includes(s.id)
+        : opts.group === 'studio'
+          ? s.id.startsWith(APPARITION_SHADER_PREFIX)
+          : specterGroup(s.id) === opts.group))
     && (!q || `${s.label} ${s.description} ${(s.looks ?? []).map((l) => l.label).join(' ')}`.toLowerCase().includes(q)));
 }
 
 const fileId = (id: string) => id.replace(/[^a-z0-9_-]+/gi, '-');
 
 /** A Specter's picture (or one of its Looks', when that was rendered too),
- *  from the rendered set in public/gpu-shader-thumbs/index.json. */
-export function specterThumbUrl(id: string, baked: ReadonlySet<string>, lookId?: string | null): string | null {
+ *  from the rendered set in public/gpu-shader-thumbs/index.json or an installed
+ *  Apparition Studio bundle thumbnail. */
+export function specterThumbUrl(
+  id: string,
+  baked: ReadonlySet<string>,
+  lookId?: string | null,
+  customThumbs?: ReadonlyMap<string, string> | null,
+): string | null {
   if (lookId) {
     const lookFile = `${fileId(id)}__${fileId(lookId)}.jpg`;
     if (baked.has(lookFile)) return `./gpu-shader-thumbs/${lookFile}`;
   }
   const file = `${fileId(id)}.jpg`;
-  return baked.has(file) ? `./gpu-shader-thumbs/${file}` : null;
+  if (baked.has(file)) return `./gpu-shader-thumbs/${file}`;
+  const custom = customThumbs?.get(id);
+  if (custom) return custom;
+  if (id.startsWith(APPARITION_SHADER_PREFIX)) {
+    const slug = id.slice(APPARITION_SHADER_PREFIX.length);
+    if (FEATURED_APPARITION_SET.has(slug)) return `./apparition-featured/${slug}.jpg`;
+  }
+  return null;
 }
 
 /** What a dragged Specter card or Look carries. `type: 'gpu'` keeps it a
@@ -92,7 +160,13 @@ export interface SpecterPayload {
   params?: Record<string, any>;
 }
 
-export function specterPayload(def: GpuShaderDef, look: GpuShaderLook | null, baked: ReadonlySet<string>): SpecterPayload {
+export function specterPayload(
+  def: GpuShaderDef,
+  look: GpuShaderLook | null,
+  baked: ReadonlySet<string>,
+  customThumbs?: ReadonlyMap<string, string> | null,
+): SpecterPayload {
+  const thumb = specterThumbUrl(def.id, baked, look?.id, customThumbs);
   return {
     id: look ? `specter:${def.id}:${look.id}` : `specter:${def.id}`,
     type: 'gpu',
@@ -100,7 +174,7 @@ export function specterPayload(def: GpuShaderDef, look: GpuShaderLook | null, ba
     src: `specter://${def.id}`,
     shaderId: def.id,
     ...(look ? { lookId: look.id, lookLabel: look.label } : {}),
-    ...(specterThumbUrl(def.id, baked, look?.id) ? { thumbnail: specterThumbUrl(def.id, baked, look?.id)! } : {}),
+    ...(thumb ? { thumbnail: thumb } : {}),
   };
 }
 
