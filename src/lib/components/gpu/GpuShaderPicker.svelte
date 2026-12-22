@@ -6,6 +6,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { apparitionSystems } from '../../apparition/registry';
+  import { apparitionThumbMap } from '../../specters/specters';
   import { gpuShaderFavourites, toggleGpuShaderFavourite } from '../../stores/gpuShaderFavourites';
   import { filterShaders, shaderBlurb, shaderCategories, shaderMeta, shaderThumbUrl, type BrowsableShader } from './gpuShaderBrowser';
 
@@ -15,8 +16,25 @@
     onPick: (id: string) => void;
     /** Compile a shader ahead, while the pointer is on its tile. */
     onPrewarm?: (id: string) => void;
+    /** Modal title (defaults to "Specters"). */
+    title?: string;
+    /** When set, renders a compact action button instead of the current-Specter preview card. */
+    triggerLabel?: string;
+    /** When set, tiles returning a non-null reason are shown disabled with that tooltip. */
+    disabledReason?: (id: string) => string | null;
+    /** Allow picking even if the tile matches currentId (used when adding to a Stage). */
+    allowReselect?: boolean;
   }
-  let { shaders, currentId, onPick, onPrewarm }: Props = $props();
+  let {
+    shaders,
+    currentId,
+    onPick,
+    onPrewarm,
+    title = 'Specters',
+    triggerLabel,
+    disabledReason,
+    allowReselect = false,
+  }: Props = $props();
 
   // The rendered pictures, listed once per session.
   let baked = $state<Set<string>>(new Set());
@@ -29,8 +47,8 @@
   }
   $effect(() => { void loadBaked(); });
 
-  // Saved Apparition systems carry their own picture (taken when they were saved).
-  const ownThumbs = $derived(new Map($apparitionSystems.flatMap((s) => (s.thumbnail ? [[s.shaderId, s.thumbnail] as const] : []))));
+  // Saved Apparition systems carry their own picture (or featured static fallback).
+  const ownThumbs = $derived(apparitionThumbMap($apparitionSystems));
   const thumbOf = (id: string) => ownThumbs.get(id) ?? shaderThumbUrl(id, baked);
   const current = $derived(shaders.find((s) => s.id === currentId) ?? null);
   const categories = $derived(shaderCategories(shaders));
@@ -64,8 +82,9 @@
   }
 
   function choose(s: BrowsableShader) {
+    if (disabledReason?.(s.id)) return;
     close();
-    if (s.id !== currentId) onPick(s.id);
+    if (allowReselect || s.id !== currentId) onPick(s.id);
   }
 
   function columns(): number {
@@ -120,22 +139,28 @@
 
 <svelte:window onkeydowncapture={key} />
 
-<button class="card" onclick={show} title="Browse Specters" aria-haspopup="dialog">
-  <span class="card-pic">
-    {#if current && thumbOf(current.id)}<img src={thumbOf(current.id)} alt="" />{/if}
-  </span>
-  <span class="card-text">
-    <span class="card-name">{current?.label ?? 'Pick a Specter'}</span>
-    <span class="card-cat">{current ? shaderMeta(current) : ''}</span>
-  </span>
-  <span class="card-browse">Browse…</span>
-</button>
+{#if triggerLabel}
+  <button class="trigger-btn" onclick={show} title={title} aria-haspopup="dialog">
+    {triggerLabel}
+  </button>
+{:else}
+  <button class="card" onclick={show} title="Browse Specters" aria-haspopup="dialog">
+    <span class="card-pic">
+      {#if current && thumbOf(current.id)}<img src={thumbOf(current.id)} alt="" />{/if}
+    </span>
+    <span class="card-text">
+      <span class="card-name">{current?.label ?? 'Pick a Specter'}</span>
+      <span class="card-cat">{current ? shaderMeta(current) : ''}</span>
+    </span>
+    <span class="card-browse">Browse…</span>
+  </button>
+{/if}
 
 {#if open}
   <div class="backdrop" use:portal role="presentation" onpointerdown={(e) => e.target === e.currentTarget && close()}>
-    <div class="browser" role="dialog" aria-label="Specters">
+    <div class="browser" role="dialog" aria-label={title}>
       <header>
-        <h2>Specters</h2>
+        <h2>{title}</h2>
         <span class="count">{shown.length} Specters</span>
         {#if categories.length > 1}
           <div class="tabs" role="tablist" aria-label="Category">
@@ -151,23 +176,27 @@
         <button class="close" onclick={close} aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
       </header>
 
-      <div class="grid" bind:this={grid} role="listbox" aria-label="Specters">
+      <div class="grid" bind:this={grid} role="listbox" aria-label={title}>
         {#each shown as s, i (s.id)}
           {@const thumb = thumbOf(s.id)}
+          {@const blocked = disabledReason?.(s.id) ?? null}
           <div
             class="tile"
             class:focus={focus === i}
             class:current={s.id === currentId}
+            class:disabled={!!blocked}
             role="option"
             aria-selected={s.id === currentId}
+            aria-disabled={!!blocked}
             tabindex="-1"
-            title={s.description}
-            onclick={() => { focus = i; choose(s); }}
-            onpointerenter={() => { focus = i; onPrewarm?.(s.id); }}
+            title={blocked ?? s.description}
+            onclick={() => { if (blocked) return; focus = i; choose(s); }}
+            onpointerenter={() => { focus = i; if (!blocked) onPrewarm?.(s.id); }}
             onkeydown={() => {}}
           >
             <div class="pic">
               {#if thumb}<img src={thumb} alt="" loading="lazy" />{:else}<span class="words">{shaderBlurb(s)}</span>{/if}
+              {#if blocked}<span class="blocked-badge">On stage</span>{/if}
             </div>
             <div class="top">
               <span class="name">{s.label}</span>
@@ -242,7 +271,36 @@
   .tile { display: flex; flex-direction: column; gap: 5px; padding: 6px; border: 1px solid var(--ga-line-1, var(--ga-line-2)); background: var(--ga-card, var(--ga-surface-3)); border-radius: var(--ga-r-hard, 4px); cursor: pointer; }
   .tile:hover { border-color: var(--ga-line-3); }
   .tile.focus { border-color: var(--ga-selection-line); }
-  .pic { aspect-ratio: 16 / 9; display: grid; place-items: center; overflow: hidden; background: #000; border-radius: 3px; }
+  .trigger-btn {
+    width: 100%;
+    height: var(--ga-control-h, 28px);
+    padding: 0 10px;
+    background: var(--ga-card, #1d2028);
+    border: 1px dashed var(--ga-line-2, #2c303b);
+    border-radius: var(--ga-r-hard, 6px);
+    color: var(--ga-ink-1, #d0d4de);
+    font: inherit;
+    font-size: var(--ga-text-control, 12px);
+    font-weight: var(--ga-weight-control, 600);
+    cursor: pointer;
+    text-align: center;
+  }
+  .trigger-btn:hover { border-color: var(--ga-selection-line, #6ea8ff); color: var(--ga-ink-0, #fff); }
+  .tile.disabled { opacity: 0.45; cursor: not-allowed; }
+  .tile.disabled:hover { border-color: var(--ga-line-1, var(--ga-line-2)); }
+  .pic { position: relative; aspect-ratio: 16 / 9; display: grid; place-items: center; overflow: hidden; background: #000; border-radius: 3px; }
+  .blocked-badge {
+    position: absolute;
+    bottom: 4px;
+    right: 4px;
+    padding: 2px 6px;
+    border-radius: 3px;
+    background: rgba(12, 14, 18, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: var(--ga-ink-1, #d0d4de);
+    font-size: 10px;
+    font-weight: 600;
+  }
   .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .words { display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; padding: 0 12px; text-align: center; font-size: var(--ga-text-meta); line-height: 1.4; color: var(--ga-ink-2); }
   .top { display: flex; align-items: center; gap: 6px; min-width: 0; }

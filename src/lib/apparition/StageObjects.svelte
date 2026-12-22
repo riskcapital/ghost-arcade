@@ -7,8 +7,12 @@
 <script lang="ts">
   import { project, recordDiscreteAction, scheduleHistorySnapshot } from '../stores/layers';
   import { getShaderDef } from '../renderer/gpuShaderCatalog';
+  import type { GpuShaderDef } from '../renderer/gpuShaderTypes';
+  import GpuShaderPicker from '../components/gpu/GpuShaderPicker.svelte';
+  import { apparitionThumbMap, specterCatalogWithApparition, specterThumbUrl } from '../specters/specters';
   import {
     BUILT_INS,
+    STAGE_SHADER_ID,
     STAGE_SLOTS,
     cannotAdd,
     duplicateInstance,
@@ -31,8 +35,14 @@
   let { layerId, params }: Props = $props();
 
   let renaming = $state<string | null>(null);
-  let adding = $state('');
   let message = $state('');
+  let baked = $state<Set<string>>(new Set());
+  $effect(() => {
+    void fetch('./gpu-shader-thumbs/index.json')
+      .then((r) => (r.ok ? r.json() : []))
+      .catch(() => [])
+      .then((l) => { baked = new Set(Array.isArray(l) ? l : []); });
+  });
 
   const selected = $derived($stageSelection[layerId] ?? null);
   const setSelected = (id: string | null) => selectStageInstance(layerId, id);
@@ -40,10 +50,19 @@
   const current = $derived(list.find((s) => s.id === selected) ?? null);
   const asset = $derived(current ? $apparitionSystems.find((a) => a.shaderId === current.system) : undefined);
   const def = $derived(current ? (asset?.def ?? getShaderDef(current.system)) : undefined);
-  const library = $derived([
-    ...Object.keys(BUILT_INS),
-    ...$apparitionSystems.filter((a) => a.def && !a.bundle?.manifest.stage.inkPlate).map((a) => a.shaderId),
-  ]);
+  const customThumbs = $derived(apparitionThumbMap($apparitionSystems));
+  const builtInDefs = Object.keys(BUILT_INS)
+    .map((id) => getShaderDef(id))
+    .filter((d): d is GpuShaderDef => !!d);
+  // Full stageable library with thumbnails: built-ins + installed Studio Specters,
+  // explicitly excluding Apparition Stage itself and Ink full-frame worlds.
+  const stageLibrary = $derived(
+    specterCatalogWithApparition(
+      $apparitionSystems.filter((a) => !a.retired && !!a.def && !a.bundle?.manifest.stage.inkPlate),
+      builtInDefs,
+    ).filter((d) => d.id !== STAGE_SHADER_ID),
+  );
+  const thumbFor = (system: string) => specterThumbUrl(system, baked, null, customThumbs);
   const name = (s: StageInstance) => s.label || getShaderDef(s.system)?.label || s.system;
 
   function commit(next: StageInstance[]) {
@@ -96,12 +115,11 @@
     project.updateGPULayerParams(layerId, { stageSolo: params.stageSolo === id ? '' : id });
     recordDiscreteAction();
   }
-  function add() {
-    if (!adding) return;
-    const r = addToStage(layerId, adding);
+  function addSystem(systemId: string) {
+    if (!systemId) return;
+    const r = addToStage(layerId, systemId);
     message = r.reason ?? '';
     if (r.id) setSelected(r.id);
-    adding = '';
   }
   function edit(s: StageInstance) {
     const a = $apparitionSystems.find((x) => x.shaderId === s.system);
@@ -144,13 +162,15 @@
             }}
           />
         {:else}
+          {@const thumb = thumbFor(s.system)}
           <button
             class="name"
             onclick={() => setSelected(selected === s.id ? null : s.id)}
             ondblclick={() => edit(s)}
             title="Double-click to edit"
           >
-            {#if s.broken}<span class="warn">⚠</span>{/if}{name(s)}
+            {#if thumb}<img class="row-thumb" src={thumb} alt="" />{/if}
+            <span class="row-label">{#if s.broken}<span class="warn">⚠</span>{/if}{name(s)}</span>
           </button>
         {/if}
         <span class="tools">
@@ -165,13 +185,15 @@
   </ul>
   {#if list.length < STAGE_SLOTS}
     <div class="add">
-      <select aria-label="Add an object" bind:value={adding}>
-        <option value="">Add object…</option>
-        {#each library as key}
-          <option value={key} disabled={!!cannotAdd(list, key)}>{getShaderDef(key)?.label ?? key}</option>
-        {/each}
-      </select>
-      <button disabled={!adding} onclick={add}>Add</button>
+      <GpuShaderPicker
+        shaders={stageLibrary}
+        currentId={null}
+        title="Add object to Stage"
+        triggerLabel="+ Add object…"
+        allowReselect
+        disabledReason={(id) => cannotAdd(list, id)}
+        onPick={addSystem}
+      />
     </div>
   {/if}
   {#if message}<p class="msg" role="status">{message}</p>{/if}
@@ -308,6 +330,25 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .row-thumb {
+    width: 28px;
+    height: 16px;
+    object-fit: cover;
+    border-radius: 2px;
+    flex: 0 0 auto;
+    background: #000;
+  }
+  .row-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .tools {
     display: flex;
     gap: 2px;
@@ -329,9 +370,6 @@
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
-  }
-  .add select {
-    flex: 1;
   }
   .grid {
     display: grid;
