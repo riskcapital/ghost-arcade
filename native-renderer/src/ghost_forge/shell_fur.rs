@@ -17,6 +17,7 @@ pub(crate) const MAX_FUR_SHELLS: u32 = 32;
 pub(crate) struct ShellFurSpec {
     /// Number of extruded shells (`8` Low/iPad, `16` High, `32` Ultra).
     pub(crate) shells: u32,
+    pub(crate) groom: Option<super::strand_fur::Groom>,
     /// Strand length in metres (`0.005..=0.45`).
     pub(crate) length: f32,
     /// Strand spatial density (cells per metre / UV unit).
@@ -45,6 +46,7 @@ impl Default for ShellFurSpec {
     fn default() -> Self {
         Self {
             shells: 16,
+            groom: None,
             length: 0.08,
             density: 120.0,
             thickness: 0.65,
@@ -86,9 +88,17 @@ impl ShellFurSpec {
             _ => 24,
         };
         let shells = (num("shells", 4.0, MAX_FUR_SHELLS as f32, d.shells as f32).round() as u32).min(tier_cap);
+        let groom = (obj.get("mode").and_then(|v| v.as_str()) == Some("strands")).then(|| super::strand_fur::Groom {
+            children: ((num("density", 12., 600., d.density) / 14.).round() as u32).clamp(1, tier_cap / 2),
+            clump: num("clump", 0., 1., 0.6),
+            stiffness: num("stiffness", 0., 1., 0.45),
+            frequency: num("windFreq", 0., 8., 2.),
+            shift: num("shift", -0.3, 0.3, 0.05),
+        });
         Some(Self {
+            groom,
             shells,
-            length: num("length", 0.005, 0.45, d.length),
+            length: num("length", 0.005, if groom.is_some() { 1.2 } else { 0.45 }, d.length),
             density: num("density", 12.0, 600.0, d.density),
             thickness: num("thickness", 0.15, 1.0, d.thickness),
             taper: num("taper", 0.2, 3.0, d.taper),

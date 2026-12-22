@@ -264,6 +264,7 @@ fn loop_closure_studio_series_returns_to_frame_zero() {
     let fixtures = [
         fixture!("coal-bloom"), fixture!("phase-estate"), fixture!("split-equinox"), fixture!("relay-vault"),
         fixture!("bias-loop"), fixture!("tidal-score"), fixture!("nerve-garden"), fixture!("nocturne-borough"),
+        fixture!("sun-eater"), fixture!("glasswing"), fixture!("red-crossing"), fixture!("soft-signal"),
     ];
     let mut report = Vec::new();
     for (name, json) in fixtures {
@@ -296,5 +297,35 @@ fn loop_closure_studio_series_returns_to_frame_zero() {
         if name == "coal-bloom" { continue; }
         // Normals are rebuilt from neighbouring rows, so allow float noise of a thousandth.
         assert!(c.geometry < TOLERANCE && c.normal < 1e-3 && c.colour_steps <= 1, "{name} does not close at L = {period}: {c:?}");
+    }
+}
+
+/// Hold the clock still. A kick should move vertices, even without the
+/// renderer advancing time or changing the exposure.
+#[test]
+fn showcase_audio_moves_geometry() {
+    let Some(gpu) = test_gpu() else { return };
+    macro_rules! fixture {
+        ($id:literal) => {
+            ($id, include_str!(concat!("apparition/fixtures/", $id, ".loop.json")))
+        };
+    }
+    for (id, scene) in [
+        fixture!("sun-eater"), fixture!("glasswing"), fixture!("red-crossing"), fixture!("soft-signal"),
+    ] {
+        let Producer::Apparition(mut spec) = producer(serde_json::from_str(scene).unwrap(), 8.) else { panic!("{id}") };
+        let mut runtime = super::apparition::Runtime::default();
+        let mut positions = |kick| {
+            spec.audio[1][0] = kick;
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            runtime.update_at_loop_time(&gpu.device, &gpu.queue, &mut encoder, &spec, 1., [0.; 4], 8.);
+            gpu.queue.submit([encoder.finish()]);
+            assert!(runtime.error.is_none(), "{id}: {:?}", runtime.error);
+            runtime.draws().flat_map(|(mesh, _, _)| drawn(&gpu, mesh)).collect::<Vec<_>>()
+        };
+        let quiet = positions(0.);
+        let hit = positions(1.);
+        assert!(quiet.chunks_exact(8).zip(hit.chunks_exact(8)).any(|(a,b)|
+            (0..3).any(|i| (a[i] - b[i]).abs() > 0.01)), "{id} didn't move on the kick");
     }
 }

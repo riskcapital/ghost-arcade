@@ -28,6 +28,7 @@ import { FX_NODES } from './fxNodes';
 import { FORM_NODES } from './formNodes';
 import { PHASE_FORMS } from './phaseForms';
 import { negativePlate } from './negativePlate';
+import { INSTRUMENT_NODES } from './visualV3Showcases';
 import { TEXTILE_NODES } from './textiles';
 import { STUDY_NODES } from './fieldStudies';
 import { MATERIAL_FORMS } from './materialForms';
@@ -206,6 +207,7 @@ const stripShape = (c: EmitContext): MeshShape => ({ kind: 'strip', maxStrips: N
 const forms: NodeDef[] = [
   ...MATERIAL_FORMS,
   ...STUDY_NODES,
+  ...INSTRUMENT_NODES,
   ...TEXTILE_NODES,
   ...PHASE_FORMS,
 
@@ -1774,14 +1776,18 @@ const specterLooks: NodeDef[] = [
   },
   {
     type: 'hairFur', label: 'Hair & Shell Fur', family: 'look',
-    description: 'Real-time 8-to-32-layer GPU instanced shell fur and Marschner strand sheen with loop-aware wind sway and curl. Connect to Fur on Output.',
+    description: 'Real-time GPU strand hair dynamics (simulated guide chains, child clumping, Marschner sheen & shadows) or 8-to-32-layer GPU instanced shell fur. Connect to Fur on Output.',
     inputs: [], outputs: [{ key: 'out', label: 'Fur', type: 'fur' }],
     params: [
       toggle('enabled', 'Enabled', true),
+      select('mode', 'Fur model', [['shells', 'Shell fur'], ['strands', 'GPU strand hair']], 'shells'),
       int('layers', 'Shell layers', 8, 32, 16),
-      num('length', 'Strand length (m)', 0.01, 0.35, 0.08, 0.005),
-      num('density', 'Density', 10, 300, 110, 1),
+      num('length', 'Strand length (m)', 0.01, 1.2, 0.08, 0.005),
+      num('density', 'Density', 10, 600, 110, 1),
       num('thickness', 'Strand thickness', 0.1, 1.5, 0.65),
+      num('taper', 'Tip taper', 0.2, 3, 1.35),
+      num('clump', 'Clumping', 0, 1, 0.6),
+      num('stiffness', 'Stiffness', 0, 1, 0.45),
       num('gravity', 'Gravity droop', 0, 2, 0.35),
       num('curl', 'Curl', 0, 1.5, 0.25),
       num('windStrength', 'Wind sway', 0, 2, 0.25),
@@ -1793,16 +1799,22 @@ const specterLooks: NodeDef[] = [
     ],
     fur: (c) => ({
       enabled: !!c.v('enabled'),
+      ...(String(c.v('mode')) === 'strands' ? { mode: 'strands' } : {}),
       shells: Number(c.v('layers')),
       length: c.m('length'),
       density: c.m('density'),
       thickness: c.m('thickness'),
+      taper: c.m('taper'),
+      clump: c.m('clump'),
+      stiffness: c.m('stiffness'),
       gravity: c.m('gravity'),
       curl: c.m('curl'),
       wind: c.m('windStrength'),
+      windFreq: c.m('windFreq'),
       rootColor: c.mc('rootColor'),
       tipColor: c.mc('tipColor'),
       roughness: c.m('roughness'),
+      shift: c.m('shift'),
       rootAo: 0.78,
     }),
   },

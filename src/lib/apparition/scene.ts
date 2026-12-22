@@ -15,7 +15,7 @@ import type { LiveEmitterSet } from '$lib/control/liveEmitters';
 import { liveMatterFields } from '../forge/forgeMatter';
 import { GOO_GROUP_ORDER, gooSettings, gooStageControls } from './gooControls';
 import { DANCER_BARS_OPTIONS, DANCER_OPTIONS, DANCER_TEMPO_OPTIONS } from '../dancer/dancerField';
-import { SIGNAL_SLOTS, bindSignals, restSignals } from './signals';
+import { SIGNAL_SLOTS, bindSignals, restSignals, type SigRef } from './signals';
 import { svgCreative3dMask, textCreative3dMask } from '../forge/creative3d';
 import { BODY_OPTIONS } from '../dancer/bodies';
 import { GOO_NUMBERS, PARAM_SLOTS, POUR_SETTINGS, pourGroup, type PourKey, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
@@ -314,7 +314,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     }
     return v === undefined ? fallback : (v as T);
   }
-  const num = (v: Ref<number> | undefined, fallback: number) => {
+  const num = (v: Ref<number> | SigRef | undefined, fallback: number) => {
     const r = Number(resolve<unknown>(v, fallback));
     return Number.isFinite(r) ? r : fallback;
   };

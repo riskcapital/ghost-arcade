@@ -1,0 +1,343 @@
+{
+  "schemaVersion": 1,
+  "loop": "exact",
+  "id": "glasswing",
+  "label": "Glasswing",
+  "author": "",
+  "description": "A nocturnal atlas moth unfolds articulated wings. Iridescent eyespots race through the scales as its feathered antennae sample the beat.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Glasswing",
+      "kind": "strip",
+      "maxStrips": 64,
+      "steps": 104,
+      "lanes": 18,
+      "count": 64,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0.35,
+        "roughness": 0.28,
+        "clearcoat": 0.24,
+        "glow": 0.16,
+        "finish": {
+          "sss": 0.35,
+          "glitter": 0.18,
+          "glitterScale": 250,
+          "glitterSpread": 0.35,
+          "glitterColor": [
+            1,
+            0.940600707035753,
+            0.8122414898984895
+          ],
+          "diffraction": 0.085,
+          "gratingSpacingNm": 1460,
+          "gratingAngle": 0
+        }
+      }
+    },
+    {
+      "name": "Glasswing",
+      "kind": "strip",
+      "maxStrips": 15,
+      "steps": 20,
+      "lanes": 23,
+      "count": 15,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0.87,
+        "roughness": 0.21,
+        "clearcoat": 0.42,
+        "glow": 0.15,
+        "finish": {
+          "sss": 0,
+          "diffraction": 0.085,
+          "gratingSpacingNm": 1160,
+          "gratingAngle": 0,
+          "hair": 0.8,
+          "hairShift": 0.06,
+          "hairRoughness": 0.42
+        }
+      }
+    },
+    {
+      "name": "Glasswing",
+      "kind": "strip",
+      "maxStrips": 146,
+      "steps": 40,
+      "lanes": 4,
+      "count": 146,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0.87,
+        "roughness": 0.21,
+        "clearcoat": 0.42,
+        "glow": 0.88,
+        "finish": {
+          "sss": 0,
+          "diffraction": 0.085,
+          "gratingSpacingNm": 1160,
+          "gratingAngle": 0
+        }
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.45,
+      "max": 1.8,
+      "step": 0.006750000000000001,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.88
+    },
+    {
+      "kind": "slider",
+      "key": "wingspan",
+      "label": "Wingspan",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.54
+    },
+    {
+      "kind": "slider",
+      "key": "wingbeat",
+      "label": "Wingbeat",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.67
+    },
+    {
+      "kind": "slider",
+      "key": "eyespots",
+      "label": "Eyespots",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.58
+    },
+    {
+      "kind": "color",
+      "key": "pigmentA",
+      "label": "Pigment A",
+      "group": "Color",
+      "default": [
+        22,
+        22,
+        57
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "pigmentB",
+      "label": "Pigment B",
+      "group": "Color",
+      "default": [
+        18,
+        223,
+        218
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "accent",
+      "label": "Accent",
+      "group": "Color",
+      "default": [
+        255,
+        149,
+        44
+      ]
+    },
+    {
+      "kind": "slider",
+      "key": "filmHalation",
+      "label": "Film halation",
+      "group": "Lens",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.24
+    },
+    {
+      "kind": "slider",
+      "key": "apertureStarburst",
+      "label": "Aperture starburst",
+      "group": "Lens",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.21
+    },
+    {
+      "kind": "slider",
+      "key": "areaLight",
+      "label": "Area light",
+      "group": "Lighting",
+      "min": 0,
+      "max": 48,
+      "step": 0.24,
+      "default": 5
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 4.72,
+      "height": 0,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 32,
+      "focus": 4.72,
+      "fStop": 6.5,
+      "dolly": 0.11,
+      "dollyPeriod": 24
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 12,
+      "strips": 2
+    },
+    "lights": [
+      {
+        "position": [
+          -1.8,
+          3.9,
+          2.55
+        ],
+        "color": [
+          0.6800203421720954,
+          0.8355277914608409,
+          1
+        ],
+        "intensity": 365,
+        "angle": 1.12
+      }
+    ],
+    "areaLights": [
+      {
+        "kind": "strip",
+        "position": [
+          1.5,
+          1.85,
+          1.5
+        ],
+        "target": [
+          0,
+          0.9,
+          0
+        ],
+        "width": 2.52,
+        "height": 0.22,
+        "radius": 0.5,
+        "kelvin": 5600,
+        "gel": "rose-purple",
+        "intensity": "$areaLight",
+        "roll": 1.03,
+        "visible": 0,
+        "twoSided": false,
+        "softFalloff": 1
+      },
+      {
+        "kind": "rect",
+        "position": [
+          -1.6,
+          1.74,
+          -1.12
+        ],
+        "target": [
+          0,
+          0.9,
+          0
+        ],
+        "width": 2.41,
+        "height": 0.6,
+        "radius": 0.5,
+        "kelvin": 5600,
+        "gel": "cyan-frost",
+        "intensity": 7,
+        "roll": 0,
+        "visible": 0,
+        "twoSided": false,
+        "softFalloff": 1
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.055,
+      "exposure": 1,
+      "ssr": 0,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.001,
+      "dispersion": 0.001,
+      "vignette": 0.24,
+      "shutter": 0,
+      "halation": "$filmHalation",
+      "starburst": "$apertureStarburst",
+      "catsEye": 0.26,
+      "sssss": 0.2
+    }
+  }
+}

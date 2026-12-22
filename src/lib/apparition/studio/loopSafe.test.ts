@@ -11,6 +11,7 @@ import { exactLoopGraph } from './loopSafe';
 
 /** The new series and how each one loops (blended: why). */
 const EXPECTED: Record<string, 'exact' | string> = {
+  'sun-eater': 'exact', 'glasswing': 'exact', 'red-crossing': 'exact', 'soft-signal': 'exact',
   'coal-bloom': 'exact', 'phase-estate': 'exact', 'split-equinox': 'exact', 'relay-vault': 'exact', 'bias-loop': 'exact',
   'tidal-score': 'exact', 'nerve-garden': 'exact', 'nocturne-borough': 'exact',
   'verdant-echo': 'motion capture', 'black-iris': 'Goo simulation', 'vitreous': 'Goo simulation',

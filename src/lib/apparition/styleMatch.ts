@@ -252,7 +252,7 @@ export function matchReferenceStyle(img: ReferenceImageData): MatchedVisualPrese
     strokeScale,
     relief,
     paperGrain,
-    boilFps: kind === 'ink' || kind === 'claymation' ? 12 : 0,
+    boilFps: kind === 'ink' ? 12 : 0,
     pigment,
     inkWeight,
   };

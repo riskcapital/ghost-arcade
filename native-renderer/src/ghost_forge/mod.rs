@@ -82,6 +82,7 @@ pub(crate) mod taa;
 pub(crate) mod finish;
 pub(crate) mod hair;
 pub(crate) mod shell_fur;
+mod strand_fur;
 pub(crate) mod material_layers;
 pub(crate) mod sssss;
 pub(crate) mod art_medium;
@@ -1150,6 +1151,7 @@ pub(crate) struct GhostForge {
     sssss_pass: Option<sssss::SssssPass>,
     pub(crate) sssss_params: sssss::SssssParams,
     /// Lazy GPU Instanced Shell Fur pass (shell_fur.rs).
+    strand_fur: Option<strand_fur::Pass>,
     shell_fur: Option<shell_fur::ShellFurPass>,
     pub(crate) fur_spec: Option<shell_fur::ShellFurSpec>,
     /// Lazy Pluggable 3D Art Medium pass (art_medium.rs).
@@ -1254,6 +1256,7 @@ impl GhostForge {
             sky: None,
             sssss_pass: None,
             sssss_params: sssss::SssssParams::default(),
+            strand_fur: None,
             shell_fur: None,
             fur_spec: None,
             art_medium: None,
@@ -1448,6 +1451,7 @@ impl GhostForge {
             + self.hrc.as_ref().map_or(0, hrc::HrcEngine::memory_bytes);
         let caustics = if self.caustics.is_some() { (MAX_SHADOWED as u64) * 512 * 512 * 8 } else { 0 };
         gbuffer + optics + shadows + fog + hiz + caustics + self.geometry.pose_memory_bytes()
+            + self.strand_fur.as_ref().map_or(0, strand_fur::Pass::memory_bytes)
     }
 
     /// Draw the scene and finish it into `output` (an Rgba8Unorm view the
@@ -1682,7 +1686,20 @@ impl GhostForge {
             .iter()
             .map(|field| self.field_pass.prepare(device, field, &self.targets.depth.1, ssr_views.as_ref(), tw, th))
             .collect();
-        let fur_draws: Vec<(&'s gbuffer::GpuMesh, wgpu::BindGroup, u32)> = if let Some(fur_spec) = self.fur_spec {
+        // Strand dynamics read the indexed emitter after deformation. Only allocate
+        // history on demand and drop it when switching to another look.
+        let strands = if let Some((spec, draw)) = self.fur_spec.filter(|s| s.groom.is_some()).and_then(|spec| {
+            scene.meshes.iter().find(|d| !d.material.finish.shadow_only && d.mesh.index_count >= 3
+                && d.mesh.vertices.usage().contains(wgpu::BufferUsages::STORAGE)
+                && d.mesh.indices.usage().contains(wgpu::BufferUsages::STORAGE)).map(|d| (spec, d))
+        }) {
+            let pass = self.strand_fur.get_or_insert_with(|| strand_fur::Pass::new(device, &self.lit_layout, self.geometry.shadow_frame_layout()));
+            Some(pass.prepare(device, queue, draw, spec, scene.time, self.loop_period))
+        } else {
+            self.strand_fur = None;
+            None
+        };
+        let fur_draws: Vec<(&'s gbuffer::GpuMesh, wgpu::BindGroup, u32)> = if let Some(fur_spec) = self.fur_spec.filter(|s| s.groom.is_none()) {
             let fur_pass = self.shell_fur.get_or_insert_with(|| shell_fur::ShellFurPass::new(device, &self.lit_layout));
             scene.meshes.iter().enumerate().filter(|(_, d)| !d.material.finish.shadow_only).map(|(slot, d)| {
                 let bg = fur_pass.prepare(device, queue, slot, d.model, d.prev_model, fur_spec);
@@ -1699,7 +1716,7 @@ impl GhostForge {
         };
         PreparedFrame { mirror_instances: match scene.optics.mirrors[2] as u32 {
             0 => 1, 1 | 2 => 2, m => 1 + 2 * (m - 2).min(4),
-        }, area_light_count: packed_areas.count_pad[0], lit_group, draws, fur_draws, painterly_draw, shadow_groups, particles, swarm, particle_systems, splats, fields }
+        }, area_light_count: packed_areas.count_pad[0], lit_group, draws, strands, fur_draws, painterly_draw, shadow_groups, particles, swarm, particle_systems, splats, fields }
     }
 
     /// Shadow maps, then every surface lit into the shared G-buffer.
@@ -1712,8 +1729,15 @@ impl GhostForge {
         for field in &frame.fields {
             self.field_pass.encode_simulate(encoder, &frame.lit_group, field);
         }
+        let hair = self.strand_fur.as_ref().zip(frame.strands.as_ref());
+        if let Some((pass, groom)) = hair {
+            pass.integrate(encoder, groom);
+        }
         for (layer, group) in &frame.shadow_groups {
             self.geometry.encode_shadows(encoder, &self.shadow.layers[*layer], group, &frame.draws);
+            if let Some((pass, groom)) = hair {
+                pass.shadow(encoder, groom, &self.shadow.layers[*layer], group);
+            }
             self.particle_pass.encode_shadows(encoder, &self.shadow.layers[*layer], group, &frame.particle_systems);
             self.splat_pass.encode_shadow(encoder, *layer, &self.shadow.layers[*layer], group, &frame.splats);
             for field in &frame.fields {
@@ -1727,6 +1751,9 @@ impl GhostForge {
         let prepassed = self.geometry.encode_prepass(encoder, &self.targets.depth.1, &frame.lit_group, &frame.draws, frame.mirror_instances);
         let mut pass = if prepassed { self.targets.begin_pass_prepassed(encoder) } else { self.targets.begin_pass(encoder, true) };
         self.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws, frame.mirror_instances, prepassed);
+        if let Some((strands, groom)) = hair {
+            strands.render(&mut pass, groom, &frame.lit_group);
+        }
         if let Some(fur_pass) = self.shell_fur.as_ref() {
             for (mesh, bg, shells) in &frame.fur_draws {
                 fur_pass.draw(&mut pass, &frame.lit_group, mesh, bg, *shells);
@@ -1854,6 +1881,7 @@ pub(crate) struct PreparedFrame<'s> {
     area_light_count: u32,
     lit_group: wgpu::BindGroup,
     draws: Vec<(&'s gbuffer::MeshDraw<'s>, wgpu::BindGroup)>,
+    strands: Option<strand_fur::Frame>,
     fur_draws: Vec<(&'s gbuffer::GpuMesh, wgpu::BindGroup, u32)>,
     painterly_draw: Option<(wgpu::BindGroup, u32)>,
     shadow_groups: Vec<(usize, wgpu::BindGroup)>,

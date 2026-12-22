@@ -234,7 +234,7 @@ describe('Apparition Visual Engine v3', () => {
     }
   });
 
-  it('compiles all 3 flagship showcase Specters and restored Fault Jewel cleanly', () => {
+  it('compiles the v3 showcase instruments and restored Fault Jewel for the native renderer', () => {
     const dumpDir = process.env.DUMP_V3_AUDIT_SCENES;
     if (dumpDir) mkdirSync(dumpDir, { recursive: true });
     for (const id of [...VISUAL_V3_IDS, 'fault-jewel']) {
@@ -248,6 +248,17 @@ describe('Apparition Visual Engine v3', () => {
         expect(bundle.manifest.stage.post).toBeUndefined();
       }
       const params = apparitionParams(bundle);
+      if (id !== 'fault-jewel') {
+        expect(bundle.manifest.loop).toBe('exact');
+        expect(bundle.manifest.stage.areaLights?.length).toBeGreaterThan(0);
+        expect(bundle.manifest.stage.post).toBeUndefined();
+        const { optics, fur, painterlySplats } = bundle.manifest.stage;
+        expect([optics?.medium, optics?.sssss, optics?.hrc, optics?.nrc, fur, painterlySplats].filter(Boolean)).toHaveLength(1);
+        const { forge } = apparitionParams(bundle, { filmHalation: 0.77, areaLight: 3 });
+        expect(forge.optics).toMatchObject({ halation: 0.77 });
+        expect(forge.areaLights).toEqual(expect.arrayContaining([expect.objectContaining({ intensity: 3 })]));
+        expect(bundle.manifest.controls.map(c => c.key)).toEqual(expect.arrayContaining(['audioResponse', 'speed', 'scale']));
+      }
       if (dumpDir) {
         writeFileSync(join(dumpDir, `${id}.json`), JSON.stringify(params));
       }

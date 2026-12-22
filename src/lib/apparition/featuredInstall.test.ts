@@ -72,3 +72,17 @@ it('installs the Block Passages with their pictures, replacing pictureless draft
   }
   expect(disk.get('geo-vesper')!.thumbnail).toBe('data:image/jpeg;base64,AAAA');
 });
+
+it('installs the v3 instruments with render previews and retires the old templates', async () => {
+  await installFeaturedSpecters();
+  const systems = get(apparitionSystems);
+  for (const id of ['sun-eater', 'glasswing', 'red-crossing', 'soft-signal']) {
+    const system = systems.find(s => s.id === id);
+    expect(system?.issues, id).toEqual([]);
+    expect(system?.thumbnail, id).toMatch(/^data:image\/jpeg;base64,\/9j\//);
+    expect(system?.def?.exactLoop, id).toBe(true);
+  }
+  for (const id of ['baroque-reliquary', 'living-canvas', 'velvet-anemone']) {
+    expect(disk.has(id), id).toBe(false);
+  }
+});

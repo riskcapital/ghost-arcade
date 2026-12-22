@@ -12,7 +12,7 @@
 import { compileGraph } from './compiler';
 import { installBundle, takenIds } from './actions';
 import { readBundle } from './api';
-import { apparitionShaderId, getApparitionSystem, refreshApparitionSystems } from './registry';
+import { apparitionShaderId, fingerprint, getApparitionSystem, refreshApparitionSystems } from './registry';
 import { parseBundle } from './schema';
 import { autoControls } from './studio/autoControls';
 import { FEATURED_SPECTERS, FEATURED_VERSIONS, GRAPH_TEMPLATES } from './studio/templates';
@@ -32,13 +32,6 @@ function done(): Done {
   } catch {
     return {};
   }
-}
-
-function fingerprint(manifest: unknown): string {
-  const text = JSON.stringify(manifest);
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
-  return (h >>> 0).toString(36);
 }
 
 async function picture(template: string): Promise<string | undefined> {

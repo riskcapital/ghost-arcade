@@ -11,6 +11,7 @@
 import type { ApparitionGraph } from './graph';
 
 export const LOOP_EXACT_TYPES = new Set([
+  'v3-sun-eater', 'v3-glasswing', 'v3-red-crossing', 'v3-soft-signal',
   // Forms and looks written on loop-safe time.
   'phasePod', 'glowChase', 'phaseCells', 'phaseGeometry', 'phaseCity', 'orbitFold', 'splitLattice', 'emberStream',
   // Surfaces, dressing, light, camera, sky and controls.

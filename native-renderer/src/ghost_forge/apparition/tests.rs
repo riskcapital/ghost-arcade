@@ -217,6 +217,7 @@ fn studio_graphs_compile_to_valid_kernels() {
         fixture!("photon-duct"), fixture!("white-rot"), fixture!("synapse-lace"),
         fixture!("ink-voltage"), fixture!("fault-jewel"), fixture!("fall-in"),
         fixture!("rift-survey"),
+        fixture!("sun-eater"), fixture!("glasswing"), fixture!("red-crossing"), fixture!("soft-signal"),
         fixture!("material-legacy"), fixture!("verdant-echo"), fixture!("phase-estate"), fixture!("tidal-score"), fixture!("split-equinox"),
         fixture!("bias-loop"), fixture!("relay-vault"), fixture!("coal-bloom"),
         fixture!("black-iris"), fixture!("vitreous"), fixture!("nerve-garden"),

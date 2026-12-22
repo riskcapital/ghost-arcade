@@ -173,9 +173,13 @@
       "length": 0.08,
       "density": 110,
       "thickness": 0.65,
+      "taper": 1.35,
+      "clump": 0.6,
+      "stiffness": 0.45,
       "gravity": 0.35,
       "curl": 0.25,
       "wind": 0.25,
+      "windFreq": 2,
       "rootColor": [
         0.0152,
         0.0066,
@@ -187,6 +191,7 @@
         0.2508
       ],
       "roughness": 0.32,
+      "shift": 0.05,
       "rootAo": 0.78
     },
     "painterlySplats": {

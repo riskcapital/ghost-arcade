@@ -14,7 +14,7 @@ import { isInk } from '../forge/inkIds';
  */
 import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
 import { isEnvironmentRoom, type EnvironmentRoom } from '$lib/forge/environmentRooms';
-import { SIGNAL_SLOTS, isSigRef, normalizeSlots, type SignalSlot } from './signals';
+import { SIGNAL_SLOTS, isSigRef, normalizeSlots, type SigRef, type SignalSlot } from './signals';
 
 export const APPARITION_SCHEMA_VERSION = 1;
 /** Kernel parameter slots: the first 64 controls, in order, are param(0)..param(63). */
@@ -350,14 +350,14 @@ export interface EnvironmentDecl {
   ambientGround?: [number, number, number];
   ambientStrips?: number;
   /** Physical Atmospheric Sky parameters (sky.rs). */
-  sunElevationDeg?: Ref<number>;
-  sunAzimuthDeg?: Ref<number>;
-  turbidity?: Ref<number>;
-  ozone?: Ref<number>;
-  groundAlbedo?: Ref<number>;
-  eclipse?: Ref<number>;
-  cloudCover?: Ref<number>;
-  intensity?: Ref<number>;
+  sunElevationDeg?: Ref<number> | SigRef;
+  sunAzimuthDeg?: Ref<number> | SigRef;
+  turbidity?: Ref<number> | SigRef;
+  ozone?: Ref<number> | SigRef;
+  groundAlbedo?: Ref<number> | SigRef;
+  eclipse?: Ref<number> | SigRef;
+  cloudCover?: Ref<number> | SigRef;
+  intensity?: Ref<number> | SigRef;
   skyTint?: [number, number, number];
 }
 
@@ -416,10 +416,10 @@ export interface StageDecl {
     caustics?: 'auto' | 'full' | 'floor' | 'off';
     causticStrength?: number;
     /** Visual Engine v3 lens imperfections, 3D Art Mediums, SSSSS, HRC & NRC. */
-    halation?: Ref<number>;
-    starburst?: Ref<number>;
-    catsEye?: Ref<number>;
-    sssss?: Ref<number> | Record<string, unknown>;
+    halation?: Ref<number> | SigRef;
+    starburst?: Ref<number> | SigRef;
+    catsEye?: Ref<number> | SigRef;
+    sssss?: Ref<number> | SigRef | Record<string, unknown>;
     hrc?: Record<string, unknown>;
     nrc?: Record<string, unknown>;
     medium?: string | Record<string, unknown>;

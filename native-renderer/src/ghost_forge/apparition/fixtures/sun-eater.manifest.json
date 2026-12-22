@@ -1,0 +1,371 @@
+{
+  "schemaVersion": 1,
+  "loop": "exact",
+  "id": "sun-eater",
+  "label": "Sun Eater",
+  "author": "",
+  "description": "A clockwork eclipse. Black porcelain blades open in counter-rotation over a molten sun. The bass pulls the iris apart.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Sun Eater",
+      "kind": "strip",
+      "maxStrips": 72,
+      "steps": 60,
+      "lanes": 12,
+      "count": 72,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0.56,
+        "roughness": 0.19,
+        "clearcoat": 0.88,
+        "glow": 0,
+        "finish": {
+          "sss": 0,
+          "growthMode": "kintsugi",
+          "growthAmount": 0.028,
+          "growthScale": 1.7,
+          "growthTint": [
+            1,
+            0.45907989242416014,
+            0.0697270844425988
+          ],
+          "pomScale": 0.034
+        }
+      }
+    },
+    {
+      "name": "Sun Eater",
+      "kind": "strip",
+      "maxStrips": 72,
+      "steps": 64,
+      "lanes": 5,
+      "count": 72,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0.87,
+        "roughness": 0.21,
+        "clearcoat": 0.42,
+        "glow": 1.64,
+        "finish": {
+          "sss": 0,
+          "diffraction": 0.085,
+          "gratingSpacingNm": 1160,
+          "gratingAngle": 0
+        }
+      }
+    },
+    {
+      "name": "Sun Eater",
+      "kind": "strip",
+      "maxStrips": 1,
+      "steps": 192,
+      "lanes": 33,
+      "count": 1,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0.6,
+        "roughness": 0.33,
+        "clearcoat": 0.35,
+        "glow": 4.2,
+        "finish": {
+          "sss": 0
+        }
+      }
+    },
+    {
+      "name": "Sun Eater",
+      "kind": "strip",
+      "maxStrips": 320,
+      "steps": 50,
+      "lanes": 4,
+      "count": 320,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0.87,
+        "roughness": 0.21,
+        "clearcoat": 0.42,
+        "glow": 2.2,
+        "finish": {
+          "sss": 0,
+          "glitter": 0.5,
+          "glitterScale": 97,
+          "glitterSpread": 0.35,
+          "glitterColor": [
+            1,
+            0.940600707035753,
+            0.8122414898984895
+          ],
+          "diffraction": 0.085,
+          "gratingSpacingNm": 1160,
+          "gratingAngle": 0
+        }
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.45,
+      "max": 1.8,
+      "step": 0.006750000000000001,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.88
+    },
+    {
+      "kind": "slider",
+      "key": "irisOpening",
+      "label": "Iris opening",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.54
+    },
+    {
+      "kind": "slider",
+      "key": "bladeSweep",
+      "label": "Blade sweep",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.67
+    },
+    {
+      "kind": "slider",
+      "key": "solarFlares",
+      "label": "Solar flares",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.58
+    },
+    {
+      "kind": "color",
+      "key": "pigmentA",
+      "label": "Pigment A",
+      "group": "Color",
+      "default": [
+        13,
+        23,
+        31
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "pigmentB",
+      "label": "Pigment B",
+      "group": "Color",
+      "default": [
+        255,
+        133,
+        39
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "accent",
+      "label": "Accent",
+      "group": "Color",
+      "default": [
+        255,
+        229,
+        144
+      ]
+    },
+    {
+      "kind": "slider",
+      "key": "filmHalation",
+      "label": "Film halation",
+      "group": "Lens",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.39
+    },
+    {
+      "kind": "slider",
+      "key": "apertureStarburst",
+      "label": "Aperture starburst",
+      "group": "Lens",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.24
+    },
+    {
+      "kind": "slider",
+      "key": "areaLight",
+      "label": "Area light",
+      "group": "Lighting",
+      "min": 0,
+      "max": 48,
+      "step": 0.24,
+      "default": 24
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 4.9,
+      "height": 0,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 31,
+      "focus": 4.9,
+      "fStop": 5.6,
+      "dolly": 0.22,
+      "dollyPeriod": 24
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 12,
+      "strips": 2
+    },
+    "lights": [
+      {
+        "position": [
+          -2.2,
+          4.8,
+          2.3
+        ],
+        "color": [
+          1,
+          0.6661169687758508,
+          0.25084023643640047
+        ],
+        "intensity": 920,
+        "angle": 0.94
+      }
+    ],
+    "areaLights": [
+      {
+        "kind": "strip",
+        "position": [
+          1.94,
+          1.9,
+          0.84
+        ],
+        "target": [
+          0,
+          0.9,
+          0
+        ],
+        "width": 3.4,
+        "height": 0.13,
+        "radius": 0.5,
+        "kelvin": 5600,
+        "gel": "cyan-frost",
+        "intensity": "$areaLight",
+        "roll": 1.34,
+        "visible": 0,
+        "twoSided": false,
+        "softFalloff": 1
+      },
+      {
+        "kind": "disc",
+        "position": [
+          -0.4,
+          1.36,
+          -1.52
+        ],
+        "target": [
+          0,
+          0.9,
+          0
+        ],
+        "width": 1.4,
+        "height": 0.9,
+        "radius": 0.72,
+        "kelvin": 2400,
+        "intensity": 28,
+        "roll": 0,
+        "visible": 0,
+        "twoSided": false,
+        "softFalloff": 1
+      }
+    ],
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.095,
+      "exposure": 1,
+      "ssr": 0,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.001,
+      "dispersion": 0.001,
+      "vignette": 0.24,
+      "shutter": 0,
+      "halation": "$filmHalation",
+      "starburst": "$apertureStarburst",
+      "catsEye": 0.54,
+      "hrc": {
+        "enabled": true,
+        "intensity": 0.28
+      }
+    }
+  }
+}

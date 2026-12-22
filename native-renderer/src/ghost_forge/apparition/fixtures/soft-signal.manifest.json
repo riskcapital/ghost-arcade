@@ -1,0 +1,324 @@
+{
+  "schemaVersion": 1,
+  "loop": "exact",
+  "id": "soft-signal",
+  "label": "Soft Signal",
+  "author": "",
+  "description": "A living braid of plush cables turns itself inside out. Combed guard hairs follow the twist and shiver on the high notes.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Soft Signal",
+      "kind": "strip",
+      "maxStrips": 6,
+      "steps": 192,
+      "lanes": 21,
+      "count": 6,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0.65,
+        "roughness": 0.56,
+        "clearcoat": 0.35,
+        "glow": 0,
+        "finish": {
+          "sss": 0,
+          "hair": 0.91,
+          "hairShift": 0.15,
+          "hairRoughness": 0.28
+        }
+      }
+    },
+    {
+      "name": "Soft Signal",
+      "kind": "strip",
+      "maxStrips": 1850,
+      "steps": 9,
+      "lanes": 3,
+      "count": 1850,
+      "castsShadow": false,
+      "material": {
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "metallic": 0.65,
+        "roughness": 0.34,
+        "clearcoat": 0.35,
+        "glow": 0,
+        "finish": {
+          "sss": 0,
+          "hair": 1,
+          "hairShift": 0.06,
+          "hairRoughness": 0.28
+        }
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [
+    {
+      "kind": "slider",
+      "key": "scale",
+      "label": "Scale",
+      "group": "Shape",
+      "min": 0.45,
+      "max": 1.8,
+      "step": 0.006750000000000001,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "speed",
+      "label": "Speed",
+      "group": "Motion",
+      "min": -2,
+      "max": 2,
+      "step": 0.02,
+      "default": 1
+    },
+    {
+      "kind": "slider",
+      "key": "audioResponse",
+      "label": "Audio response",
+      "group": "Motion",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.88
+    },
+    {
+      "kind": "slider",
+      "key": "knotDepth",
+      "label": "Knot depth",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.54
+    },
+    {
+      "kind": "slider",
+      "key": "ribTravel",
+      "label": "Rib travel",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.67
+    },
+    {
+      "kind": "slider",
+      "key": "guardHairs",
+      "label": "Guard hairs",
+      "group": "Shape",
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "default": 0.58
+    },
+    {
+      "kind": "color",
+      "key": "pigmentA",
+      "label": "Pigment A",
+      "group": "Color",
+      "default": [
+        78,
+        9,
+        39
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "pigmentB",
+      "label": "Pigment B",
+      "group": "Color",
+      "default": [
+        248,
+        53,
+        36
+      ]
+    },
+    {
+      "kind": "color",
+      "key": "accent",
+      "label": "Accent",
+      "group": "Color",
+      "default": [
+        255,
+        199,
+        79
+      ]
+    },
+    {
+      "kind": "slider",
+      "key": "filmHalation",
+      "label": "Film halation",
+      "group": "Lens",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.16
+    },
+    {
+      "kind": "slider",
+      "key": "apertureStarburst",
+      "label": "Aperture starburst",
+      "group": "Lens",
+      "min": 0,
+      "max": 2,
+      "step": 0.01,
+      "default": 0.06
+    },
+    {
+      "kind": "slider",
+      "key": "areaLight",
+      "label": "Area light",
+      "group": "Lighting",
+      "min": 0,
+      "max": 48,
+      "step": 0.24,
+      "default": 15
+    }
+  ],
+  "looks": [],
+  "stage": {
+    "camera": {
+      "orbit": 0,
+      "distance": 5.4,
+      "height": 0,
+      "target": [
+        0,
+        1.1,
+        0
+      ],
+      "lens": 37,
+      "focus": 5.4,
+      "fStop": 4.9,
+      "dolly": 0.3,
+      "dollyPeriod": 24
+    },
+    "environment": {
+      "kind": "studio",
+      "azimuth": 0.95,
+      "elevation": 0.28,
+      "sunIntensity": 12,
+      "strips": 2
+    },
+    "lights": [
+      {
+        "position": [
+          -2.2,
+          3.2,
+          2.45
+        ],
+        "color": [
+          1,
+          0.505432468828216,
+          0.20471011883667684
+        ],
+        "intensity": 740,
+        "angle": 1.24
+      },
+      {
+        "position": [
+          1.8,
+          2.6,
+          -2.3
+        ],
+        "color": [
+          0.06190747560545576,
+          0.27583283346124515,
+          1
+        ],
+        "intensity": 1780,
+        "angle": 0.47
+      }
+    ],
+    "areaLights": [
+      {
+        "kind": "tube",
+        "position": [
+          -1.46,
+          1.4,
+          -0.72
+        ],
+        "target": [
+          0,
+          0.9,
+          0
+        ],
+        "width": 2.7,
+        "height": 0.9,
+        "radius": 0.14,
+        "kelvin": 5600,
+        "gel": "flame-orange",
+        "intensity": "$areaLight",
+        "roll": 1.57,
+        "visible": 0,
+        "twoSided": false,
+        "softFalloff": 1
+      }
+    ],
+    "fur": {
+      "enabled": true,
+      "mode": "strands",
+      "shells": 12,
+      "length": 0.24,
+      "density": 182,
+      "thickness": 0.86,
+      "taper": 1.5,
+      "clump": 0.62,
+      "stiffness": 0.42,
+      "gravity": 0.34,
+      "curl": 0.66,
+      "wind": 0.68,
+      "windFreq": 2.1,
+      "rootColor": [
+        0.0084,
+        0.0006,
+        0.0619
+      ],
+      "tipColor": [
+        0.924,
+        0.122,
+        0.2758
+      ],
+      "roughness": 0.38,
+      "shift": 0.08,
+      "rootAo": 0.78
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.045,
+      "exposure": 1,
+      "ssr": 0,
+      "taa": true,
+      "caustics": "off",
+      "causticStrength": 1.25,
+      "streak": 0.001,
+      "dispersion": 0.001,
+      "vignette": 0.24,
+      "shutter": 0,
+      "halation": "$filmHalation",
+      "starburst": "$apertureStarburst",
+      "catsEye": 0.47
+    }
+  }
+}

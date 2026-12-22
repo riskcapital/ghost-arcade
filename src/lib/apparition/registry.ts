@@ -9,7 +9,7 @@ import type { AudioMotion } from '../audio/audioMotion';
  * card in the picker) and draws nothing new: a layer already playing it
  * keeps its last good kernels in the core.
  */
-import { get, writable } from 'svelte/store';
+import { writable } from 'svelte/store';
 import { onElectronEvent } from '$lib/bridge';
 import { deriveDefaults, type GpuShaderDef } from '$lib/renderer/gpuShaderTypes';
 import type { LiveEmitterSet } from '$lib/control/liveEmitters';
@@ -23,7 +23,23 @@ import type { ApparitionGraph } from './studio/graph';
 export const APPARITION_SHADER_PREFIX = 'apparition:';
 export const APPARITION_CATEGORY = 'Apparition 3D';
 
+// Original factory bytes only. A saved edit, even just a new thumbnail,
+// is a user copy. Keep the originals playable by ID in existing projects.
+const RETIRED_V3 = new Map([
+  ['living-canvas', '1657j6u'],
+  ['baroque-reliquary', '16ziogq'],
+  ['velvet-anemone', 'cjfxtw'],
+]);
+
+export function fingerprint(value: unknown): string {
+  const text = JSON.stringify(value);
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36);
+}
+
 export interface InstalledSystem {
+  retired?: boolean;
   id: string;
   shaderId: string;
   bundle?: ApparitionBundle;
@@ -143,13 +159,16 @@ async function check(stored: StoredBundle): Promise<InstalledSystem> {
   }
   // A layer playing a bundle that now fails keeps its last good kernels in
   // the core, which reports the error; the card shows it here.
-  return { id: stored.id, shaderId, bundle, issues: wgslIssues, def: bundleDef(bundle), graph, thumbnail: stored.files.thumbnail };
+  const original = RETIRED_V3.get(stored.id);
+  const { manifest, graph: source, mesh, field, thumbnail } = stored.files;
+  const retired = !!original && !field && fingerprint([manifest, source, mesh, thumbnail]) === original;
+  return { id: stored.id, shaderId, bundle, retired, issues: wgslIssues, def: bundleDef(bundle), graph, thumbnail };
 }
 
 function publish(list: InstalledSystem[]): void {
   byShaderId.clear();
   for (const s of list) byShaderId.set(s.shaderId, s);
-  apparitionSystems.set([...list].sort((a, b) => (a.bundle?.manifest.label ?? a.id).localeCompare(b.bundle?.manifest.label ?? b.id)));
+  apparitionSystems.set(list.filter(s => !s.retired).sort((a, b) => (a.bundle?.manifest.label ?? a.id).localeCompare(b.bundle?.manifest.label ?? b.id)));
 }
 
 let nudge: (() => void) | null = null;
@@ -169,7 +188,7 @@ export async function refreshApparitionSystems(): Promise<void> {
 export async function reloadApparitionSystem(id: string): Promise<InstalledSystem> {
   const stored = await readBundle(id).catch((err) => ({ id, error: String(err?.message ?? err) }) as StoredBundle);
   const next = await check(stored);
-  const others = get(apparitionSystems).filter((s) => s.id !== id);
+  const others = [...byShaderId.values()].filter((s) => s.id !== id);
   // A folder that is gone (deleted, renamed) leaves the list.
   publish(stored.error && /ENOENT|no such file/i.test(stored.error) ? others : [...others, next]);
   nudge?.();

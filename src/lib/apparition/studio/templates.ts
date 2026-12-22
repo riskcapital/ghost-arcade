@@ -487,6 +487,7 @@ export const FEATURED_VERSIONS: Record<string, number> = {
   ...Object.fromEntries(textiles.map(t => [t.id, 3])),
   'marigold-radio': 4,
   'velvet-leviathan': 4,
+  'soft-signal': 2,
   'lichen-negative': 3, 'white-rot': 3, 'fault-jewel': 4, 'fall-in': 3,
   'nocturne-borough': 2, 'phase-estate': 3, 'coal-bloom': 4, 'verdant-echo': 2, 'black-iris': 2, 'vitreous': 2, 'nerve-garden': 2,
   'split-equinox': 2, 'relay-vault': 2, 'bias-loop': 2, 'tidal-score': 2,
