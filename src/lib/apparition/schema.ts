@@ -398,6 +398,8 @@ export interface StageDecl {
     height?: number;
     target?: [number, number, number];
     lens?: number;
+    sensorWidth?: number;
+    roll?: number;
     focus?: number;
     fStop?: number;
     orbitSpeed?: number;
@@ -439,6 +441,10 @@ export interface StageDecl {
     dispersion?: number;
     vignette?: number;
     shutter?: number;
+    maxCoc?: number;
+    cinematic?: boolean;
+    grain?: number;
+    tone?: 'punchy' | 'base' | 'soft';
     caustics?: 'auto' | 'full' | 'floor' | 'off';
     causticStrength?: number;
     /** Visual Engine v3 lens imperfections, 3D Art Mediums, SSSSS, HRC & NRC. */
@@ -733,7 +739,7 @@ function normalizeStage(
     const c = s.camera;
     out.camera = {};
     const key = (v: unknown) => typeof v === 'string' && v.startsWith('$') && v.length > 1;
-    for (const k of ['orbit', 'distance', 'height', 'lens', 'focus', 'fStop', 'orbitSpeed', 'dolly', 'dollyPeriod', 'drift'] as const) {
+    for (const k of ['orbit', 'distance', 'height', 'lens', 'sensorWidth', 'roll', 'focus', 'fStop', 'orbitSpeed', 'dolly', 'dollyPeriod', 'drift'] as const) {
       if (isNum(c[k]) || isSigRef(c[k])) out.camera[k] = c[k] as number;
       else if (['distance', 'height', 'orbitSpeed', 'dolly', 'drift'].includes(k) && key(c[k])) { refOk(`camera.${k}`, c[k], isNum); out.camera[k] = c[k] as number; }
     }
@@ -830,6 +836,10 @@ function normalizeStage(
       ...(isNum(o.dispersion) ? { dispersion: o.dispersion } : {}),
       ...(isNum(o.vignette) ? { vignette: o.vignette } : {}),
       ...(isNum(o.shutter) ? { shutter: o.shutter } : {}),
+      ...(isNum(o.maxCoc) ? { maxCoc: o.maxCoc } : {}),
+      ...(typeof o.cinematic === 'boolean' ? { cinematic: o.cinematic } : {}),
+      ...(isNum(o.grain) ? { grain: o.grain } : {}),
+      ...(['punchy', 'base', 'soft'].includes(o.tone) ? { tone: o.tone } : {}),
       ...(['auto', 'full', 'floor', 'off'].includes(o.caustics) ? { caustics: o.caustics } : {}),
       ...(isNum(o.causticStrength) ? { causticStrength: o.causticStrength } : {}),
       ...(isNum(o.halation) || isSigRef(o.halation) || (typeof o.halation === 'string' && o.halation.startsWith('$')) ? { halation: o.halation } : {}),

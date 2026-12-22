@@ -28,19 +28,22 @@
   import {
     STAGE_CAMERA_PRESETS,
     STAGE_LIGHTING_PRESETS,
+    STAGE_SENSOR_OPTIONS,
+    aimStageLightInCameraSpace,
     buildLightingPresetParams,
     createDefaultStageLight,
     focusDistanceToStageObject,
     stageEnvironmentOf,
     stageLightSwatch,
     stageLightsOf,
+    transformStageLight,
     type StageEnvironmentConfig,
     type StageLight,
     type StageLightKind,
   } from '../forge/stageLighting';
   import type { LightingRigId } from '../forge/lightingRigs';
   import { ENVIRONMENT_ROOMS } from '../forge/environmentRooms';
-  import { createStageProjector, floorGridSegments, type StageCameraView } from './stageProjection';
+  import { createStageProjector, floorGridSegments, stageCameraBasis, type StageCameraView } from './stageProjection';
   import {
     CREATOR_ART_MEDIUMS,
     CREATOR_FORM_OPTIONS,
@@ -104,6 +107,7 @@
   let selectedItemId = $state<string | null>(untrack(() => scene.items[0]?.id ?? null));
   let selectedLightId = $state<string | null>(untrack(() => scene.lights[0]?.id ?? null));
   let inspectorTab = $state<'item' | 'lighting' | 'camera'>('item');
+  let gizmoMode = $state<'move' | 'rotate' | 'scale'>('move');
   let showGrid = $state(true);
   let showHandles = $state(true);
   let previewHd = $state(true);
@@ -129,16 +133,89 @@
   const publishedCount = $derived(countPublishedControls(scene));
   const otherItems = $derived(scene.items.filter((it) => it.enabled && it.id !== selectedItem?.id));
 
-  // Compile CreatorScene -> ApparitionGraph -> native Metal scene JSON live
-  const compiledGraph = $derived(compileCreatorToGraph(scene));
+  // Structural fingerprint excludes continuous camera/optics scrubbing so orbiting
+  // or adjusting exposure/lens/focus NEVER triggers a full WGSL recompile or freezes motion.
+  const structuralKey = $derived(
+    JSON.stringify({
+      items: scene.items,
+      lights: scene.lights,
+      environment: scene.environment,
+      artMedium: scene.artMedium,
+      artMediumStrength: scene.artMediumStrength,
+      furEnabled: scene.furEnabled,
+      furLength: scene.furLength,
+      furSway: scene.furSway,
+      mirrorFloor: scene.optics.mirrorFloor,
+      mirrorCeiling: scene.optics.mirrorCeiling,
+      caustics: scene.optics.caustics,
+      haze: scene.optics.haze,
+      postFx: scene.optics.postFx,
+      postFxMix: scene.optics.postFxMix,
+      publishedGlobal: scene.publishedGlobal,
+    }),
+  );
+  const compiledGraph = $derived.by(() => {
+    void structuralKey;
+    return compileCreatorToGraph(untrack(() => scene));
+  });
   const compiledResult = $derived(compileGraph(compiledGraph));
-  const liveSceneJson = $derived.by(() => {
-    if (!compiledResult.bundle) return '';
+  const baseNativeScene = $derived.by(() => {
+    if (!compiledResult.bundle) return null;
     try {
-      return JSON.stringify(apparitionParams(compiledResult.bundle, {}));
+      return apparitionParams(compiledResult.bundle, {}) as { forge?: Record<string, any> };
     } catch {
-      return '';
+      return null;
     }
+  });
+  // Live native scene sent via Monitor's `liveScene` callback on the SAME revision
+  // so every object keeps animating smoothly while you orbit the camera or drag gizmos!
+  const liveSceneObj = $derived.by(() => {
+    if (!baseNativeScene?.forge) return undefined;
+    const cam = scene.camera;
+    const opt = scene.optics;
+    const target: [number, number, number] = [cam.targetX ?? 0, cam.targetY ?? 0.94, cam.targetZ ?? 0];
+    const orbit = cam.orbit ?? 0.28;
+    const dist = cam.distance ?? 4.2;
+    const height = cam.height ?? 0.55;
+    const hasMotion = Boolean(cam.orbitSpeed || cam.dolly || cam.drift);
+    const prevCam = (baseNativeScene.forge.camera ?? {}) as Record<string, any>;
+    const prevOpt = (baseNativeScene.forge.optics ?? {}) as Record<string, any>;
+    return {
+      ...baseNativeScene,
+      forge: {
+        ...baseNativeScene.forge,
+        camera: {
+          ...prevCam,
+          position: [target[0] + dist * Math.sin(orbit), target[1] + height, target[2] + dist * Math.cos(orbit)],
+          target,
+          roll: cam.roll ?? 0,
+          focalLength: cam.lens ?? 42,
+          sensorWidth: cam.sensorWidth ?? 36,
+          fStop: cam.fStop ?? 3.2,
+          focusDistance: cam.autoFocus ? dist : (cam.focus ?? dist),
+          ...(hasMotion
+            ? { motion: { orbit: cam.orbitSpeed ?? 0, dolly: cam.dolly ?? 0, period: cam.dollyPeriod ?? 24, drift: cam.drift ?? 0 } }
+            : { motion: undefined }),
+        },
+        optics: {
+          ...prevOpt,
+          bloom: opt.bloom,
+          exposure: opt.exposure,
+          halation: opt.halation,
+          starburst: opt.starburst,
+          catsEye: opt.catsEye,
+          denoise: opt.denoise ?? 0.42,
+          streak: opt.streak,
+          dispersion: opt.dispersion,
+          vignette: opt.vignette,
+          shutter: cam.shutter ?? 0,
+          maxCoc: cam.maxCoc ?? 24,
+          cinematic: !!opt.cinematic,
+          grain: opt.grain ?? 0,
+          tone: opt.tone ?? 'punchy',
+        },
+      },
+    };
   });
 
   const camView = $derived<StageCameraView>({
@@ -151,8 +228,58 @@
     focalLengthMm: scene.camera.lens,
     rollDeg: scene.camera.roll,
   });
+  const camBasis = $derived(stageCameraBasis(camView));
   const projector = $derived(createStageProjector(camView, Math.max(1, vpWidth), Math.max(1, vpHeight)));
   const gridSegs = floorGridSegments(4, 1);
+
+  // Active 3D gizmo anchor in world space & screen space
+  const gizmoWorldPos = $derived.by<[number, number, number] | null>(() => {
+    if (selectedTarget === 'item' && selectedItem && selectedItem.enabled) {
+      return [selectedItem.position[0], selectedItem.position[1] + 0.94, selectedItem.position[2]];
+    }
+    if (selectedTarget === 'light' && selectedLight) {
+      return selectedLight.position;
+    }
+    if (selectedTarget === 'camera') {
+      return [scene.camera.targetX, scene.camera.targetY, scene.camera.targetZ];
+    }
+    return null;
+  });
+
+  const gizmoGeo = $derived.by(() => {
+    if (!gizmoWorldPos) return null;
+    const o = projector.project(gizmoWorldPos);
+    if (!o.visible) return null;
+    const armLen = Math.max(0.35, Math.min(1.4, o.depth * 0.16));
+    const px = projector.project([gizmoWorldPos[0] + armLen, gizmoWorldPos[1], gizmoWorldPos[2]]);
+    const py = projector.project([gizmoWorldPos[0], gizmoWorldPos[1] + armLen, gizmoWorldPos[2]]);
+    const pz = projector.project([gizmoWorldPos[0], gizmoWorldPos[1], gizmoWorldPos[2] + armLen]);
+    const ringPts = (axis: 'x' | 'y' | 'z') => {
+      const r = armLen * 0.88;
+      const pts: string[] = [];
+      for (let i = 0; i <= 32; i++) {
+        const a = (i / 32) * Math.PI * 2;
+        const ca = Math.cos(a) * r;
+        const sa = Math.sin(a) * r;
+        const wp: [number, number, number] =
+          axis === 'x' ? [gizmoWorldPos[0], gizmoWorldPos[1] + ca, gizmoWorldPos[2] + sa]
+            : axis === 'y' ? [gizmoWorldPos[0] + ca, gizmoWorldPos[1], gizmoWorldPos[2] + sa]
+            : [gizmoWorldPos[0] + ca, gizmoWorldPos[1] + sa, gizmoWorldPos[2]];
+        const pr = projector.project(wp);
+        pts.push(`${pr.x.toFixed(1)},${pr.y.toFixed(1)}`);
+      }
+      return pts.join(' ');
+    };
+    return {
+      o,
+      x: px,
+      y: py,
+      z: pz,
+      ringX: ringPts('x'),
+      ringY: ringPts('y'),
+      ringZ: ringPts('z'),
+    };
+  });
 
   $effect(() => {
     if (!vpEl) return;
@@ -355,27 +482,96 @@
     if (selectedLightId === id) selectedLightId = next[0]?.id ?? null;
   }
 
-  // ── Viewport camera orbit / zoom + item drag ───────────────────────────
+  // ── Viewport camera orbit / pan / zoom + 3D Move/Rotate/Scale gizmo ────
+  type GizmoAxis = 'x' | 'y' | 'z' | 'free';
   let dragState:
     | { mode: 'orbit'; pointerId: number; x: number; y: number; orbit: number; height: number }
-    | { mode: 'moveItem'; pointerId: number; x: number; y: number; id: string; startPos: [number, number, number] }
-    | { mode: 'moveLight'; pointerId: number; x: number; y: number; id: string; startPos: [number, number, number] }
+    | { mode: 'pan'; pointerId: number; x: number; y: number; target: [number, number, number]; basis: ReturnType<typeof stageCameraBasis> }
+    | { mode: 'moveItem'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startPos: [number, number, number]; axisDir2D?: [number, number] }
+    | { mode: 'rotateItem'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startTurn: number; startPitch: number; startRoll: number }
+    | { mode: 'scaleItem'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startScale: number }
+    | { mode: 'moveLight'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startLight: StageLight; axisDir2D?: [number, number] }
+    | { mode: 'rotateLight'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startLight: StageLight; basis: ReturnType<typeof stageCameraBasis> }
+    | { mode: 'scaleLight'; pointerId: number; x: number; y: number; id: string; startLight: StageLight }
+    | { mode: 'moveCam'; axis: GizmoAxis; pointerId: number; x: number; y: number; startCam: typeof scene.camera; basis: ReturnType<typeof stageCameraBasis> }
+    | { mode: 'rotateCam'; axis: GizmoAxis; pointerId: number; x: number; y: number; startCam: typeof scene.camera }
+    | { mode: 'scaleCam'; pointerId: number; x: number; y: number; startLens: number }
     | null = null;
 
-  function onVpDown(e: PointerEvent) {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    dragState = {
-      mode: 'orbit',
-      pointerId: e.pointerId,
-      x: e.clientX,
-      y: e.clientY,
-      orbit: scene.camera.orbit,
-      height: scene.camera.height,
-    };
+  function beginWindowDrag() {
     window.addEventListener('pointermove', onVpMove, { passive: false });
     window.addEventListener('pointerup', onVpUp, { once: true });
     window.addEventListener('pointercancel', onVpUp, { once: true });
+  }
+
+  function axisScreenDir(axis: 'x' | 'y' | 'z'): [number, number] {
+    if (!gizmoGeo) return axis === 'y' ? [0, -1] : [1, 0];
+    const tip = axis === 'x' ? gizmoGeo.x : axis === 'y' ? gizmoGeo.y : gizmoGeo.z;
+    const dx = tip.x - gizmoGeo.o.x;
+    const dy = tip.y - gizmoGeo.o.y;
+    const len = Math.hypot(dx, dy);
+    return len > 1e-3 ? [dx / len, dy / len] : (axis === 'y' ? [0, -1] : [1, 0]);
+  }
+
+  function onVpDown(e: PointerEvent) {
+    if (e.button !== 0 && e.button !== 1) return;
+    e.preventDefault();
+    if (e.shiftKey || e.button === 1) {
+      dragState = {
+        mode: 'pan',
+        pointerId: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        target: [scene.camera.targetX, scene.camera.targetY, scene.camera.targetZ],
+        basis: camBasis,
+      };
+    } else {
+      dragState = {
+        mode: 'orbit',
+        pointerId: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        orbit: scene.camera.orbit,
+        height: scene.camera.height,
+      };
+    }
+    beginWindowDrag();
+  }
+
+  function startGizmoDrag(axis: GizmoAxis, e: PointerEvent) {
+    e.stopPropagation();
+    e.preventDefault();
+    const axisDir2D = axis === 'free' ? undefined : axisScreenDir(axis);
+    if (selectedTarget === 'item' && selectedItem) {
+      if (gizmoMode === 'move') {
+        dragState = { mode: 'moveItem', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: selectedItem.id, startPos: [...selectedItem.position], axisDir2D };
+      } else if (gizmoMode === 'rotate') {
+        dragState = { mode: 'rotateItem', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: selectedItem.id, startTurn: selectedItem.turn, startPitch: selectedItem.pitch, startRoll: selectedItem.roll };
+      } else {
+        dragState = { mode: 'scaleItem', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: selectedItem.id, startScale: selectedItem.scale };
+      }
+      beginWindowDrag();
+    } else if (selectedTarget === 'light' && selectedLight) {
+      const snap: StageLight = JSON.parse(JSON.stringify(selectedLight));
+      if (gizmoMode === 'move') {
+        dragState = { mode: 'moveLight', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: selectedLight.id, startLight: snap, axisDir2D };
+      } else if (gizmoMode === 'rotate') {
+        dragState = { mode: 'rotateLight', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: selectedLight.id, startLight: snap, basis: camBasis };
+      } else {
+        dragState = { mode: 'scaleLight', pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: selectedLight.id, startLight: snap };
+      }
+      beginWindowDrag();
+    } else if (selectedTarget === 'camera') {
+      const startCam = { ...scene.camera };
+      if (gizmoMode === 'move') {
+        dragState = { mode: 'moveCam', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, startCam, basis: camBasis };
+      } else if (gizmoMode === 'rotate') {
+        dragState = { mode: 'rotateCam', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, startCam };
+      } else {
+        dragState = { mode: 'scaleCam', pointerId: e.pointerId, x: e.clientX, y: e.clientY, startLens: scene.camera.lens };
+      }
+      beginWindowDrag();
+    }
   }
 
   function startDragItem(item: CreatorItem, e: PointerEvent) {
@@ -383,17 +579,14 @@
     selectedItemId = item.id;
     selectedTarget = 'item';
     inspectorTab = 'item';
-    dragState = {
-      mode: 'moveItem',
-      pointerId: e.pointerId,
-      x: e.clientX,
-      y: e.clientY,
-      id: item.id,
-      startPos: [...item.position],
-    };
-    window.addEventListener('pointermove', onVpMove, { passive: false });
-    window.addEventListener('pointerup', onVpUp, { once: true });
-    window.addEventListener('pointercancel', onVpUp, { once: true });
+    if (gizmoMode === 'rotate') {
+      dragState = { mode: 'rotateItem', axis: 'free', pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: item.id, startTurn: item.turn, startPitch: item.pitch, startRoll: item.roll };
+    } else if (gizmoMode === 'scale') {
+      dragState = { mode: 'scaleItem', axis: 'free', pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: item.id, startScale: item.scale };
+    } else {
+      dragState = { mode: 'moveItem', axis: 'free', pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: item.id, startPos: [...item.position] };
+    }
+    beginWindowDrag();
   }
 
   function startDragLight(light: StageLight, e: PointerEvent) {
@@ -401,17 +594,49 @@
     selectedLightId = light.id;
     selectedTarget = 'light';
     inspectorTab = 'lighting';
-    dragState = {
-      mode: 'moveLight',
-      pointerId: e.pointerId,
-      x: e.clientX,
-      y: e.clientY,
-      id: light.id,
-      startPos: [...light.position],
+    const snap: StageLight = JSON.parse(JSON.stringify(light));
+    if (gizmoMode === 'rotate') {
+      dragState = { mode: 'rotateLight', axis: 'free', pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: light.id, startLight: snap, basis: camBasis };
+    } else if (gizmoMode === 'scale') {
+      dragState = { mode: 'scaleLight', pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: light.id, startLight: snap };
+    } else {
+      dragState = { mode: 'moveLight', axis: 'free', pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: light.id, startLight: snap };
+    }
+    beginWindowDrag();
+  }
+
+  function resetSelectedTransform() {
+    if (selectedTarget === 'item' && selectedItem) {
+      patchItem(selectedItem.id, { position: [0, 0, 0], turn: 0, pitch: 0, roll: 0, scale: 1 });
+      statusMsg = `Reset transform on "${selectedItem.label}"`;
+    } else if (selectedTarget === 'light' && selectedLight) {
+      patchLight(selectedLight.id, { position: [-2.2, 3.8, 2.2], target: [0, 1, 0], roll: 0 });
+      statusMsg = `Reset "${selectedLight.label}"`;
+    } else {
+      applyCameraViewpoint('hero');
+      statusMsg = 'Reset scene camera';
+    }
+  }
+
+  function applyCameraViewpoint(view: 'hero' | 'front' | 'side' | 'top' | 'low') {
+    const views = {
+      hero: { orbit: 0.32, distance: 4.2, height: 0.55, targetX: 0, targetY: 0.94, targetZ: 0, roll: 0 },
+      front: { orbit: 0, distance: 4.0, height: 0.0, targetX: 0, targetY: 0.94, targetZ: 0, roll: 0 },
+      side: { orbit: 1.57, distance: 4.2, height: 0.15, targetX: 0, targetY: 0.94, targetZ: 0, roll: 0 },
+      top: { orbit: 0.0, distance: 3.4, height: 3.6, targetX: 0, targetY: 0.85, targetZ: 0, roll: 0 },
+      low: { orbit: 0.25, distance: 4.2, height: -0.75, targetX: 0, targetY: 1.15, targetZ: 0, roll: 0 },
     };
-    window.addEventListener('pointermove', onVpMove, { passive: false });
-    window.addEventListener('pointerup', onVpUp, { once: true });
-    window.addEventListener('pointercancel', onVpUp, { once: true });
+    scene = { ...scene, camera: { ...scene.camera, ...views[view] } };
+  }
+
+  function onCreatorKeyDown(e: KeyboardEvent) {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === 'w') { gizmoMode = 'move'; }
+    else if (k === 'e') { gizmoMode = 'rotate'; }
+    else if (k === 's') { gizmoMode = 'scale'; }
+    else if (k === 'f') { e.preventDefault(); resetSelectedTransform(); }
   }
 
   function onVpMove(e: PointerEvent) {
@@ -419,27 +644,144 @@
     e.preventDefault();
     const dx = e.clientX - dragState.x;
     const dy = e.clientY - dragState.y;
+    const worldScale = Math.max(0.004, scene.camera.distance / Math.max(300, vpHeight));
+    const wrap180 = (deg: number) => Math.round((((deg + 180) % 360) + 360) % 360 - 180);
+
     if (dragState.mode === 'orbit') {
       const raw = dragState.orbit - dx * 0.007;
       const wrapped = ((((raw + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
-      const h = Math.max(-2, Math.min(4, dragState.height + dy * 0.012));
+      const h = Math.max(-2.5, Math.min(5, dragState.height + dy * 0.012));
       scene = {
         ...scene,
         camera: { ...scene.camera, orbit: Number(wrapped.toFixed(3)), height: Number(h.toFixed(3)) },
       };
+    } else if (dragState.mode === 'pan') {
+      const b = dragState.basis;
+      const s = worldScale * 0.9;
+      const tx = Math.max(-6, Math.min(6, dragState.target[0] - dx * s * b.right[0] + dy * s * b.up[0]));
+      const ty = Math.max(-2, Math.min(5, dragState.target[1] - dx * s * b.right[1] + dy * s * b.up[1]));
+      const tz = Math.max(-6, Math.min(6, dragState.target[2] - dx * s * b.right[2] + dy * s * b.up[2]));
+      scene = {
+        ...scene,
+        camera: { ...scene.camera, targetX: Number(tx.toFixed(2)), targetY: Number(ty.toFixed(2)), targetZ: Number(tz.toFixed(2)) },
+      };
     } else if (dragState.mode === 'moveItem') {
-      const cos = Math.cos(scene.camera.orbit);
-      const sin = Math.sin(scene.camera.orbit);
-      const scale = Math.max(0.004, scene.camera.distance / Math.max(300, vpHeight));
-      const nx = Math.max(-5, Math.min(5, dragState.startPos[0] + dx * scale * cos));
-      const ny = Math.max(-2, Math.min(4, dragState.startPos[1] - dy * scale));
-      const nz = Math.max(-5, Math.min(5, dragState.startPos[2] - dx * scale * sin));
-      patchItem(dragState.id, { position: [Number(nx.toFixed(2)), Number(ny.toFixed(2)), Number(nz.toFixed(2))] });
+      let [nx, ny, nz] = dragState.startPos;
+      if (dragState.axis === 'free') {
+        const b = camBasis;
+        nx += (dx * b.right[0] - dy * b.up[0]) * worldScale;
+        ny += (dx * b.right[1] - dy * b.up[1]) * worldScale;
+        nz += (dx * b.right[2] - dy * b.up[2]) * worldScale;
+      } else {
+        const dir = dragState.axisDir2D ?? [1, 0];
+        const proj = (dx * dir[0] + dy * dir[1]) * worldScale;
+        if (dragState.axis === 'x') nx += proj;
+        else if (dragState.axis === 'y') ny += proj;
+        else nz += proj;
+      }
+      patchItem(dragState.id, {
+        position: [
+          Number(Math.max(-5, Math.min(5, nx)).toFixed(2)),
+          Number(Math.max(-2, Math.min(4, ny)).toFixed(2)),
+          Number(Math.max(-5, Math.min(5, nz)).toFixed(2)),
+        ],
+      });
+    } else if (dragState.mode === 'rotateItem') {
+      const dDeg = dx * 0.65;
+      const dVert = -dy * 0.65;
+      if (dragState.axis === 'x') {
+        patchItem(dragState.id, { pitch: Math.max(-90, Math.min(90, Math.round(dragState.startPitch + dVert))) });
+      } else if (dragState.axis === 'y') {
+        patchItem(dragState.id, { turn: wrap180(dragState.startTurn + dDeg) });
+      } else if (dragState.axis === 'z') {
+        patchItem(dragState.id, { roll: wrap180(dragState.startRoll + dDeg) });
+      } else {
+        patchItem(dragState.id, {
+          turn: wrap180(dragState.startTurn + dDeg),
+          pitch: Math.max(-90, Math.min(90, Math.round(dragState.startPitch + dVert))),
+        });
+      }
+    } else if (dragState.mode === 'scaleItem') {
+      const delta = (dx - dy) * 0.005;
+      const next = Math.max(0.15, Math.min(4, dragState.startScale * Math.exp(delta)));
+      patchItem(dragState.id, { scale: Number(next.toFixed(2)) });
     } else if (dragState.mode === 'moveLight') {
-      const scale = Math.max(0.005, scene.camera.distance / Math.max(300, vpHeight));
-      const nx = Math.max(-10, Math.min(10, dragState.startPos[0] + dx * scale));
-      const ny = Math.max(-1, Math.min(10, dragState.startPos[1] - dy * scale));
-      patchLight(dragState.id, { position: [Number(nx.toFixed(2)), Number(ny.toFixed(2)), dragState.startPos[2]] });
+      let [nx, ny, nz] = dragState.startLight.position;
+      if (dragState.axis === 'free') {
+        const b = camBasis;
+        nx += (dx * b.right[0] - dy * b.up[0]) * worldScale * 1.15;
+        ny += (dx * b.right[1] - dy * b.up[1]) * worldScale * 1.15;
+        nz += (dx * b.right[2] - dy * b.up[2]) * worldScale * 1.15;
+      } else {
+        const dir = dragState.axisDir2D ?? [1, 0];
+        const proj = (dx * dir[0] + dy * dir[1]) * worldScale * 1.15;
+        if (dragState.axis === 'x') nx += proj;
+        else if (dragState.axis === 'y') ny += proj;
+        else nz += proj;
+      }
+      const nextL = transformStageLight(dragState.startLight, {
+        position: [
+          Number(Math.max(-10, Math.min(10, nx)).toFixed(2)),
+          Number(Math.max(-1, Math.min(10, ny)).toFixed(2)),
+          Number(Math.max(-10, Math.min(10, nz)).toFixed(2)),
+        ],
+      });
+      patchLight(dragState.id, nextL);
+    } else if (dragState.mode === 'rotateLight') {
+      const nextL = aimStageLightInCameraSpace(dragState.startLight, dragState.basis, {
+        rightRad: dragState.axis === 'z' ? 0 : dx * 0.008,
+        downRad: dragState.axis === 'z' ? 0 : dy * 0.008,
+        rollDeltaDeg: dragState.axis === 'z' ? dx * 0.65 : 0,
+      });
+      patchLight(dragState.id, nextL);
+    } else if (dragState.mode === 'scaleLight') {
+      const factor = Math.exp((dx - dy) * 0.005);
+      const nextL = transformStageLight(dragState.startLight, { scaleUniform: factor });
+      patchLight(dragState.id, nextL);
+    } else if (dragState.mode === 'moveCam') {
+      const b = dragState.basis;
+      const s = worldScale;
+      let tx = dragState.startCam.targetX;
+      let ty = dragState.startCam.targetY;
+      let tz = dragState.startCam.targetZ;
+      let dist = dragState.startCam.distance;
+      if (dragState.axis === 'x') tx += dx * s * b.right[0];
+      else if (dragState.axis === 'y') ty -= dy * s;
+      else if (dragState.axis === 'z') dist = Math.max(1.2, Math.min(12, dist + dy * s * 1.4));
+      else {
+        tx += (dx * b.right[0] - dy * b.up[0]) * s;
+        ty += (dx * b.right[1] - dy * b.up[1]) * s;
+        tz += (dx * b.right[2] - dy * b.up[2]) * s;
+      }
+      scene = {
+        ...scene,
+        camera: {
+          ...scene.camera,
+          targetX: Number(Math.max(-6, Math.min(6, tx)).toFixed(2)),
+          targetY: Number(Math.max(-2, Math.min(5, ty)).toFixed(2)),
+          targetZ: Number(Math.max(-6, Math.min(6, tz)).toFixed(2)),
+          distance: Number(dist.toFixed(2)),
+        },
+      };
+    } else if (dragState.mode === 'rotateCam') {
+      const raw = dragState.startCam.orbit - dx * 0.007;
+      const wrapped = ((((raw + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
+      const h = Math.max(-2.5, Math.min(5, dragState.startCam.height + dy * 0.012));
+      const roll = dragState.axis === 'z'
+        ? Math.max(-45, Math.min(45, Math.round(dragState.startCam.roll + dx * 0.35)))
+        : dragState.startCam.roll;
+      scene = {
+        ...scene,
+        camera: {
+          ...scene.camera,
+          orbit: dragState.axis === 'z' ? dragState.startCam.orbit : Number(wrapped.toFixed(3)),
+          height: dragState.axis === 'z' ? dragState.startCam.height : Number(h.toFixed(3)),
+          roll,
+        },
+      };
+    } else if (dragState.mode === 'scaleCam') {
+      const nextLens = Math.round(Math.max(18, Math.min(135, dragState.startLens * Math.exp((dx - dy) * 0.004))));
+      scene = { ...scene, camera: { ...scene.camera, lens: nextLens } };
     }
   }
 
@@ -469,8 +811,9 @@
     statusMsg = 'Compiling & installing Specter…';
     try {
       const id = freeId(scene.name || 'custom-specter', takenIds());
+      const freshGraph = compileCreatorToGraph(scene);
       const graphWithControls = autoControls({
-        ...compiledGraph,
+        ...freshGraph,
         id,
         label: scene.name.trim() || 'Custom Specter',
         creatorScene: JSON.parse(JSON.stringify(scene)),
@@ -508,7 +851,7 @@
   }
 
   function openInNodeEditor() {
-    const g = autoControls(compiledGraph);
+    const g = autoControls(compileCreatorToGraph(scene));
     if (onOpenInNodes) {
       onOpenInNodes(g);
     } else {
@@ -526,6 +869,8 @@
   const interactionTag = (it: CreatorItem) =>
     it.interaction === 'repel' ? '⇄' : it.interaction === 'surface' ? '⤓' : it.interaction === 'collide' ? '◈' : it.interaction === 'attract' ? '◎' : '';
 </script>
+
+<svelte:window onkeydown={onCreatorKeyDown} />
 
 <input
   bind:this={modelInputEl}
@@ -839,10 +1184,72 @@
             chromeless
             width={previewHd ? 1280 : 640}
             height={previewHd ? 720 : 360}
-            scene={liveSceneJson}
+            scene={baseNativeScene ? 'creator-live' : ''}
+            liveScene={() => liveSceneObj}
             label={scene.name || '3D Specter'}
             onframe={(jpeg) => { latestThumb = jpeg; }}
           />
+        </div>
+
+        <!-- Floating 3D Gizmo Toolbar (Target selectors + Move W / Rotate E / Scale S / Reset F) -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="gizmo-bar" onpointerdown={(e) => e.stopPropagation()}>
+          <select
+            class="gz-select"
+            class:active={selectedTarget === 'item'}
+            aria-label="Select item for 3D gizmo"
+            value={selectedTarget === 'item' ? (selectedItem?.id ?? '') : ''}
+            onchange={(e) => {
+              const id = e.currentTarget.value;
+              if (id) { selectedItemId = id; selectedTarget = 'item'; inspectorTab = 'item'; }
+            }}
+          >
+            <option value="" disabled>Items ({scene.items.length})</option>
+            {#each scene.items as it, idx (it.id)}
+              <option value={it.id}>{idx + 1}. {it.label}</option>
+            {/each}
+          </select>
+          <select
+            class="gz-select"
+            class:active={selectedTarget === 'light'}
+            aria-label="Select light for 3D gizmo"
+            value={selectedTarget === 'light' ? (selectedLight?.id ?? '') : ''}
+            onchange={(e) => {
+              const id = e.currentTarget.value;
+              if (id) { selectedLightId = id; selectedTarget = 'light'; inspectorTab = 'lighting'; }
+            }}
+          >
+            <option value="" disabled>Lights ({scene.lights.length})</option>
+            {#each scene.lights as l (l.id)}
+              <option value={l.id}>{l.label}</option>
+            {/each}
+          </select>
+          <button
+            class="gz-btn"
+            class:on={selectedTarget === 'camera'}
+            onclick={() => { selectedTarget = 'camera'; inspectorTab = 'camera'; }}
+            title="Select Scene Camera for 3D gizmo"
+          >
+            <svg class="ga-ic" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8z"/><path d="M16 10l5-3v10l-5-3"/></svg>
+            Cam
+          </button>
+          <span class="gz-sep"></span>
+          <button class="gz-btn" class:on={gizmoMode === 'move'} onclick={() => (gizmoMode = 'move')} title="Move (W)">
+            <svg class="ga-ic" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>
+            Move <kbd>W</kbd>
+          </button>
+          <button class="gz-btn" class:on={gizmoMode === 'rotate'} onclick={() => (gizmoMode = 'rotate')} title="Rotate (E)">
+            <svg class="ga-ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3.2-6.9"/><path d="M21 3v6h-6"/></svg>
+            Rotate <kbd>E</kbd>
+          </button>
+          <button class="gz-btn" class:on={gizmoMode === 'scale'} onclick={() => (gizmoMode = 'scale')} title="Scale (S)">
+            <svg class="ga-ic" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+            Scale <kbd>S</kbd>
+          </button>
+          <button class="gz-btn" onclick={resetSelectedTransform} title="Reset selected transform (F)">
+            <svg class="ga-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+            <kbd>F</kbd>
+          </button>
         </div>
 
         <svg class="vp-overlay" viewBox="0 0 {vpWidth} {vpHeight}" width={vpWidth} height={vpHeight}>
@@ -895,6 +1302,95 @@
                 {/if}
               {/if}
             {/each}
+
+            {#if gizmoGeo}
+              <g class="gizmo-3d">
+                {#if gizmoMode === 'move'}
+                  {#if gizmoGeo.x.visible}
+                    <g class="gz-axis ax-x" onpointerdown={(e) => startGizmoDrag('x', e)}>
+                      <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.x.x} y2={gizmoGeo.x.y} />
+                      <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.x.x} y2={gizmoGeo.x.y} />
+                      <circle cx={gizmoGeo.x.x} cy={gizmoGeo.x.y} r="5.5" />
+                      <text x={gizmoGeo.x.x + 8} y={gizmoGeo.x.y + 3}>X</text>
+                    </g>
+                  {/if}
+                  {#if gizmoGeo.y.visible}
+                    <g class="gz-axis ax-y" onpointerdown={(e) => startGizmoDrag('y', e)}>
+                      <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.y.x} y2={gizmoGeo.y.y} />
+                      <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.y.x} y2={gizmoGeo.y.y} />
+                      <circle cx={gizmoGeo.y.x} cy={gizmoGeo.y.y} r="5.5" />
+                      <text x={gizmoGeo.y.x + 8} y={gizmoGeo.y.y + 3}>Y</text>
+                    </g>
+                  {/if}
+                  {#if gizmoGeo.z.visible}
+                    <g class="gz-axis ax-z" onpointerdown={(e) => startGizmoDrag('z', e)}>
+                      <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.z.x} y2={gizmoGeo.z.y} />
+                      <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.z.x} y2={gizmoGeo.z.y} />
+                      <circle cx={gizmoGeo.z.x} cy={gizmoGeo.z.y} r="5.5" />
+                      <text x={gizmoGeo.z.x + 8} y={gizmoGeo.z.y + 3}>Z</text>
+                    </g>
+                  {/if}
+                  <rect
+                    class="gz-center"
+                    x={gizmoGeo.o.x - 7}
+                    y={gizmoGeo.o.y - 7}
+                    width="14"
+                    height="14"
+                    rx="2"
+                    onpointerdown={(e) => startGizmoDrag('free', e)}
+                  />
+                {:else if gizmoMode === 'rotate'}
+                  <g class="gz-ring ax-x" onpointerdown={(e) => startGizmoDrag('x', e)}>
+                    <polyline class="hit" points={gizmoGeo.ringX} />
+                    <polyline class="vis" points={gizmoGeo.ringX} />
+                  </g>
+                  <g class="gz-ring ax-y" onpointerdown={(e) => startGizmoDrag('y', e)}>
+                    <polyline class="hit" points={gizmoGeo.ringY} />
+                    <polyline class="vis" points={gizmoGeo.ringY} />
+                  </g>
+                  <g class="gz-ring ax-z" onpointerdown={(e) => startGizmoDrag('z', e)}>
+                    <polyline class="hit" points={gizmoGeo.ringZ} />
+                    <polyline class="vis" points={gizmoGeo.ringZ} />
+                  </g>
+                  <circle
+                    class="gz-free-ring"
+                    cx={gizmoGeo.o.x}
+                    cy={gizmoGeo.o.y}
+                    r="16"
+                    onpointerdown={(e) => startGizmoDrag('free', e)}
+                  />
+                {:else}
+                  {#if gizmoGeo.x.visible}
+                    <g class="gz-axis ax-x" onpointerdown={(e) => startGizmoDrag('x', e)}>
+                      <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.x.x} y2={gizmoGeo.x.y} />
+                      <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.x.x} y2={gizmoGeo.x.y} />
+                      <rect x={gizmoGeo.x.x - 5} y={gizmoGeo.x.y - 5} width="10" height="10" rx="1.5" />
+                    </g>
+                  {/if}
+                  {#if gizmoGeo.y.visible}
+                    <g class="gz-axis ax-y" onpointerdown={(e) => startGizmoDrag('y', e)}>
+                      <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.y.x} y2={gizmoGeo.y.y} />
+                      <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.y.x} y2={gizmoGeo.y.y} />
+                      <rect x={gizmoGeo.y.x - 5} y={gizmoGeo.y.y - 5} width="10" height="10" rx="1.5" />
+                    </g>
+                  {/if}
+                  {#if gizmoGeo.z.visible}
+                    <g class="gz-axis ax-z" onpointerdown={(e) => startGizmoDrag('z', e)}>
+                      <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.z.x} y2={gizmoGeo.z.y} />
+                      <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.z.x} y2={gizmoGeo.z.y} />
+                      <rect x={gizmoGeo.z.x - 5} y={gizmoGeo.z.y - 5} width="10" height="10" rx="1.5" />
+                    </g>
+                  {/if}
+                  <circle
+                    class="gz-free-ring"
+                    cx={gizmoGeo.o.x}
+                    cy={gizmoGeo.o.y}
+                    r="26"
+                    onpointerdown={(e) => startGizmoDrag('free', e)}
+                  />
+                {/if}
+              </g>
+            {/if}
           {/if}
         </svg>
 
@@ -904,8 +1400,8 @@
       </div>
 
       <footer class="c-hud">
-        <span>Drag background: Orbit camera · Scroll: Zoom · Drag any 3D handle to move in space · Check ✓ on any param to expose it on the saved Specter</span>
-        <span class="mono">{scene.camera.lens}mm · f/{scene.camera.fStop.toFixed(1)} · {scene.camera.distance.toFixed(1)}m</span>
+        <span>Drag: Orbit · Shift+Drag: Pan · Scroll: Zoom · W Move · E Rotate · S Scale · F Reset</span>
+        <span class="mono">{scene.camera.lens}mm ({scene.camera.sensorWidth ?? 36}mm) · f/{scene.camera.fStop.toFixed(1)} · {scene.camera.distance.toFixed(1)}m</span>
       </footer>
     </main>
 
@@ -1310,8 +1806,18 @@
               <div class="item-row" class:selected={selectedLight?.id === l.id}>
                 <span class="light-sw" style="background: {stageLightSwatch(l)};"></span>
                 <button class="item-pick" onclick={() => { selectedLightId = l.id; selectedTarget = 'light'; }}>{l.label}</button>
-                <button class="icon-btn" onclick={() => patchLight(l.id, { enabled: !l.enabled })}>{l.enabled ? '👁' : '–'}</button>
-                <button class="icon-btn danger" onclick={() => removeLight(l.id)}>✕</button>
+                <button class="icon-btn" title={l.enabled ? 'Hide light' : 'Show light'} onclick={() => patchLight(l.id, { enabled: !l.enabled })}>
+                  <svg class="ga-ic" viewBox="0 0 24 24">
+                    {#if l.enabled}
+                      <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.8"/>
+                    {:else}
+                      <path d="M3 3l18 18M6.5 6.8C4.3 8.3 2.5 12 2.5 12s3.5 6 9.5 6"/>
+                    {/if}
+                  </svg>
+                </button>
+                <button class="icon-btn danger" title="Remove light" onclick={() => removeLight(l.id)}>
+                  <svg class="ga-ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
               </div>
             {/each}
             {#if selectedLight}
@@ -1388,34 +1894,90 @@
           </section>
         {:else}
           <section class="card">
-            <div class="card-head"><span class="card-title">CINEMA CAMERA &amp; FOCUS</span></div>
+            <div class="card-head">
+              <span class="card-title">
+                <svg class="ga-ic" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8z"/><path d="M16 10l5-3v10l-5-3"/></svg>
+                SCENE CAMERA VIEWPOINTS
+              </span>
+              <button class="mini-btn" onclick={() => applyCameraViewpoint('hero')}>Reset</button>
+            </div>
             <div class="chip-grid">
-              {#each STAGE_CAMERA_PRESETS.slice(0, 6) as p (p.id)}
+              <button class="add-chip" onclick={() => applyCameraViewpoint('hero')}>3/4 Hero</button>
+              <button class="add-chip" onclick={() => applyCameraViewpoint('front')}>Front</button>
+              <button class="add-chip" onclick={() => applyCameraViewpoint('side')}>Side</button>
+              <button class="add-chip" onclick={() => applyCameraViewpoint('top')}>Top</button>
+              <button class="add-chip" onclick={() => applyCameraViewpoint('low')}>Low Angle</button>
+            </div>
+            <div class="card-sub">CINEMA CAMERA PRESETS</div>
+            <div class="chip-grid">
+              {#each STAGE_CAMERA_PRESETS as p (p.id)}
                 <button
                   class="add-chip"
+                  title={p.hint}
                   onclick={() => (scene = {
                     ...scene,
                     camera: {
                       ...scene.camera,
+                      orbit: Number(p.params.orbit ?? scene.camera.orbit),
+                      distance: Math.min(9, Math.max(2, Number(p.params.distance ?? scene.camera.distance) * 0.62)),
+                      height: Number(p.params.height ?? scene.camera.height),
                       lens: Number(p.params.lens ?? scene.camera.lens),
+                      sensorWidth: Number(p.params.sensorWidth ?? 36),
                       fStop: Number(p.params.aperture ?? scene.camera.fStop),
-                      distance: Math.min(8, Number(p.params.distance ?? scene.camera.distance) * 0.65),
+                      maxCoc: Number(p.params.maxCoc ?? 24),
+                      roll: Number(p.params.cameraRoll ?? 0),
+                      shutter: Number(p.params.shutter ?? 0),
+                      dolly: p.params.rig === 'dolly' ? 0.55 : 0,
+                      dollyPeriod: Number(p.params.dollyPeriod ?? 24),
+                      drift: Number(p.params.handheld ?? 0),
                     },
                     optics: {
                       ...scene.optics,
+                      bloom: Number(p.params.bloom ?? scene.optics.bloom),
+                      exposure: Number(p.params.exposure ?? scene.optics.exposure),
                       halation: Number(p.params.halation ?? scene.optics.halation),
                       starburst: Number(p.params.starburst ?? scene.optics.starburst),
                       catsEye: Number(p.params.catsEye ?? scene.optics.catsEye),
+                      streak: Number(p.params.streak ?? scene.optics.streak),
+                      dispersion: Number(p.params.dispersion ?? scene.optics.dispersion),
+                      vignette: Number(p.params.vignette ?? scene.optics.vignette),
+                      cinematic: Boolean(p.params.cinematic),
+                      grain: Number(p.params.grain ?? 0),
+                      tone: (p.params.tone as 'punchy' | 'base' | 'soft') ?? 'punchy',
                     },
                   })}
                 >{p.label}</button>
               {/each}
             </div>
-            <div class="s-row"><span>Focal Length <b>{scene.camera.lens}mm</b></span><input type="range" min="18" max="120" step="1" value={scene.camera.lens} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, lens: Number(e.currentTarget.value) } })} /></div>
+          </section>
+
+          <section class="card">
+            <div class="card-head"><span class="card-title">TRANSFORM &amp; AIM</span></div>
+            <div class="s-row"><span>Orbit <b>{Math.round((scene.camera.orbit * 180) / Math.PI)}°</b></span><input type="range" min="-3.14" max="3.14" step="0.02" value={scene.camera.orbit} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, orbit: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.distance} onchange={() => togglePublishGlobal('distance')} /> Distance <b>{scene.camera.distance.toFixed(2)}m</b></span><input type="range" min="1.2" max="12" step="0.05" value={scene.camera.distance} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, distance: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Elevation <b>{scene.camera.height.toFixed(2)}m</b></span><input type="range" min="-2.5" max="5" step="0.05" value={scene.camera.height} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, height: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Target X <b>{scene.camera.targetX.toFixed(2)}m</b></span><input type="range" min="-6" max="6" step="0.05" value={scene.camera.targetX} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, targetX: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Target Y <b>{scene.camera.targetY.toFixed(2)}m</b></span><input type="range" min="-2" max="5" step="0.05" value={scene.camera.targetY} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, targetY: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Target Z <b>{scene.camera.targetZ.toFixed(2)}m</b></span><input type="range" min="-6" max="6" step="0.05" value={scene.camera.targetZ} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, targetZ: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Dutch Roll <b>{Math.round(scene.camera.roll)}°</b></span><input type="range" min="-45" max="45" step="1" value={scene.camera.roll} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, roll: Number(e.currentTarget.value) } })} /></div>
+          </section>
+
+          <section class="card">
+            <div class="card-head"><span class="card-title">LENS, SENSOR &amp; DEPTH OF FIELD</span></div>
+            <label class="f-row">
+              <span>Sensor Format</span>
+              <select class="c-select" value={scene.camera.sensorWidth ?? 36} onchange={(e) => (scene = { ...scene, camera: { ...scene.camera, sensorWidth: Number(e.currentTarget.value) } })}>
+                {#each STAGE_SENSOR_OPTIONS as opt (opt.mm)}
+                  <option value={opt.mm}>{opt.label}</option>
+                {/each}
+              </select>
+            </label>
+            <div class="s-row"><span>Focal Length <b>{scene.camera.lens}mm</b></span><input type="range" min="18" max="135" step="1" value={scene.camera.lens} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, lens: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span>Aperture <b>f/{scene.camera.fStop.toFixed(1)}</b></span><input type="range" min="0.7" max="16" step="0.1" value={scene.camera.fStop} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, fStop: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Max Bokeh CoC <b>{Math.round(scene.camera.maxCoc ?? 24)}px</b></span><input type="range" min="0" max="48" step="1" value={scene.camera.maxCoc ?? 24} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, maxCoc: Number(e.currentTarget.value) } })} /></div>
             <label class="chk-row">
               <input type="checkbox" checked={!scene.camera.autoFocus} onchange={(e) => (scene = { ...scene, camera: { ...scene.camera, autoFocus: !e.currentTarget.checked } })} />
-              <span>Manual Focus</span>
+              <span>Manual Focus (Rack Focus)</span>
             </label>
             {#if !scene.camera.autoFocus}
               <div class="s-row"><span>Focus Distance <b>{scene.camera.focus.toFixed(2)}m</b></span><input type="range" min="0.5" max="12" step="0.05" value={scene.camera.focus} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, focus: Number(e.currentTarget.value) } })} /></div>
@@ -1425,13 +1987,41 @@
                 {/each}
               </div>
             {/if}
-            <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.distance} onchange={() => togglePublishGlobal('distance')} /> Distance <b>{scene.camera.distance.toFixed(1)}m</b></span><input type="range" min="1.4" max="11" step="0.1" value={scene.camera.distance} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, distance: Number(e.currentTarget.value) } })} /></div>
+          </section>
+
+          <section class="card">
+            <div class="card-head"><span class="card-title">CAMERA MOTION &amp; RIG</span></div>
             <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.orbitSpeed} onchange={() => togglePublishGlobal('orbitSpeed')} /> Auto Orbit <b>{scene.camera.orbitSpeed.toFixed(2)}</b></span><input type="range" min="-1" max="1" step="0.02" value={scene.camera.orbitSpeed} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, orbitSpeed: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.dolly} onchange={() => togglePublishGlobal('dolly')} /> Spline Dolly Breath <b>{(scene.camera.dolly ?? 0).toFixed(2)}m</b></span><input type="range" min="0" max="2.5" step="0.05" value={scene.camera.dolly ?? 0} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, dolly: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Dolly Period <b>{Math.round(scene.camera.dollyPeriod ?? 24)}s</b></span><input type="range" min="4" max="96" step="2" value={scene.camera.dollyPeriod ?? 24} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, dollyPeriod: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.drift} onchange={() => togglePublishGlobal('drift')} /> Handheld Drift <b>{(scene.camera.drift ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={scene.camera.drift ?? 0} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, drift: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Motion Blur Shutter <b>{(scene.camera.shutter ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="0.8" step="0.02" value={scene.camera.shutter ?? 0} oninput={(e) => (scene = { ...scene, camera: { ...scene.camera, shutter: Number(e.currentTarget.value) } })} /></div>
+          </section>
+
+          <section class="card">
+            <div class="card-head"><span class="card-title">OPTICS, COLOR &amp; FILM CHAIN</span></div>
+            <label class="f-row">
+              <span>AgX Tone Look</span>
+              <select class="c-select" value={scene.optics.tone ?? 'punchy'} onchange={(e) => (scene = { ...scene, optics: { ...scene.optics, tone: e.currentTarget.value as 'punchy' | 'base' | 'soft' } })}>
+                <option value="punchy">AgX Punchy (Cinema Contrast)</option>
+                <option value="base">AgX Base (Neutral)</option>
+                <option value="soft">AgX Soft (Filmic Highlight Roll)</option>
+              </select>
+            </label>
+            <label class="chk-row">
+              <input type="checkbox" checked={!!scene.optics.cinematic} onchange={(e) => (scene = { ...scene, optics: { ...scene.optics, cinematic: e.currentTarget.checked } })} />
+              <span>Cinematic LUT &amp; Settled Bloom Chain</span>
+            </label>
             <div class="s-row"><span>Exposure <b>{scene.optics.exposure.toFixed(2)}</b></span><input type="range" min="0.2" max="2.5" step="0.02" value={scene.optics.exposure} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, exposure: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span>Bloom <b>{scene.optics.bloom.toFixed(3)}</b></span><input type="range" min="0" max="0.4" step="0.005" value={scene.optics.bloom} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, bloom: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.denoise} onchange={() => togglePublishGlobal('denoise')} /> HDR Denoise <b>{Math.round((scene.optics.denoise ?? 0.42) * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={scene.optics.denoise ?? 0.42} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, denoise: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.halation} onchange={() => togglePublishGlobal('halation')} /> Film Halation <b>{scene.optics.halation.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={scene.optics.halation} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, halation: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.starburst} onchange={() => togglePublishGlobal('starburst')} /> Aperture Starburst <b>{scene.optics.starburst.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={scene.optics.starburst} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, starburst: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.catsEye} onchange={() => togglePublishGlobal('catsEye')} /> Cat&apos;s-Eye Bokeh <b>{scene.optics.catsEye.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={scene.optics.catsEye} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, catsEye: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Anamorphic Streak <b>{scene.optics.streak.toFixed(3)}</b></span><input type="range" min="0" max="0.1" step="0.002" value={scene.optics.streak} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, streak: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Lens Dispersion <b>{scene.optics.dispersion.toFixed(4)}</b></span><input type="range" min="0" max="0.025" step="0.0005" value={scene.optics.dispersion} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, dispersion: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Vignette <b>{scene.optics.vignette.toFixed(2)}</b></span><input type="range" min="0" max="1.2" step="0.02" value={scene.optics.vignette} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, vignette: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Film Grain <b>{(scene.optics.grain ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="0.8" step="0.02" value={scene.optics.grain ?? 0} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, grain: Number(e.currentTarget.value) } })} /></div>
           </section>
         {/if}
       </div>
@@ -2092,5 +2682,133 @@
     font-family: var(--ga-font-mono, ui-monospace, monospace);
     color: var(--ga-ink-1, #c8c4bc);
     flex: none;
+  }
+  .gizmo-bar {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 8;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 6px;
+    background: rgba(14, 16, 22, 0.9);
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.14));
+    border-radius: var(--ga-r-soft, 8px);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    max-width: calc(100% - 20px);
+    overflow-x: auto;
+  }
+  .gz-select {
+    height: 24px;
+    max-width: 126px;
+    padding: 0 6px;
+    border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.12));
+    border-radius: 5px;
+    background: var(--ga-slot, #07090e);
+    color: var(--ga-ink-1, #c8c4bc);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .gz-select.active {
+    border-color: var(--ga-selection-line, #5278ff);
+    background: var(--ga-selection-bg, #1c2a5c);
+    color: var(--ga-selection-ink, #e0e8ff);
+  }
+  .gz-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--ga-line-2, rgba(255, 255, 255, 0.14));
+    margin: 0 2px;
+  }
+  .gz-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 7px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ga-ink-1, #c8c4bc);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .gz-btn:hover {
+    background: var(--ga-raise, #1b202c);
+    color: var(--ga-ink-0, #f2ede4);
+  }
+  .gz-btn.on {
+    background: var(--ga-selection-bg, #1c2a5c);
+    border-color: var(--ga-selection-line, #5278ff);
+    color: var(--ga-selection-ink, #e0e8ff);
+  }
+  .gz-btn kbd {
+    font-family: var(--ga-font-mono, ui-monospace, monospace);
+    font-size: 9.5px;
+    opacity: 0.7;
+    padding: 0 2px;
+  }
+  .gz-axis { cursor: pointer; }
+  .gz-axis .hit {
+    stroke: transparent;
+    stroke-width: 14;
+    stroke-linecap: round;
+  }
+  .gz-axis .vis {
+    stroke-width: 2.2;
+    stroke-linecap: round;
+  }
+  .gz-axis text {
+    font-size: 10px;
+    font-weight: 700;
+    user-select: none;
+    paint-order: stroke;
+    stroke: rgba(5, 7, 11, 0.9);
+    stroke-width: 2.5px;
+  }
+  .gz-axis.ax-x .vis { stroke: #ff5c5c; }
+  .gz-axis.ax-x circle, .gz-axis.ax-x rect, .gz-axis.ax-x text { fill: #ff5c5c; }
+  .gz-axis.ax-y .vis { stroke: #46d18a; }
+  .gz-axis.ax-y circle, .gz-axis.ax-y rect, .gz-axis.ax-y text { fill: #46d18a; }
+  .gz-axis.ax-z .vis { stroke: #5a8bff; }
+  .gz-axis.ax-z circle, .gz-axis.ax-z rect, .gz-axis.ax-z text { fill: #5a8bff; }
+  .gz-axis:hover .vis { stroke-width: 3.4; filter: brightness(1.25); }
+  .gz-center {
+    fill: rgba(28, 42, 92, 0.85);
+    stroke: #8aa4ff;
+    stroke-width: 1.6;
+    cursor: move;
+  }
+  .gz-center:hover { fill: #5278ff; }
+  .gz-ring { cursor: grab; }
+  .gz-ring .hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 12;
+  }
+  .gz-ring .vis {
+    fill: none;
+    stroke-width: 2;
+    opacity: 0.85;
+  }
+  .gz-ring.ax-x .vis { stroke: #ff5c5c; }
+  .gz-ring.ax-y .vis { stroke: #46d18a; }
+  .gz-ring.ax-z .vis { stroke: #5a8bff; }
+  .gz-ring:hover .vis { stroke-width: 3.2; opacity: 1; }
+  .gz-free-ring {
+    fill: rgba(82, 120, 255, 0.08);
+    stroke: #8aa4ff;
+    stroke-width: 1.5;
+    stroke-dasharray: 4 3;
+    cursor: pointer;
+  }
+  .gz-free-ring:hover {
+    fill: rgba(82, 120, 255, 0.22);
+    stroke: #c6d6ff;
   }
 </style>

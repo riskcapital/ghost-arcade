@@ -855,8 +855,10 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       ...services,
       ...(cam ? {
         camera: {
-          orbit: cam.orbit, distance: cam.distance, height: cam.height, target: [0, cam.targetY, 0],
+          orbit: cam.orbit, distance: cam.distance, height: cam.height, target: [cam.targetX ?? 0, cam.targetY, cam.targetZ ?? 0],
           lens: cam.lens, focus: cam.focus, fStop: cam.fStop,
+          ...(cam.sensorWidth !== undefined ? { sensorWidth: cam.sensorWidth } : {}),
+          ...(cam.roll ? { roll: cam.roll } : {}),
           ...(cam.orbitSpeed ? { orbitSpeed: cam.orbitSpeed } : {}),
           ...(cam.dolly ? { dolly: cam.dolly, dollyPeriod: cam.dollyPeriod } : {}),
           ...(cam.drift ? { drift: cam.drift } : {}),

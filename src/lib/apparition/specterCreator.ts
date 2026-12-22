@@ -251,12 +251,16 @@ export interface CreatorCamera {
   targetY: number;
   targetZ: number;
   lens: number;
+  sensorWidth?: number;
   fStop: number;
+  maxCoc?: number;
   focus: number;
   autoFocus: boolean;
   orbitSpeed: number;
   dolly: number;
+  dollyPeriod?: number;
   drift: number;
+  shutter?: number;
   roll: number;
 }
 
@@ -270,6 +274,9 @@ export interface CreatorOptics {
   streak: number;
   dispersion: number;
   vignette: number;
+  grain?: number;
+  tone?: 'punchy' | 'base' | 'soft';
+  cinematic?: boolean;
   caustics: 'auto' | 'full' | 'floor' | 'off';
   haze: number;
   mirrorFloor: 'off' | 'mirror' | 'water';
@@ -701,12 +708,16 @@ export function createStarterCreatorScene(): CreatorScene {
       targetY: 0.94,
       targetZ: 0,
       lens: 42,
+      sensorWidth: 36,
       fStop: 3.2,
+      maxCoc: 24,
       focus: 4.2,
       autoFocus: true,
       orbitSpeed: 0.12,
       dolly: 0,
+      dollyPeriod: 24,
       drift: 0,
+      shutter: 0,
       roll: 0,
     },
     optics: {
@@ -719,6 +730,9 @@ export function createStarterCreatorScene(): CreatorScene {
       streak: 0.015,
       dispersion: 0.004,
       vignette: 0.28,
+      grain: 0,
+      tone: 'punchy',
+      cinematic: false,
       caustics: 'auto',
       haze: 0.012,
       mirrorFloor: 'off',
@@ -1502,14 +1516,19 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     orbit: scene.camera.orbit,
     distance: scene.camera.distance,
     height: scene.camera.height,
+    targetX: scene.camera.targetX ?? 0,
     targetY: scene.camera.targetY,
+    targetZ: scene.camera.targetZ ?? 0,
     lens: scene.camera.lens,
+    sensorWidth: scene.camera.sensorWidth ?? 36,
+    roll: scene.camera.roll ?? 0,
     focus: scene.camera.autoFocus ? scene.camera.distance : scene.camera.focus,
     fStop: scene.camera.fStop,
     bloom: scene.optics.bloom,
     exposure: scene.optics.exposure,
     orbitSpeed: scene.camera.orbitSpeed,
     dolly: scene.camera.dolly ?? 0,
+    dollyPeriod: scene.camera.dollyPeriod ?? 24,
     drift: scene.camera.drift ?? 0,
   });
   applyPublishedPins(cam, 'Camera', scene.publishedGlobal, {

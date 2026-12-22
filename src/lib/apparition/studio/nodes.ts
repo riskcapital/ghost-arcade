@@ -1273,8 +1273,10 @@ const looks: NodeDef[] = [
     inputs: [], outputs: [{ key: 'out', label: 'Camera', type: 'camera' }],
     params: [
       num('orbit', 'Orbit', -3.14, 3.14, 0.2), num('distance', 'Distance (m)', 0.5, 12, 3.3),
-      num('height', 'Height (m)', -2, 4, 0.25), num('targetY', 'Look at height (m)', 0, 3, 0.85),
-      num('lens', 'Lens (mm)', 18, 120, 50, 1), num('focus', 'Focus (m)', 0.5, 12, 3.2),
+      num('height', 'Height (m)', -2, 4, 0.25), num('targetX', 'Look at X (m)', -6, 6, 0),
+      num('targetY', 'Look at height (m)', 0, 3, 0.85), num('targetZ', 'Look at Z (m)', -6, 6, 0),
+      num('lens', 'Lens (mm)', 18, 135, 50, 1), num('sensorWidth', 'Sensor (mm)', 12, 70, 36, 1),
+      num('roll', 'Dutch roll (°)', -45, 45, 0, 1), num('focus', 'Focus (m)', 0.5, 12, 3.2),
       num('fStop', 'Aperture (f)', 0.7, 16, 3.2, 0.1), num('bloom', 'Bloom', 0, 0.6, 0.04),
       num('exposure', 'Exposure', 0.1, 3, 1),
       num('orbitSpeed', 'Auto orbit', -1.5, 1.5, 0), num('dolly', 'Dolly breath (m)', 0, 3, 0),
@@ -1284,8 +1286,12 @@ const looks: NodeDef[] = [
       const out: Record<string, number> = Object.fromEntries(
         ['orbit', 'lens', 'focus', 'fStop', 'bloom', 'exposure'].map((k) => [k, c.s(k)]),
       );
+      const sw = Number(c.v('sensorWidth'));
+      if (sw && sw !== 36) out.sensorWidth = sw;
+      const roll = Number(c.v('roll'));
+      if (roll) out.roll = roll;
       // Placement and motion may follow a layer control (`$key`).
-      for (const k of ['distance', 'height', 'targetY']) out[k] = c.m(k) as number;
+      for (const k of ['distance', 'height', 'targetX', 'targetY', 'targetZ']) out[k] = c.m(k) as number;
       const orbitSpeed = c.m('orbitSpeed') as number;
       const dolly = c.m('dolly') as number;
       const drift = c.m('drift') as number;
@@ -1997,7 +2003,7 @@ const specterLooks: NodeDef[] = [
       num('halation', 'Film halation', 0, 2, 0.35),
       num('starburst', 'Aperture starburst', 0, 2, 0.25),
       num('catsEye', 'Cat\'s-eye bokeh', 0, 1, 0.3),
-      num('denoise', 'HDR Denoise', 0, 1, 0.35),
+      num('denoise', 'HDR Denoise', 0, 1, 0),
       num('streak', 'Anamorphic streak', 0, 0.12, 0.012, 0.001),
       num('dispersion', 'Lens dispersion', 0, 0.025, 0.004, 0.001),
       num('vignette', 'Vignette', 0, 1.2, 0.3),
@@ -2011,7 +2017,7 @@ const specterLooks: NodeDef[] = [
       halation: c.m('halation') as number,
       starburst: c.m('starburst') as number,
       catsEye: c.m('catsEye') as number,
-      denoise: c.m('denoise') as number,
+      ...(Number(c.v('denoise')) > 0 ? { denoise: c.m('denoise') as number } : {}),
       streak: Number(c.v('streak')),
       dispersion: Number(c.v('dispersion')),
       vignette: Number(c.v('vignette')),

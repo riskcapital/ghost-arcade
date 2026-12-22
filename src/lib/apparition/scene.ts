@@ -336,10 +336,11 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
   const camMotion = { orbit: num(cam.orbitSpeed, 0), dolly: num(cam.dolly, 0), drift: num(cam.drift, 0) };
   const hasCamMotion = Boolean(camMotion.orbit || camMotion.dolly || camMotion.drift);
   const camera = {
-    roll: n('cameraRoll', 0),
+    roll: n('cameraRoll', cam.roll ?? 0),
     position: [target[0] + distance * Math.sin(orbit), target[1] + height, target[2] + distance * Math.cos(orbit)],
     target,
     focalLength: n('lens', cam.lens ?? 50),
+    ...(cam.sensorWidth !== undefined ? { sensorWidth: cam.sensorWidth } : {}),
     focusDistance: n('focus', cam.focus ?? distance),
     fStop: n('aperture', cam.fStop ?? 4),
     ...(hasCamMotion ? { motion: { orbit: camMotion.orbit, dolly: camMotion.dolly, period: cam.dollyPeriod ?? 24, drift: camMotion.drift } } : {}),
@@ -885,6 +886,10 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       ...(opt?.taa !== undefined ? { taa: opt.taa } : {}),
       ...(opt?.ssr !== undefined ? { ssr: Math.min(1, Math.max(0, num(opt.ssr, 0))) } : {}),
       ...(opt?.shutter !== undefined ? { shutter: opt.shutter } : {}),
+      ...(opt?.maxCoc !== undefined ? { maxCoc: opt.maxCoc } : {}),
+      ...(opt?.cinematic !== undefined ? { cinematic: opt.cinematic } : {}),
+      ...(opt?.grain !== undefined ? { grain: opt.grain } : {}),
+      ...(opt?.tone !== undefined ? { tone: opt.tone } : {}),
       ...(opt?.caustics !== undefined ? { caustics: opt.caustics } : {}),
       ...(opt?.causticStrength !== undefined ? { causticStrength: opt.causticStrength } : {}),
       ...(opt?.halation !== undefined ? { halation: num(opt.halation, 0) } : {}),
