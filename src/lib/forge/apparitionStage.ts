@@ -610,6 +610,7 @@ export function stageParams(
   const halation = optNum(p.halation, stageAtmos.halation, 0, 2);
   const starburst = optNum(p.starburst, stageAtmos.starburst, 0, 2);
   const streak = optNum(p.streak, stageAtmos.streak, 0, 1);
+  const denoise = optNum(p.denoise, stageAtmos.denoise, 0, 1);
   const optics = {
     ...(f.optics ?? {}),
     exposure: num(p.exposure, 1, 0.1, 3),
@@ -624,6 +625,7 @@ export function stageParams(
     ...(halation !== undefined ? { halation } : {}),
     ...(starburst !== undefined ? { starburst } : {}),
     ...(streak !== undefined ? { streak } : {}),
+    ...(denoise !== undefined ? { denoise } : {}),
     reactiveGlass: entries.some(({ scene }) => scene.optics?.reactiveGlass === true),
   };
   const environment =

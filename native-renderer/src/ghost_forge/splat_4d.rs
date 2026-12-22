@@ -1451,18 +1451,40 @@ fn shade(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grou
     let ay = m3 * rot[1] * l.scale.y;
     let az = m3 * rot[2] * l.scale.z;
     let w3 = upper3(frame.view);
-    // Into view space, then the projection's Jacobian (pixels, y up).
+    // 3DGUT 7-Sigma-Point Unscented Transform projection (pixels, y up):
+    // projects center + ±3 principal axes through the exact nonlinear perspective
+    // projection so wide-angle lenses and off-axis cameras stay distortion-free.
     let half = vec2f(frame.cam_params.y, frame.cam_params.z) * 0.5;
-    let fx = frame.proj[0][0] * half.x;
-    let fy = frame.proj[1][1] * half.y;
-    let j0 = vec3f(fx / tz, 0.0, fx * t.x / (tz * tz));
-    let j1 = vec3f(0.0, fy / tz, fy * t.y / (tz * tz));
     let va = w3 * ax; let vb = w3 * ay; let vc = w3 * az;
-    let p0 = vec3f(dot(j0, va), dot(j0, vb), dot(j0, vc));
-    let p1 = vec3f(dot(j1, va), dot(j1, vb), dot(j1, vc));
-    let a = dot(p0, p0) + 0.3;
-    let b = dot(p0, p1);
-    let c = dot(p1, p1) + 0.3;
+    let c0_clip = frame.proj * vec4f(t.xyz, 1.0);
+    let p_c = (c0_clip.xy / max(c0_clip.w, 1e-5)) * half;
+    let ut_s = 1.7320508; // sqrt(n = 3) for 3D Unscented Transform
+    let ut_w = 1.0 / 6.0;
+    var ut_mean = vec2f(0.0);
+    var sp = array<vec2f, 6>();
+    let axes_v = array<vec3f, 3>(va, vb, vc);
+    for (var ai = 0; ai < 3; ai++) {
+        let off = axes_v[ai] * ut_s;
+        let tp = vec3f(t.xy + off.xy, min(t.z + off.z, -0.02));
+        let tm = vec3f(t.xy - off.xy, min(t.z - off.z, -0.02));
+        let cp = frame.proj * vec4f(tp, 1.0);
+        let cm = frame.proj * vec4f(tm, 1.0);
+        let pp = (cp.xy / max(cp.w, 1e-5)) * half;
+        let pm = (cm.xy / max(cm.w, 1e-5)) * half;
+        sp[ai * 2] = pp;
+        sp[ai * 2 + 1] = pm;
+        ut_mean += (pp + pm) * ut_w;
+    }
+    var a = 0.3;
+    var b = 0.0;
+    var c = 0.3;
+    for (var si = 0; si < 6; si++) {
+        let d = sp[si] - ut_mean;
+        a += ut_w * d.x * d.x;
+        b += ut_w * d.x * d.y;
+        c += ut_w * d.y * d.y;
+    }
+    let _p_ref = p_c;
     let det = a * c - b * b;
     if (det <= 1e-12) { return; }
     let mid = 0.5 * (a + c);

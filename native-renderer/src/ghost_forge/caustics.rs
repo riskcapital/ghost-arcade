@@ -164,7 +164,10 @@ const SPECTRAL_WEIGHTS: array<vec3f, 6> = array<vec3f, 6>(
 @compute @workgroup_size(8, 8)
 fn splat_photons(@builtin(global_invocation_id) id: vec3u) {
     if (id.x >= PHOTONS || id.y >= PHOTONS) { return; }
-    let uv = (vec2f(id.xy) + 0.5) / f32(PHOTONS);
+    // R2 low-discrepancy stratified sub-texel offset removes grid moire on curved prisms.
+    let seed = f32(id.x * 1973u + id.y * 9277u + 17u);
+    let jitter = fract(vec2f(0.75487767, 0.56984029) * seed);
+    let uv = (vec2f(id.xy) + mix(vec2f(0.15), vec2f(0.85), jitter)) / f32(PHOTONS);
     let far = splat.inv_light * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
     let ro = splat.origin.xyz;
     let rd = normalize(far.xyz / far.w - ro);
@@ -189,27 +192,41 @@ fn splat_photons(@builtin(global_invocation_id) id: vec3u) {
         }
     }
 
-    // 6-band spectral refraction through the volume for smooth prism dispersion.
+    // 6-band spectral refraction through the volume with 1-bounce TIR prism recovery.
     let bands = select(3u, 6u, disp > 0.002);
     for (var b = 0u; b < bands; b++) {
         let idx = select(b * 2u, b, bands == 6u);
         let eta = ior + SPECTRAL_OFFSETS[idx] * disp;
         let into = refract(rd, n, 1.0 / eta);
         if (dot(into, into) < 0.5) { continue; }
-        var tt = vox;
-        let start = p - n * vox * 0.5;
-        for (var i = 0; i < 64; i++) {
-            let s = sdf(start + into * tt);
-            if (s > 0.0) { break; }
-            tt += max(-s, vox * 0.5);
+        var cur_dir = into;
+        var cur_start = p - n * vox * 0.5;
+        var cur_exit = cur_start;
+        var out_n = n;
+        var leave = vec3f(0.0);
+        var atten = 1.0;
+        for (var bounce = 0; bounce < 2; bounce++) {
+            var tt = vox;
+            for (var i = 0; i < 56; i++) {
+                let s = sdf(cur_start + cur_dir * tt);
+                if (s > 0.0) { break; }
+                tt += max(-s, vox * 0.5);
+            }
+            cur_exit = cur_start + cur_dir * tt;
+            out_n = sdf_normal(cur_exit);
+            leave = refract(cur_dir, -out_n, eta);
+            if (dot(leave, leave) >= 0.5) {
+                break;
+            }
+            // Total Internal Reflection: reflect inside the prism and march to the next facet.
+            cur_dir = reflect(cur_dir, -out_n);
+            cur_start = cur_exit - out_n * vox * 0.6;
+            atten *= 0.82;
         }
-        let e = start + into * tt;
-        let out_n = sdf_normal(e);
-        let leave = refract(into, -out_n, eta);
         if (dot(leave, leave) < 0.5) { continue; }
-        let hit = land(e + leave * vox, leave);
+        let hit = land(cur_exit + leave * vox, leave);
         if (hit.w > 0.0) {
-            let w_rgb = select(vec3f(1.0 / 3.0), SPECTRAL_WEIGHTS[b], bands == 6u) * tint;
+            let w_rgb = select(vec3f(1.0 / 3.0), SPECTRAL_WEIGHTS[b], bands == 6u) * tint * atten;
             deposit_rgb(hit.xyz, w_rgb);
         }
     }

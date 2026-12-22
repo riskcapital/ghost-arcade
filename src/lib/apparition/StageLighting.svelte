@@ -576,6 +576,11 @@
           <input type="range" min="0" max="1.2" step="0.02" value={atmos.starburst ?? 0} oninput={(e) => patchAtmos({ starburst: e.currentTarget.valueAsNumber }, true)} />
           <output>{(atmos.starburst ?? 0).toFixed(2)}</output>
         </label>
+        <label class="param">
+          <span>HDR Denoise</span>
+          <input type="range" min="0" max="1" step="0.02" value={atmos.denoise ?? 0.25} oninput={(e) => patchAtmos({ denoise: e.currentTarget.valueAsNumber }, true)} />
+          <output>{Math.round((atmos.denoise ?? 0.25) * 100)}%</output>
+        </label>
       </div>
     {/if}
   {/if}

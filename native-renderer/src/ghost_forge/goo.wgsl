@@ -522,9 +522,14 @@ fn backdrop_color(rd: vec3f) -> vec3f {
 @group(1) @binding(10) var goo_color_out: texture_storage_2d<rgba16float, write>;
 @group(1) @binding(11) var goo_depth_out: texture_storage_2d<r32float, write>;
 
-// The tile a half-resolution pixel's centre falls in (its list's offset).
+// Scale from trace texture pixels to full-frame depth/colour pixels (1.0 full-res, 2.0 half-res).
+fn trace_scale() -> vec2f {
+    return vec2f(textureDimensions(depth_copy)) / max(vec2f(textureDimensions(goo_color_out)), vec2f(1.0));
+}
+
+// The tile a trace pixel's centre falls in (its list's offset).
 fn tile_of(pixel: vec2f) -> u32 {
-    let pxi = min(vec2i(pixel * HALF), vec2i(textureDimensions(depth_copy)) - 1);
+    let pxi = min(vec2i(pixel * trace_scale()), vec2i(textureDimensions(depth_copy)) - 1);
     return (u32(pxi.y) / u32(TILE) * u32(G.screen.z) + u32(pxi.x) / u32(TILE)) * tile_slots();
 }
 
@@ -558,8 +563,8 @@ fn goo_none() -> GooOut { return GooOut(vec4f(0.0), 0.0); }
 
 fn goo_trace(pixel: vec2f) -> GooOut {
     let dims = vec2f(textureDimensions(depth_copy));
-    // This half-resolution pixel's centre on the full frame.
-    let px = pixel * HALF;
+    // This trace pixel's centre on the full frame (1:1 at full-res, 2:1 at half-res).
+    let px = pixel * trace_scale();
     let uv = px / dims;
     let ndc = vec4f((uv - 0.5) * vec2f(2.0, -2.0), 1.0, 1.0);
     let far_h = frame.inv_view_proj * ndc;

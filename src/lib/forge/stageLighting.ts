@@ -99,6 +99,7 @@ export interface StageAtmosphereConfig {
   halation?: number;
   starburst?: number;
   streak?: number;
+  denoise?: number;
 }
 
 export const MAX_STAGE_SPOTS = 16;
@@ -429,6 +430,7 @@ export function buildLightingPresetParams(rigId: LightingRigId): Record<string, 
     halation: finite(optRaw.halation, 0, 0, 1.5),
     starburst: finite(optRaw.starburst, 0, 0, 1.5),
     streak: finite(optRaw.streak, 0, 0, 1),
+    denoise: finite(optRaw.denoise, 0.25, 0, 1),
   };
   return {
     stageLightingMode: 'stage' as StageLightingMode,
@@ -538,6 +540,7 @@ export function stageAtmosphereOf(p: Record<string, unknown> = {}): StageAtmosph
     ...(raw.halation !== undefined ? { halation: finite(raw.halation, 0, 0, 1.5) } : {}),
     ...(raw.starburst !== undefined ? { starburst: finite(raw.starburst, 0, 0, 1.5) } : {}),
     ...(raw.streak !== undefined ? { streak: finite(raw.streak, 0, 0, 1) } : {}),
+    ...(raw.denoise !== undefined ? { denoise: finite(raw.denoise, 0, 0, 1) } : {}),
   };
 }
 

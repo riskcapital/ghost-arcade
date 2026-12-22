@@ -21,19 +21,20 @@ const SHADER: &str = include_str!("goo.wgsl");
 const COMPOSITE: &str = r#"
 @group(0) @binding(0) var goo_color: texture_2d<f32>;
 @group(0) @binding(1) var goo_depth: texture_2d<f32>;
-struct FullOut { @builtin(position) pos: vec4f };
+struct FullOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 @vertex
 fn vs_full(@builtin(vertex_index) v: u32) -> FullOut {
     let p = vec2f(f32((v << 1u) & 2u), f32(v & 2u));
     var out: FullOut;
     out.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+    out.uv = vec2f(p.x, 1.0 - p.y);
     return out;
 }
 struct Out { @builtin(frag_depth) depth: f32, @location(0) color: vec4f };
 @fragment
 fn fs_composite(in: FullOut) -> Out {
     let size = vec2i(textureDimensions(goo_color));
-    let h = in.pos.xy * 0.5 - 0.5;
+    let h = in.uv * vec2f(size) - 0.5;
     let b = vec2i(floor(h));
     let f = h - floor(h);
     var sum = vec3f(0.0);
@@ -734,8 +735,9 @@ impl Engine {
         let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
         encoder.copy_texture_to_texture(targets.hdr_color.0.as_image_copy(), ct.as_image_copy(), size);
         encoder.copy_texture_to_texture(targets.depth.0.as_image_copy(), dt.as_image_copy(), size);
-        // Trace at half resolution.
-        let (hw, hh) = (w.div_ceil(2), h.div_ceil(2));
+        // Trace at full native resolution up to 1280px wide (crisp HD preview &
+        // 720p/1080p-scaled stages) and half-resolution above 1280px for 4K 60fps.
+        let (hw, hh) = if w <= 1280 { (w.max(1), h.max(1)) } else { (w.div_ceil(2), h.div_ceil(2)) };
         if self.half.as_ref().is_none_or(|t| t.0 != hw || t.1 != hh) {
             let make = |label: &str, format| device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label), size: wgpu::Extent3d { width: hw, height: hh, depth_or_array_layers: 1 },

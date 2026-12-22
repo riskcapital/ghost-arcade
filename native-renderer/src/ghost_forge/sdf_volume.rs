@@ -1311,10 +1311,11 @@ fn fs_glass(in: BoxOut) -> SdfOut {
         var out_dir = refract(into, -n_out, eta);
         var seen: vec3f;
         if (dot(out_dir, out_dir) < 1e-6) {
-            // Total internal reflection: the light leaves elsewhere; take
-            // the environment along the bounced ray.
+            // Total internal reflection: follow a chromatic internal reflection glint
+            // so curved crystal prisms and crown lenses flash with spectral fire.
             out_dir = reflect(into, -n_out);
-            seen = surround(q, out_dir, rough) * 0.8;
+            let tir_spec = 0.72 + 0.55 * cos(6.2831853 * (f + vec3f(0.0, 0.33, 0.67)));
+            seen = surround(q, out_dir, rough * 0.65) * mix(vec3f(0.9), tir_spec, clamp(vol.glass.y * 12.0, 0.0, 0.75));
         } else {
             seen = behind(start, reach, out_dir, frost, f32(k) * 0.9);
         }
@@ -1344,9 +1345,17 @@ fn fs_glass(in: BoxOut) -> SdfOut {
     }
     let horizon = clamp(1.0 + dot(reflect(rd, n), n) * 1.5, 0.0, 1.0);
     let mirrored = surround(p, reflect(rd, n), rough) * reflectance * horizon;
+    // Ray-wave grazing optical diffraction sheen along dispersive glass rims.
+    var wave_sheen = vec3f(0.0);
+    if (vol.glass.y > 0.012) {
+        let rim = pow(1.0 - n_v, 3.2);
+        let phase = n_v * 5.2 + dot(p, vec3f(1.3, 1.7, 1.1));
+        let rainbow = 0.5 + 0.5 * cos(phase + vec3f(0.0, 2.094, 4.188));
+        wave_sheen = rainbow * rim * clamp(vol.glass.y * 5.5, 0.0, 0.55) * (0.28 + 0.72 * length(mirrored));
+    }
     // A liquid's colour is its absorption; glass also takes its tint.
     let tint = select(vol.albedo_rough.rgb, vec3f(1.0), vol.liquid.x > 0.5);
-    var color = through * absorb * tint * (vec3f(1.0) - reflectance) + mirrored + spec + vol.emissive.rgb;
+    var color = through * absorb * tint * (vec3f(1.0) - reflectance) + mirrored + spec + wave_sheen + vol.emissive.rgb;
     // A milky liquid scatters light inside it: what the absorption takes
     // from the light behind comes back as its own colour, lit (wrapped)
     // by the lamps and the room. Thin coats stay clear, thick runs glow.

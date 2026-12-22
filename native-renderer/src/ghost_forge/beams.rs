@@ -87,6 +87,17 @@ fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VOut {
     return out;
 }
 
+fn beam_ign(px: vec2f, t: f32) -> f32 {
+    let p = px + vec2f(fract(t * 17.3) * 53.0, fract(t * 29.7) * 37.0);
+    return fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715))));
+}
+
+fn beam_hg_phase(cos_theta: f32, g: f32) -> f32 {
+    let g2 = g * g;
+    let denom = max(1.0 + g2 - 2.0 * g * cos_theta, 0.04);
+    return (1.0 - g2) / (4.0 * 3.14159265 * denom * sqrt(denom));
+}
+
 @fragment
 fn fs(in: VOut) -> @location(0) vec4f {
     let b = beams[in.id];
@@ -102,8 +113,6 @@ fn fs(in: VOut) -> @location(0) vec4f {
     var s = (dot(d, w0) - bd * dot(rd, w0)) / den;
     s = clamp(s, 0.0, len);
     let t = max(dot(a + d * s - ro, rd), 0.0);
-    let p = ro + rd * t;
-    let dist = length(p - (a + d * s));
     // What stands in front: the scene's depth along this pixel's ray.
     let dims = vec2f(textureDimensions(depth_tex));
     let px = vec2i(clamp(in.pos.xy, vec2f(0.0), dims - 1.0));
@@ -111,25 +120,50 @@ fn fs(in: VOut) -> @location(0) vec4f {
     let ndc = vec2f(in.pos.x / dims.x * 2.0 - 1.0, 1.0 - in.pos.y / dims.y * 2.0);
     let hit = frame.inv_view_proj * vec4f(ndc, z, 1.0);
     let t_scene = select(1e6, length(hit.xyz / hit.w - ro), z < 1.0);
-    let visible = smoothstep(0.0, 0.6, t_scene - t);
-    // The shaft: a Gaussian across it, widening and dimming as it throws.
-    let sigma = radius(b, s);
+
+    // 6-tap IGN-stratified volumetric chord march through the beam shaft with
+    // Henyey-Greenstein anisotropic forward scattering and scrolling dust turbulence.
+    let sigma_c = radius(b, s);
     let pixel = t * 2.0 / (frame.proj[1][1] * frame.cam_params.z);
-    let sigma_e = max(sigma, pixel * b.params.z);
-    let thin = select(1.0, sqrt(sigma / sigma_e), sigma_e > sigma);
-    let across = exp(-dist * dist / (sigma_e * sigma_e));
-    let grazing = 1.0 / sqrt(max(den, 0.04));
-    let ends = smoothstep(len, len * 0.8, s) * smoothstep(-0.05, 0.25, s);
-    // Haze drifts through it.
-    let n = fbm(p * 0.55 + vec3f(0.0, -frame.cam_params.w * 0.25, frame.cam_params.w * 0.08));
-    let haze = mix(1.0, 0.25 + 1.5 * n, b.params.x);
-    var light = b.color.rgb * across * thin * grazing * ends * haze / (1.0 + sigma_e * 3.0);
+    let sigma_e = max(sigma_c, pixel * b.params.z);
+    let chord_half = clamp(sigma_e * 2.2 / sqrt(max(den, 0.08)), 0.08, min(len * 0.45, 6.0));
+    let t_lo = max(t - chord_half, 0.02);
+    let t_hi = min(t + chord_half, t_scene);
+    var light = vec3f(0.0);
+    if (t_hi > t_lo) {
+        let jitter = beam_ign(in.pos.xy, frame.cam_params.w);
+        let dt = (t_hi - t_lo) / 6.0;
+        let phase = mix(0.65, clamp(beam_hg_phase(dot(rd, d), 0.62) * 3.2, 0.25, 2.8), 0.65);
+        let thin = select(1.0, sqrt(sigma_c / sigma_e), sigma_e > sigma_c);
+        let grazing = 1.0 / sqrt(max(den, 0.04));
+        var accum = 0.0;
+        for (var k = 0; k < 6; k++) {
+            let tk = t_lo + (f32(k) + jitter) * dt;
+            let pk = ro + rd * tk;
+            let sk = dot(pk - a, d);
+            if (sk < -0.05 || sk > len) { continue; }
+            let sk_c = clamp(sk, 0.0, len);
+            let axis_p = a + d * sk_c;
+            let r_here = max(radius(b, sk_c), pixel * b.params.z);
+            let dist_k = length(pk - axis_p);
+            let across_k = exp(-dist_k * dist_k / max(r_here * r_here, 1e-5));
+            let ends_k = smoothstep(len, len * 0.78, sk_c) * smoothstep(-0.05, 0.22, sk_c);
+            let soft_z = smoothstep(0.0, 0.45, t_scene - tk);
+            let drift = vec3f(0.0, -frame.cam_params.w * 0.24, frame.cam_params.w * 0.09);
+            let n1 = fbm(pk * 0.55 + drift);
+            let n2 = fbm(pk * 1.45 - drift * 1.35);
+            let haze_k = mix(1.0, 0.2 + 1.15 * n1 + 0.55 * n2, b.params.x);
+            accum += across_k * ends_k * haze_k * soft_z;
+        }
+        light = b.color.rgb * (accum / 6.0) * thin * grazing * phase / (1.0 + sigma_e * 2.8);
+    }
+
     // The lens: a hot spot, brightest looking into the beam.
     let ta = max(dot(a - ro, rd), 0.0);
     let da = length(ro + rd * ta - a);
     let facing = pow(max(dot(-rd, d), 0.0), 3.0);
     light += b.color.rgb * b.params.y * exp(-da * da / 0.012) * (0.15 + facing * 3.0) * smoothstep(0.0, 0.3, t_scene - ta);
-    return vec4f(light * visible * b.params.w, 0.0);
+    return vec4f(light * b.params.w, 0.0);
 }
 "#;
 
@@ -233,5 +267,14 @@ impl BeamPass {
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..SIDES * 12, 0..beams.len() as u32);
     }
+}
+
+#[test]
+fn beam_shader_validates() {
+    let source = format!("{}{}", super::FRAME_PRELUDE, SHADER);
+    let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+        .validate(&module)
+        .unwrap();
 }
 
