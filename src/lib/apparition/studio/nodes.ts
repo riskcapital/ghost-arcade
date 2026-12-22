@@ -13,8 +13,10 @@
  */
 import { POUR_SETTINGS } from '../schema';
 import { ENVIRONMENT_ROOMS } from '$lib/forge/environmentRooms';
-import type { ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
+import type { AreaLightDecl, ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
 import { CLOTH_FABRIC_OPTIONS, apparitionControls, clothFinish, type ClothFabric, type ClothWeave } from '../../forge/apparitionLook';
+import { THEATRICAL_GELS } from '../../forge/colorScience';
+import { CINEMA_LIGHTING_RIGS, getLightingRig } from '../../forge/lightingRigs';
 import { mercurialControls, SPECIES_OPTIONS } from '../../forge/mercurial';
 import { INK_NODES } from './inkNodes';
 import { PARTICLE_NODES } from './particleNodes';
@@ -161,7 +163,12 @@ export interface NodeDef {
   /** Particle field nodes: their part of the field's description (particleNodes.ts). */
   fieldPart?(c: EmitContext): Record<string, unknown>;
   environment?(c: EmitContext): { environment: EnvironmentDecl; optics?: StageDecl['optics']; fog?: StageDecl['fog'] };
+  lightingRig?(c: EmitContext): { lights?: LightDecl[]; areaLights?: AreaLightDecl[]; environment?: EnvironmentDecl; optics?: StageDecl['optics']; fog?: StageDecl['fog'] };
   light?(c: EmitContext): LightDecl;
+  areaLight?(c: EmitContext): AreaLightDecl;
+  fur?(c: EmitContext): Record<string, unknown>;
+  artMedium?(c: EmitContext): { medium: Record<string, unknown>; painterlySplats?: Record<string, unknown> };
+  opticalLens?(c: EmitContext): NonNullable<StageDecl['optics']>;
   camera?(c: EmitContext): Record<string, unknown>;
   smoke?(c: EmitContext): number;
   motion?(c: EmitContext): Record<string, number | string>;
@@ -180,6 +187,9 @@ const FINISH_OPTIONS: Array<[string, string]> = [
   ['felt', 'Felt'], ['corduroy', 'Corduroy'], ['leather', 'Leather'], ['denim', 'Denim'],
   ['cloth-felt', 'Cloth: felt'], ['cloth-wool', 'Cloth: wool'], ['cloth-velvet', 'Cloth: velvet'], ['cloth-silk', 'Cloth: silk'],
   ['cloth-satin', 'Cloth: satin'], ['cloth-denim', 'Cloth: denim'], ['cloth-cotton', 'Cloth: cotton'], ['cloth-linen', 'Cloth: linen'],
+  ['crushed-diamond', 'Crushed diamond'], ['glitter-snow', 'Glitter snow'], ['holographic-foil', 'Holographic foil'],
+  ['bismuth', 'Bismuth crystal'], ['marschner-hair', 'Marschner hair'], ['kintsugi-gold', 'Kintsugi gold'],
+  ['frosted-crystal', 'Frosted crystal'], ['verdigris-patina', 'Verdigris patina'], ['clay-thumbprint', 'Clay thumbprint'],
 ];
 
 const GEO_IN: PortDef[] = [{ key: 'in', label: 'Mesh', type: 'geo' }];
@@ -1442,6 +1452,9 @@ const output: NodeDef = {
     { key: 'field', label: 'Particle Field', type: 'pfield' },
     { key: 'lights', label: 'Lights', type: 'light', multi: true },
     { key: 'environment', label: 'Sky & Optics', type: 'environment' },
+    { key: 'fur', label: 'Fur', type: 'fur' },
+    { key: 'artMedium', label: 'Art Medium', type: 'artMedium' },
+    { key: 'opticalLens', label: 'Lens & GI', type: 'opticalLens' },
     { key: 'pelagic', label: 'Life', type: 'pelagic' }, { key: 'school', label: 'School', type: 'school' },
     { key: 'plankton', label: 'Particles', type: 'plankton' }, { key: 'thermocline', label: 'Splats', type: 'thermocline' },
     { key: 'camera', label: 'Camera', type: 'camera' }, { key: 'smoke', label: 'Haze', type: 'smoke' }, { key:'fluid',label:'Fluid',type:'fluid' },
@@ -1661,6 +1674,279 @@ const specterLooks: NodeDef[] = [
       color: (c.v('color') as number[]).map((x) => Math.pow(x / 255, 2.2)) as [number, number, number],
       intensity: c.m('intensity'), angle: Number(c.v('angle')),
       lamp: { radius: Number(c.v('bulb')), glow: Number(c.v('glowAmount')) },
+    }),
+  },
+  {
+    type: 'areaLight', label: 'Cinema Area Light', family: 'look',
+    description: 'Physically shaded LTC softbox, LED strip, beauty-dish disc or neon tube with Kelvin temperature, theatrical gels and optional camera-visible light card.',
+    inputs: [], outputs: [{ key: 'out', label: 'Light', type: 'light' }],
+    params: [
+      select('kind', 'Fixture shape', [['rect', 'Softbox (Rect)'], ['strip', 'LED Strip'], ['disc', 'Beauty Dish (Disc)'], ['tube', 'Neon Tube']], 'rect'),
+      num('x', 'X (m)', -8, 8, -2.2), num('y', 'Height (m)', 0, 8, 2.4), num('z', 'Z (m)', -8, 8, 1.8),
+      num('targetX', 'Aim X (m)', -4, 4, 0), num('targetY', 'Aim Y (m)', 0, 4, 0.9), num('targetZ', 'Aim Z (m)', -4, 4, 0),
+      num('width', 'Width (m)', 0.05, 6, 1.4), num('height', 'Height (m)', 0.05, 6, 0.9), num('radius', 'Radius (m)', 0.02, 3, 0.5),
+      num('kelvin', 'Kelvin (K)', 1500, 15000, 5600, 50),
+      select('gel', 'Theatrical gel', THEATRICAL_GELS.map((g): [string, string] => [g.id, g.id === 'none' ? g.label : `${g.code} · ${g.label}`]), 'none'),
+      num('intensity', 'Power', 0, 120, 14, 0.5),
+      num('roll', 'Roll (rad)', -3.14, 3.14, 0),
+      num('visible', 'Visible card', 0, 2, 0.45),
+      toggle('twoSided', 'Two-sided', false),
+      num('softFalloff', 'Soft falloff', 0.2, 4, 1),
+    ],
+    areaLight: (c) => {
+      const gel = String(c.v('gel'));
+      return {
+        kind: String(c.v('kind')) as AreaLightDecl['kind'],
+        position: [Number(c.v('x')), Number(c.v('y')), Number(c.v('z'))],
+        target: [Number(c.v('targetX')), Number(c.v('targetY')), Number(c.v('targetZ'))],
+        width: c.m('width'),
+        height: c.m('height'),
+        radius: c.m('radius'),
+        kelvin: c.m('kelvin'),
+        ...(gel !== 'none' ? { gel } : {}),
+        intensity: c.m('intensity'),
+        roll: c.m('roll'),
+        visible: c.m('visible'),
+        twoSided: !!c.v('twoSided'),
+        softFalloff: Number(c.v('softFalloff')),
+      };
+    },
+  },
+  {
+    type: 'physicalSky', label: 'Physical Atmospheric Sky', family: 'look',
+    description: 'Physically based Rayleigh + Mie + Ozone atmospheric sky dome with solar eclipse and clouds, feeding the IBL cubemap in real time.',
+    inputs: [], outputs: [{ key: 'out', label: 'Sky & Optics', type: 'environment' }],
+    params: [
+      num('sunElevationDeg', 'Sun elevation (°)', -15, 90, 14, 0.5),
+      num('sunAzimuthDeg', 'Sun azimuth (°)', -180, 180, 48, 1),
+      num('turbidity', 'Atmospheric turbidity', 1, 10, 2.6, 0.1),
+      num('ozone', 'Ozone tint', 0, 3, 1, 0.05),
+      num('groundAlbedo', 'Ground bounce', 0, 1, 0.12),
+      num('eclipse', 'Solar eclipse', 0, 1, 0),
+      num('cloudCover', 'Cloud cover', 0, 1, 0.22),
+      num('intensity', 'Sky brightness', 0, 4, 1.25),
+      color('skyTint', 'Sky tint', [255, 255, 255]),
+    ],
+    environment: (c) => ({
+      environment: {
+        kind: 'physical-sky',
+        sunElevationDeg: c.m('sunElevationDeg'),
+        sunAzimuthDeg: c.m('sunAzimuthDeg'),
+        turbidity: c.m('turbidity'),
+        ozone: c.m('ozone'),
+        groundAlbedo: c.m('groundAlbedo'),
+        eclipse: c.m('eclipse'),
+        cloudCover: c.m('cloudCover'),
+        intensity: c.m('intensity'),
+        skyTint: (c.v('skyTint') as number[]).map((x) => Math.pow(x / 255, 2.2)) as [number, number, number],
+      },
+    }),
+  },
+  {
+    type: 'lightingRig', label: 'Cinema Lighting Rig', family: 'look',
+    description: 'One-click DP cinematography lighting rig combining calibrated LTC softboxes, theatrical IES/gel spots, sky IBL and lens optics.',
+    inputs: [], outputs: [{ key: 'out', label: 'Sky & Optics', type: 'environment' }],
+    params: [
+      select('preset', 'Cinematography rig', Object.values(CINEMA_LIGHTING_RIGS).map((r): [string, string] => [r.id, r.label]), 'caravaggio-chiaroscuro'),
+      num('intensityScale', 'Exposure scale', 0.1, 4, 1, 0.05),
+      num('keyKelvinShift', 'Kelvin shift (K)', -3000, 3000, 0, 50),
+    ],
+    lightingRig: (c) => {
+      const rig = getLightingRig(String(c.v('preset'))) ?? CINEMA_LIGHTING_RIGS['caravaggio-chiaroscuro'];
+      const scale = Number(c.v('intensityScale'));
+      const kShift = Number(c.v('keyKelvinShift'));
+      return {
+        environment: { ...rig.environment } as EnvironmentDecl,
+        lights: rig.lights.map((l) => ({
+          ...l,
+          intensity: typeof l.intensity === 'number' ? l.intensity * scale : l.intensity,
+          ...(l.kelvin !== undefined && kShift !== 0 ? { kelvin: Math.max(1500, Math.min(15000, l.kelvin + kShift)) } : {}),
+        })),
+        areaLights: rig.areaLights.map((a) => ({
+          ...a,
+          intensity: typeof a.intensity === 'number' ? a.intensity * scale : a.intensity,
+          ...(typeof a.kelvin === 'number' && kShift !== 0 ? { kelvin: Math.max(1500, Math.min(15000, a.kelvin + kShift)) } : {}),
+        })),
+        ...(rig.optics ? { optics: { ...rig.optics } as StageDecl['optics'] } : {}),
+        ...(rig.fog ? { fog: { ...rig.fog } as StageDecl['fog'] } : {}),
+      };
+    },
+  },
+  {
+    type: 'hairFur', label: 'Hair & Shell Fur', family: 'look',
+    description: 'Real-time 8-to-32-layer GPU instanced shell fur and Marschner strand sheen with loop-aware wind sway and curl. Connect to Fur on Output.',
+    inputs: [], outputs: [{ key: 'out', label: 'Fur', type: 'fur' }],
+    params: [
+      toggle('enabled', 'Enabled', true),
+      int('layers', 'Shell layers', 8, 32, 16),
+      num('length', 'Strand length (m)', 0.01, 0.35, 0.08, 0.005),
+      num('density', 'Density', 10, 300, 110, 1),
+      num('thickness', 'Strand thickness', 0.1, 1.5, 0.65),
+      num('gravity', 'Gravity droop', 0, 2, 0.35),
+      num('curl', 'Curl', 0, 1.5, 0.25),
+      num('windStrength', 'Wind sway', 0, 2, 0.25),
+      num('windFreq', 'Wind frequency', 0.5, 8, 2, 0.1),
+      color('rootColor', 'Root color', [38, 26, 22]),
+      color('tipColor', 'Tip color', [218, 178, 136]),
+      num('roughness', 'Hair roughness', 0.05, 0.9, 0.32),
+      num('shift', 'Cuticle shift', -0.3, 0.3, 0.05),
+    ],
+    fur: (c) => ({
+      enabled: !!c.v('enabled'),
+      layers: Number(c.v('layers')),
+      length: c.m('length'),
+      density: c.m('density'),
+      thickness: c.m('thickness'),
+      gravity: c.m('gravity'),
+      curl: c.m('curl'),
+      windStrength: c.m('windStrength'),
+      windFreq: c.m('windFreq'),
+      rootColor: c.mc('rootColor'),
+      tipColor: c.mc('tipColor'),
+      roughness: c.m('roughness'),
+      shift: c.m('shift'),
+    }),
+  },
+  {
+    type: 'materialLayer', label: 'Exotic Material Layer', family: 'look',
+    description: 'Physical micro-flake glitter, rainbow diffraction gratings, Marschner hair shading, parallax occlusion and living surface growth (frost, kintsugi, patina, rain, moss, clay).',
+    inputs: [], outputs: [{ key: 'out', label: 'Material', type: 'material' }],
+    params: [
+      color('albedo', 'Base color', [190, 196, 210]),
+      num('metallic', 'Metallic', 0, 1, 0.65),
+      num('roughness', 'Roughness', 0.02, 1, 0.18),
+      num('clearcoat', 'Clear coat', 0, 1, 0.35),
+      num('glow', 'Glow', 0, 20, 1.5, 0.1),
+      num('glitter', 'Glitter sparkle', 0, 2, 0),
+      num('glitterScale', 'Glitter scale', 4, 500, 120, 1),
+      num('glitterSpread', 'Flake spread', 0.05, 1, 0.35),
+      color('glitterColor', 'Glitter tint', [255, 248, 232]),
+      num('diffraction', 'Diffraction grating', 0, 2, 0),
+      num('gratingSpacingNm', 'Grating pitch (nm)', 400, 3500, 950, 10),
+      num('gratingAngle', 'Grating angle (°)', -360, 360, 0, 1),
+      num('hair', 'Marschner hair', 0, 1, 0),
+      num('hairShift', 'Hair cuticle shift', -0.35, 0.35, 0.06),
+      num('hairRoughness', 'Hair roughness', 0.06, 0.85, 0.28),
+      select('growthMode', 'Surface growth', [
+        ['none', 'None'], ['frost', 'Frost crystal'], ['kintsugi', 'Kintsugi gold seams'],
+        ['patina', 'Verdigris patina'], ['rain-streaks', 'Rain streaks'], ['snow-moss', 'Snow & moss'],
+        ['edge-wear', 'Edge wear'], ['clay-thumbprint', 'Clay thumbprint'],
+      ], 'none'),
+      num('growthAmount', 'Growth amount', 0, 1, 0),
+      num('growthScale', 'Growth scale', 0.1, 20, 4, 0.1),
+      color('growthTint', 'Growth tint', [240, 210, 115]),
+      num('pomScale', 'Parallax relief', 0, 0.25, 0, 0.005),
+      num('sss', 'Subsurface', 0, 1, 0),
+    ],
+    material: (c) => {
+      const growthMode = String(c.v('growthMode')) as NonNullable<MaterialFinish['growthMode']>;
+      return {
+        albedo: c.mc('albedo') as never,
+        metallic: c.m('metallic'),
+        roughness: c.m('roughness'),
+        clearcoat: c.m('clearcoat'),
+        glow: c.m('glow'),
+        finish: {
+          sss: Number(c.v('sss')),
+          ...(Number(c.v('glitter')) > 0 ? {
+            glitter: Number(c.v('glitter')),
+            glitterScale: Number(c.v('glitterScale')),
+            glitterSpread: Number(c.v('glitterSpread')),
+            glitterColor: (c.v('glitterColor') as number[]).map((x) => Math.pow(x / 255, 2.2)) as [number, number, number],
+          } : {}),
+          ...(Number(c.v('diffraction')) > 0 ? {
+            diffraction: Number(c.v('diffraction')),
+            gratingSpacingNm: Number(c.v('gratingSpacingNm')),
+            gratingAngle: Number(c.v('gratingAngle')),
+          } : {}),
+          ...(Number(c.v('hair')) > 0 ? {
+            hair: Number(c.v('hair')),
+            hairShift: Number(c.v('hairShift')),
+            hairRoughness: Number(c.v('hairRoughness')),
+          } : {}),
+          ...(growthMode !== 'none' && Number(c.v('growthAmount')) > 0 ? {
+            growthMode,
+            growthAmount: Number(c.v('growthAmount')),
+            growthScale: Number(c.v('growthScale')),
+            growthTint: (c.v('growthTint') as number[]).map((x) => Math.pow(x / 255, 2.2)) as [number, number, number],
+          } : {}),
+          ...(Number(c.v('pomScale')) > 0 ? { pomScale: Number(c.v('pomScale')) } : {}),
+        },
+      };
+    },
+  },
+  {
+    type: 'artMedium', label: '3D Art Medium', family: 'look',
+    description: 'Depth-, normal- and velocity-aware physical 3D art mediums (Oil Impasto, Hand-Drawn Ink with 12 fps boil, Watercolor, Cel, Risograph, Woodblock, Stained Glass, Claymation, Cyanotype) plus optional 3D Painterly Brush Splats.',
+    inputs: [], outputs: [{ key: 'out', label: 'Art Medium', type: 'artMedium' }],
+    params: [
+      select('mode', 'Art medium', [
+        ['oil', 'Oil Impasto (Kuwahara)'], ['ink', 'Hand-Drawn Ink & Hatch'], ['watercolor', 'Watercolor Wash'],
+        ['cel', 'Cel & Halftone'], ['risograph', 'Risograph Print'], ['woodblock', 'Woodblock Ukiyo-e'],
+        ['stained-glass', 'Stained Glass Lead'], ['claymation', 'Stop-Motion Claymation'], ['cyanotype', 'Cyanotype Blueprint'],
+        ['none', 'Off (Photoreal)'],
+      ], 'oil'),
+      num('amount', 'Blend amount', 0, 1, 0.85),
+      num('strokeSize', 'Stroke scale', 0.25, 4, 1.2, 0.05),
+      num('impasto', 'Impasto relief', 0, 2, 0.7, 0.05),
+      num('edgeInk', 'Outline ink', 0, 2, 0.45, 0.05),
+      num('paperGrain', 'Canvas / paper grain', 0, 1, 0.35),
+      int('boilFps', 'Line boil FPS', 0, 24, 12),
+      num('pigmentMix', 'Kubelka-Munk pigment', 0, 1, 0.85),
+      toggle('painterlySplats', '3D Painterly Brush Splats', false),
+      int('splatCount', 'Brush splats', 2000, 250000, 48000),
+      num('splatSize', 'Brush size (m)', 0.01, 0.25, 0.06, 0.005),
+    ],
+    artMedium: (c) => ({
+      medium: {
+        kind: String(c.v('mode')),
+        strength: c.m('amount'),
+        strokeScale: c.m('strokeSize'),
+        relief: c.m('impasto'),
+        inkWeight: c.m('edgeInk'),
+        paperGrain: c.m('paperGrain'),
+        boilFps: Number(c.v('boilFps')),
+        pigment: c.m('pigmentMix'),
+      },
+      ...(c.v('painterlySplats') ? {
+        painterlySplats: {
+          enabled: true,
+          count: Number(c.v('splatCount')),
+          size: c.m('splatSize'),
+          impasto: c.m('impasto'),
+        },
+      } : {}),
+    }),
+  },
+  {
+    type: 'opticalLens', label: 'Cinema Lens & GI', family: 'look',
+    description: 'Kodak film halation, 6-point aperture diffraction starbursts, swirled cat\'s-eye bokeh, separable subsurface scattering, HRC global illumination and Neural Radiance Cache.',
+    inputs: [], outputs: [{ key: 'out', label: 'Lens & GI', type: 'opticalLens' }],
+    params: [
+      num('halation', 'Film halation', 0, 2, 0.35),
+      num('starburst', 'Aperture starburst', 0, 2, 0.25),
+      num('catsEye', 'Cat\'s-eye bokeh', 0, 1, 0.3),
+      num('streak', 'Anamorphic streak', 0, 0.12, 0.012, 0.001),
+      num('dispersion', 'Lens dispersion', 0, 0.025, 0.004, 0.001),
+      num('vignette', 'Vignette', 0, 1.2, 0.3),
+      num('sssss', 'Screen-space SSS', 0, 1, 0),
+      num('hrcGi', 'HRC Global Illumination', 0, 2, 0),
+      num('nrcGi', 'Neural Radiance Cache', 0, 2, 0),
+      select('caustics', 'Spectral caustics', [['auto', 'Auto'], ['full', 'Every surface'], ['floor', 'Floor only'], ['off', 'Off']], 'auto'),
+      num('causticStrength', 'Caustic strength', 0, 3, 1.25),
+    ],
+    opticalLens: (c) => ({
+      halation: c.m('halation') as number,
+      starburst: c.m('starburst') as number,
+      catsEye: c.m('catsEye') as number,
+      streak: Number(c.v('streak')),
+      dispersion: Number(c.v('dispersion')),
+      vignette: Number(c.v('vignette')),
+      ...(Number(c.v('sssss')) > 0 ? { sssss: c.m('sssss') as number } : {}),
+      ...(Number(c.v('hrcGi')) > 0 ? { hrc: { enabled: true, intensity: c.m('hrcGi') } } : {}),
+      ...(Number(c.v('nrcGi')) > 0 ? { nrc: { enabled: true, intensity: c.m('nrcGi') } } : {}),
+      caustics: String(c.v('caustics')) as 'auto' | 'full' | 'floor' | 'off',
+      causticStrength: Number(c.v('causticStrength')),
     }),
   },
 ];

@@ -351,6 +351,16 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       softness: l.softness ?? 1.4,
       shadow: l.shadow ?? true,
       ...(l.gobo && l.gobo > 0 ? { gobo: l.gobo, goboScale: l.goboScale ?? 2.4 } : {}),
+      ...(l.kelvin !== undefined ? { kelvin: l.kelvin } : {}),
+      ...(l.gel ? { gel: l.gel } : {}),
+      ...(l.iesProfile ? { iesProfile: l.iesProfile } : {}),
+      ...(l.frost !== undefined ? { frost: l.frost } : {}),
+      ...(l.iris !== undefined ? { iris: l.iris } : {}),
+      ...(l.barnDoors ? { barnDoors: l.barnDoors } : {}),
+      ...(l.procGobo ? { procGobo: l.procGobo } : {}),
+      ...(l.goboSpeed !== undefined ? { goboSpeed: l.goboSpeed } : {}),
+      ...(l.goboBlur !== undefined ? { goboBlur: l.goboBlur } : {}),
+      ...(l.goboAmount !== undefined ? { goboAmount: l.goboAmount } : {}),
     };
   };
   const lights = (manifest.stage.lights?.length ? manifest.stage.lights : [
@@ -743,7 +753,20 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     ...(post ? { post } : {}),
     camera,
     environment: env
-      ? { kind: env.kind ?? 'studio', sun: [env.azimuth ?? 1.12, env.elevation ?? 0.35, env.sunIntensity ?? 40, env.strips ?? 6] }
+      ? env.kind === 'physical-sky'
+        ? {
+            kind: 'physical-sky',
+            sunElevationDeg: num(env.sunElevationDeg, 16),
+            sunAzimuthDeg: num(env.sunAzimuthDeg, 35),
+            turbidity: num(env.turbidity, 2.2),
+            ozone: num(env.ozone, 1.0),
+            groundAlbedo: num(env.groundAlbedo, 0.12),
+            eclipse: num(env.eclipse, 0),
+            cloudCover: num(env.cloudCover, 0.2),
+            intensity: num(env.intensity, 1),
+            ...(env.skyTint ? { skyTint: env.skyTint } : {}),
+          }
+        : { kind: env.kind ?? 'studio', sun: [env.azimuth ?? 1.12, env.elevation ?? 0.35, env.sunIntensity ?? 40, env.strips ?? 6] }
       : { kind: 'studio', sun: [1.12, 0.35, 40, darkStage ? 1 : 6] },
     ...(hasAmbient ? {
       ambient: {
@@ -754,6 +777,20 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       },
     } : {}),
     lights,
+    ...(manifest.stage.areaLights?.length ? {
+      areaLights: manifest.stage.areaLights.map((al) => ({
+        ...al,
+        ...(al.width !== undefined ? { width: num(al.width, 2) } : {}),
+        ...(al.height !== undefined ? { height: num(al.height, 1.4) } : {}),
+        ...(al.radius !== undefined ? { radius: num(al.radius, 0.5) } : {}),
+        ...(al.kelvin !== undefined ? { kelvin: num(al.kelvin, 5600) } : {}),
+        ...(al.intensity !== undefined ? { intensity: num(al.intensity, 18) } : {}),
+        ...(al.visible !== undefined ? { visible: num(al.visible, 0) } : {}),
+        ...(al.roll !== undefined ? { roll: num(al.roll, 0) } : {}),
+      })),
+    } : {}),
+    ...(manifest.stage.fur ? { fur: manifest.stage.fur } : {}),
+    ...(manifest.stage.painterlySplats ? { painterlySplats: manifest.stage.painterlySplats } : {}),
     ...(fluid ? { smoke: fluid } : {}),
     fog: (() => {
       const f = manifest.stage.fog;
@@ -783,6 +820,13 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       ...(opt?.shutter !== undefined ? { shutter: opt.shutter } : {}),
       ...(opt?.caustics !== undefined ? { caustics: opt.caustics } : {}),
       ...(opt?.causticStrength !== undefined ? { causticStrength: opt.causticStrength } : {}),
+      ...(opt?.halation !== undefined ? { halation: num(opt.halation, 0) } : {}),
+      ...(opt?.starburst !== undefined ? { starburst: num(opt.starburst, 0) } : {}),
+      ...(opt?.catsEye !== undefined ? { catsEye: num(opt.catsEye, 0) } : {}),
+      ...(opt?.sssss !== undefined ? { sssss: typeof opt.sssss === 'object' && opt.sssss && !('$sig' in opt.sssss) ? opt.sssss : num(opt.sssss as Ref<number>, 0) } : {}),
+      ...(opt?.hrc ? { hrc: opt.hrc } : {}),
+      ...(opt?.nrc ? { nrc: opt.nrc } : {}),
+      ...(opt?.medium ? { medium: opt.medium } : {}),
       ...(goo?.background === 'transparent' ? { cutout: true } : {}),
     },
     producers,

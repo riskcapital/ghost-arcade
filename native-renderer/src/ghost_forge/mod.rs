@@ -61,6 +61,7 @@ mod loom;
 mod mill;
 pub(crate) mod supersample;
 pub(crate) mod radiance_cascades;
+pub(crate) mod hrc;
 /// The ids the `forge` graph instrument lists in the native graph manifest:
 /// its G-buffer/fog/optics passes, the matter (SDF + MPM) passes and the 4D splat passes, built in here.
 pub(crate) const CORE_SHADER_IDS: &[&str] = &["forge/gbuffer-v1", "forge/matter-v1", "forge/splat-4d-v1"];
@@ -72,9 +73,20 @@ pub(crate) mod model_deform;
 pub(crate) mod ssr;
 pub(crate) mod gtao;
 pub(crate) mod cinema;
+pub(crate) mod color_science;
+pub(crate) mod ies_profiles;
+pub(crate) mod ltc_lights;
+pub(crate) mod sky;
 pub(crate) mod resolution;
 pub(crate) mod taa;
 pub(crate) mod finish;
+pub(crate) mod hair;
+pub(crate) mod shell_fur;
+pub(crate) mod material_layers;
+pub(crate) mod sssss;
+pub(crate) mod art_medium;
+pub(crate) mod painterly_splats;
+pub(crate) mod nrc;
 pub(crate) mod gobo;
 pub(crate) mod caustics;
 pub(crate) mod fluid;
@@ -283,17 +295,56 @@ pub(crate) const LIGHT_FNS: &str = r#"
 @group(0) @binding(6) var env_sampler: sampler;
 @group(0) @binding(7) var gobo_tex: texture_2d_array<f32>;
 @group(0) @binding(8) var caustic_tex: texture_2d_array<f32>;
+@group(0) @binding(13) var ies_atlas: texture_2d<f32>;
 
 struct Light {
     view_proj: mat4x4f,
-    pos: vec4f,     // xyz, shadow layer (< 0: no shadow)
-    dir: vec4f,     // xyz (where it points), cos outer
-    color: vec4f,   // rgb * intensity (radiance at 1 m), cos inner
-    params: vec4f,  // gobo amount, pcf radius (texels), gobo scale, depth bias
-    gobo: vec4f,    // live gobo slot (< 0: none), strength, caustics on, caustic strength
+    pos: vec4f,        // xyz, shadow layer (< 0: no shadow)
+    dir: vec4f,        // xyz (where it points), cos outer
+    color: vec4f,      // rgb * intensity (radiance at 1 m), cos inner
+    params: vec4f,     // gobo amount, pcf radius (texels), gobo scale, depth bias
+    gobo: vec4f,       // live gobo slot (< 0: none), strength, caustics on, caustic strength
+    shaping: vec4f,    // ies_profile (0..15), frost (0..1), iris (0.05..1), gobo_blur (0..3)
+    barn_doors: vec4f, // top, bottom, left, right shutter cut (0..0.95)
 };
 
 fn light_count() -> u32 { return min(u32(frame.misc.x), arrayLength(&lights)); }
+
+fn fixture_shaping(ndc_xy: vec2f, shaping: vec4f, doors: vec4f) -> f32 {
+    let profile = shaping.x;
+    let frost = clamp(shaping.y, 0.0, 1.0);
+    let iris = clamp(shaping.z, 0.05, 1.0);
+    let has_doors = (doors.x + doors.y + doors.z + doors.w) > 1e-4;
+    if (profile < 0.5 && frost <= 1e-4 && iris >= 0.999 && !has_doors) {
+        return 1.0;
+    }
+    let feather = mix(0.015, 0.28, frost);
+    var mask = 1.0;
+    let r = length(ndc_xy);
+    if (iris < 0.999) {
+        mask *= 1.0 - smoothstep(max(iris - feather, 0.0), iris + feather, r);
+    }
+    if (has_doors) {
+        let top_cut = 1.0 - clamp(doors.x, 0.0, 0.95) * 1.9;
+        let bot_cut = -1.0 + clamp(doors.y, 0.0, 0.95) * 1.9;
+        let left_cut = -1.0 + clamp(doors.z, 0.0, 0.95) * 1.9;
+        let right_cut = 1.0 - clamp(doors.w, 0.0, 0.95) * 1.9;
+        mask *= 1.0 - smoothstep(top_cut - feather, top_cut + feather, ndc_xy.y);
+        mask *= smoothstep(bot_cut - feather, bot_cut + feather, ndc_xy.y);
+        mask *= smoothstep(left_cut - feather, left_cut + feather, ndc_xy.x);
+        mask *= 1.0 - smoothstep(right_cut - feather, right_cut + feather, ndc_xy.x);
+    }
+    if (profile >= 0.5) {
+        let row = (clamp(floor(profile + 0.5), 0.0, 15.0) + 0.5) / 16.0;
+        let u = clamp(r / max(iris, 0.05), 0.0, 1.0);
+        let sample_ies = textureSampleLevel(ies_atlas, env_sampler, vec2f(u, row), 0.0);
+        let phi = atan2(ndc_xy.y, ndc_xy.x);
+        let azim = 1.0 + sample_ies.g * cos(phi * sample_ies.b) * smoothstep(0.05, 0.45, u);
+        let ies_val = max(sample_ies.r * azim, 0.0);
+        mask *= mix(ies_val, mix(ies_val, 0.85 * (1.0 - smoothstep(0.5, 1.0, u)), 0.65), frost);
+    }
+    return max(mask, 0.0);
+}
 
 fn gobo(li: Light, p: vec2f) -> vec3f {
     var g = vec3f(1.0);
@@ -303,9 +354,10 @@ fn gobo(li: Light, p: vec2f) -> vec3f {
         g = vec3f(mix(1.0, smoothstep(0.42, 0.58, n), li.params.x));
     }
     if (li.gobo.x >= 0.0) {
-        // A live picture (a layer's frame, gobo.rs) through the lens: its
-        // light and colour, over the square the cone projects.
-        let pic = textureSampleLevel(gobo_tex, env_sampler, p * vec2f(0.5, -0.5) + 0.5, i32(li.gobo.x), 0.0).rgb;
+        // A live or procedural gobo (gobo.rs) through the lens, with optional
+        // mip-level blur (`li.shaping.w`).
+        let mip = clamp(li.shaping.w, 0.0, 3.0);
+        let pic = textureSampleLevel(gobo_tex, env_sampler, p * vec2f(0.5, -0.5) + 0.5, i32(li.gobo.x), mip).rgb;
         g *= mix(vec3f(1.0), pic, li.gobo.y);
     }
     return g;
@@ -379,6 +431,9 @@ fn spot_radiance(i: u32, world: vec3f, n: vec3f, taps: i32) -> vec3f {
         // is the picture's rectangle, edges a fraction of a pixel soft.
         let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
         cone = smoothstep(0.0, 0.002, edge) * step(0.0, lp.w) * step(0.0, ndc.z) * step(ndc.z, 1.0);
+        if (cone <= 0.0) { return vec3f(0.0); }
+    } else {
+        cone *= fixture_shaping(ndc.xy, li.shaping, li.barn_doors);
         if (cone <= 0.0) { return vec3f(0.0); }
     }
     var visibility = 1.0;
@@ -473,7 +528,7 @@ pub(crate) struct SpotLight {
     pub(crate) casts_shadow: bool,
 }
 
-/// `SpotLight` as the shaders read it (128 bytes).
+/// `SpotLight` as the shaders read it (160 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct GpuLight {
@@ -484,6 +539,10 @@ pub(crate) struct GpuLight {
     params: [f32; 4],
     /// Live gobo slot (< 0: none) and strength; set per frame by the forge.
     pub(crate) gobo: [f32; 4],
+    /// IES profile id, frost diffusion, iris aperture, gobo mip blur.
+    pub(crate) shaping: [f32; 4],
+    /// Theatrical barn doors (top, bottom, left, right).
+    pub(crate) barn_doors: [f32; 4],
 }
 
 /// The lights packed for the GPU, shadow layers handed out in order.
@@ -512,6 +571,8 @@ pub(crate) fn pack_lights(lights: &[SpotLight]) -> Vec<GpuLight> {
                 ],
                 params: [spot.gobo, spot.softness.abs(), spot.gobo_scale, if spot.softness < 0.0 { -0.0006 } else { 0.0006 }],
                 gobo: [-1.0, 0.0, 0.0, 0.0],
+                shaping: [0.0, 0.0, 1.0, 0.0],
+                barn_doors: [0.0; 4],
             }
         })
         .collect()
@@ -593,11 +654,17 @@ pub(crate) struct OpticsSettings {
     /// Occlusion, contact and soft shadows, bounce light (`cinema.rs`). Off
     /// by default; a Forge layer's quality tier turns it on.
     pub(crate) cinema: cinema::CinemaLighting,
+    /// Film halation (Kodak Vision3 red-amber highlight bleed, 0..1).
+    pub(crate) halation: f32,
+    /// 6-point aperture diffraction starbursts on super-bright glints (0..1).
+    pub(crate) starburst: f32,
+    /// Swirled radial Cat's-Eye anamorphic bokeh corner clipping (0..1).
+    pub(crate) cats_eye: f32,
 }
 
 impl Default for OpticsSettings {
     fn default() -> Self {
-        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, mirrors: [0.; 4], reactive_glass: false, render_scale: 1.0, cutout: false, clear_color: None, background: [0.0; 8], cinematic: false, grain: 0.0, tone: optics::ToneLook::Punchy, rack_time: 0.0, cinema: cinema::CinemaLighting::default() }
+        Self { bloom: 0.06, streak: 0.04, dispersion: 0.0025, exposure: 1.0, shutter: 0.5, vignette: 0.35, dither: 1.0, max_coc: 28.0, aa: false, taa: false, ssr: 0.0, mirrors: [0.; 4], reactive_glass: false, render_scale: 1.0, cutout: false, clear_color: None, background: [0.0; 8], cinematic: false, grain: 0.0, tone: optics::ToneLook::Punchy, rack_time: 0.0, cinema: cinema::CinemaLighting::default(), halation: 0.0, starburst: 0.0, cats_eye: 0.0 }
     }
 }
 
@@ -1069,6 +1136,33 @@ pub(crate) struct GhostForge {
     /// Live gobos: the slots, and which light shows which (slot, strength).
     pub(crate) gobos: gobo::GoboAtlas,
     gobo_lights: [Option<(usize, f32)>; MAX_LIGHTS],
+    /// Theatrical fixture shaping per spotlight (IES profile, barn doors, iris, frost, gobo blur).
+    pub(crate) spot_fixtures: [ies_profiles::SpotFixture; MAX_LIGHTS],
+    /// IES photometric lookup atlas (binding 13).
+    ies: ies_profiles::IesAtlas,
+    /// Analytical LTC Area Lights system & uniform buffer (bindings 12, 14).
+    ltc: ltc_lights::LtcSystem,
+    area_lights_buf: wgpu::Buffer,
+    pub(crate) area_lights: Vec<ltc_lights::AreaLight>,
+    /// Cached Physical Atmospheric Sky generator (updated only on param change).
+    pub(crate) sky: Option<sky::PhysicalSky>,
+    /// Lazy Screen-Space Separable Subsurface Scattering pass (sssss.rs).
+    sssss_pass: Option<sssss::SssssPass>,
+    pub(crate) sssss_params: sssss::SssssParams,
+    /// Lazy GPU Instanced Shell Fur pass (shell_fur.rs).
+    shell_fur: Option<shell_fur::ShellFurPass>,
+    pub(crate) fur_spec: Option<shell_fur::ShellFurSpec>,
+    /// Lazy Pluggable 3D Art Medium pass (art_medium.rs).
+    art_medium: Option<art_medium::ArtMediumPass>,
+    pub(crate) art_medium_params: art_medium::ArtMediumParams,
+    /// Lazy 3D Painterly Brush Splatting pass (painterly_splats.rs).
+    painterly_splats: Option<painterly_splats::PainterlySplatPass>,
+    painterly_cards: Option<(painterly_splats::PainterlySplatSpec, wgpu::Buffer, u32)>,
+    pub(crate) painterly_spec: Option<painterly_splats::PainterlySplatSpec>,
+    /// Lazy Online Tiny-MLP Neural Radiance Cache (nrc.rs).
+    nrc: Option<nrc::NeuralRadianceCache>,
+    pub(crate) nrc_params: nrc::NrcParams,
+    last_inv_view_proj: Mat4,
     /// Projector lights (sim.rs): the lens frustum that replaces a light's
     /// round cone, its picture filling the rectangle.
     pub(crate) projector_frusta: [Option<Mat4>; MAX_LIGHTS],
@@ -1085,6 +1179,9 @@ pub(crate) struct GhostForge {
     /// Last frame's ambient occlusion, while it is on, and whether this
     /// frame's pass also traces bounce light.
     gtao: Option<gtao::Gtao>,
+    /// Holographic Radiance Cascades (2.5D screen-space GI, hrc.rs).
+    pub(crate) hrc: Option<hrc::HrcEngine>,
+    pub(crate) hrc_params: Option<hrc::HrcParams>,
     bounce_on: bool,
     /// This frame's scene has haze to draw (fog, floor mist or smoke): the
     /// froxel volume and its composite run. Without it they are skipped
@@ -1119,6 +1216,9 @@ impl GhostForge {
             })
         };
         let geometry = gbuffer::GeometryPasses::new(device, &lit_layout);
+        let ies = ies_profiles::IesAtlas::new(device, queue);
+        let ltc = ltc_lights::LtcSystem::new(device, queue, &lit_layout);
+        let area_lights_buf = uniform("Forge Area Lights", std::mem::size_of::<ltc_lights::GpuAreaLights>(), wgpu::BufferUsages::UNIFORM);
         Self {
             targets: gbuffer::FrameTargets::new(device, width, height),
             particle_pass: particles::ParticlePass::new(device, &lit_layout, geometry.shadow_frame_layout()),
@@ -1146,6 +1246,24 @@ impl GhostForge {
             last_time: None,
             gobos: gobo::GoboAtlas::new(device),
             gobo_lights: [None; MAX_LIGHTS],
+            spot_fixtures: [ies_profiles::SpotFixture::default(); MAX_LIGHTS],
+            ies,
+            ltc,
+            area_lights_buf,
+            area_lights: Vec::new(),
+            sky: None,
+            sssss_pass: None,
+            sssss_params: sssss::SssssParams::default(),
+            shell_fur: None,
+            fur_spec: None,
+            art_medium: None,
+            art_medium_params: art_medium::ArtMediumParams::default(),
+            painterly_splats: None,
+            painterly_cards: None,
+            painterly_spec: None,
+            nrc: None,
+            nrc_params: nrc::NrcParams::default(),
+            last_inv_view_proj: camera::IDENTITY,
             projector_frusta: [None; MAX_LIGHTS],
             caustics: None,
             caustic_lights: [0.0; MAX_LIGHTS],
@@ -1163,6 +1281,8 @@ impl GhostForge {
                 .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             hiz: None,
             gtao: None,
+            hrc: None,
+            hrc_params: None,
             bounce_on: false,
             haze_on: true,
             haze_stale: false,
@@ -1190,8 +1310,30 @@ impl GhostForge {
         self.gobo_lights = [None; MAX_LIGHTS];
         for (slot, (light, view, rect, strength)) in gobos.iter().take(gobo::GOBO_SLOTS as usize).enumerate() {
             if *light < MAX_LIGHTS {
-                self.gobos.update(device, encoder, slot, view, *rect);
+                self.gobos.update(device, &self.kit.queue, encoder, slot, view, *rect);
                 self.gobo_lights[*light] = Some((slot, *strength));
+            }
+        }
+    }
+
+    /// Render procedural animated gobos into free `GoboAtlas` slots for spotlights
+    /// that asked for one (without overriding any live layer gobo already bound).
+    pub(crate) fn set_procedural_gobos(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        proc_gobos: &[(usize, gobo::ProcGoboSpec)],
+        time: f32,
+    ) {
+        let mut next_slot = self.gobo_lights.iter().filter(|x| x.is_some()).count();
+        for (light, spec) in proc_gobos {
+            if next_slot >= gobo::GOBO_SLOTS as usize {
+                break;
+            }
+            if *light < MAX_LIGHTS && self.gobo_lights[*light].is_none() {
+                self.gobos.update_procedural(device, &self.kit.queue, encoder, next_slot, spec, time, self.loop_period);
+                self.gobo_lights[*light] = Some((next_slot, spec.strength));
+                next_slot += 1;
             }
         }
     }
@@ -1240,6 +1382,12 @@ impl GhostForge {
         if let Some(gtao) = self.gtao.as_mut() {
             gtao.valid = false;
         }
+        if let Some(hrc) = self.hrc.as_mut() {
+            hrc.valid = false;
+        }
+        if let Some(art) = self.art_medium.as_mut() {
+            art.reset();
+        }
     }
 
     /// Pre-assign shadow layers for this frame (so caustics and `prepare` agree
@@ -1276,6 +1424,7 @@ impl GhostForge {
         self.optics.set_render_size(device, rw, rh);
         self.hiz = None;
         self.gtao = None;
+        self.hrc = None;
         self.reset_history();
     }
 
@@ -1295,7 +1444,8 @@ impl GhostForge {
         // Froxel fog (160x90x64 x 8 B x 2 ping-pong ~14.7 MiB)
         let fog = 160 * 90 * 64 * 8 * 2;
         let hiz = if self.hiz.is_some() { rw * rh * 5 } else { 0 };
-        let hiz = hiz + self.gtao.as_ref().map_or(0, gtao::Gtao::memory_bytes);
+        let hiz = hiz + self.gtao.as_ref().map_or(0, gtao::Gtao::memory_bytes)
+            + self.hrc.as_ref().map_or(0, hrc::HrcEngine::memory_bytes);
         let caustics = if self.caustics.is_some() { (MAX_SHADOWED as u64) * 512 * 512 * 8 } else { 0 };
         gbuffer + optics + shadows + fog + hiz + caustics + self.geometry.pose_memory_bytes()
     }
@@ -1343,7 +1493,31 @@ impl GhostForge {
         self.optics.focus_on = scene.optics.max_coc > 0.0;
         self.optics.bloom_on = scene.optics.bloom > 0.0;
         self.optics.streak_on = scene.optics.streak > 0.0;
+        self.optics.halation = scene.optics.halation;
+        self.optics.starburst = scene.optics.starburst;
+        self.optics.cats_eye = scene.optics.cats_eye;
         self.optics.aa = scene.optics.aa;
+        self.last_inv_view_proj = uniforms.inv_view_proj;
+        if self.art_medium_params.active() || self.sssss_params.active() {
+            self.targets.ensure_auxiliary(device);
+        }
+        if self.nrc_params.active() {
+            self.nrc.get_or_insert_with(|| nrc::NeuralRadianceCache::new(device, self.targets.width, self.targets.height));
+            if self.hrc_params.is_none() {
+                uniforms.cinema2[0] = self.nrc_params.strength;
+            }
+        } else {
+            self.nrc = None;
+        }
+        if let Some(pspec) = self.painterly_spec {
+            self.painterly_splats.get_or_insert_with(|| painterly_splats::PainterlySplatPass::new(device, &self.lit_layout));
+            if self.painterly_cards.as_ref().is_none_or(|(s, _, _)| *s != pspec) {
+                let (buf, n) = painterly_splats::PainterlySplatPass::build_surface_cards(device, pspec, [0.75, 0.42, 0.25], 1.15);
+                self.painterly_cards = Some((pspec, buf, n));
+            }
+        } else {
+            self.painterly_cards = None;
+        }
         self.optics.finish = scene.optics.cinematic.then_some(optics::FinishPass { grain: scene.optics.grain, tone: scene.optics.tone, streak: scene.optics.streak > 0.0 });
         if scene.optics.cinematic {
             self.optics.ensure_lut(device, queue, scene.optics.tone);
@@ -1394,7 +1568,18 @@ impl GhostForge {
             self.geometry.set_ssr_inputs(None);
         }
         self.optics.keep_scene = scene.optics.ssr > 0.0 && self.hiz.is_some();
-        // Ambient occlusion: last frame's, once there is one.
+        // Ambient occlusion & Holographic Radiance Cascades GI.
+        if let Some(hrc_p) = self.hrc_params {
+            let hrc = self.hrc.get_or_insert_with(|| hrc::HrcEngine::new(device, self.targets.width, self.targets.height));
+            if seek || self.frame_index == 0 {
+                hrc.valid = false;
+            }
+            if hrc.valid {
+                uniforms.cinema2[0] = hrc_p.intensity;
+            }
+        } else {
+            self.hrc = None;
+        }
         if scene.optics.cinema.ambient_occlusion > 0.0 && surfaces {
             let gtao = self.gtao.get_or_insert_with(|| gtao::Gtao::new(device, self.targets.width, self.targets.height));
             if seek || self.frame_index == 0 {
@@ -1404,8 +1589,12 @@ impl GhostForge {
                 uniforms.cinema[0] = scene.optics.cinema.ambient_occlusion;
             }
             // The bounce is traced at the frame's end too: on while it is asked for.
-            uniforms.cinema2[0] = scene.optics.cinema.bounce;
-            self.bounce_on = scene.optics.cinema.bounce > 0.0;
+            if self.hrc_params.is_none() {
+                uniforms.cinema2[0] = scene.optics.cinema.bounce;
+                self.bounce_on = scene.optics.cinema.bounce > 0.0;
+            } else {
+                self.bounce_on = false;
+            }
             let (slices, steps) = scene.optics.cinema.ao_quality.work();
             uniforms.cinema[2] = slices;
             uniforms.cinema[3] = steps;
@@ -1436,9 +1625,15 @@ impl GhostForge {
                 light.gobo[3] = *strength;
             }
         }
+        for (light, fixture) in packed.iter_mut().zip(self.spot_fixtures.iter()) {
+            light.shaping = fixture.shaping_vec();
+            light.barn_doors = fixture.barn_doors;
+        }
         if !packed.is_empty() {
             queue.write_buffer(&self.lights, 0, bytemuck::cast_slice(&packed));
         }
+        let packed_areas = ltc_lights::GpuAreaLights::pack(&self.area_lights);
+        queue.write_buffer(&self.area_lights_buf, 0, bytemuck::bytes_of(&packed_areas));
         let mut shadowed = Vec::new();
         for light in packed.iter().filter(|light| light.pos[3] >= 0.0) {
             let layer = light.pos[3] as usize;
@@ -1457,7 +1652,15 @@ impl GhostForge {
             wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(self.caustics.as_ref().map_or(&self.no_caustics, |c| &c.view)) },
             wgpu::BindGroupEntry { binding: 9, resource: self.light_clusters.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(self.gtao.as_ref().map_or(&self.kit.dummy_2d, |g| &g.view)) },
-            wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(self.gtao.as_ref().map_or(&self.kit.dummy_2d, |g| &g.gi)) },
+            wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(
+                self.hrc.as_ref().filter(|h| h.valid).map(|h| h.gi_view())
+                    .or_else(|| self.nrc.as_ref().filter(|_| self.nrc_params.active()).map(|n| n.gi_view()))
+                    .or_else(|| self.gtao.as_ref().map(|g| &g.gi))
+                    .unwrap_or(&self.kit.dummy_2d)
+            ) },
+            wgpu::BindGroupEntry { binding: 12, resource: self.area_lights_buf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(&self.ies.view) },
+            wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::TextureView(&self.ltc.lut_view) },
         ]);
         let draws = scene.meshes.iter().enumerate().map(|(slot, draw)| (draw, self.geometry.draw_bind_group(device, queue, slot, draw))).collect();
         let shadow_groups = shadowed
@@ -1479,9 +1682,24 @@ impl GhostForge {
             .iter()
             .map(|field| self.field_pass.prepare(device, field, &self.targets.depth.1, ssr_views.as_ref(), tw, th))
             .collect();
+        let fur_draws: Vec<(&'s gbuffer::GpuMesh, wgpu::BindGroup, u32)> = if let Some(fur_spec) = self.fur_spec {
+            let fur_pass = self.shell_fur.get_or_insert_with(|| shell_fur::ShellFurPass::new(device, &self.lit_layout));
+            scene.meshes.iter().enumerate().filter(|(_, d)| !d.material.finish.shadow_only).map(|(slot, d)| {
+                let bg = fur_pass.prepare(device, queue, slot, d.model, d.prev_model, fur_spec);
+                (d.mesh, bg, fur_spec.shells)
+            }).collect()
+        } else {
+            Vec::new()
+        };
+        let painterly_draw = if let (Some(ps_pass), Some((ps_spec, ps_buf, ps_count))) = (self.painterly_splats.as_ref(), self.painterly_cards.as_ref()) {
+            let model = camera::translation([0.0, 1.2, 0.0]);
+            Some((ps_pass.prepare(device, queue, ps_buf, *ps_count, model, model, *ps_spec), *ps_count))
+        } else {
+            None
+        };
         PreparedFrame { mirror_instances: match scene.optics.mirrors[2] as u32 {
             0 => 1, 1 | 2 => 2, m => 1 + 2 * (m - 2).min(4),
-        }, lit_group, draws, shadow_groups, particles, swarm, particle_systems, splats, fields }
+        }, area_light_count: packed_areas.count_pad[0], lit_group, draws, fur_draws, painterly_draw, shadow_groups, particles, swarm, particle_systems, splats, fields }
     }
 
     /// Shadow maps, then every surface lit into the shared G-buffer.
@@ -1509,6 +1727,15 @@ impl GhostForge {
         let prepassed = self.geometry.encode_prepass(encoder, &self.targets.depth.1, &frame.lit_group, &frame.draws, frame.mirror_instances);
         let mut pass = if prepassed { self.targets.begin_pass_prepassed(encoder) } else { self.targets.begin_pass(encoder, true) };
         self.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws, frame.mirror_instances, prepassed);
+        if let Some(fur_pass) = self.shell_fur.as_ref() {
+            for (mesh, bg, shells) in &frame.fur_draws {
+                fur_pass.draw(&mut pass, &frame.lit_group, mesh, bg, *shells);
+            }
+        }
+        self.ltc.draw_cards(&mut pass, &frame.lit_group, frame.area_light_count);
+        if let (Some(ps_pass), Some((ps_group, ps_count))) = (self.painterly_splats.as_ref(), frame.painterly_draw.as_ref()) {
+            ps_pass.draw(&mut pass, &frame.lit_group, ps_group, *ps_count);
+        }
         for field in &frame.fields {
             self.field_pass.draw_surfaces(&mut pass, &frame.lit_group, field);
         }
@@ -1529,6 +1756,35 @@ impl GhostForge {
 
     /// The froxel volume (with history) and its composite over the frame.
     pub(crate) fn encode_fog(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, frame: &PreparedFrame) {
+        if self.sssss_params.active() {
+            let pass = self.sssss_pass.get_or_insert_with(|| sssss::SssssPass::new(device, &self.kit, self.targets.width, self.targets.height));
+            pass.encode(
+                device,
+                encoder,
+                &self.kit,
+                &self.frame,
+                &self.targets.hdr_color.0,
+                &self.targets.hdr_color.1,
+                &self.targets.norm_rough.1,
+                &self.targets.depth.1,
+                self.sssss_params,
+            );
+        }
+        if self.art_medium_params.active() {
+            let art = self.art_medium.get_or_insert_with(|| art_medium::ArtMediumPass::new(device, &self.kit, self.targets.width, self.targets.height));
+            art.encode(
+                device,
+                encoder,
+                &self.kit,
+                &self.frame,
+                &self.targets.hdr_color.0,
+                &self.targets.hdr_color.1,
+                &self.targets.norm_rough.1,
+                &self.targets.velocity.1,
+                &self.targets.depth.1,
+                self.art_medium_params,
+            );
+        }
         // No haze and no depth of field (whose circle of confusion the
         // composite writes): the optics start from the G-buffer itself.
         if !self.haze_on && !self.optics.focus_on {
@@ -1559,6 +1815,35 @@ impl GhostForge {
         if let Some(gtao) = self.gtao.as_mut() {
             gtao.encode(device, encoder, &self.frame, &self.targets.depth.1, &self.targets.hdr_color.1, self.bounce_on);
         }
+        // Holographic Radiance Cascades: instant noiseless colored bounce light for next frame.
+        if let (Some(hrc), Some(hrc_p)) = (self.hrc.as_mut(), self.hrc_params) {
+            hrc.encode_screen_gi(
+                device,
+                &self.kit.queue,
+                encoder,
+                &self.targets.hdr_color.1,
+                &self.targets.depth.1,
+                &self.targets.norm_rough.1,
+                self.targets.width,
+                self.targets.height,
+                hrc_p,
+            );
+        }
+        // Online Tiny-MLP Neural Radiance Cache update for next frame.
+        if let Some(nrc) = self.nrc.as_mut() {
+            nrc.encode(
+                device,
+                &self.kit.queue,
+                encoder,
+                self.last_inv_view_proj,
+                &self.targets.hdr_color.1,
+                &self.targets.depth.1,
+                &self.targets.norm_rough.1,
+                self.targets.width,
+                self.targets.height,
+                self.nrc_params,
+            );
+        }
         self.frame_index += 1;
     }
 }
@@ -1566,8 +1851,11 @@ impl GhostForge {
 /// One frame's uploads and bind groups, between `prepare` and the stages.
 pub(crate) struct PreparedFrame<'s> {
     mirror_instances: u32,
+    area_light_count: u32,
     lit_group: wgpu::BindGroup,
     draws: Vec<(&'s gbuffer::MeshDraw<'s>, wgpu::BindGroup)>,
+    fur_draws: Vec<(&'s gbuffer::GpuMesh, wgpu::BindGroup, u32)>,
+    painterly_draw: Option<(wgpu::BindGroup, u32)>,
     shadow_groups: Vec<(usize, wgpu::BindGroup)>,
     particles: Option<(wgpu::BindGroup, u32)>,
     swarm: Option<(&'s swarm::Swarm, wgpu::BindGroup)>,

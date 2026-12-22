@@ -120,6 +120,24 @@ fn r2(i: f32) -> vec3f {
     return fract(vec3f(0.5) + i * vec3f(0.8191725, 0.6710436, 0.5497005));
 }
 
+// 4-octave Wrenninge/Frostbite multi-scattering phase + Beer-Powder silver lining.
+fn multi_scatter_phase(cos_theta: f32, g: f32, optical_depth: f32) -> f32 {
+    var sum = 0.0;
+    var a = 1.0; // attenuation octave (0.5^n)
+    var b = 1.0; // optical depth octave (0.5^n)
+    var c = 1.0; // anisotropy octave (0.5^n)
+    for (var oct = 0; oct < 4; oct++) {
+        let phase = henyey_greenstein(cos_theta, g * c);
+        sum += a * exp(-optical_depth * b) * phase;
+        a *= 0.5;
+        b *= 0.5;
+        c *= 0.5;
+    }
+    // Beer-Powder edge brightening ("silver lining") for dense backlit wisps.
+    let powder = 1.0 - 0.35 * exp(-optical_depth * 2.0);
+    return sum * powder;
+}
+
 // Fill: each froxel's in-scatter and density at a jittered point, blended
 // with last frame's volume where that point was.
 @compute @workgroup_size(8, 8, 1)
@@ -136,9 +154,16 @@ fn inject(@builtin(global_invocation_id) id: vec3u) {
     let density = haze + smoke;
     var light = vec3f(0.0);
     if (density > 0.0) {
+        let od = density * 0.45;
         for (var i = 0u; i < light_count(); i++) {
             let l = normalize(lights[i].pos.xyz - p);
-            light += spot_radiance(i, p, l, 1) * henyey_greenstein(dot(-l, dir) * -1.0, frame.fog.z);
+            let cos_t = dot(-l, dir) * -1.0;
+            let phase = select(
+                henyey_greenstein(cos_t, frame.fog.z),
+                multi_scatter_phase(cos_t, frame.fog.z, od),
+                smoke > 0.001 || density > 0.04,
+            );
+            light += spot_radiance(i, p, l, 1) * phase;
         }
     }
     let ambient = frame.ambient_sky.rgb * frame.fog_albedo.w / (4.0 * PI);

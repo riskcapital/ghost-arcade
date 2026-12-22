@@ -222,7 +222,19 @@ fn light_voxels(@builtin(global_invocation_id) id: vec3u) {
             if (any(q < vec3f(0.0)) || any(q > vec3f(1.0))) { break; }
             tau += textureSampleLevel(tex_a, lin3, q, 0.0).a;
         }
-        light += spot_radiance(i, p, l, 1) * exp(-tau * smoke.look.x * smoke.look.w);
+        let od = tau * smoke.look.x * smoke.look.w;
+        // 4-octave Wrenninge multi-scattering + Beer-Powder silver lining so
+        // dense plumes glow richly from within instead of turning flat grey.
+        var ms = 0.0;
+        var a = 1.0;
+        var b = 1.0;
+        for (var oct = 0; oct < 4; oct++) {
+            ms += a * exp(-od * b);
+            a *= 0.5;
+            b *= 0.5;
+        }
+        let powder = 1.0 - 0.35 * exp(-od * 2.0);
+        light += spot_radiance(i, p, l, 1) * (ms * 0.54 * powder);
     }
     // Ambient, dimmed inside dense smoke.
     let amb = smoke.ambient.rgb * smoke.look2.x * exp(-here.a * 0.6);

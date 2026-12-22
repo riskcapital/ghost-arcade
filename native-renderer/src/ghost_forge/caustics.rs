@@ -20,10 +20,12 @@
 use super::sdf_volume::{MARCH_WGSL, SdfVolume, VOLUME_STRUCT};
 use super::{FRAME_PRELUDE, MAX_SHADOWED};
 
-/// Photons per spot, each side.
-pub(crate) const PHOTONS: u32 = 128;
-/// Caustic map texels per side (one photon per texel on an even spread).
-pub(crate) const MAP: u32 = 128;
+/// Photons per spot, each side (default High/Ultra = 256^2; Balanced = 128^2).
+pub(crate) const PHOTONS: u32 = 256;
+pub(crate) const PHOTONS_BALANCED: u32 = 128;
+/// Caustic map texels per side (matches photon grid).
+pub(crate) const MAP: u32 = 256;
+pub(crate) const MAP_BALANCED: u32 = 128;
 const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Fixed-point weight of one photon in the counts (bilinear, split four ways).
 const ONE: f32 = 256.0;
@@ -121,29 +123,43 @@ fn land(e: vec3f, d: vec3f) -> vec4f {
     return vec4f(0.0, 0.0, 0.0, -1.0);
 }
 
-fn deposit(p: vec3f, channel: u32) {
+fn deposit_rgb(p: vec3f, rgb: vec3f) {
     let c = splat.light * vec4f(p, 1.0);
     if (c.w <= 1e-5) { return; }
     let uv = c.xy / c.w * vec2f(0.5, -0.5) + 0.5;
     if (any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0))) { return; }
-    // Bilinear, so a photon's light does not snap to a texel.
     let f = uv * f32(MAP) - 0.5;
     let base = vec2i(floor(f));
     let w = fract(f);
     let layer = u32(splat.origin.w) * MAP * MAP;
-    // The nearest landing per texel (1 - depth, so the largest wins and an
-    // empty texel stays 0).
     let texel = clamp(vec2i(uv * f32(MAP)), vec2i(0), vec2i(i32(MAP) - 1));
     atomicMax(&counts[(layer + u32(texel.y) * MAP + u32(texel.x)) * 4u + 3u], bitcast<u32>(max(1.0 - c.z / c.w, 1e-6)));
     for (var k = 0; k < 4; k++) {
         let o = vec2i(k & 1, k >> 1);
         let q = base + o;
         if (any(q < vec2i(0)) || any(q >= vec2i(i32(MAP)))) { continue; }
-        let wk = select(1.0 - w.x, w.x, o.x == 1) * select(1.0 - w.y, w.y, o.y == 1);
-        let index = (layer + u32(q.y) * MAP + u32(q.x)) * 4u + channel;
-        atomicAdd(&counts[index], u32(wk * ONE_W + 0.5));
+        let wk = select(1.0 - w.x, w.x, o.x == 1) * select(1.0 - w.y, w.y, o.y == 1) * ONE_W;
+        let idx = (layer + u32(q.y) * MAP + u32(q.x)) * 4u;
+        let r_add = u32(max(rgb.r * wk, 0.0) + 0.5);
+        let g_add = u32(max(rgb.g * wk, 0.0) + 0.5);
+        let b_add = u32(max(rgb.b * wk, 0.0) + 0.5);
+        if (r_add > 0u) { atomicAdd(&counts[idx], r_add); }
+        if (g_add > 0u) { atomicAdd(&counts[idx + 1u], g_add); }
+        if (b_add > 0u) { atomicAdd(&counts[idx + 2u], b_add); }
     }
 }
+
+// 6-band CIE spectral dispersion weights (655nm red .. 440nm violet),
+// normalized so summing all 6 bands equals vec3f(1.0, 1.0, 1.0) white light.
+const SPECTRAL_OFFSETS: array<f32, 6> = array<f32, 6>(-1.0, -0.6, -0.2, 0.2, 0.6, 1.0);
+const SPECTRAL_WEIGHTS: array<vec3f, 6> = array<vec3f, 6>(
+    vec3f(0.52, 0.04, 0.00), // 655 nm deep red
+    vec3f(0.38, 0.24, 0.00), // 610 nm orange-amber
+    vec3f(0.10, 0.40, 0.02), // 565 nm yellow-green
+    vec3f(0.00, 0.28, 0.16), // 520 nm emerald-cyan
+    vec3f(0.00, 0.04, 0.44), // 480 nm azure-blue
+    vec3f(0.00, 0.00, 0.38), // 440 nm indigo-violet
+);
 
 @compute @workgroup_size(8, 8)
 fn splat_photons(@builtin(global_invocation_id) id: vec3u) {
@@ -160,11 +176,26 @@ fn splat_photons(@builtin(global_invocation_id) id: vec3u) {
     let n = sdf_normal(p);
     let vox = vol.bmin.w * vol.mill_scale.y;
     let ior = max(vol.glass.x, 1.01);
-    for (var ch = 0u; ch < 3u; ch++) {
-        let eta = ior + (f32(ch) - 1.0) * vol.glass.y * 6.0;
+    let disp = vol.glass.y * 6.0;
+    let tint = max(vol.tint.rgb, vec3f(0.05));
+
+    // Reflective caustic bounce (Fresnel-weighted specular reflection off curved surface)
+    let fres = 0.04 + 0.96 * pow(1.0 - clamp(dot(-rd, n), 0.0, 1.0), 5.0);
+    if (fres > 0.08 && splat.mode.z > 0.5) {
+        let refl = reflect(rd, n);
+        let rhit = land(p + n * vox * 1.5, refl);
+        if (rhit.w > 0.0) {
+            deposit_rgb(rhit.xyz, vec3f(fres * splat.mode.z));
+        }
+    }
+
+    // 6-band spectral refraction through the volume for smooth prism dispersion.
+    let bands = select(3u, 6u, disp > 0.002);
+    for (var b = 0u; b < bands; b++) {
+        let idx = select(b * 2u, b, bands == 6u);
+        let eta = ior + SPECTRAL_OFFSETS[idx] * disp;
         let into = refract(rd, n, 1.0 / eta);
         if (dot(into, into) < 0.5) { continue; }
-        // Through the volume to where the field turns positive again.
         var tt = vox;
         let start = p - n * vox * 0.5;
         for (var i = 0; i < 64; i++) {
@@ -177,7 +208,10 @@ fn splat_photons(@builtin(global_invocation_id) id: vec3u) {
         let leave = refract(into, -out_n, eta);
         if (dot(leave, leave) < 0.5) { continue; }
         let hit = land(e + leave * vox, leave);
-        if (hit.w > 0.0) { deposit(hit.xyz, ch); }
+        if (hit.w > 0.0) {
+            let w_rgb = select(vec3f(1.0 / 3.0), SPECTRAL_WEIGHTS[b], bands == 6u) * tint;
+            deposit_rgb(hit.xyz, w_rgb);
+        }
     }
 }
 
@@ -249,10 +283,19 @@ pub(crate) struct Caustics {
     receivers: (wgpu::Texture, wgpu::TextureView),
     /// The receivers hold a real frame (built after the last one).
     pub(crate) receivers_valid: bool,
+    /// Persistent per-shadow-layer uniform buffers (zero per-frame churn).
+    spot_bufs: Vec<wgpu::Buffer>,
+    /// Active caustic grid size (128 Balanced, 256 High/Ultra).
+    grid: u32,
 }
 
 impl Caustics {
     pub(crate) fn new(device: &wgpu::Device, volume_layout: &wgpu::BindGroupLayout, width: u32, height: u32) -> Self {
+        Self::with_grid(device, volume_layout, width, height, MAP)
+    }
+
+    pub(crate) fn with_grid(device: &wgpu::Device, volume_layout: &wgpu::BindGroupLayout, width: u32, height: u32, grid: u32) -> Self {
+        let grid = grid.clamp(MAP_BALANCED, MAP);
         let cs = wgpu::ShaderStages::COMPUTE;
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: cs, ty, count: None };
         let tex = |sample_type| wgpu::BindingType::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false };
@@ -268,8 +311,8 @@ impl Caustics {
             ],
         });
         let source = format!("{FRAME_PRELUDE}{VOLUME_STRUCT}{MARCH_WGSL}{}", SPLAT
-            .replace("PHOTONS_N", &format!("{PHOTONS}u"))
-            .replace("MAP_N", &format!("{MAP}u"))
+            .replace("PHOTONS_N", &format!("{grid}u"))
+            .replace("MAP_N", &format!("{grid}u"))
             .replace("ONE_W", &format!("{ONE:.1}")));
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("Forge Caustics"), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -303,13 +346,13 @@ impl Caustics {
         }), "receivers");
         let counts = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Forge Caustic Counts"),
-            size: u64::from(MAP * MAP * 4 * MAX_SHADOWED as u32) * 4,
+            size: u64::from(grid * grid * 4 * MAX_SHADOWED as u32) * 4,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let map = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Forge Caustic Maps"),
-            size: wgpu::Extent3d { width: MAP, height: MAP, depth_or_array_layers: MAX_SHADOWED as u32 },
+            size: wgpu::Extent3d { width: grid, height: grid, depth_or_array_layers: MAX_SHADOWED as u32 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -317,6 +360,14 @@ impl Caustics {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
             view_formats: &[],
         });
+        let spot_bufs = (0..MAX_SHADOWED)
+            .map(|_| device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Forge Caustic Spot"),
+                size: std::mem::size_of::<SplatUniforms>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }))
+            .collect();
         let view = map.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let layers = (0..MAX_SHADOWED as u32)
             .map(|layer| map.create_view(&wgpu::TextureViewDescriptor {
@@ -340,14 +391,16 @@ impl Caustics {
             let view = texture.create_view(&Default::default());
             (texture, view)
         };
-        Self { splat_layout, splat, resolve, receivers_layout, receivers_pipeline, counts, _map: map, view, layers, receivers, receivers_valid: false }
+        Self { splat_layout, splat, resolve, receivers_layout, receivers_pipeline, counts, _map: map, view, layers, receivers, receivers_valid: false, spot_bufs, grid }
     }
 
     /// Splat this frame's photons for `spots` through `volumes` and resolve
     /// their maps (after the frame uniforms are written, before surfaces).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn encode(
         &self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         frame: &wgpu::Buffer,
         spots: &[CausticSpot],
@@ -355,7 +408,6 @@ impl Caustics {
         mode: CausticMode,
         floor: f32,
     ) {
-        use wgpu::util::DeviceExt;
         if spots.is_empty() || volumes.is_empty() || mode == CausticMode::Off {
             return;
         }
@@ -364,21 +416,20 @@ impl Caustics {
         encoder.clear_buffer(&self.counts, 0, None);
         let groups: Vec<_> = spots
             .iter()
-            .map(|spot| {
+            .enumerate()
+            .map(|(idx, spot)| {
                 let uniforms = SplatUniforms {
                     inv_light: super::camera::inverse(&spot.view_proj),
                     light: spot.view_proj,
                     origin: [spot.position[0], spot.position[1], spot.position[2], spot.layer as f32],
-                    mode: [if full { 2.0 } else { 1.0 }, floor, 0.0, 0.0],
+                    // mode.z = reflective caustic bounce strength (active on Full mode).
+                    mode: [if full { 2.0 } else { 1.0 }, floor, if full { 0.85 } else { 0.0 }, 0.0],
                 };
-                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Forge Caustic Spot"),
-                    contents: bytemuck::bytes_of(&uniforms),
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
+                let buf = &self.spot_bufs[idx.min(self.spot_bufs.len() - 1)];
+                queue.write_buffer(buf, 0, bytemuck::bytes_of(&uniforms));
                 crate::gpu_object_cache::bind_group(device, None, &self.splat_layout, &[
                     wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: buffer.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.receivers.1) },
                     wgpu::BindGroupEntry { binding: 3, resource: self.counts.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.layers[spot.layer.min(self.layers.len() - 1)]) },
@@ -391,14 +442,14 @@ impl Caustics {
             pass.set_bind_group(0, group, &[]);
             for volume in volumes {
                 pass.set_bind_group(1, &volume.group, &[]);
-                pass.dispatch_workgroups(PHOTONS.div_ceil(8), PHOTONS.div_ceil(8), 1);
+                pass.dispatch_workgroups(self.grid.div_ceil(8), self.grid.div_ceil(8), 1);
             }
         }
         pass.set_pipeline(&self.resolve);
         for group in &groups {
             pass.set_bind_group(0, group, &[]);
             pass.set_bind_group(1, &volumes[0].group, &[]);
-            pass.dispatch_workgroups(MAP.div_ceil(8), MAP.div_ceil(8), 1);
+            pass.dispatch_workgroups(self.grid.div_ceil(8), self.grid.div_ceil(8), 1);
         }
     }
 

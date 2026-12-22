@@ -96,6 +96,26 @@ pub(crate) struct Finish {
     pub(crate) wrap: f32,
     /// Specular roughness for the cloth (0: the material's own).
     pub(crate) cloth_roughness: f32,
+    /// Stochastic 3D micro-flake glitter (crushed diamond, snow, car flake, opal).
+    pub(crate) glitter: f32,
+    pub(crate) glitter_scale: f32,
+    pub(crate) glitter_spread: f32,
+    pub(crate) glitter_color: [f32; 3],
+    /// Physical optical diffraction grating (holographic foil, bismuth, vinyl).
+    pub(crate) diffraction: f32,
+    pub(crate) grating_spacing_nm: f32,
+    pub(crate) grating_angle: f32,
+    /// Marschner strand hair shading (R / TT / TRT lobes along strand tangent).
+    pub(crate) hair: f32,
+    pub(crate) hair_shift: f32,
+    pub(crate) hair_roughness: f32,
+    /// Living surface growth & multi-layer material mask (`material_layers::GrowthMode`).
+    pub(crate) growth_mode: u32,
+    pub(crate) growth_amount: f32,
+    pub(crate) growth_scale: f32,
+    pub(crate) growth_tint: [f32; 3],
+    /// Analytic Parallax Occlusion Mapping (POM) relief depth scale.
+    pub(crate) pom_scale: f32,
 }
 
 impl Finish {
@@ -125,10 +145,36 @@ impl Finish {
         fuzz: 0.0,
         wrap: 0.0,
         cloth_roughness: 0.0,
+        glitter: 0.0,
+        glitter_scale: 85.0,
+        glitter_spread: 0.45,
+        glitter_color: [1.0, 0.98, 0.94],
+        diffraction: 0.0,
+        grating_spacing_nm: 1200.0,
+        grating_angle: 0.0,
+        hair: 0.0,
+        hair_shift: 0.07,
+        hair_roughness: 0.28,
+        growth_mode: 0,
+        growth_amount: 0.0,
+        growth_scale: 1.0,
+        growth_tint: [0.95, 0.85, 0.45],
+        pom_scale: 0.0,
     };
 
     pub(crate) fn is_none(&self) -> bool {
-        self.cloth <= 0.0 && self.coating[0] <= 0.0 && self.sheen <= 0.0 && self.iridescence <= 0.0 && self.anisotropy == 0.0 && self.sss <= 0.0 && (self.micro == MicroPattern::None || self.micro_strength <= 0.0)
+        self.cloth <= 0.0
+            && self.coating[0] <= 0.0
+            && self.sheen <= 0.0
+            && self.iridescence <= 0.0
+            && self.anisotropy == 0.0
+            && self.sss <= 0.0
+            && self.glitter <= 0.0
+            && self.diffraction <= 0.0
+            && self.hair <= 0.0
+            && (self.growth_mode == 0 || self.growth_amount <= 0.0)
+            && self.pom_scale <= 0.0
+            && (self.micro == MicroPattern::None || self.micro_strength <= 0.0)
     }
 }
 

@@ -111,6 +111,26 @@ const clothKit = buildGraph('cloth-kit-1', 'Cloth Kit 1', [
   ['sheet', 'clothSheet', { finish: 'cloth-velvet', lay: 'flat', pin: 'none' }], ['key', 'spotlight'], ['out', 'output'],
 ], [['coil', 'out.meshA'], ['silk', 'out.materialA'], ['sheet', 'out.cloth'], ['key', 'out.lights']]);
 
+/** Visual Engine v3: LTC area light, cinematography rig, exotic material, shell fur, 3D art medium, lens optics & physical sky. */
+const visualV3Kits = [
+  buildGraph('visual-v3-kit-1', 'Visual Engine v3 Kit 1', [
+    ['pod', 'phasePod'],
+    ['mat', 'materialLayer', { glitter: 0.9, diffraction: 0.7, growthMode: 'kintsugi', growthAmount: 0.5, pomScale: 0.04 }],
+    ['area', 'areaLight', { kind: 'rect', kelvin: 3400, gel: 'bastard-amber', intensity: 16 }],
+    ['rig', 'lightingRig', { preset: 'caravaggio-chiaroscuro' }],
+    ['fur', 'hairFur', { enabled: true, layers: 16 }],
+    ['med', 'artMedium', { mode: 'oil', amount: 0.85, painterlySplats: true }],
+    ['lens', 'opticalLens', { halation: 0.5, starburst: 0.35, catsEye: 0.4, sssss: 0.3, hrcGi: 0.6, nrcGi: 0.4 }],
+    ['out', 'output'],
+  ], [
+    ['pod', 'out.meshA'], ['mat', 'out.materialA'], ['area', 'out.lights'], ['rig', 'out.environment'],
+    ['fur', 'out.fur'], ['med', 'out.artMedium'], ['lens', 'out.opticalLens'],
+  ]),
+  buildGraph('visual-v3-kit-2', 'Visual Engine v3 Physical Sky', [
+    ['pod', 'phasePod'], ['sky', 'physicalSky', { sunElevationDeg: 8, turbidity: 3.2, eclipse: 0.5 }], ['out', 'output'],
+  ], [['pod', 'out.meshA'], ['sky', 'out.environment']]),
+];
+
 /** Media forms: a word scattered into pieces, a model shown as itself, a text that becomes a particle field. */
 const mediaKit = buildGraph('media-kit-1', 'Media Kit 1', [
   ['word', 'mediaForm', { kind: 'text', text: 'ECHO' }], ['sc', 'scatter', { layout: 'ring', keep: 0.6 }], ['model', 'mediaForm', { kind: 'model', source: 'Statue' }],
@@ -145,7 +165,7 @@ describe('the Apparition Studio compiler', () => {
     const legacy = buildGraph('material-legacy', 'Material Legacy', [
       ['cells', 'splitLattice'], ['stream', 'emberStream'], ['out', 'output'],
     ], [['cells', 'out.forms'], ['stream', 'out.forms']]);
-    const graphs = [legacy, ...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, swarmKit, mediaKit, clothKit, ...chaseFixtures, ...wildMixFixtures];
+    const graphs = [legacy, ...GRAPH_TEMPLATES.map((t) => t.make()), ...kitchenSinks, ...specterKits, ...extraFixtures, particleKitchenSink(), soundKit, pictureKit, swarmKit, mediaKit, clothKit, ...visualV3Kits, ...chaseFixtures, ...wildMixFixtures];
     const used = new Set(graphs.flatMap((g) => g.nodes.map((n) => n.type)));
     // A sub-block is a fold of other blocks (subBlocks.ts has its own tests).
     expect(NODE_DEFS.filter((d) => !used.has(d.type) && d.type !== 'subBlock').map((d) => d.type)).toEqual([]);

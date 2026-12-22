@@ -265,6 +265,22 @@ pub(crate) fn finish(m: &Value, fallback: MaterialFinish) -> MaterialFinish {
         fuzz: f(m, "fuzz", 0., 1., fallback.fuzz),
         wrap: f(m, "wrap", 0., 1., fallback.wrap),
         cloth_roughness: f(m, "clothRoughness", 0., 1., fallback.cloth_roughness),
+        glitter: f(m, "glitter", 0., 2., fallback.glitter),
+        glitter_scale: f(m, "glitterScale", 4., 500., fallback.glitter_scale),
+        glitter_spread: f(m, "glitterSpread", 0.05, 1.0, fallback.glitter_spread),
+        glitter_color: m.get("glitterColor").map_or(fallback.glitter_color, |_| v3(m, "glitterColor", fallback.glitter_color).map(|c| c.clamp(0., 4.))),
+        diffraction: f(m, "diffraction", 0., 2., fallback.diffraction),
+        grating_spacing_nm: f(m, "gratingSpacingNm", 400., 3500., fallback.grating_spacing_nm),
+        grating_angle: f(m, "gratingAngle", -360., 360., fallback.grating_angle.to_degrees()).to_radians(),
+        hair: f(m, "hair", 0., 1., fallback.hair),
+        hair_shift: f(m, "hairShift", -0.35, 0.35, fallback.hair_shift),
+        hair_roughness: f(m, "hairRoughness", 0.06, 0.85, fallback.hair_roughness),
+        growth_mode: m.get("growthMode").and_then(Value::as_str)
+            .map_or(fallback.growth_mode, |s| super::material_layers::GrowthMode::parse(s) as u32),
+        growth_amount: f(m, "growthAmount", 0., 1., fallback.growth_amount),
+        growth_scale: f(m, "growthScale", 0.1, 20., fallback.growth_scale),
+        growth_tint: m.get("growthTint").map_or(fallback.growth_tint, |_| v3(m, "growthTint", fallback.growth_tint).map(|c| c.clamp(0., 4.))),
+        pom_scale: f(m, "pomScale", 0., 0.25, fallback.pom_scale),
     }
 }
 
@@ -586,6 +602,14 @@ pub(crate) struct ForgeSceneDesc {
     ink: Option<super::ink_art::Spec>,
     pub(crate) camera: Camera,
     pub(crate) lights: Vec<SpotLight>,
+    /// Theatrical fixture shaping per spotlight (IES profile, barn doors, iris, frost, gobo blur).
+    pub(crate) spot_fixtures: Vec<super::ies_profiles::SpotFixture>,
+    /// Animated procedural gobos per spotlight index (gobo_proc.wgsl).
+    pub(crate) proc_gobos: Vec<(usize, super::gobo::ProcGoboSpec)>,
+    /// Analytical LTC Area Lights (Rect, Strip, Disc, Tube).
+    pub(crate) area_lights: Vec<super::ltc_lights::AreaLight>,
+    /// Physical Atmospheric Sky Dome (sky.rs), feeding IBL automatically.
+    pub(crate) physical_sky: Option<super::sky::PhysicalSkyParams>,
     pub(crate) fog: FogSettings,
     smoke: [[f32; 4]; 5],
     pub(crate) optics: OpticsSettings,
@@ -620,6 +644,18 @@ pub(crate) struct ForgeSceneDesc {
     /// Refractive caustics (`optics.caustics`, `"auto"` by `qualityTier`)
     /// and their strength (`optics.causticStrength`).
     pub(crate) caustics: (super::caustics::CausticMode, f32),
+    /// Holographic Radiance Cascades 2.5D GI (`optics.hrc`).
+    pub(crate) hrc: Option<super::hrc::HrcParams>,
+    /// Screen-Space Separable Subsurface Scattering (`optics.sssss`).
+    pub(crate) sssss: super::sssss::SssssParams,
+    /// Optional GPU Shell Fur extrusion (`fur` / `shellFur`).
+    pub(crate) fur: Option<super::shell_fur::ShellFurSpec>,
+    /// Pluggable 3D Art Medium (`optics.medium` / `optics.artMedium`).
+    pub(crate) art_medium: super::art_medium::ArtMediumParams,
+    /// Optional 3D Painterly Brush Splatting (`painterlySplats`).
+    pub(crate) painterly_splats: Option<super::painterly_splats::PainterlySplatSpec>,
+    /// Optional Online Tiny-MLP Neural Radiance Cache (`optics.nrc`).
+    pub(crate) nrc: super::nrc::NrcParams,
     /// Exact loop duration in seconds (`0` = live un-looped playback).
     pub(crate) loop_period: f32,
     /// Perfect Loop export camera (`loopCamera`), used only while `loop_period > 0`.
@@ -697,10 +733,14 @@ pub(super) fn moving_camera(base: Camera, motion: [f32; 4], time: f32, loop_peri
 }
 
 fn light(v: &Value) -> SpotLight {
+    let base_rgb = v.get("color").and_then(Value::as_array).filter(|a| a.len() >= 3).map(|_| v3(v, "color", [1.0, 1.0, 1.0]));
+    let kelvin = v.get("kelvin").and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite());
+    let gel = v.get("gel").and_then(Value::as_str);
+    let color = super::color_science::resolve_light_color(base_rgb, kelvin, gel);
     SpotLight {
         position: v3(v, "position", [3.6, 7.2, -3.2]),
         target: v3(v, "target", [0.0, 0.0, 0.0]),
-        color: v3(v, "color", [1.0, 1.0, 1.0]),
+        color,
         intensity: f(v, "intensity", 0.0, 100_000.0, 1400.0),
         outer_angle: f(v, "angle", 0.005, 1.4, 0.075),
         inner_angle: f(v, "innerAngle", 0.0, 1.4, 0.03),
@@ -709,6 +749,39 @@ fn light(v: &Value) -> SpotLight {
         softness: f(v, "softness", 0.0, 4.0, 1.2),
         casts_shadow: b(v, "shadow", true),
     }
+}
+
+fn spot_fixture(v: &Value) -> super::ies_profiles::SpotFixture {
+    let doors = match v.get("barnDoors").and_then(Value::as_array) {
+        Some(a) if a.len() >= 4 => std::array::from_fn(|i| {
+            a[i].as_f64().map(|x| (x as f32).clamp(0.0, 0.95)).unwrap_or(0.0)
+        }),
+        _ => [0.0; 4],
+    };
+    super::ies_profiles::SpotFixture {
+        ies_profile: v.get("iesProfile").or_else(|| v.get("ies")).and_then(Value::as_str)
+            .map_or(super::ies_profiles::IesProfile::Uniform, super::ies_profiles::IesProfile::parse),
+        frost: f(v, "frost", 0.0, 1.0, 0.0),
+        barn_doors: doors,
+        iris: f(v, "iris", 0.05, 1.0, 1.0),
+        gobo_blur: f(v, "goboBlur", 0.0, 3.0, 0.0),
+    }
+}
+
+fn proc_gobo(v: &Value) -> Option<super::gobo::ProcGoboSpec> {
+    let kind = v.get("procGobo").or_else(|| v.get("goboPreset")).and_then(Value::as_str)
+        .and_then(super::gobo::ProcGoboKind::parse)?;
+    let d = super::gobo::ProcGoboSpec::default();
+    Some(super::gobo::ProcGoboSpec {
+        kind,
+        scale: f(v, "goboScale", 0.2, 8.0, d.scale),
+        speed: f(v, "goboSpeed", -4.0, 4.0, d.speed),
+        contrast: f(v, "goboContrast", 0.2, 3.0, d.contrast),
+        color_mix: f(v, "goboColorMix", 0.0, 1.0, d.color_mix),
+        tint_a: v3(v, "goboTintA", d.tint_a),
+        tint_b: v3(v, "goboTintB", d.tint_b),
+        strength: f(v, "goboAmount", 0.0, 1.0, d.strength),
+    })
 }
 
 /// The scene description inside a graph layer's params: `params["apparition"]`,
@@ -841,10 +914,23 @@ impl ForgeSceneDesc {
             f(motion_v, "period", 1.0, 600.0, 30.0),
             f(motion_v, "drift", 0.0, 10.0, 0.0),
         ];
-        let lights = match p.get("lights").and_then(Value::as_array) {
-            Some(list) => list.iter().take(MAX_LIGHTS).map(light).collect(),
-            None => default_rig(),
+        let (lights, spot_fixtures, proc_gobos) = match p.get("lights").and_then(Value::as_array) {
+            Some(list) => {
+                let lights = list.iter().take(MAX_LIGHTS).map(light).collect();
+                let fixtures = list.iter().take(MAX_LIGHTS).map(spot_fixture).collect();
+                let pg = list.iter().take(MAX_LIGHTS).enumerate()
+                    .filter_map(|(i, l)| proc_gobo(l).map(|spec| (i, spec)))
+                    .take(super::gobo::GOBO_SLOTS as usize)
+                    .collect();
+                (lights, fixtures, pg)
+            }
+            None => (default_rig(), Vec::new(), Vec::new()),
         };
+        let area_lights = p.get("areaLights").and_then(Value::as_array).map_or_else(Vec::new, |list| {
+            list.iter().take(super::ltc_lights::MAX_AREA_LIGHTS).filter_map(super::ltc_lights::AreaLight::parse).collect()
+        });
+        let physical_sky = p.get("environment").and_then(super::sky::PhysicalSkyParams::parse)
+            .or_else(|| super::sky::PhysicalSkyParams::parse(p));
         let fog_v = p.get("fog").unwrap_or(&null);
         let fog = FogSettings {
             density: f(fog_v, "density", 0.0, 1.0, 0.03),
@@ -907,6 +993,9 @@ impl ForgeSceneDesc {
                 _ => f(o, "ssr", 0.0, 1.0, SSR_BY_DEFAULT),
             },
             cinema,
+            halation: f(o, "halation", 0.0, 2.0, 0.0),
+            starburst: f(o, "starburst", 0.0, 2.0, 0.0),
+            cats_eye: f(o, "catsEye", 0.0, 1.0, 0.0),
         };
         let a = p.get("ambient").unwrap_or(&null);
         let ambient = Ambient {
@@ -961,13 +1050,19 @@ impl ForgeSceneDesc {
             super::caustics::CausticMode::parse(o.get("caustics").and_then(Value::as_str), params.get("qualityTier").or_else(|| p.get("qualityTier")).and_then(Value::as_str)),
             f(o, "causticStrength", 0.0, 4.0, 1.0),
         );
+        let hrc = super::hrc::HrcParams::parse(o).or_else(|| super::hrc::HrcParams::parse(p));
+        let sssss = super::sssss::SssssParams::parse(o);
+        let fur = super::shell_fur::ShellFurSpec::parse(p, tier);
+        let art_medium = super::art_medium::ArtMediumParams::parse(o);
+        let painterly_splats = super::painterly_splats::PainterlySplatSpec::parse(p, tier);
+        let nrc = super::nrc::NrcParams::parse(o);
         let impulses = v.get("impulses").and_then(Value::as_array).map_or_else(Vec::new, |list| list.iter().take(16).filter_map(super::fluid::Impulse::parse).collect());
         let places = super::stage::Placements::parse(p.get("producers"));
         let rig = super::stage::CameraRig::parse(cam);
         let loop_period = f(p, "loopPeriod", 0.0, 600.0, 0.0);
         let loop_camera = LoopCamera::parse(p.get("loopCamera").and_then(Value::as_str));
         let beams = p.get("beams").and_then(Value::as_array).map_or_else(Vec::new, |list| list.iter().take(MAX_BEAMS).filter_map(beam).collect());
-        Self { ink: p.get("inkPlate").filter(|v| v.is_object()).map(super::ink_art::Spec::read), camera, lights, fog, smoke, optics, ambient, producers, environment, room, motion, finish, gobos, caustics, impulses, beams, places, rig, loop_period, loop_camera,
+        Self { ink: p.get("inkPlate").filter(|v| v.is_object()).map(super::ink_art::Spec::read), camera, lights, spot_fixtures, proc_gobos, area_lights, physical_sky, fog, smoke, optics, ambient, producers, environment, room, motion, finish, gobos, caustics, hrc, sssss, fur, art_medium, painterly_splats, nrc, impulses, beams, places, rig, loop_period, loop_camera,
             post: p.get("post").and_then(super::apparition::post::PostSpec::parse), audio_shape: None }
     }
 
@@ -1223,6 +1318,7 @@ pub(crate) struct ForgeLayer {
     ambient: Ambient,
     environment: Option<[f32; 4]>,
     env_room: Option<super::ibl::PresetRoom>,
+    physical_sky: Option<super::sky::PhysicalSkyParams>,
     /// Stages a frame runs: 1 surfaces, 2 + fog, 3 + optics (timing).
     pub(crate) stages: u8,
     /// Cloth sheets (xpbd.rs), one per `cloth` producer in order.
@@ -1342,6 +1438,7 @@ impl ForgeLayer {
             runoff: None,
             environment: None,
             env_room: None,
+            physical_sky: None,
             splat_clouds: HashMap::new(),
             splat_cloud_paths: HashMap::new(),
             splat_loads: HashMap::new(),
@@ -1665,17 +1762,24 @@ impl ForgeLayer {
         if self.ink.take().is_some() { self.reset_history(); }
         let o = &desc.optics;
         self.forge.set_render_scale(device, super::resolution::render_scale(o.render_scale, o.cinema.auto_scale, o.cinema.offline || o.cinema.full_resolution, self.height, &self.resolution));
-        if desc.ambient != self.ambient || desc.environment != self.environment || desc.room != self.env_room {
+        if desc.ambient != self.ambient || desc.environment != self.environment || desc.room != self.env_room || desc.physical_sky != self.physical_sky {
             self.ambient = desc.ambient;
             self.environment = desc.environment;
             self.env_room = desc.room;
-            self.forge.environment = match (desc.room, desc.environment) {
-                (Some(room), _) => Environment::preset(device, queue, room),
-                (None, Some([azimuth, elevation, sun, strips])) => {
-                    let (w, h, sky) = dusk_hdri(azimuth, elevation, sun, strips);
-                    Environment::from_equirect(device, queue, w, h, &sky, 1.0, 0.0)
+            self.physical_sky = desc.physical_sky;
+            self.forge.environment = if let Some(sky_params) = desc.physical_sky {
+                let sky = self.forge.sky.get_or_insert_with(|| super::sky::PhysicalSky::new(device));
+                sky.update(device, queue, sky_params);
+                sky.bake_environment(device, queue)
+            } else {
+                match (desc.room, desc.environment) {
+                    (Some(room), _) => Environment::preset(device, queue, room),
+                    (None, Some([azimuth, elevation, sun, strips])) => {
+                        let (w, h, sky) = dusk_hdri(azimuth, elevation, sun, strips);
+                        Environment::from_equirect(device, queue, w, h, &sky, 1.0, 0.0)
+                    }
+                    (None, None) => Environment::studio(device, queue, &desc.ambient),
                 }
-                (None, None) => Environment::studio(device, queue, &desc.ambient),
             };
         }
         let primary = desc.producers.iter().find_map(|p| if let Producer::Matter(m) = p { Some(m) } else { None });
@@ -2436,6 +2540,20 @@ impl ForgeLayer {
                 gobos.insert(0, (index, view, [0.0, 0.0, 1.0, 1.0], 1.0));
             }
             self.forge.set_gobos(device, encoder, &gobos);
+            if !desc.proc_gobos.is_empty() {
+                self.forge.set_procedural_gobos(device, encoder, &desc.proc_gobos, time);
+            }
+            self.forge.spot_fixtures = [super::ies_profiles::SpotFixture::default(); super::MAX_LIGHTS];
+            for (dst, src) in self.forge.spot_fixtures.iter_mut().zip(desc.spot_fixtures.iter()) {
+                *dst = *src;
+            }
+            self.forge.area_lights = desc.area_lights.clone();
+            self.forge.hrc_params = desc.hrc;
+            self.forge.sssss_params = desc.sssss;
+            self.forge.fur_spec = desc.fur;
+            self.forge.art_medium_params = desc.art_medium;
+            self.forge.painterly_spec = desc.painterly_splats;
+            self.forge.nrc_params = desc.nrc;
             // Caustics: the shadowed spots whose cone holds glass in view.
             let (mode, strength) = desc.caustics;
             let volumes: Vec<&super::sdf_volume::SdfVolume> = match (&self.matter, mode) {
@@ -2460,11 +2578,16 @@ impl ForgeLayer {
             if !spots.is_empty() && self.forge.caustics.is_none()
                 && let Some(matter) = &self.matter
             {
-                self.forge.caustics = Some(super::caustics::Caustics::new(device, matter.volume_layout(), self.width.max(1), self.height.max(1)));
+                let grid = if mode == super::caustics::CausticMode::Floor {
+                    super::caustics::MAP_BALANCED
+                } else {
+                    super::caustics::MAP
+                };
+                self.forge.caustics = Some(super::caustics::Caustics::with_grid(device, matter.volume_layout(), self.width.max(1), self.height.max(1), grid));
             }
             let prepared = self.forge.prepare(device, queue, &scene);
             if let Some(caustics) = &self.forge.caustics {
-                caustics.encode(device, encoder, self.forge.frame_buffer(), &spots, &volumes, mode, desc.fog.ground);
+                caustics.encode(device, queue, encoder, self.forge.frame_buffer(), &spots, &volumes, mode, desc.fog.ground);
             }
             match self.matter.as_mut() {
                 Some(matter) => {

@@ -665,6 +665,9 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const particlesNode = one('particles');
   const gooNode = one('goo');
   const envNode = one('environment');
+  const furNode = one('fur');
+  const artMediumNode = one('artMedium');
+  const opticalLensNode = one('opticalLens');
   const cameraNode = one('camera');
   const smokeNode = one('smoke');
   const cloths = (into.get(`${out.id}:cloth`) ?? []).map((f) => {
@@ -702,13 +705,25 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const worldLook = surface && Object.fromEntries(surface.def.params.map(p => [p.key, valueOf(surface.node, surface.def, p.key)]));
   const services = Object.fromEntries(['pelagic', 'plankton', 'school', 'thermocline'].map(k => [k, service(k)]));
   const flight = world ? services.pelagic : undefined;
-  const lights = (into.get(`${out.id}:lights`) ?? []).map((f) => {
+  const lightSources = into.get(`${out.id}:lights`) ?? [];
+  const directLights = lightSources.map((f) => {
     stageNodes.add(f.node);
     return defs.get(f.node)?.light?.(ctx(nodes.get(f.node)!));
-  }).filter(Boolean);
+  }).filter((x): x is NonNullable<typeof x> => Boolean(x));
+  const directAreaLights = lightSources.map((f) => {
+    stageNodes.add(f.node);
+    return defs.get(f.node)?.areaLight?.(ctx(nodes.get(f.node)!));
+  }).filter((x): x is NonNullable<typeof x> => Boolean(x));
   const memoryNode = graph.nodes.find((n) => n.type === 'memory');
   const cam = cameraNode?.def.camera?.(ctx(cameraNode.node)) as Record<string, number> | undefined;
   const envData = envNode?.def.environment?.(ctx(envNode.node));
+  const rigData = envNode?.def.lightingRig?.(ctx(envNode.node));
+  const lights = [...(rigData?.lights ?? []), ...directLights];
+  const areaLights = [...(rigData?.areaLights ?? []), ...directAreaLights];
+  const resolvedEnvironment = envData?.environment ?? rigData?.environment;
+  const fur = furNode?.def.fur?.(ctx(furNode.node));
+  const artMediumData = artMediumNode?.def.artMedium?.(ctx(artMediumNode.node));
+  const opticalLensData = opticalLensNode?.def.opticalLens?.(ctx(opticalLensNode.node));
   const matter = matterNode?.def.matter?.(ctx(matterNode.node));
   const particles = particlesNode?.def.particles?.(ctx(particlesNode.node));
   const goo = gooNode?.def.goo?.(ctx(gooNode.node));
@@ -843,8 +858,11 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
           ...(cam.drift ? { drift: cam.drift } : {}),
         },
       } : {}),
-      ...(envData?.environment ? { environment: envData.environment } : {}),
+      ...(resolvedEnvironment ? { environment: resolvedEnvironment } : {}),
       ...(lights.length ? { lights } : {}),
+      ...(areaLights.length ? { areaLights } : {}),
+      ...(fur ? { fur } : {}),
+      ...(artMediumData?.painterlySplats ? { painterlySplats: artMediumData.painterlySplats } : {}),
       ...(fluid ? { smoke: fluid } : {}),
       ...(worldLook ? { worldLook } : {}),
       ...(matter ? { matter } : {}),
@@ -856,11 +874,14 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
       ...(pfield ? { field: pfield } : {}),
       ...(post ? { post } : {}),
       ...(media.length ? { media: media.slice(0, 4) } : {}),
-      fog: { density: smokeNode?.def.smoke?.(ctx(smokeNode.node)) ?? (world ? 0.004 : 0.008), ...(envData?.fog ?? {}) },
+      fog: { density: smokeNode?.def.smoke?.(ctx(smokeNode.node)) ?? (world ? 0.004 : 0.008), ...(rigData?.fog ?? {}), ...(envData?.fog ?? {}) },
       optics: {
         bloom: cam?.bloom ?? flight?.bloom ?? (world ? 0.095 : 0.04),
         exposure: cam?.exposure ?? flight?.exposure ?? (world ? 1.05 : 1),
+        ...(rigData?.optics ?? {}),
         ...(envData?.optics ?? {}),
+        ...(opticalLensData ?? {}),
+        ...(artMediumData?.medium ? { medium: artMediumData.medium } : {}),
       },
     },
   };

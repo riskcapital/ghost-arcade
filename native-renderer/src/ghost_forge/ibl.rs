@@ -455,6 +455,17 @@ impl Environment {
         Self::bake(device, queue, Source::Hdri { texture: &hdri, intensity, rotation })
     }
 
+    /// Prefilter an existing GPU equirectangular texture view (e.g. from `sky::PhysicalSky`).
+    pub(crate) fn from_equirect_view(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        texture: &wgpu::TextureView,
+        intensity: f32,
+        rotation: f32,
+    ) -> Self {
+        Self::bake(device, queue, Source::Hdri { texture, intensity, rotation })
+    }
+
     fn bake(device: &wgpu::Device, queue: &wgpu::Queue, source: Source) -> Self {
         PIPELINES_MADE.with(|n| n.set(0));
         use wgpu::util::DeviceExt;

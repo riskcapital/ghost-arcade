@@ -11,7 +11,17 @@ import type { ParamControl } from '$lib/renderer/gpuShaderTypes';
  */
 
 export type ClothFabric = 'felt' | 'wool' | 'velvet' | 'silk' | 'satin' | 'denim' | 'cotton' | 'linen';
-export type MetalFinish = 'polished' | 'brushed' | 'turned' | 'hammered' | 'iridescent' | 'frosted' | 'porcelain' | 'velvet' | 'opal' | 'wax' | 'wet-rock' | 'mercury' | 'felt' | 'corduroy' | 'leather' | 'denim' | `cloth-${ClothFabric}`;
+export type ExoticFinish =
+  | 'crushed-diamond'
+  | 'glitter-snow'
+  | 'holographic-foil'
+  | 'bismuth'
+  | 'marschner-hair'
+  | 'kintsugi-gold'
+  | 'frosted-crystal'
+  | 'verdigris-patina'
+  | 'clay-thumbprint';
+export type MetalFinish = 'polished' | 'brushed' | 'turned' | 'hammered' | 'iridescent' | 'frosted' | 'porcelain' | 'velvet' | 'opal' | 'wax' | 'wet-rock' | 'mercury' | 'felt' | 'corduroy' | 'leather' | 'denim' | `cloth-${ClothFabric}` | ExoticFinish;
 
 /**
  * The render core's cloth model (finish.rs CLOTH_WGSL) per fabric, over the
@@ -122,6 +132,15 @@ const FINISHES: { value: MetalFinish; label: string }[] = [
   { value: 'cloth-velvet', label: 'Cloth: velvet' }, { value: 'cloth-silk', label: 'Cloth: silk' },
   { value: 'cloth-satin', label: 'Cloth: satin' }, { value: 'cloth-denim', label: 'Cloth: denim' },
   { value: 'cloth-cotton', label: 'Cloth: cotton' }, { value: 'cloth-linen', label: 'Cloth: linen' },
+  { value: 'crushed-diamond', label: 'Glitter: Crushed diamond' },
+  { value: 'glitter-snow', label: 'Glitter: Snow sparkle' },
+  { value: 'holographic-foil', label: 'Diffraction: Holographic foil' },
+  { value: 'bismuth', label: 'Diffraction: Bismuth crystal' },
+  { value: 'marschner-hair', label: 'Fiber: Marschner hair' },
+  { value: 'kintsugi-gold', label: 'Growth: Kintsugi molten gold' },
+  { value: 'frosted-crystal', label: 'Growth: Frost crystallize' },
+  { value: 'verdigris-patina', label: 'Growth: Verdigris patina' },
+  { value: 'clay-thumbprint', label: 'Relief: Claymation thumbprint' },
 ];
 
 export type CausticsMode = 'auto' | 'full' | 'floor' | 'off';
@@ -259,6 +278,15 @@ export function apparitionFinish(p: Record<string, unknown>): Record<string, unk
     case 'hammered': return { microPattern: 'hammered', microScale: 28, microStrength: amount };
     case 'iridescent': return { iridescence: amount, filmThicknessNm: 420, filmIor: 1.5 };
     case 'frosted': return { microPattern: 'frost', microScale: 45, microStrength: amount };
+    case 'crushed-diamond': return { glitter: amount * 1.4, glitterScale: 140, glitterSpread: 0.55, glitterColor: [1, 0.98, 0.96], coatGlaze: 0.9 };
+    case 'glitter-snow': return { glitter: amount * 1.1, glitterScale: 95, glitterSpread: 0.4, glitterColor: [0.92, 0.96, 1.0], sss: amount * 0.45, sssColor: [0.65, 0.82, 1.0] };
+    case 'holographic-foil': return { diffraction: amount * 1.35, gratingSpacingNm: 1150, gratingAngle: 18, iridescence: amount * 0.4, filmThicknessNm: 480 };
+    case 'bismuth': return { diffraction: amount * 1.1, gratingSpacingNm: 1650, gratingAngle: 45, iridescence: amount * 0.85, filmThicknessNm: 620, filmIor: 1.75 };
+    case 'marschner-hair': return { hair: amount, hairShift: 0.07, hairRoughness: 0.26, glitterColor: [1.0, 0.92, 0.82] };
+    case 'kintsugi-gold': return { growthMode: 'kintsugi', growthAmount: amount, growthScale: 1.2, growthTint: [1.0, 0.74, 0.16] };
+    case 'frosted-crystal': return { growthMode: 'frost', growthAmount: amount, growthScale: 1.4, growthTint: [0.78, 0.92, 1.0] };
+    case 'verdigris-patina': return { growthMode: 'patina', growthAmount: amount, growthScale: 1.5, growthTint: [0.16, 0.58, 0.48] };
+    case 'clay-thumbprint': return { growthMode: 'clay-thumbprint', growthAmount: amount, growthScale: 1.0, sss: amount * 0.25 };
     default: return undefined;
   }
 }

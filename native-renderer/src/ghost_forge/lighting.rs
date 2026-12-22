@@ -105,6 +105,8 @@ pub(crate) fn pack_lights_with_layers(lights: &[SpotLight], layers: &[Option<usi
                 ],
                 params: [spot.gobo, spot.softness.abs(), spot.gobo_scale, if spot.softness < 0.0 { -0.0006 } else { 0.0006 }],
                 gobo: [-1.0, 0.0, 0.0, 0.0],
+                shaping: [0.0, 0.0, 1.0, 0.0],
+                barn_doors: [0.0; 4],
             }
         })
         .collect()

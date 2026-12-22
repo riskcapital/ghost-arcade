@@ -120,6 +120,7 @@ function apparitionSchema(family?: string) {
     'Colours are [r, g, b] with each 0..255. Settings outside their range are refused, with the node id.',
     'Units are metres; the sculpture sits around (0, 0.9, 0) within about 1.5 m. Keep strands x rows x sides under 300000 vertices.',
     'Flow: write_apparition_graph target studio → get_preview_frame target studio → patch → save_apparition_specter.',
+    'Cinema Lighting, Exotic Materials & 3D Art Mediums (family "look"): areaLight (LTC softbox/strip/disc/tube into output.lights), physicalSky or lightingRig (DP presets into output.environment), materialLayer (glitter, diffraction, Marschner hair, living growth into output.materialA/B), hairFur (GPU shell fur into output.fur), artMedium (oil/ink/watercolor/cel/risograph/woodblock/stained-glass/claymation/cyanotype + painterly splats into output.artMedium), and opticalLens (halation, starburst, cat\'s-eye bokeh, SSSSS, HRC & NRC GI into output.opticalLens).',
     'A Stage layer holds up to 4 systems placed in one lit room: write_apparition_graph with stageInstances.',
   ];
   const families = Object.entries(FAMILY_LABELS).map(([id, label]) => ({ id, label }));

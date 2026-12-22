@@ -71,17 +71,37 @@ export interface MaterialFinish {
   wrap?: number;
   fuzz?: number;
   clothRoughness?: number;
+  /** Exotic physical finishes (Visual Engine v3): glitter, diffraction, Marschner hair, living growth & POM. */
+  glitter?: number;
+  glitterScale?: number;
+  glitterSpread?: number;
+  glitterColor?: [number, number, number];
+  diffraction?: number;
+  gratingSpacingNm?: number;
+  gratingAngle?: number;
+  hair?: number;
+  hairShift?: number;
+  hairRoughness?: number;
+  growthMode?: 'none' | 'frost' | 'kintsugi' | 'patina' | 'rain-streaks' | 'snow-moss' | 'edge-wear' | 'clay-thumbprint';
+  growthAmount?: number;
+  growthScale?: number;
+  growthTint?: [number, number, number];
+  pomScale?: number;
 }
 const FINISH_NUMBERS: Record<string, [number, number]> = {
   iridescence: [0, 1], filmThicknessNm: [50, 1200], filmIor: [1, 3], anisotropy: [-1, 1], anisotropyRotation: [-360, 360], sss: [0, 1], sheen: [0, 1],
   microScale: [1, 400], microStrength: [0, 1], coverage: [0, 1], coatRoughness: [0, 1], coatGlaze: [0, 1], coatMetal: [0, 1], attenuation: [0, 200],
   cloth: [0, 1], sheenRoughness: [0.07, 1], translucency: [0, 1], wrap: [0, 1], fuzz: [0, 1], clothRoughness: [0, 1],
+  glitter: [0, 2], glitterScale: [4, 500], glitterSpread: [0.05, 1], diffraction: [0, 2], gratingSpacingNm: [400, 3500], gratingAngle: [-360, 360],
+  hair: [0, 1], hairShift: [-0.35, 0.35], hairRoughness: [0.06, 0.85], growthAmount: [0, 1], growthScale: [0.1, 20], pomScale: [0, 0.25],
 };
-const FINISH_COLORS = ['coatTint', 'sssColor', 'sheenColor', 'translucencyColor'];
+const FINISH_COLORS = ['coatTint', 'sssColor', 'sheenColor', 'translucencyColor', 'glitterColor', 'growthTint'];
+const GROWTH_MODES = ['none', 'frost', 'kintsugi', 'patina', 'rain-streaks', 'snow-moss', 'edge-wear', 'clay-thumbprint'];
 /** The named finishes earlier bundles stored as a string (`finish: "mercury"`).
  *  They still load: the scene converts them to the object form when it renders. */
 export const FINISH_PRESETS = ['polished', 'porcelain', 'velvet', 'opal', 'wax', 'wet-rock', 'mercury', 'brushed', 'turned', 'hammered', 'iridescent', 'frosted', 'felt', 'corduroy', 'leather', 'denim',
-  'cloth-felt', 'cloth-wool', 'cloth-velvet', 'cloth-silk', 'cloth-satin', 'cloth-denim', 'cloth-cotton', 'cloth-linen'] as const;
+  'cloth-felt', 'cloth-wool', 'cloth-velvet', 'cloth-silk', 'cloth-satin', 'cloth-denim', 'cloth-cotton', 'cloth-linen',
+  'crushed-diamond', 'glitter-snow', 'holographic-foil', 'bismuth', 'marschner-hair', 'kintsugi-gold', 'frosted-crystal', 'verdigris-patina', 'clay-thumbprint'] as const;
 const MICRO_PATTERNS = ['brushed', 'hammered', 'frost', 'stone', 'liquid', 'felt', 'corduroy', 'leather', 'denim', 'plain', 'satin'];
 
 export interface MeshMaterial {
@@ -151,6 +171,35 @@ export interface LightDecl {
   goboScale?: number;
   softness?: number;
   shadow?: boolean;
+  /** Visual Engine v3 theatrical fixture controls. */
+  kelvin?: number;
+  gel?: string;
+  iesProfile?: string;
+  frost?: number;
+  iris?: number;
+  barnDoors?: [number, number, number, number];
+  procGobo?: string;
+  goboSpeed?: number;
+  goboBlur?: number;
+  goboAmount?: number;
+}
+
+/** Analytical LTC Area Light (Rect softbox, Strip LED, Disc beauty dish, Tube neon). */
+export interface AreaLightDecl {
+  kind: 'rect' | 'strip' | 'disc' | 'tube';
+  position: [number, number, number];
+  target?: [number, number, number];
+  width?: Ref<number>;
+  height?: Ref<number>;
+  radius?: Ref<number>;
+  color?: [number, number, number];
+  kelvin?: Ref<number>;
+  gel?: string;
+  intensity?: Ref<number>;
+  twoSided?: boolean;
+  softFalloff?: number;
+  visible?: Ref<number>;
+  roll?: Ref<number>;
 }
 
 /** A cloth sheet a bundle hangs in its stage (needs the `cloth` capability). */
@@ -292,7 +341,7 @@ const GOO_CENTRE_FINISHES = ['auto', 'mirror', 'gold', 'lacquer', 'pearl', 'glas
 
 /** Reflected HDR sky/studio environment & ambient balance. */
 export interface EnvironmentDecl {
-  kind?: 'studio' | 'dusk' | EnvironmentRoom;
+  kind?: 'studio' | 'dusk' | 'physical-sky' | EnvironmentRoom;
   azimuth?: number;
   elevation?: number;
   sunIntensity?: number;
@@ -300,6 +349,16 @@ export interface EnvironmentDecl {
   ambientSky?: [number, number, number];
   ambientGround?: [number, number, number];
   ambientStrips?: number;
+  /** Physical Atmospheric Sky parameters (sky.rs). */
+  sunElevationDeg?: Ref<number>;
+  sunAzimuthDeg?: Ref<number>;
+  turbidity?: Ref<number>;
+  ozone?: Ref<number>;
+  groundAlbedo?: Ref<number>;
+  eclipse?: Ref<number>;
+  cloudCover?: Ref<number>;
+  intensity?: Ref<number>;
+  skyTint?: [number, number, number];
 }
 
 export interface StageDecl {
@@ -322,6 +381,12 @@ export interface StageDecl {
   };
   environment?: EnvironmentDecl;
   lights?: LightDecl[];
+  /** Analytical LTC Area Lights (ltc_lights.rs). */
+  areaLights?: AreaLightDecl[];
+  /** Optional GPU Instanced Shell Fur extrusion (shell_fur.rs). */
+  fur?: Record<string, unknown>;
+  /** Optional 3D Painterly Brush Splatting (painterly_splats.rs). */
+  painterlySplats?: Record<string, unknown>;
   /** `mist`: a low floor mist in the haze (density per metre, 0 off). */
   fog?: {
     density?: number; mist?: number;
@@ -350,6 +415,14 @@ export interface StageDecl {
     shutter?: number;
     caustics?: 'auto' | 'full' | 'floor' | 'off';
     causticStrength?: number;
+    /** Visual Engine v3 lens imperfections, 3D Art Mediums, SSSSS, HRC & NRC. */
+    halation?: Ref<number>;
+    starburst?: Ref<number>;
+    catsEye?: Ref<number>;
+    sssss?: Ref<number> | Record<string, unknown>;
+    hrc?: Record<string, unknown>;
+    nrc?: Record<string, unknown>;
+    medium?: string | Record<string, unknown>;
   };
   /** The shared fluid's smoke (needs the `fluid` capability). */
   smoke?: Partial<Record<'density' | 'swirl' | 'lift' | 'smokeSpeed' | 'smokeWind' | 'smokeTurbulence' |
@@ -540,6 +613,9 @@ export function validateManifest(raw: unknown): { manifest?: ApparitionManifest;
         if (k === 'microPattern') {
           if (MICRO_PATTERNS.includes(v as string)) finish.microPattern = v as MaterialFinish['microPattern'];
           else bad(`${where}.material.finish.microPattern must be one of ${MICRO_PATTERNS.join(', ')}`);
+        } else if (k === 'growthMode') {
+          if (GROWTH_MODES.includes(v as string)) finish.growthMode = v as MaterialFinish['growthMode'];
+          else bad(`${where}.material.finish.growthMode must be one of ${GROWTH_MODES.join(', ')}`);
         } else if (FINISH_COLORS.includes(k) && isVec3(v)) {
           (finish as Record<string, unknown>)[k] = (v as number[]).map((c) => Math.min(4, Math.max(0, c)));
         } else if (FINISH_NUMBERS[k] && isNum(v)) {
@@ -641,7 +717,7 @@ function normalizeStage(
   if (isObject(s.environment)) {
     const e = s.environment;
     out.environment = {
-      ...(e.kind === 'dusk' || e.kind === 'studio' || isEnvironmentRoom(e.kind) ? { kind: e.kind } : {}),
+      ...(e.kind === 'dusk' || e.kind === 'studio' || e.kind === 'physical-sky' || isEnvironmentRoom(e.kind) ? { kind: e.kind } : {}),
       ...(isNum(e.azimuth) ? { azimuth: e.azimuth } : {}),
       ...(isNum(e.elevation) ? { elevation: e.elevation } : {}),
       ...(isNum(e.sunIntensity) ? { sunIntensity: e.sunIntensity } : {}),
@@ -649,6 +725,15 @@ function normalizeStage(
       ...(isVec3(e.ambientSky) ? { ambientSky: e.ambientSky } : {}),
       ...(isVec3(e.ambientGround) ? { ambientGround: e.ambientGround } : {}),
       ...(isNum(e.ambientStrips) ? { ambientStrips: e.ambientStrips } : {}),
+      ...(isNum(e.sunElevationDeg) || isSigRef(e.sunElevationDeg) || (typeof e.sunElevationDeg === 'string' && e.sunElevationDeg.startsWith('$')) ? { sunElevationDeg: e.sunElevationDeg } : {}),
+      ...(isNum(e.sunAzimuthDeg) || isSigRef(e.sunAzimuthDeg) || (typeof e.sunAzimuthDeg === 'string' && e.sunAzimuthDeg.startsWith('$')) ? { sunAzimuthDeg: e.sunAzimuthDeg } : {}),
+      ...(isNum(e.turbidity) || isSigRef(e.turbidity) || (typeof e.turbidity === 'string' && e.turbidity.startsWith('$')) ? { turbidity: e.turbidity } : {}),
+      ...(isNum(e.ozone) || isSigRef(e.ozone) || (typeof e.ozone === 'string' && e.ozone.startsWith('$')) ? { ozone: e.ozone } : {}),
+      ...(isNum(e.groundAlbedo) || isSigRef(e.groundAlbedo) || (typeof e.groundAlbedo === 'string' && e.groundAlbedo.startsWith('$')) ? { groundAlbedo: e.groundAlbedo } : {}),
+      ...(isNum(e.eclipse) || isSigRef(e.eclipse) || (typeof e.eclipse === 'string' && e.eclipse.startsWith('$')) ? { eclipse: e.eclipse } : {}),
+      ...(isNum(e.cloudCover) || isSigRef(e.cloudCover) || (typeof e.cloudCover === 'string' && e.cloudCover.startsWith('$')) ? { cloudCover: e.cloudCover } : {}),
+      ...(isNum(e.intensity) || isSigRef(e.intensity) || (typeof e.intensity === 'string' && e.intensity.startsWith('$')) ? { intensity: e.intensity } : {}),
+      ...(isVec3(e.skyTint) ? { skyTint: e.skyTint } : {}),
     };
   }
   if (Array.isArray(s.lights)) {
@@ -667,11 +752,27 @@ function normalizeStage(
         ...(isNum(l.goboScale) ? { goboScale: l.goboScale } : {}),
         ...(isNum(l.softness) ? { softness: l.softness } : {}),
         ...(typeof l.shadow === 'boolean' ? { shadow: l.shadow } : {}),
+        ...(isNum(l.kelvin) ? { kelvin: l.kelvin } : {}),
+        ...(typeof l.gel === 'string' && l.gel ? { gel: l.gel } : {}),
+        ...(typeof l.iesProfile === 'string' && l.iesProfile ? { iesProfile: l.iesProfile } : {}),
+        ...(isNum(l.frost) ? { frost: l.frost } : {}),
+        ...(isNum(l.iris) ? { iris: l.iris } : {}),
+        ...(Array.isArray(l.barnDoors) && l.barnDoors.length >= 4 && l.barnDoors.slice(0, 4).every(isNum)
+          ? { barnDoors: l.barnDoors.slice(0, 4) as [number, number, number, number] } : {}),
+        ...(typeof l.procGobo === 'string' && l.procGobo ? { procGobo: l.procGobo } : {}),
+        ...(isNum(l.goboSpeed) ? { goboSpeed: l.goboSpeed } : {}),
+        ...(isNum(l.goboBlur) ? { goboBlur: l.goboBlur } : {}),
+        ...(isNum(l.goboAmount) ? { goboAmount: l.goboAmount } : {}),
         ...(isObject(l.lamp) && isNum(l.lamp.radius) && isNum(l.lamp.glow)
           ? { lamp: { radius: Math.min(0.5, Math.max(0.002, l.lamp.radius)), glow: Math.min(400, Math.max(0, l.lamp.glow)) } } : {}),
       }];
     });
   }
+  if (Array.isArray(s.areaLights)) {
+    out.areaLights = s.areaLights.slice(0, 8).filter((a: unknown) => isObject(a) && isVec3(a.position)) as AreaLightDecl[];
+  }
+  if (isObject(s.fur)) out.fur = s.fur;
+  if (isObject(s.painterlySplats)) out.painterlySplats = s.painterlySplats;
   if (isObject(s.fog) && (isNum(s.fog.density) || isSigRef(s.fog.density))) {
     out.fog = { density: s.fog.density as number };
     if (isNum(s.fog.mist) && s.fog.mist > 0) out.fog.mist = Math.min(1, s.fog.mist);
@@ -702,6 +803,13 @@ function normalizeStage(
       ...(isNum(o.shutter) ? { shutter: o.shutter } : {}),
       ...(['auto', 'full', 'floor', 'off'].includes(o.caustics) ? { caustics: o.caustics } : {}),
       ...(isNum(o.causticStrength) ? { causticStrength: o.causticStrength } : {}),
+      ...(isNum(o.halation) || isSigRef(o.halation) || (typeof o.halation === 'string' && o.halation.startsWith('$')) ? { halation: o.halation } : {}),
+      ...(isNum(o.starburst) || isSigRef(o.starburst) || (typeof o.starburst === 'string' && o.starburst.startsWith('$')) ? { starburst: o.starburst } : {}),
+      ...(isNum(o.catsEye) || isSigRef(o.catsEye) || (typeof o.catsEye === 'string' && o.catsEye.startsWith('$')) ? { catsEye: o.catsEye } : {}),
+      ...(isNum(o.sssss) || isSigRef(o.sssss) || (typeof o.sssss === 'string' && o.sssss.startsWith('$')) || isObject(o.sssss) ? { sssss: o.sssss } : {}),
+      ...(isObject(o.hrc) ? { hrc: o.hrc } : {}),
+      ...(isObject(o.nrc) ? { nrc: o.nrc } : {}),
+      ...(typeof o.medium === 'string' || isObject(o.medium) ? { medium: o.medium } : {}),
     };
   }
   for (const key of ['smoke','pelagic','school','plankton','thermocline'] as const) {

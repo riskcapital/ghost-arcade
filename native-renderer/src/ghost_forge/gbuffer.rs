@@ -16,6 +16,8 @@ pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Fl
 pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub(crate) const NORMAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub(crate) const VELOCITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+pub(crate) const OBJECT_ID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Uint;
+pub(crate) const ALBEDO_RAW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 pub(crate) fn target_texture(
     device: &wgpu::Device,
@@ -48,6 +50,10 @@ pub(crate) struct FrameTargets {
     pub(crate) depth: (wgpu::Texture, wgpu::TextureView),
     pub(crate) norm_rough: (wgpu::Texture, wgpu::TextureView),
     pub(crate) velocity: (wgpu::Texture, wgpu::TextureView),
+    /// Lazily allocated object-ID target (`R16Uint`) for crisp stylized contours.
+    pub(crate) object_id: Option<(wgpu::Texture, wgpu::TextureView)>,
+    /// Lazily allocated unlit albedo + SSS mask target (`Rgba16Float`, Shader-to-RGB).
+    pub(crate) albedo_raw: Option<(wgpu::Texture, wgpu::TextureView)>,
     /// The colour the HDR target clears to: the scene's empty background
     /// (`OpticsSettings::clear_color`), black unless a scene picks one.
     pub(crate) clear: [f32; 3],
@@ -62,7 +68,20 @@ impl FrameTargets {
             depth: target_texture(device, "Forge Depth", width, height, DEPTH_FORMAT),
             norm_rough: target_texture(device, "Forge Normal Roughness", width, height, NORMAL_FORMAT),
             velocity: target_texture(device, "Forge Velocity", width, height, VELOCITY_FORMAT),
+            object_id: None,
+            albedo_raw: None,
             clear: [0.0; 3],
+        }
+    }
+
+    /// Lazily allocate the optional `object_id` and `albedo_raw` G-buffer
+    /// attachments (only when an Art Medium or SSSSS asks for them — zero cost otherwise).
+    pub(crate) fn ensure_auxiliary(&mut self, device: &wgpu::Device) {
+        if self.object_id.is_none() {
+            self.object_id = Some(target_texture(device, "Forge Object ID", self.width, self.height, OBJECT_ID_FORMAT));
+        }
+        if self.albedo_raw.is_none() {
+            self.albedo_raw = Some(target_texture(device, "Forge Albedo Raw", self.width, self.height, ALBEDO_RAW_FORMAT));
         }
     }
 
@@ -301,6 +320,11 @@ pub(crate) struct DrawUniforms {
     cloth0: [f32; 4],
     cloth1: [f32; 4],
     cloth2: [f32; 4],
+    exotic0: [f32; 4],
+    exotic1: [f32; 4],
+    exotic2: [f32; 4],
+    exotic3: [f32; 4],
+    exotic4: [f32; 4],
 }
 
 impl DrawUniforms {
@@ -338,6 +362,11 @@ impl DrawUniforms {
             cloth0: [m.finish.sheen_color[0], m.finish.sheen_color[1], m.finish.sheen_color[2], m.finish.sheen_roughness],
             cloth1: [m.finish.cloth, m.finish.translucency, m.finish.fuzz, m.finish.wrap],
             cloth2: [m.finish.translucency_color[0], m.finish.translucency_color[1], m.finish.translucency_color[2], m.finish.cloth_roughness],
+            exotic0: [m.finish.glitter, m.finish.glitter_scale, m.finish.glitter_spread, m.finish.diffraction],
+            exotic1: [m.finish.glitter_color[0], m.finish.glitter_color[1], m.finish.glitter_color[2], m.finish.grating_spacing_nm],
+            exotic2: [m.finish.grating_angle, m.finish.hair, m.finish.hair_shift, m.finish.hair_roughness],
+            exotic3: [m.finish.growth_mode as f32, m.finish.growth_amount, m.finish.growth_scale, m.finish.pom_scale],
+            exotic4: [m.finish.growth_tint[0], m.finish.growth_tint[1], m.finish.growth_tint[2], 0.0],
         }
     }
 }
@@ -360,6 +389,11 @@ struct Draw {
     cloth0: vec4f,  // sheen colour (< 0: from the base), sheen spread
     cloth1: vec4f,  // cloth amount (0 off), translucency, fuzz, wrap
     cloth2: vec4f,  // translucency tint, specular roughness (0: the material's)
+    exotic0: vec4f, // glitter, glitter_scale, glitter_spread, diffraction
+    exotic1: vec4f, // glitter_color.rgb, grating_spacing_nm
+    exotic2: vec4f, // grating_angle, hair, hair_shift, hair_roughness
+    exotic3: vec4f, // growth_mode, growth_amount, growth_scale, pom_scale
+    exotic4: vec4f, // growth_tint.rgb, _
 };
 "#;
 
@@ -963,6 +997,17 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     albedo *= 1.-0.42*film_wet*(1.-metal);
     rough = mix(rough,min(rough,0.055),film_wet);
     cc = mix(cc,1.,film_wet);
+    let growth_mode = u32(draw.exotic3.x + 0.5);
+    let growth_amt = clamp(draw.exotic3.y, 0.0, 1.0);
+    if (growth_mode > 0u && growth_amt > 0.001) {
+        let gm = apply_surface_growth(growth_mode, growth_amt, draw.exotic3.z, in.world, n, tangent, bitangent, albedo, rough, metal, cc, draw.exotic4.rgb);
+        albedo = gm.albedo;
+        rough = gm.rough;
+        metal = gm.metal;
+        cc = gm.cc;
+        glow += gm.glow;
+        n = gm.normal;
+    }
     if (cloth_on) {
         metal = 0.0;
         cc = 0.0;
@@ -1043,7 +1088,28 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
             let fc = 0.04 + 0.96 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
             lit = lit * (1.0 - cc * fc) + vec3f(cc * fc * d_ggx(n_h, coat_a) * v_smith(n_v, n_l, coat_a)) * radiance * n_l;
         }
+        // Stochastic 3D micro-flake glitter (crushed diamond, snow, car flake, opal).
+        if (draw.exotic0.x > 0.001 && n_l > 0.0) {
+            let glint = micro_flake_glint(in.world, n, v, l, draw.exotic0.y, draw.exotic0.z);
+            lit += draw.exotic1.rgb * draw.exotic0.x * glint * radiance * n_l;
+        }
+        // Physical optical diffraction grating (holographic foil, bismuth, vinyl).
+        if (draw.exotic0.w > 0.001 && n_l > 0.0) {
+            let diff_spec = diffraction_grating(n, tangent, bitangent, v, l, draw.exotic1.w, draw.exotic2.x);
+            lit += diff_spec * draw.exotic0.w * radiance;
+        }
+        // Marschner strand hair shading (R / TT / TRT lobes along strand tangent).
+        if (draw.exotic2.y > 0.001) {
+            let hair_lit = marschner_hair(tangent, v, l, albedo, draw.exotic2.w, draw.exotic2.z, draw.exotic1.rgb) * radiance;
+            lit = mix(lit, hair_lit, clamp(draw.exotic2.y, 0.0, 1.0));
+        }
         color += lit;
+    }
+
+    // Analytical LTC Area Lights (softboxes, strips, beauty dishes, neon tubes).
+    if (draw.look0.z <= 0.5) {
+        let area_rough = select(rough, clamp(max(rough, cl.spread), 0.08, 1.0), cloth_on);
+        color += area_lights_radiance(in.world, n, v, albedo, f0, area_rough, metal);
     }
 
     // Image-based light: prefiltered radiance (split sum) and irradiance.
@@ -1240,7 +1306,7 @@ fn cloth_light(i: u32, world: vec3f, n: vec3f, v: vec3f, l: vec3f, raw_n_l: f32,
 
 /// The mesh pass's own WGSL (with Map Blocks, SSR, clustered lighting and finishes).
 fn mesh_shader_body() -> String {
-    format!("{}{}{}{}{}{}{}{}{}{MESH_SHADER}", include_str!("textile.wgsl"), include_str!("pelagic.wgsl"), super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::lighting::LIGHTING_WGSL, super::gtao::GTAO_WGSL, super::finish::FINISH_WGSL, super::finish::CLOTH_WGSL, CLOTH_LIGHT_WGSL)
+    format!("{}{}{}{}{}{}{}{}{}{}{}{}{MESH_SHADER}", include_str!("textile.wgsl"), include_str!("pelagic.wgsl"), super::blocks::SURFACE_FNS, super::ssr::SSR_WGSL, super::lighting::LIGHTING_WGSL, super::gtao::GTAO_WGSL, super::ltc_lights::LTC_WGSL, super::finish::FINISH_WGSL, super::finish::CLOTH_WGSL, super::hair::HAIR_WGSL, super::material_layers::MATERIAL_LAYERS_WGSL, CLOTH_LIGHT_WGSL)
 }
 
 /// The switch that turns the cloth model on for a draw.
@@ -1272,7 +1338,16 @@ pub(crate) fn prepassed(draw: &MeshDraw) -> bool {
 /// subsurface, cloth): the bare mesh pipeline, which compiles them out.
 pub(crate) fn bare_finish(material: &Material) -> bool {
     let f = &material.finish;
-    f.sheen <= 0.0 && f.anisotropy == 0.0 && f.iridescence <= 0.0 && f.sss <= 0.0 && f.cloth <= 0.0
+    f.sheen <= 0.0
+        && f.anisotropy == 0.0
+        && f.iridescence <= 0.0
+        && f.sss <= 0.0
+        && f.cloth <= 0.0
+        && f.glitter <= 0.0
+        && f.diffraction <= 0.0
+        && f.hair <= 0.0
+        && (f.growth_mode == 0 || f.growth_amount <= 0.0)
+        && f.pom_scale <= 0.0
 }
 
 /// A draw in the cloth model (`CLOTH_WGSL`): the lean pass with it compiled in.
@@ -1681,6 +1756,12 @@ pub(crate) fn lit_frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             entry(10, float(wgpu::TextureViewDimension::D2)),
             // And the light it bounced (gtao.rs, High and above).
             entry(11, float(wgpu::TextureViewDimension::D2)),
+            // Analytical LTC area lights uniform block (ltc_lights.rs).
+            uniform_layout_entry(12, visibility),
+            // IES photometric profile lookup atlas (ies_profiles.rs).
+            entry(13, float(wgpu::TextureViewDimension::D2)),
+            // LTC inverse-matrix & BRDF amplitude 2D-array LUT (ltc_lights.rs).
+            entry(14, float(wgpu::TextureViewDimension::D2Array)),
         ],
     })
 }

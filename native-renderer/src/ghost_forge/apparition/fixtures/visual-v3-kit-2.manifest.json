@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "loop": "exact",
+  "id": "visual-v3-kit-2",
+  "label": "Visual Engine v3 Physical Sky",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Lantern Colony",
+      "kind": "strip",
+      "maxStrips": 273,
+      "steps": 24,
+      "lanes": 29,
+      "count": 273,
+      "castsShadow": true,
+      "material": {}
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "environment": {
+      "kind": "physical-sky",
+      "sunElevationDeg": 8,
+      "sunAzimuthDeg": 48,
+      "turbidity": 3.2,
+      "ozone": 1,
+      "groundAlbedo": 0.12,
+      "eclipse": 0.5,
+      "cloudCover": 0.22,
+      "intensity": 1.25,
+      "skyTint": [
+        1,
+        1,
+        1
+      ]
+    },
+    "fog": {
+      "density": 0.008
+    },
+    "optics": {
+      "bloom": 0.04,
+      "exposure": 1
+    }
+  }
+}

@@ -142,11 +142,22 @@ fn tile_neighbourhood(uv: vec2f) -> vec4f {
     return best;
 }
 
-// Six aperture blades: the radius of a hexagon at angle a.
+// Six aperture blades + optional radial Cat's-Eye optical vignette clipping at screen corners.
 fn aperture(a: f32) -> f32 {
     let sector = PI / 3.0;
     let m = a - sector * floor(a / sector) - sector * 0.5;
     return cos(sector * 0.5) / cos(m);
+}
+
+fn cats_eye_clip(sample_dir: vec2f, screen_uv: vec2f, strength: f32) -> f32 {
+    if (strength <= 0.001) { return 1.0; }
+    let from_center = (screen_uv - 0.5) * 2.0;
+    let radial_len = length(from_center);
+    if (radial_len < 0.15) { return 1.0; }
+    let radial_dir = from_center / radial_len;
+    // Clip the outer aperture disc against a shifted elliptical vignette disc.
+    let shift = radial_dir * (radial_len * strength * 0.65);
+    return 1.0 - smoothstep(0.82, 1.08, length(sample_dir + shift));
 }
 
 // --- depth of field at half resolution. The source: each 2x2 block's
@@ -183,12 +194,15 @@ fn fs_dof(in: FullOut) -> @location(0) vec4f {
     for (var i = 0; i < taps; i++) {
         let a = f32(i) * 2.39996323 + spin;
         let r = sqrt((f32(i) + 0.5) / f32(taps)) * radius * aperture(a + 0.2);
-        let s = textureLoad(tex_a, clamp(vec2i(in.pos.xy + vec2f(cos(a), sin(a)) * r * 0.5), vec2i(0), size), 0);
+        let dir_2d = vec2f(cos(a), sin(a));
+        let cat = cats_eye_clip(dir_2d * sqrt((f32(i) + 0.5) / f32(taps)), in.uv, params[0].x);
+        if (cat <= 0.01) { continue; }
+        let s = textureLoad(tex_a, clamp(vec2i(in.pos.xy + dir_2d * r * 0.5), vec2i(0), size), 0);
         var coc_s = abs(s.a);
         // A sample behind this pixel may not blur over it beyond this
         // pixel's own blur: sharp edges stay sharp against bokeh.
         if (s.a > coc_c) { coc_s = min(coc_s, abs(coc_c) + 1.0); }
-        let cover = clamp(coc_s - r + 1.0, 0.0, 1.0);
+        let cover = clamp(coc_s - r + 1.0, 0.0, 1.0) * cat;
         let w = cover * area / max(coc_s * coc_s, 1.0);
         sum += s.rgb * w;
         weight += w;
@@ -468,6 +482,52 @@ fn keyed(display: vec3f, uv: vec2f) -> vec4f {
     let rgb = (display + frame.key_color.rgb * fill) / max(alpha, 1e-4);
     return vec4f(select(vec3f(0.0), rgb, alpha > 1e-4), alpha);
 }
+// --- Kodak Vision3 Film Halation + 6-Point Aperture Diffraction Starbursts.
+// Evaluated cleanly in HDR before AgX tonemapping (`params[0].x` halation, `params[0].y` starburst).
+fn film_halation_and_starburst(uv: vec2f, halation: f32, starburst: f32) -> vec3f {
+    var add = vec3f(0.0);
+    if (halation <= 0.001 && starburst <= 0.001) { return add; }
+    let t = 1.0 / vec2f(textureDimensions(tex_b));
+
+    if (halation > 0.001) {
+        // Asymmetric crimson-amber film-base scatter around clipped highlights.
+        var halo = vec3f(0.0);
+        let rad = 3.5;
+        let offs = array<vec2f, 8>(
+            vec2f(1.0, 0.0), vec2f(-1.0, 0.0), vec2f(0.0, 1.0), vec2f(0.0, -1.0),
+            vec2f(0.707, 0.707), vec2f(-0.707, 0.707), vec2f(0.707, -0.707), vec2f(-0.707, -0.707),
+        );
+        for (var k = 0; k < 8; k++) {
+            let s1 = textureSampleLevel(tex_b, lin, uv + offs[k] * t * rad, 0.0).rgb / 6.0;
+            let s2 = textureSampleLevel(tex_b, lin, uv + offs[k] * t * (rad * 2.4), 0.0).rgb / 6.0;
+            let hi1 = max(s1 - vec3f(0.85), vec3f(0.0));
+            let hi2 = max(s2 - vec3f(0.85), vec3f(0.0));
+            halo += hi1 * 0.65 + hi2 * 0.35;
+        }
+        halo *= 0.125;
+        let peak = max(halo.r, max(halo.g, halo.b));
+        add += vec3f(1.0, 0.22, 0.04) * peak * halation * 0.55;
+    }
+
+    if (starburst > 0.001) {
+        // 6-point hexagonal aperture diffraction spikes on super-bright specular glints.
+        var star = vec3f(0.0);
+        let dirs = array<vec2f, 3>(vec2f(1.0, 0.0), vec2f(0.5, 0.866025), vec2f(-0.5, 0.866025));
+        for (var d = 0; d < 3; d++) {
+            let dir = dirs[d] * t * 2.8;
+            for (var s = -4; s <= 4; s++) {
+                if (s == 0) { continue; }
+                let w = exp(-abs(f32(s)) * 0.55);
+                let tap = textureSampleLevel(tex_b, lin, uv + dir * f32(s), 0.0).rgb / 6.0;
+                let glint = max(tap - vec3f(2.2), vec3f(0.0));
+                star += glint * w;
+            }
+        }
+        add += star * starburst * 0.045;
+    }
+    return add;
+}
+
 @fragment
 fn fs_composite(in: FullOut) -> @location(0) vec4f {
     var sample_uv = in.uv;
@@ -505,6 +565,7 @@ fn fs_composite(in: FullOut) -> @location(0) vec4f {
     let bloom = textureSampleLevel(tex_b, lin, in.uv, 0.0).rgb / 6.0;
     let streak = textureSampleLevel(tex_c, lin, in.uv, 0.0).rgb;
     var color = mix(scene, bloom, frame.optics.x) + streak * frame.optics.y * vec3f(0.55, 0.72, 1.0);
+    color += film_halation_and_starburst(in.uv, params[0].x, params[0].y);
     color *= frame.optics.w;
     // Natural vignette: cos^4 falloff of a lens about this wide.
     let r = length(center * aspect) * 0.9;
@@ -638,6 +699,7 @@ fn fs_final(in: FullOut) -> @location(0) vec4f {
     if (params[0].w > 0.5) {
         color += textureSampleLevel(tex_f, lin, in.uv, 0.0).rgb * frame.optics.y * vec3f(0.55, 0.72, 1.0);
     }
+    color += film_halation_and_starburst(in.uv, params[1].x, params[1].y);
     color *= frame.optics.w;
     let r = length(center * aspect) * 0.9;
     let cos_t = 1.0 / sqrt(1.0 + r * r);
@@ -797,6 +859,10 @@ pub(crate) struct Optics {
     pub(crate) focus_on: bool,
     pub(crate) bloom_on: bool,
     pub(crate) streak_on: bool,
+    /// Film halation (0..1), aperture diffraction starbursts (0..1), swirled cat's-eye bokeh (0..1).
+    pub(crate) halation: f32,
+    pub(crate) starburst: f32,
+    pub(crate) cats_eye: f32,
     /// Full-res ping-pong for DoF, motion blur and FXAA.
     scene_a: (wgpu::Texture, wgpu::TextureView),
     scene_b: (wgpu::Texture, wgpu::TextureView),
@@ -882,6 +948,9 @@ impl Optics {
             focus_on: true,
             bloom_on: true,
             streak_on: true,
+            halation: 0.0,
+            starburst: 0.0,
+            cats_eye: 0.0,
             scene_a: hdr("Forge Scene A", width, height),
             scene_b: hdr("Forge Scene B", width, height),
             dof_source_half: hdr("Forge DoF Source", width.div_ceil(2), height.div_ceil(2)),
@@ -1021,7 +1090,7 @@ impl Optics {
         // and streak at zero (the composite weighs them by their amounts).
         let classic = self.finish.is_none();
         let focus = !classic || self.focus_on;
-        let glow = !classic || self.bloom_on || self.streak_on;
+        let glow = !classic || self.bloom_on || self.streak_on || self.halation > 0.001 || self.starburst > 0.001;
         if focus || moving {
             run(encoder, "forge-tiles-pre", &self.tiles_pre, Some(resolved), Some(velocity), None, [0.0; 4], &self.tile_pre_map.1);
             run(encoder, "forge-tiles", &self.tiles, Some(&self.tile_pre_map.1), None, None, [0.0; 4], &self.tile_map.1);
@@ -1030,7 +1099,7 @@ impl Optics {
             run(encoder, "forge-dof-source", &self.dof_source, Some(resolved), None, None, [0.0; 4], &self.dof_source_half.1);
         }
         if focus {
-            run(encoder, "forge-dof", &self.dof, Some(&self.dof_source_half.1), None, Some(&self.tile_map.1), [0.0; 4], &self.dof_half.1);
+            run(encoder, "forge-dof", &self.dof, Some(&self.dof_source_half.1), None, Some(&self.tile_map.1), [self.cats_eye, 0.0, 0.0, 0.0], &self.dof_half.1);
         }
         if let (Some(finish), Some((_, _, lut))) = (self.finish, self.lut.as_ref()) {
             // Edge antialiasing, when asked, before the fused pass (it keeps alpha).
@@ -1069,7 +1138,7 @@ impl Optics {
             }
             kit.run(device, encoder, &self.final_pass, frame, PostBindings {
                 a: Some(scene), b: Some(&self.bloom_up[0].1), c: Some(&self.tile_map.1), depth, volume: Some(lut),
-                params: [[finish.grain, if moving { 1.0 } else { 0.0 }, LUT_SIZE as f32, if finish.streak { 1.0 } else { 0.0 }], [0.0; 4]],
+                params: [[finish.grain, if moving { 1.0 } else { 0.0 }, LUT_SIZE as f32, if finish.streak { 1.0 } else { 0.0 }], [self.halation, self.starburst, 0.0, 0.0]],
                 timing: Some("forge-final"), d: Some(&self.dof_half.1), e: Some(velocity), f: finish.streak.then_some(&self.streak_a.1),
             }, output);
             return;
@@ -1106,7 +1175,7 @@ impl Optics {
                 source = &target.1;
             }
         }
-        if self.bloom_on {
+        if self.bloom_on || self.halation > 0.001 || self.starburst > 0.001 {
             let last = BLOOM_LEVELS - 1;
             let mut coarser = &self.bloom_down[last].1;
             for level in (0..last).rev() {
@@ -1119,7 +1188,7 @@ impl Optics {
             run(encoder, "forge-streak", &self.streak, Some(&self.streak_a.1), None, None, [4.0, 0.0, 0.0, 0.0], &self.streak_b.1);
             run(encoder, "forge-streak", &self.streak, Some(&self.streak_b.1), None, None, [14.0, 0.0, 0.0, 0.0], &self.streak_a.1);
         }
-        run(encoder, "forge-composite", &self.composite, Some(blurred), Some(&self.bloom_up[0].1), Some(&self.streak_a.1), [0.0; 4], output);
+        run(encoder, "forge-composite", &self.composite, Some(blurred), Some(&self.bloom_up[0].1), Some(&self.streak_a.1), [self.halation, self.starburst, 0.0, 0.0], output);
     }
 }
 

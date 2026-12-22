@@ -7,6 +7,7 @@ export type PortType =
   | 'strands' | 'blocks' | 'geo' | 'scalar' | 'color' | 'field'
   | 'material' | 'glass' | 'matter' | 'cloth' | 'surface' | 'particles' | 'goo' | 'environment'
   | 'light' | 'camera' | 'smoke' | 'fluid'
+  | 'fur' | 'artMedium' | 'opticalLens'
   | 'pelagic' | 'plankton' | 'thermocline' | 'school'
   | 'mercury' | 'creatures' | 'tendrils' | 'relics' | 'garden' | 'palette' | 'response' | 'flight' | 'coating'
   // The particle field: the system, and what feeds it.
@@ -49,6 +50,7 @@ const PORT_CATEGORY: Record<PortType, Category> = {
   inkSky: 'forms', inkWeather: 'forms',
   color: 'look', material: 'look', glass: 'look', surface: 'look', environment: 'look', light: 'look', camera: 'look', smoke: 'look',
   fluid: 'look', palette: 'look', coating: 'look', prender: 'look', pfinish: 'look', pquality: 'look',
+  fur: 'look', artMedium: 'look', opticalLens: 'look',
   inkLighting: 'look', inkCamera: 'look', inkPrint: 'look',
   any: 'forms',
   texture: 'atmosphere',

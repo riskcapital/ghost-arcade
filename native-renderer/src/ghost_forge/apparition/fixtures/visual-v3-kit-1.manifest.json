@@ -1,0 +1,242 @@
+{
+  "schemaVersion": 1,
+  "loop": "exact",
+  "id": "visual-v3-kit-1",
+  "label": "Visual Engine v3 Kit 1",
+  "author": "",
+  "description": "Made in Apparition Studio.",
+  "category": "Studio",
+  "tags": [
+    "studio"
+  ],
+  "meshes": [
+    {
+      "name": "Lantern Colony",
+      "kind": "strip",
+      "maxStrips": 273,
+      "steps": 24,
+      "lanes": 29,
+      "count": 273,
+      "castsShadow": true,
+      "material": {
+        "albedo": [
+          0.5234,
+          0.5605,
+          0.6524
+        ],
+        "metallic": 0.65,
+        "roughness": 0.18,
+        "clearcoat": 0.35,
+        "glow": 1.5,
+        "finish": {
+          "sss": 0,
+          "glitter": 0.9,
+          "glitterScale": 120,
+          "glitterSpread": 0.35,
+          "glitterColor": [
+            1,
+            0.940600707035753,
+            0.8122414898984895
+          ],
+          "diffraction": 0.7,
+          "gratingSpacingNm": 950,
+          "gratingAngle": 0,
+          "growthMode": "kintsugi",
+          "growthAmount": 0.5,
+          "growthScale": 4,
+          "growthTint": [
+            0.8751375823652049,
+            0.6523701054108211,
+            0.17343903633213503
+          ],
+          "pomScale": 0.04
+        }
+      }
+    }
+  ],
+  "motion": {
+    "speed": 1,
+    "pressure": 0.3,
+    "fracture": 0.3,
+    "memory": 0.5,
+    "regrowth": 0.5
+  },
+  "controls": [],
+  "looks": [],
+  "stage": {
+    "environment": {
+      "preset": "void",
+      "intensity": 0.35
+    },
+    "lights": [
+      {
+        "position": [
+          -4.2,
+          5.4,
+          2.8
+        ],
+        "target": [
+          0,
+          1.15,
+          0
+        ],
+        "color": [
+          1,
+          0.30408423614826935,
+          0.05944907602537966
+        ],
+        "intensity": 1950,
+        "angle": 0.38,
+        "innerAngle": 0.16,
+        "softness": 1.6,
+        "shadow": true,
+        "iesProfile": "leko",
+        "barnDoors": [
+          0.18,
+          0.12,
+          0.2,
+          0.08
+        ],
+        "frost": 0.15
+      },
+      {
+        "position": [
+          4.6,
+          3.2,
+          -3.5
+        ],
+        "target": [
+          0,
+          1.1,
+          0
+        ],
+        "color": [
+          0.2844646870133118,
+          0.5142626007363111,
+          1
+        ],
+        "intensity": 420,
+        "angle": 0.45,
+        "innerAngle": 0.2,
+        "softness": 2.2,
+        "shadow": false,
+        "iesProfile": "soft-flood"
+      }
+    ],
+    "areaLights": [
+      {
+        "kind": "rect",
+        "position": [
+          -2.8,
+          3.1,
+          2.4
+        ],
+        "target": [
+          0,
+          1.1,
+          0
+        ],
+        "width": 1.8,
+        "height": 2.2,
+        "kelvin": 3000,
+        "gel": "warm-straw",
+        "intensity": 14,
+        "softFalloff": 0.35
+      },
+      {
+        "kind": "rect",
+        "position": [
+          -2.2,
+          2.4,
+          1.8
+        ],
+        "target": [
+          0,
+          0.9,
+          0
+        ],
+        "width": 1.4,
+        "height": 0.9,
+        "radius": 0.5,
+        "kelvin": 3400,
+        "gel": "bastard-amber",
+        "intensity": 16,
+        "roll": 0,
+        "visible": 0.45,
+        "twoSided": false,
+        "softFalloff": 1
+      }
+    ],
+    "fur": {
+      "enabled": true,
+      "layers": 16,
+      "length": 0.08,
+      "density": 110,
+      "thickness": 0.65,
+      "gravity": 0.35,
+      "curl": 0.25,
+      "windStrength": 0.25,
+      "windFreq": 2,
+      "rootColor": [
+        0.0152,
+        0.0066,
+        0.0046
+      ],
+      "tipColor": [
+        0.7083,
+        0.4535,
+        0.2508
+      ],
+      "roughness": 0.32,
+      "shift": 0.05
+    },
+    "painterlySplats": {
+      "enabled": true,
+      "count": 48000,
+      "size": 0.06,
+      "impasto": 0.7
+    },
+    "fog": {
+      "density": 0.022,
+      "heightFalloff": 0.22,
+      "anisotropy": 0.55,
+      "noise": 0.7,
+      "albedo": [
+        0.95,
+        0.85,
+        0.72
+      ]
+    },
+    "optics": {
+      "bloom": 0.05,
+      "exposure": 1.05,
+      "halation": 0.5,
+      "starburst": 0.35,
+      "catsEye": 0.4,
+      "streak": 0.012,
+      "dispersion": 0.004,
+      "vignette": 0.3,
+      "sssss": 0.3,
+      "hrc": {
+        "enabled": true,
+        "intensity": 0.6
+      },
+      "nrc": {
+        "enabled": true,
+        "intensity": 0.4
+      },
+      "caustics": "auto",
+      "causticStrength": 1.25,
+      "medium": {
+        "kind": "oil",
+        "strength": 0.85,
+        "strokeScale": 1.2,
+        "relief": 0.7,
+        "inkWeight": 0.45,
+        "paperGrain": 0.35,
+        "boilFps": 12,
+        "pigment": 0.85
+      }
+    }
+  }
+}
