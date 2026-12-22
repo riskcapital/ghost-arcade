@@ -6,7 +6,7 @@
   import { isInk } from '../forge/inkIds';
   import { getPathForFile } from '$lib/bridge';
   import { deleteBundle, exportBundle, openBundlesFolder, pickArchive, readArchive, type BundleFiles } from './api';
-  import { generatorOpen, installBundle, installSamples, openStudio, playSystem } from './actions';
+  import { generatorOpen, installBundle, installSamples, openSpecterCreator, openStudio, playSystem } from './actions';
   import { apparitionSystems, isApparitionShaderId, startApparitionSystems } from './registry';
   import { issueText, type BundleIssue } from './schema';
   import { starterKitText } from './starterKit';
@@ -118,7 +118,8 @@
     {#if shaderId === 'forge-mercurial' || isInk(shaderId)}
       <button disabled={busy} onclick={openWorld}>Remix in Studio</button>
     {/if}
-    <button disabled={busy} onclick={() => openStudio()}>Apparition Studio</button>
+    <button disabled={busy} onclick={() => openSpecterCreator()} title="Build a 3D Specter visually with Optical Lenses, Forms, Models, Splats, Physics & Random Mode">3D Specter Creator</button>
+    <button disabled={busy} onclick={() => openStudio()}>Node Studio</button>
     <button disabled={busy} onclick={() => run(async () => install(await pickArchive()))}>Import…</button>
     <button disabled={busy} onclick={() => run(openBundlesFolder)} title="Open the folder your systems live in. Edit their files in any editor: saves reload live.">Folder</button>
     <button disabled={busy} onclick={() => run(copyKit)} title="Copy the format and two examples, to write a system with any chat model">Copy starter kit</button>
@@ -130,7 +131,8 @@
       <span class="name" translate="no">{current.bundle?.manifest.label ?? current.id}</span>
       {#if current.bundle?.manifest.author}<span class="by">by <span translate="no">{current.bundle.manifest.author}</span></span>{/if}
       <span class="spacer"></span>
-      {#if current.graph}<button class="link" onclick={editCurrent}>Edit in Studio</button>{/if}
+      {#if current.graph?.creatorScene}<button class="link" onclick={() => openSpecterCreator({ creatorScene: JSON.parse(JSON.stringify(current.graph!.creatorScene)) })}>Edit in 3D</button>{/if}
+      {#if current.graph}<button class="link" onclick={editCurrent}>Edit Nodes</button>{/if}
       <button class="link" onclick={() => run(exportCurrent)}>Export…</button>
       <button class="link" onclick={() => run(trashCurrent)}>Move to trash</button>
     </div>

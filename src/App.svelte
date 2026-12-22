@@ -42,6 +42,7 @@
   import PixelFXPanel from './lib/components/PixelFXPanel.svelte';
   import GPULayerPanel from './lib/components/GPULayerPanel.svelte';
   import ApparitionLayerPanel from './lib/apparition/ApparitionLayerPanel.svelte';
+  import { openSpecterCreator, studioTarget } from './lib/apparition/actions';
   import MediaTray from './lib/components/MediaTray.svelte';
   import Stage3DDesigner from './lib/components/stage3d/Stage3DDesigner.svelte';
   import PluginLayerPanel from './lib/components/PluginLayerPanel.svelte';
@@ -8695,6 +8696,21 @@
           </svg>
           <span class="tb-label">Map Sim</span>
         </button>
+        {#if $settings.experimental?.outputNativeCore}
+        <button
+          class="output-btn sim-launch-btn"
+          class:active={!!$studioTarget}
+          onclick={() => openSpecterCreator()}
+          title="Open 3D Specter Creator & Apparition Studio"
+          aria-label="Open 3D Specter Creator"
+        >
+          <svg class="sim-launch-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <polygon points="12 3 21 8 21 16 12 21 3 16 3 8 12 3" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          <span class="tb-label">3D Studio</span>
+        </button>
+        {/if}
         {#if interactiveOn}
         <button
           class="output-btn sim-launch-btn interactive-studio-btn"

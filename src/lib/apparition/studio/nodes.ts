@@ -1027,11 +1027,11 @@ const looks: NodeDef[] = [
       tint: c.mc('tint') as never,
       tintAmount: c.m('tintAmount'),
       backdrop: 'black',
-      position: [Number(c.v('x')), Number(c.v('y')), Number(c.v('z'))],
-      turn: Number(c.v('turn')),
-      pitch: Number(c.v('pitch')),
-      roll: Number(c.v('roll')),
-      scale: Number(c.v('scale')),
+      position: [c.m('x'), c.m('y'), c.m('z')] as [number | string, number | string, number | string],
+      turn: c.m('turn'),
+      pitch: c.m('pitch'),
+      roll: c.m('roll'),
+      scale: c.m('scale'),
     }),
   },
   {
@@ -1839,6 +1839,7 @@ const specterLooks: NodeDef[] = [
     inputs: [], outputs: [{ key: 'out', label: 'Fur', type: 'fur' }],
     params: [
       toggle('enabled', 'Enabled', true),
+      toggle('plume', 'Outward groom', false),
       select('mode', 'Fur model', [['shells', 'Shell fur'], ['strands', 'GPU strand hair']], 'shells'),
       int('layers', 'Shell layers', 8, 32, 16),
       num('length', 'Strand length (m)', 0.01, 1.2, 0.08, 0.005),
@@ -1858,7 +1859,7 @@ const specterLooks: NodeDef[] = [
     ],
     fur: (c) => ({
       enabled: !!c.v('enabled'),
-      ...(String(c.v('mode')) === 'strands' ? { mode: 'strands' } : {}),
+      ...(String(c.v('mode')) === 'strands' ? { mode: 'strands', ...(c.v('plume') ? { plume: true } : {}) } : {}),
       shells: Number(c.v('layers')),
       length: c.m('length'),
       density: c.m('density'),

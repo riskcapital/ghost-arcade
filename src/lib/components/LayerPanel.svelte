@@ -14,6 +14,7 @@
   import VideoPlaybackDirection from './VideoPlaybackDirection.svelte';
   import VideoPlaybackModes from './VideoPlaybackModes.svelte';
   import { nativeVideoTransportSnapshot, nativeVideoLaunchTime } from '../media/nativeTransport';
+  import { openSpecterCreator } from '../apparition/actions';
   import { project, layers, selectedLayer, selectedLayerId, selectedLayerIds, getGroupLayers, scheduleHistorySnapshot, recordDiscreteAction } from '../stores/layers';
 
   // updateEffectParams itself stays un-hooked in the store: the audio-reactive
@@ -1346,6 +1347,17 @@
                   <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>
                 </svg>
                 Apparition 3D
+              </button>
+              <button
+                title={engineReady ? 'Open the full-screen 3D Specter Creator to build custom Specters with Optical Lenses, Forms, Models, Splats, and Physics' : 'Needs the Apparition engine, which this build does not include.'}
+                disabled={!engineReady}
+                onclick={() => { openSpecterCreator(); showAddLayerMenu = false; }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polygon points="12 2 22 8.5 22 15.5 12 22 2 15.5 2 8.5 12 2"/>
+                  <circle cx="12" cy="12" r="3"/>
+                </svg>
+                3D Specter Creator…
               </button>
             {/if}
             <button

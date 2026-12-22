@@ -301,11 +301,11 @@ export interface LensDecl {
   tint?: Ref<[number, number, number]>;
   tintAmount?: Ref<number>;
   backdrop?: 'black' | 'layer' | 'space';
-  position?: [number, number, number];
-  turn?: number;
-  pitch?: number;
-  roll?: number;
-  scale?: number;
+  position?: [Ref<number>, Ref<number>, Ref<number>];
+  turn?: Ref<number>;
+  pitch?: Ref<number>;
+  roll?: Ref<number>;
+  scale?: Ref<number>;
 }
 
 /** A stage primitive (reflective floor, plinth, backdrop, orb) sharing the G-buffer. */
@@ -947,10 +947,12 @@ function normalizeStage(
         bad(`stage.lenses[${i}]: must be an object`);
         return [];
       }
-      for (const k of ['radius', 'thickness', 'warp', 'warpFreq', 'warpSpeed', 'erode', 'spin', 'twist', 'goo', 'drift', 'ior', 'dispersion', 'frost', 'tintAmount']) {
+      for (const k of ['radius', 'thickness', 'warp', 'warpFreq', 'warpSpeed', 'erode', 'spin', 'twist', 'goo', 'drift', 'ior', 'dispersion', 'frost', 'tintAmount', 'turn', 'pitch', 'roll', 'scale']) {
         refOk(`stage.lenses[${i}].${k}`, raw[k], isNum);
       }
       refOk(`stage.lenses[${i}].tint`, raw.tint, isVec3);
+      const posValid = Array.isArray(raw.position) && raw.position.length === 3;
+      if (posValid) (raw.position as unknown[]).forEach((v, k) => refOk(`stage.lenses[${i}].position[${k}]`, v, isNum));
       return [{
         ...(typeof raw.style === 'string' && LENS_STYLES.includes(raw.style) ? { style: raw.style as LensDecl['style'] } : {}),
         ...(raw.radius !== undefined ? { radius: raw.radius } : {}),
@@ -969,11 +971,11 @@ function normalizeStage(
         ...(raw.tint !== undefined ? { tint: raw.tint } : {}),
         ...(raw.tintAmount !== undefined ? { tintAmount: raw.tintAmount } : {}),
         ...(['black', 'layer', 'space'].includes(String(raw.backdrop)) ? { backdrop: raw.backdrop as LensDecl['backdrop'] } : {}),
-        ...(isVec3(raw.position) ? { position: raw.position as [number, number, number] } : {}),
-        ...(isNum(raw.turn) ? { turn: raw.turn } : {}),
-        ...(isNum(raw.pitch) ? { pitch: raw.pitch } : {}),
-        ...(isNum(raw.roll) ? { roll: raw.roll } : {}),
-        ...(isNum(raw.scale) ? { scale: raw.scale } : {}),
+        ...(posValid ? { position: raw.position as [Ref<number>, Ref<number>, Ref<number>] } : {}),
+        ...(raw.turn !== undefined ? { turn: raw.turn } : {}),
+        ...(raw.pitch !== undefined ? { pitch: raw.pitch } : {}),
+        ...(raw.roll !== undefined ? { roll: raw.roll } : {}),
+        ...(raw.scale !== undefined ? { scale: raw.scale } : {}),
       } as LensDecl];
     });
   }
@@ -1055,7 +1057,7 @@ function normalizeStage(
       const pos = Array.isArray(m.position) && m.position.length === 3 ? m.position : [0, 0.9, 0];
       pos.forEach((v: unknown, k: number) => refOk(`stage.media[${i}].position[${k}]`, v, isNum));
       return [{
-        kind: m.kind as MediaDecl['kind'], source: typeof m.source === 'string' ? m.source.slice(0, 80) : '',
+        kind: m.kind as MediaDecl['kind'], source: typeof m.source === 'string' ? m.source.slice(0, 512) : '',
         ...(typeof m.text === 'string' ? { text: m.text.slice(0, 200) } : {}),
         ...(typeof m.font === 'string' ? { font: m.font.slice(0, 40) } : {}),
         ...(isNum(m.weight) ? { weight: m.weight } : {}),

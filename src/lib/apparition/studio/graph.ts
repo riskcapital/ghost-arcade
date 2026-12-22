@@ -134,6 +134,8 @@ export interface ApparitionGraph {
   random?: { generator: number; seed: number; mode: string; intensity: string; locks: string[]; set?: string };
   /** Section frames on the canvas. */
   frames?: GraphFrame[];
+  /** Optional 3D Specter Creator authoring scene for round-trip 3D editing. */
+  creatorScene?: unknown;
 }
 
 export function emptyGraph(id = 'my-apparition', label = 'My Apparition'): ApparitionGraph {

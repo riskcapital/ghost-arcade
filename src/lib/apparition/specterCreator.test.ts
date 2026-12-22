@@ -11,13 +11,24 @@ import {
 } from './stageSelection';
 import { stageCameraBasis, stageWorldCamera } from './stageProjection';
 import {
+  CREATOR_FORM_OPTIONS,
   CREATOR_RANDOM_STYLES,
+  CREATOR_STARTER_PRESETS,
   compileCreatorToGraph,
+  countPublishedControls,
+  createClothItem,
+  createFormItem,
+  createGooItem,
   createLensItem,
+  createLiquidItem,
+  createMediaItem,
   createParticlesItem,
+  createSdfItem,
   createStarterCreatorScene,
+  createSurfaceItem,
   randomizeCreatorScene,
 } from './specterCreator';
+import { creatorAssets, creatorAssetRef, resolveCreatorAsset } from './creatorAssets';
 import { wildMixGraph } from './studio/wildMix';
 import { prng } from './studio/random';
 
@@ -113,5 +124,145 @@ describe('3D Specter Creator & Random Mode', () => {
       }
     }
     expect(sawLens).toBe(true);
+  });
+
+  it('compiles all 5 starter presets cleanly and stores creatorScene for round-trip editing', () => {
+    expect(CREATOR_STARTER_PRESETS).toHaveLength(5);
+    for (const preset of CREATOR_STARTER_PRESETS) {
+      const scene = preset.make();
+      const graph = compileCreatorToGraph(scene);
+      expect(graph.creatorScene).toBeDefined();
+      const compiled = compileGraph(graph);
+      expect(compiled.issues, `preset=${preset.id}`).toEqual([]);
+      expect(compiled.bundle).toBeDefined();
+      const native = apparitionParams(compiled.bundle!, {}).forge as any;
+      expect(Array.isArray(native.producers)).toBe(true);
+      expect(native.producers.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('compiles every creative item kind (all 20 forms, SDF, 4M particle field, goo, cloth, liquid, surface, media) cleanly', () => {
+    for (const formOpt of CREATOR_FORM_OPTIONS) {
+      const s = createStarterCreatorScene();
+      s.items = [createFormItem(formOpt.value)];
+      const compiled = compileGraph(compileCreatorToGraph(s));
+      expect(compiled.issues, `form=${formOpt.value}`).toEqual([]);
+    }
+
+    const rich = createStarterCreatorScene();
+    rich.items = [
+      createLensItem('droplet', { position: [-1, 0.2, 0.3], warp: 0.3 }),
+      createSdfItem({ sdfKind: 'gyroid', warpKind: 'kaleidoscope', outputMode: 'surface' }),
+      createSdfItem({ sdfKind: 'torus', warpKind: 'twist', outputMode: 'scatter' }),
+      createParticlesItem({ engine: 'field', emitterShape: 'knot', forceMode: 'flock', renderMode: 'spheres' }),
+      createGooItem({ finish: 'iridescent', motion: 'vortex' }),
+      createClothItem({ pin: 'top', wind: 1.4 }),
+      createLiquidItem({ preset: 'gold-pour', style: 'mercury', stageCollision: true }),
+      createSurfaceItem('cube', { label: 'Plinth' }),
+      createMediaItem({ mediaKind: 'text', text: 'PRO' }),
+    ];
+    rich.optics.mirrorFloor = 'mirror';
+    rich.optics.mirrorCeiling = true;
+    rich.optics.postFx = 'kaleido';
+    rich.artMedium = 'oil';
+    rich.furEnabled = true;
+
+    const compiled = compileGraph(compileCreatorToGraph(rich));
+    expect(compiled.issues).toEqual([]);
+    expect(compiled.bundle).toBeDefined();
+  });
+
+  it('compiles real item-to-item physics interactions (repel, surface, attract, collide)', () => {
+    const s = createStarterCreatorScene();
+    const lens = createLensItem('biconvex', { label: 'Core Lens', position: [0.3, 0.2, 0.1], radius: 0.6 });
+    const repelled = createFormItem('ribbonArray', {
+      label: 'Repel Ribbons',
+      interaction: 'repel',
+      interactionTargetId: lens.id,
+      interactionStrength: 0.85,
+    });
+    const anchored = createFormItem('petals', {
+      label: 'Surface Petals',
+      interaction: 'surface',
+      interactionTargetId: lens.id,
+      interactionStrength: 0.6,
+    });
+    const attracted = createParticlesItem({
+      label: 'Nuclei Field',
+      engine: 'field',
+      interaction: 'attract',
+      interactionTargetId: lens.id,
+      interactionStrength: 1.2,
+    });
+    const collidingLiquid = createLiquidItem({
+      label: 'Pour',
+      interaction: 'collide',
+      stageCollision: false,
+    });
+    s.items = [lens, repelled, anchored, attracted, collidingLiquid];
+
+    const graph = compileCreatorToGraph(s);
+    expect(graph.nodes.some((n) => n.type === 'fieldRepel')).toBe(true);
+    expect(graph.nodes.some((n) => n.type === 'anchor')).toBe(true);
+    expect(graph.nodes.some((n) => n.type === 'pNuclei')).toBe(true);
+
+    const compiled = compileGraph(graph);
+    expect(compiled.issues).toEqual([]);
+    expect(compiled.bundle).toBeDefined();
+  });
+
+  it('honors per-parameter Publish checkboxes and exposes them in manifest controls', () => {
+    const s = createStarterCreatorScene();
+    const lens = s.items[0];
+    lens.published = { warp: true, dispersion: true, posX: true, scale: true };
+    const form = s.items[1];
+    form.published = { glow: true, motionAmount: true };
+    s.publishedGlobal = { orbitSpeed: true, dolly: true, bloom: true };
+
+    expect(countPublishedControls(s)).toBe(9);
+    const graph = compileCreatorToGraph(s);
+    const lensNode = graph.nodes.find((n) => n.type === 'crownLens');
+    expect(lensNode?.layerControls?.warp?.mode).toBe('pin');
+    expect(lensNode?.layerControls?.x?.mode).toBe('pin');
+    expect(lensNode?.layerControls?.scale?.mode).toBe('pin');
+
+    const compiled = compileGraph(graph);
+    expect(compiled.issues).toEqual([]);
+    const labels = compiled.bundle!.manifest.controls.map((c) => c.label);
+    expect(labels.some((l) => l.includes('Center Crown Lens'))).toBe(true);
+    expect(labels.some((l) => l.includes('Camera'))).toBe(true);
+  });
+
+  it('resolves standalone creatorAssets for 3D models and Gaussian splats without dummy project layers', () => {
+    const modelAsset = {
+      id: 'm-test1',
+      kind: 'model' as const,
+      name: 'Bust',
+      sourceId: 'creator-model:m-test1',
+      diagonal: 2.4,
+      uploaded: true,
+    };
+    const splatAsset = {
+      id: 's-test1',
+      kind: 'splat' as const,
+      name: 'Cathedral',
+      sourceId: 'creator-splat:s-test1',
+      filePath: '/tmp/cathedral.ply',
+    };
+    creatorAssets.set([modelAsset, splatAsset]);
+
+    expect(resolveCreatorAsset(creatorAssetRef(modelAsset), 'model')).toEqual({
+      id: 'm-test1',
+      sourceId: 'creator-model:m-test1',
+      diagonal: 2.4,
+    });
+    expect(resolveCreatorAsset(creatorAssetRef(splatAsset), 'splat')).toEqual({
+      id: 's-test1',
+      path: '/tmp/cathedral.ply',
+    });
+    expect(resolveCreatorAsset('file:/tmp/direct.splat', 'splat')).toMatchObject({
+      path: '/tmp/direct.splat',
+    });
+    expect(resolveCreatorAsset('asset:missing', 'model')).toBeNull();
   });
 });

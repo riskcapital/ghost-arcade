@@ -108,7 +108,7 @@
 {/if}
 {#if $studioTarget}
   {#await import('../apparition/studio/ApparitionStudio.svelte') then { default: ApparitionStudio }}
-    <ApparitionStudio graph={$studioTarget.graph} />
+    <ApparitionStudio graph={$studioTarget.graph} mode={$studioTarget.mode} creatorScene={$studioTarget.creatorScene} />
   {/await}
 {/if}
 {#if $generatorOpen}

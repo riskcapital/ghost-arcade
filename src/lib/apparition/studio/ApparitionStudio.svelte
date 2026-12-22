@@ -105,18 +105,26 @@
   import { availableMedia, findMediaLayer, setStudioMediaRefs } from './mediaSources';
   import { groupBlocks, nodeDef, saveSubBlock, savedSubBlocks, ungroupBlock, SUB_BLOCK } from './subBlocks';
   import { nativeRendererRuntime } from '../../stores/nativeRenderer';
+  import SpecterCreatorWorkspace from '../SpecterCreatorWorkspace.svelte';
+  import type { CreatorScene } from '../specterCreator';
 
   interface Props {
     graph?: ApparitionGraph;
+    mode?: 'nodes' | 'creator';
+    creatorScene?: unknown;
   }
-  let { graph: initial }: Props = $props();
+  let { graph: initial, mode: initialMode, creatorScene: initialCreatorScene }: Props = $props();
 
   const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
   const session = get(studioTarget);
   const target = session?.edit;
 
   // ── View state ───────────────────────────────────────────────────────
-  let choosing = $state(!initial);
+  let studioMode = $state<'nodes' | 'creator'>(initialMode ?? session?.mode ?? 'nodes');
+  let creatorSeedScene = $state<CreatorScene | undefined>(
+    (initialCreatorScene ?? session?.creatorScene ?? initial?.creatorScene) as CreatorScene | undefined,
+  );
+  let choosing = $state(!initial && studioMode !== 'creator');
   let drafts = $state<StoredDraft[]>(listDrafts());
   let selected = $state<string | null>(null);
   let selectedWire = $state<string | null>(null);
@@ -1651,6 +1659,11 @@
     }}
   >
     <header class="top">
+      <div class="seg" role="group" aria-label="Studio mode">
+        <button class:on={studioMode === 'nodes'} onclick={() => (studioMode = 'nodes')} title="Visual Node Graph Editor">Nodes</button>
+        <button class:on={studioMode === 'creator'} onclick={() => { studioMode = 'creator'; choosing = false; }} title="3D-First Visual Specter Creator">3D Creator</button>
+      </div>
+      {#if studioMode === 'nodes'}
       <button class="icon lib-toggle" onclick={() => (libOpen = !libOpen)} title="Node library" aria-label="Node library">☰</button>
       <span class="crumb">{breadcrumb} ▸</span>
       <input class="name" bind:value={graph.label} onfocus={() => begin('label')} onblur={end} aria-label="System name" translate="no" />
@@ -1737,6 +1750,10 @@
           </select>
         </span>
       {/if}
+      {:else}
+        <span class="crumb">3D Specter Creator</span>
+        <span class="spacer"></span>
+      {/if}
       <span class="bar-sep" aria-hidden="true"></span>
       <button
         class="icon"
@@ -1749,6 +1766,35 @@
       <button class="icon close" onclick={close} aria-label="Close Studio" title="Close Studio (Esc)">✕</button>
     </header>
 
+    {#if studioMode === 'creator'}
+      <SpecterCreatorWorkspace
+        initialScene={creatorSeedScene}
+        onOpenInNodes={(g) => {
+          graph = ensureWireIds(clone(g));
+          revision++;
+          choosing = false;
+          studioMode = 'nodes';
+        }}
+        onPlayOnLayer={(savedId, label) => {
+          playSystem(savedId, label, { newLayer: true });
+          close();
+        }}
+        onAddToStage={destination ? (shaderId, label) => {
+          const st = stages.find((l) => l.id === destination);
+          if (st) {
+            const p = (st.gpuLayerContent?.params ?? {}) as Record<string, unknown>;
+            const list = stageInstances(p);
+            if (!cannotAdd(list, shaderId)) {
+              const id = `obj-${Date.now().toString(36)}`;
+              const next: StageInstance[] = [...list, { id, system: shaderId, label, params: {}, place: { position: freeSpot(list), turn: 0, scale: 1 } }];
+              project.updateGPULayerParams(st.id, writeInstances(next));
+            }
+          }
+          close();
+        } : undefined}
+        onClose={close}
+      />
+    {:else}
     <div class="main" class:nolib={!libOpen}>
       {#if libOpen}
         <aside class="lib" aria-label="Nodes">
@@ -2029,6 +2075,10 @@
             {#if choosing}
               <div class="chooser">
                 <h3>Start from</h3>
+                <button onclick={() => { studioMode = 'creator'; choosing = false; }}>
+                  <strong>✦ 3D Specter Creator</strong>
+                  <span>Build visually in 3D with Optical Lenses, Forms, 3D Models, Splats, Physics &amp; Random Mode.</span>
+                </button>
                 {#each GRAPH_TEMPLATES as t}
                   <button onclick={() => useTemplate(t)}><strong>{t.label}</strong><span>{t.description}</span></button>
                 {/each}
@@ -2283,6 +2333,7 @@
       <span class="spacer"></span>
       <span class="hint">Preview only · never on program, projector, capture or export</span>
     </footer>
+    {/if}
   </div>
 </div>
 

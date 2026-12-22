@@ -1,11 +1,17 @@
 /**
- * 3D Specter Creator: a 3D-first visual scene authoring model that compiles
- * 1-to-1 into a genuine ApparitionGraph (and therefore into real `.apparition`
- * bundles, live Metal GPU renders, Stage objects, and Apparition Studio graphs).
+ * 3D Specter Creator: 3D-first visual Specter authoring engine that compiles
+ * 1-to-1 into a genuine ApparitionGraph (`.apparition` bundle + live Metal GPU
+ * render + Stage object + Apparition Node Studio round-trip).
  *
- * Every item — independent Optical Lenses (Chrono Orrery crown-glass family),
- * 3D kinetic forms, GPU particle swarms, and 3D models/splats/text — has its
- * own 3D placement, look, motion, and Lock flag for Random Mode.
+ * Supports:
+ * - Multiple independent Optical Lenses (7 crown-glass cuts + 4D warp)
+ * - 20 procedural 3D forms, Boolean SDF sculptures, 4M-particle GPU Particle Fields,
+ *   Zero-G Goo, XPBD GPU Cloth, MLS-MPM Liquid Pours, Stage Surfaces, and direct
+ *   3D Model / Gaussian Splat / SVG / 3D Text assets
+ * - Real item-to-item spatial/physics interactions (Pass Through, Repel/Bend Around,
+ *   Lock to Surface, Physics Collide, Particle Attract)
+ * - Per-parameter Publish checkboxes (`layerControls` pin) for custom VJ decks
+ * - Seeded Random Mode with per-item Lock toggles across 8 styles
  */
 import type { StageLight, StageEnvironmentConfig, Vec3 } from '../forge/stageLighting';
 import { buildLightingPresetParams, createDefaultStageLight, stageEnvironmentOf, stageLightsOf } from '../forge/stageLighting';
@@ -27,9 +33,17 @@ export type CreatorFormType =
   | 'whorl'
   | 'archStrings'
   | 'torusKnot'
+  | 'attractor'
+  | 'monolithArray'
+  | 'blockGrid'
+  | 'blockPassage'
+  | 'catenary'
+  | 'needles'
   | 'faultSlabs'
   | 'splitLattice'
-  | 'blockRing';
+  | 'blockRing'
+  | 'phasePod'
+  | 'phaseCells';
 
 export type CreatorMotionType =
   | 'none'
@@ -38,6 +52,7 @@ export type CreatorMotionType =
   | 'standingWave'
   | 'radialWave'
   | 'vortex'
+  | 'shatter'
   | 'kickBurst';
 
 export type CreatorMaterialPreset =
@@ -49,11 +64,17 @@ export type CreatorMaterialPreset =
   | 'pearl'
   | 'copper'
   | 'velvet'
+  | 'silk'
   | 'diffraction'
   | 'glitter'
+  | 'kintsugi'
+  | 'patina'
+  | 'frostCrystal'
   | 'neon';
 
 export type CreatorAudioDrive = 'none' | 'bass' | 'mid' | 'high' | 'level';
+
+export type CreatorInteractionMode = 'pass' | 'repel' | 'surface' | 'collide' | 'attract';
 
 export type CreatorArtMedium =
   | 'none'
@@ -67,7 +88,15 @@ export type CreatorArtMedium =
   | 'claymation'
   | 'cyanotype';
 
-export type CreatorRandomStyle = 'wild' | 'lenses' | 'sculpture' | 'prism-lab' | 'swarm' | 'editorial';
+export type CreatorRandomStyle =
+  | 'wild'
+  | 'lenses'
+  | 'sculpture'
+  | 'prism-lab'
+  | 'swarm'
+  | 'liquid-goo'
+  | 'physics-sdf'
+  | 'editorial';
 export type CreatorRandomIntensity = 'subtle' | 'balanced' | 'wild';
 
 export interface CreatorItemBase {
@@ -80,6 +109,14 @@ export interface CreatorItemBase {
   pitch: number;
   roll: number;
   scale: number;
+  /** Per-parameter Publish checkboxes: keys checked here become live sliders/colors on the final Specter. */
+  published?: Record<string, boolean>;
+  /** How this item interacts physically/spatially with another item (or the stage). */
+  interaction?: CreatorInteractionMode;
+  /** Target item id for Repel / Lock-to-Surface / Attract interactions (empty = auto-pick first lens/orb). */
+  interactionTargetId?: string;
+  /** Strength / reach of the interaction (0.1..2.0). */
+  interactionStrength?: number;
 }
 
 export interface CreatorLensItem extends CreatorItemBase {
@@ -112,13 +149,77 @@ export interface CreatorFormItem extends CreatorItemBase {
   audioDrive: CreatorAudioDrive;
 }
 
+export interface CreatorSdfItem extends CreatorItemBase {
+  kind: 'sdf';
+  sdfKind: 'sphere' | 'torus' | 'box' | 'pillars' | 'gyroid';
+  radius: number;
+  warpKind: 'none' | 'twist' | 'kaleidoscope' | 'curl' | 'ripple' | 'mirror';
+  warpAmount: number;
+  outputMode: 'surface' | 'scatter';
+  detail: '48' | '64';
+  material: CreatorMaterialPreset;
+  color: [number, number, number];
+  glow: number;
+}
+
 export interface CreatorParticlesItem extends CreatorItemBase {
   kind: 'particles';
+  engine: 'swarm' | 'field';
   count: number;
   spread: number;
   size: number;
   flow: number;
   color: [number, number, number];
+  /** Particle Field options (when engine === 'field'). */
+  emitterShape?: 'knot' | 'ball' | 'ring' | 'gyroid' | 'cloud' | 'shell' | 'funnel';
+  forceMode?: 'flow' | 'swirl' | 'flock' | 'fluid' | 'gravity' | 'atoms';
+  renderMode?: 'grains' | 'spheres' | 'wires' | 'connectors' | 'puffs';
+}
+
+export interface CreatorGooItem extends CreatorItemBase {
+  kind: 'goo';
+  finish: 'milk' | 'gloss' | 'chrome' | 'iridescent' | 'glass' | 'glow';
+  motion: 'cloud' | 'vortex' | 'tendrils';
+  count: number;
+  spread: number;
+  swirl: number;
+  colorA: [number, number, number];
+  colorB: [number, number, number];
+  centre: 'none' | 'sphere' | 'mirrorBall' | 'crystal' | 'knot' | 'gyroid' | 'star';
+}
+
+export interface CreatorClothItem extends CreatorItemBase {
+  kind: 'cloth';
+  pin: 'top' | 'corners' | 'none';
+  wind: number;
+  stretch: number;
+  bend: number;
+  color: [number, number, number];
+  finish: string;
+}
+
+export interface CreatorLiquidItem extends CreatorItemBase {
+  kind: 'liquid';
+  preset: 'gold-pour' | 'viscous-ink' | 'gold-over-glass' | 'morph-glass';
+  style: 'ink' | 'water' | 'lava' | 'chocolate' | 'mercury';
+  viscosity: number;
+  pour: number;
+  stageCollision: boolean;
+  liquidSurface: boolean;
+  color: [number, number, number];
+}
+
+export interface CreatorSurfaceItem extends CreatorItemBase {
+  kind: 'surface';
+  shape: 'plane' | 'cube' | 'sphere';
+  sizeX: number;
+  sizeY: number;
+  sizeZ: number;
+  spin: number;
+  color: [number, number, number];
+  metallic: number;
+  roughness: number;
+  glow: number;
 }
 
 export interface CreatorMediaItem extends CreatorItemBase {
@@ -134,7 +235,12 @@ export interface CreatorMediaItem extends CreatorItemBase {
 export type CreatorItem =
   | CreatorLensItem
   | CreatorFormItem
+  | CreatorSdfItem
   | CreatorParticlesItem
+  | CreatorGooItem
+  | CreatorClothItem
+  | CreatorLiquidItem
+  | CreatorSurfaceItem
   | CreatorMediaItem;
 
 export interface CreatorCamera {
@@ -149,6 +255,8 @@ export interface CreatorCamera {
   focus: number;
   autoFocus: boolean;
   orbitSpeed: number;
+  dolly: number;
+  drift: number;
   roll: number;
 }
 
@@ -163,6 +271,10 @@ export interface CreatorOptics {
   vignette: number;
   caustics: 'auto' | 'full' | 'floor' | 'off';
   haze: number;
+  mirrorFloor: 'off' | 'mirror' | 'water';
+  mirrorCeiling: boolean;
+  postFx: 'none' | 'feedback' | 'kaleido' | 'liquid-warp' | 'prism-warp';
+  postFxMix: number;
 }
 
 export interface CreatorScene {
@@ -179,6 +291,8 @@ export interface CreatorScene {
   furEnabled: boolean;
   furLength: number;
   furSway: number;
+  /** Published checkboxes for global scene/camera/optics params. */
+  publishedGlobal?: Record<string, boolean>;
 }
 
 export const CREATOR_FORM_OPTIONS: ReadonlyArray<{ value: CreatorFormType; label: string; category: string }> = [
@@ -191,9 +305,17 @@ export const CREATOR_FORM_OPTIONS: ReadonlyArray<{ value: CreatorFormType; label
   { value: 'whorl', label: 'Whorl Blades', category: 'Organic' },
   { value: 'archStrings', label: 'Cathedral Strings', category: 'Architectural' },
   { value: 'torusKnot', label: 'Torus Knot', category: 'Orbital' },
+  { value: 'attractor', label: 'Strange Attractor', category: 'Procedural' },
+  { value: 'monolithArray', label: 'Monolith Field', category: 'Architectural' },
+  { value: 'blockGrid', label: 'Beveled Block Grid', category: 'Architectural' },
+  { value: 'blockPassage', label: 'Endless Corridor', category: 'Architectural' },
+  { value: 'catenary', label: 'Hanging Cables', category: 'Kinetic' },
+  { value: 'needles', label: 'Glass Needles', category: 'Organic' },
   { value: 'faultSlabs', label: 'Fracture Slabs', category: 'Architectural' },
   { value: 'splitLattice', label: 'Split Lattice', category: 'Architectural' },
   { value: 'blockRing', label: 'Shard Ring', category: 'Architectural' },
+  { value: 'phasePod', label: 'Lantern Colony', category: 'Procedural' },
+  { value: 'phaseCells', label: 'Phase Cells', category: 'Procedural' },
 ];
 
 export const CREATOR_MATERIAL_OPTIONS: ReadonlyArray<{ value: CreatorMaterialPreset; label: string }> = [
@@ -205,8 +327,12 @@ export const CREATOR_MATERIAL_OPTIONS: ReadonlyArray<{ value: CreatorMaterialPre
   { value: 'pearl', label: 'Opal Pearl' },
   { value: 'copper', label: 'Hammered Copper' },
   { value: 'velvet', label: 'Velvet Fabric' },
+  { value: 'silk', label: 'Woven Silk' },
   { value: 'diffraction', label: 'Rainbow Grating' },
   { value: 'glitter', label: 'Micro-Flake Glitter' },
+  { value: 'kintsugi', label: 'Kintsugi Gold Seams' },
+  { value: 'patina', label: 'Verdigris Patina' },
+  { value: 'frostCrystal', label: 'Frost Crystal' },
   { value: 'neon', label: 'Emissive Neon' },
 ];
 
@@ -217,16 +343,27 @@ export const CREATOR_MOTION_OPTIONS: ReadonlyArray<{ value: CreatorMotionType; l
   { value: 'standingWave', label: 'Standing Wave' },
   { value: 'radialWave', label: 'Radial Wave' },
   { value: 'vortex', label: 'Vortex Swirl' },
+  { value: 'shatter', label: 'Tectonic Shatter' },
   { value: 'kickBurst', label: 'Kick Burst' },
 ];
 
+export const CREATOR_INTERACTION_OPTIONS: ReadonlyArray<{ value: CreatorInteractionMode; label: string; hint: string }> = [
+  { value: 'pass', label: 'Pass Through', hint: 'Objects overlap freely (ideal for holographic layering)' },
+  { value: 'repel', label: 'Repel / Bend Around', hint: 'Physically bends & deflects away from the target Lens or Orb' },
+  { value: 'surface', label: 'Lock to Surface', hint: 'Grows & anchors directly onto the target object surface' },
+  { value: 'collide', label: 'Physics Collide', hint: 'Cloth, Goo & Liquid physically collide with scene Lenses & Orbs' },
+  { value: 'attract', label: 'Attract / Orbit', hint: 'Pulls particles into swirling orbits around the target object' },
+];
+
 export const CREATOR_RANDOM_STYLES: ReadonlyArray<{ id: CreatorRandomStyle; label: string; blurb: string }> = [
-  { id: 'wild', label: 'Everything (Wild)', blurb: 'Sculptures + independent Optical Lenses + swarms + cinema rig' },
+  { id: 'wild', label: 'Everything (Wild)', blurb: 'Sculptures + independent Optical Lenses + physics + cinema rig' },
   { id: 'lenses', label: 'Optical Lenses & Glass', blurb: '2–4 independent warping crown, meniscus, prism & halo lenses' },
   { id: 'sculpture', label: 'Kinetic Sculpture', blurb: 'Hero kinetic forms with floating optical accent lenses' },
   { id: 'prism-lab', label: 'Refractive Prism Lab', blurb: 'Twisted prisms, compound eyes, rainbow diffraction & streaks' },
-  { id: 'swarm', label: 'Particle & Lens Swarm', blurb: 'GPU dust clouds refracted through floating gravity lenses' },
-  { id: 'editorial', label: 'Minimal Editorial', blurb: 'Gallery-grade sculpture + single crown lens + softbox rig' },
+  { id: 'swarm', label: '4M Particle & Lens Swarm', blurb: 'GPU particle fields (Boids/Spheres/Plexus) + gravity lenses' },
+  { id: 'liquid-goo', label: 'Zero-G Goo & Liquid Lab', blurb: 'Chrome/iridescent metaball goo + optical lenses + mirror floor' },
+  { id: 'physics-sdf', label: 'SDF & Cloth Physics', blurb: 'Boolean SDF sculptures, XPBD cloth & surface-repel interactions' },
+  { id: 'editorial', label: 'Minimal Editorial', blurb: 'Gallery-grade sculpture + crown lens + softbox studio' },
 ];
 
 export const CREATOR_ART_MEDIUMS: ReadonlyArray<{ value: CreatorArtMedium; label: string }> = [
@@ -269,6 +406,7 @@ export function createLensItem(
     pitch: 0,
     roll: 0,
     scale: 1,
+    published: { warp: true, dispersion: true },
     style,
     radius: style === 'biconvex' ? 0.62 : 0.68,
     thickness: 1.0,
@@ -297,6 +435,7 @@ export function createFormItem(
       : formType === 'faultSlabs' ? 12
       : formType === 'splitLattice' ? 14
       : formType === 'blockRing' ? 32
+      : formType === 'monolithArray' ? 36
       : 64;
   return {
     id: nextId('form'),
@@ -309,6 +448,9 @@ export function createFormItem(
     pitch: 0,
     roll: 0,
     scale: 1,
+    published: { glow: true },
+    interaction: 'pass',
+    interactionStrength: 0.5,
     formType,
     count: defaultCount,
     motion: 'curl',
@@ -321,11 +463,38 @@ export function createFormItem(
   };
 }
 
+export function createSdfItem(overrides: Partial<CreatorSdfItem> = {}): CreatorSdfItem {
+  return {
+    id: nextId('sdf'),
+    kind: 'sdf',
+    label: 'SDF Sculpture',
+    enabled: true,
+    locked: false,
+    position: [0, 0, 0],
+    turn: 0,
+    pitch: 0,
+    roll: 0,
+    scale: 1,
+    published: {},
+    interaction: 'pass',
+    sdfKind: 'gyroid',
+    radius: 0.72,
+    warpKind: 'twist',
+    warpAmount: 0.45,
+    outputMode: 'surface',
+    detail: '48',
+    material: 'oilslick',
+    color: [210, 232, 255],
+    glow: 0.35,
+    ...overrides,
+  };
+}
+
 export function createParticlesItem(overrides: Partial<CreatorParticlesItem> = {}): CreatorParticlesItem {
   return {
     id: nextId('pts'),
     kind: 'particles',
-    label: 'Particle Swarm',
+    label: overrides.engine === 'field' ? '4M Particle Field' : 'Particle Swarm',
     enabled: true,
     locked: false,
     position: [0, 0.3, 0],
@@ -333,11 +502,127 @@ export function createParticlesItem(overrides: Partial<CreatorParticlesItem> = {
     pitch: 0,
     roll: 0,
     scale: 1,
-    count: 140000,
+    published: { flow: true },
+    interaction: 'attract',
+    engine: 'field',
+    count: 240000,
     spread: 3.4,
     size: 0.006,
-    flow: 0.38,
+    flow: 0.42,
     color: [195, 225, 255],
+    emitterShape: 'knot',
+    forceMode: 'flock',
+    renderMode: 'spheres',
+    ...overrides,
+  };
+}
+
+export function createGooItem(overrides: Partial<CreatorGooItem> = {}): CreatorGooItem {
+  return {
+    id: nextId('goo'),
+    kind: 'goo',
+    label: 'Zero-G Goo',
+    enabled: true,
+    locked: false,
+    position: [0, 0.2, 0],
+    turn: 0,
+    pitch: 0,
+    roll: 0,
+    scale: 1,
+    published: {},
+    interaction: 'collide',
+    finish: 'iridescent',
+    motion: 'vortex',
+    count: 68,
+    spread: 1.15,
+    swirl: 0.75,
+    colorA: [245, 92, 182],
+    colorB: [76, 175, 255],
+    centre: 'mirrorBall',
+    ...overrides,
+  };
+}
+
+export function createClothItem(overrides: Partial<CreatorClothItem> = {}): CreatorClothItem {
+  return {
+    id: nextId('cloth'),
+    kind: 'cloth',
+    label: 'XPBD Silk Cloth',
+    enabled: true,
+    locked: false,
+    position: [0, 1.5, -0.35],
+    turn: 0,
+    pitch: 0,
+    roll: 0,
+    scale: 1.8,
+    published: {},
+    interaction: 'collide',
+    pin: 'top',
+    wind: 1.1,
+    stretch: 0.9,
+    bend: 0.35,
+    color: [232, 205, 185],
+    finish: 'cloth-silk',
+    ...overrides,
+  };
+}
+
+export function createLiquidItem(overrides: Partial<CreatorLiquidItem> = {}): CreatorLiquidItem {
+  return {
+    id: nextId('liq'),
+    kind: 'liquid',
+    label: 'Liquid Pour',
+    enabled: true,
+    locked: false,
+    position: [0, 0, 0],
+    turn: 0,
+    pitch: 0,
+    roll: 0,
+    scale: 1,
+    published: { pour: true },
+    interaction: 'collide',
+    preset: 'gold-pour',
+    style: 'mercury',
+    viscosity: 1.0,
+    pour: 1.2,
+    stageCollision: true,
+    liquidSurface: true,
+    color: [242, 188, 76],
+    ...overrides,
+  };
+}
+
+export function createSurfaceItem(
+  shape: 'plane' | 'cube' | 'sphere' = 'sphere',
+  overrides: Partial<CreatorSurfaceItem> = {},
+): CreatorSurfaceItem {
+  const defaults =
+    shape === 'plane'
+      ? { label: 'Mirror Floor', position: [0, 0, 0] as Vec3, sizeX: 24, sizeY: 1, sizeZ: 24, color: [18, 20, 26] as [number, number, number], metallic: 0.35, roughness: 0.06 }
+      : shape === 'cube'
+        ? { label: 'Obsidian Plinth', position: [0, 0.35, 0] as Vec3, sizeX: 1.4, sizeY: 0.7, sizeZ: 1.4, color: [24, 26, 32] as [number, number, number], metallic: 0.4, roughness: 0.14 }
+        : { label: 'Mirror Orb', position: [0, 0.95, 0] as Vec3, sizeX: 0.45, sizeY: 0.45, sizeZ: 0.45, color: [230, 236, 245] as [number, number, number], metallic: 1.0, roughness: 0.03 };
+  return {
+    id: nextId('surf'),
+    kind: 'surface',
+    label: defaults.label,
+    enabled: true,
+    locked: false,
+    position: defaults.position,
+    turn: 0,
+    pitch: 0,
+    roll: 0,
+    scale: 1,
+    published: {},
+    shape,
+    sizeX: defaults.sizeX,
+    sizeY: defaults.sizeY,
+    sizeZ: defaults.sizeZ,
+    spin: shape === 'plane' ? 0 : 0.35,
+    color: defaults.color,
+    metallic: defaults.metallic,
+    roughness: defaults.roughness,
+    glow: 0,
     ...overrides,
   };
 }
@@ -346,7 +631,7 @@ export function createMediaItem(overrides: Partial<CreatorMediaItem> = {}): Crea
   return {
     id: nextId('media'),
     kind: 'media',
-    label: overrides.mediaKind === 'splat' ? '3D Splat' : overrides.mediaKind === 'model' ? '3D Model' : '3D Text',
+    label: overrides.mediaKind === 'splat' ? 'Gaussian Splat' : overrides.mediaKind === 'model' ? '3D Model' : '3D Text',
     enabled: true,
     locked: false,
     position: [0, 0.9, 0],
@@ -354,6 +639,7 @@ export function createMediaItem(overrides: Partial<CreatorMediaItem> = {}): Crea
     pitch: 0,
     roll: 0,
     scale: 1,
+    published: { spin: true },
     mediaKind: 'text',
     source: '',
     text: 'GHOST',
@@ -371,6 +657,12 @@ function lightingPackage(rigId: LightingRigId): { id: LightingRigId; lights: Sta
     lights: stageLightsOf(params),
     environment: stageEnvironmentOf(params),
   };
+}
+
+export interface CreatorStarterPreset {
+  id: string;
+  label: string;
+  make: () => CreatorScene;
 }
 
 /** Starter 3D Specter: Chrono-inspired Crown Lens + Gimbal Rings + studio rig. */
@@ -412,6 +704,8 @@ export function createStarterCreatorScene(): CreatorScene {
       focus: 4.2,
       autoFocus: true,
       orbitSpeed: 0.12,
+      dolly: 0,
+      drift: 0,
       roll: 0,
     },
     optics: {
@@ -425,14 +719,95 @@ export function createStarterCreatorScene(): CreatorScene {
       vignette: 0.28,
       caustics: 'off',
       haze: 0.012,
+      mirrorFloor: 'off',
+      mirrorCeiling: false,
+      postFx: 'none',
+      postFxMix: 0.55,
     },
     artMedium: 'none',
     artMediumStrength: 0.85,
     furEnabled: false,
     furLength: 0.08,
     furSway: 0.5,
+    publishedGlobal: {},
   };
 }
+
+export const CREATOR_STARTER_PRESETS: readonly CreatorStarterPreset[] = [
+  { id: 'crown-refract', label: 'Crown Refract', make: createStarterCreatorScene },
+  {
+    id: 'repel-optics',
+    label: 'Repel & Bend Optics',
+    make: () => {
+      const s = createStarterCreatorScene();
+      const lens = createLensItem('concave', { label: 'Gravity Well Lens', radius: 0.68, warp: 0.36, dispersion: 0.072, position: [0, 0, 0.2] });
+      const ribbons = createFormItem('ribbonArray', {
+        label: 'Deflecting Ribbons',
+        count: 140,
+        material: 'diffraction',
+        motion: 'curl',
+        motionAmount: 0.14,
+        interaction: 'repel',
+        interactionTargetId: lens.id,
+        interactionStrength: 0.75,
+      });
+      const pkg = lightingPackage('blade-runner-neon-rain');
+      return { ...s, name: 'Gravity Deflector', items: [lens, ribbons], lights: pkg.lights, lightingPackage: pkg.id, environment: pkg.environment };
+    },
+  },
+  {
+    id: 'boids-prism',
+    label: 'Boids & Prism Constellation',
+    make: () => {
+      const s = createStarterCreatorScene();
+      const l1 = createLensItem('prism', { label: 'Left Prism', position: [-1.05, 0.15, 0.3], warp: 0.18, dispersion: 0.085 });
+      const l2 = createLensItem('eye', { label: 'Center Eye', position: [0.95, -0.05, 0.4], warp: 0.22, dispersion: 0.06 });
+      const field = createParticlesItem({
+        label: 'Orbiting Boids Field',
+        engine: 'field',
+        count: 260000,
+        forceMode: 'flock',
+        renderMode: 'spheres',
+        interaction: 'attract',
+        interactionTargetId: l1.id,
+      });
+      const pkg = lightingPackage('bioluminescent-abyss');
+      return { ...s, name: 'Prism Flock', items: [l1, l2, field], lights: pkg.lights, lightingPackage: pkg.id, environment: pkg.environment };
+    },
+  },
+  {
+    id: 'zero-g-goo',
+    label: 'Zero-G Chrome Goo & Lens',
+    make: () => {
+      const s = createStarterCreatorScene();
+      const lens = createLensItem('toric', { label: 'Halo Lens', radius: 0.76, warp: 0.26, position: [0, 0, 0.65] });
+      const goo = createGooItem({ label: 'Chrome Goo', finish: 'iridescent', motion: 'vortex', interaction: 'collide' });
+      const orb = createSurfaceItem('sphere', { label: 'Collider Orb', position: [0.85, 1.0, 0.1], sizeX: 0.35, sizeY: 0.35, sizeZ: 0.35 });
+      const pkg = lightingPackage('cathedral-clerestory');
+      return {
+        ...s,
+        name: 'Mercury Halo',
+        items: [lens, goo, orb],
+        lights: pkg.lights,
+        lightingPackage: pkg.id,
+        environment: pkg.environment,
+        optics: { ...s.optics, mirrorFloor: 'mirror' },
+      };
+    },
+  },
+  {
+    id: 'sdf-cloth',
+    label: 'SDF Crystal & Silk Cloth',
+    make: () => {
+      const s = createStarterCreatorScene();
+      const sdf = createSdfItem({ label: 'Gyroid Core', sdfKind: 'gyroid', warpKind: 'twist', outputMode: 'surface', material: 'kintsugi' });
+      const cloth = createClothItem({ label: 'Draping Silk', interaction: 'collide', wind: 1.3 });
+      const lens = createLensItem('biconvex', { label: 'Front Crown', position: [0.75, 0.1, 0.7], radius: 0.48, warp: 0.15 });
+      const pkg = lightingPackage('caravaggio-chiaroscuro');
+      return { ...s, name: 'Kintsugi Veil', items: [sdf, cloth, lens], lights: pkg.lights, lightingPackage: pkg.id, environment: pkg.environment };
+    },
+  },
+];
 
 // ── Graph Compiler: CreatorScene -> real ApparitionGraph ─────────────────
 
@@ -448,39 +823,65 @@ function addNode(g: ApparitionGraph, type: string, values: Record<string, ParamV
   return node;
 }
 
+/** Attach user-checked `[✓]` Publish controls onto a generated GraphNode. */
+function applyPublishedPins(
+  node: GraphNode,
+  prefixLabel: string,
+  published: Record<string, boolean> | undefined,
+  paramMap: Record<string, string>,
+) {
+  if (!published) return;
+  for (const [creatorKey, enabled] of Object.entries(published)) {
+    if (!enabled) continue;
+    const nodeParam = paramMap[creatorKey];
+    if (!nodeParam) continue;
+    const def = NODE_BY_TYPE.get(node.type);
+    const pDef = def?.params.find((p) => p.key === nodeParam);
+    if (!pDef) continue;
+    node.layerControls = {
+      ...(node.layerControls ?? {}),
+      [nodeParam]: { mode: 'pin', label: `${prefixLabel} · ${pDef.label}`.slice(0, 40) },
+    };
+  }
+}
+
+/** Count how many user-checked Publish controls are currently active across a CreatorScene. */
+export function countPublishedControls(scene: CreatorScene): number {
+  let total = 0;
+  for (const it of scene.items) {
+    if (!it.enabled || !it.published) continue;
+    total += Object.values(it.published).filter(Boolean).length;
+  }
+  if (scene.publishedGlobal) {
+    total += Object.values(scene.publishedGlobal).filter(Boolean).length;
+  }
+  return total;
+}
+
 function addMaterialNode(g: ApparitionGraph, preset: CreatorMaterialPreset, color: [number, number, number], glow: number): GraphNode {
-  if (preset === 'velvet') {
+  if (preset === 'velvet' || preset === 'silk') {
     return addNode(g, 'clothMaterial', {
-      fabric: 'velvet',
-      weave: 'plain',
+      fabric: preset === 'silk' ? 'silk' : 'velvet',
+      weave: preset === 'silk' ? 'satin' : 'plain',
       albedo: color,
       sheen: 0.9,
-      sheenSoftness: 0.35,
-      fuzz: 0.7,
+      sheenSoftness: preset === 'silk' ? 0.22 : 0.4,
+      fuzz: preset === 'silk' ? 0.18 : 0.72,
       glow,
     });
   }
-  if (preset === 'diffraction') {
+  if (preset === 'diffraction' || preset === 'glitter' || preset === 'kintsugi' || preset === 'patina' || preset === 'frostCrystal') {
     return addNode(g, 'materialLayer', {
       albedo: color,
-      metallic: 0.85,
-      roughness: 0.12,
-      clearcoat: 0.5,
+      metallic: preset === 'diffraction' ? 0.88 : preset === 'glitter' ? 0.72 : 0.55,
+      roughness: preset === 'diffraction' ? 0.12 : 0.24,
+      clearcoat: 0.55,
       glow,
-      diffraction: 1.45,
-      gratingSpacingNm: 920,
-    });
-  }
-  if (preset === 'glitter') {
-    return addNode(g, 'materialLayer', {
-      albedo: color,
-      metallic: 0.72,
-      roughness: 0.22,
-      clearcoat: 0.6,
-      glow,
-      glitter: 1.5,
-      glitterScale: 140,
-      glitterSpread: 0.38,
+      ...(preset === 'diffraction' ? { diffraction: 1.5, gratingSpacingNm: 920 } : {}),
+      ...(preset === 'glitter' ? { glitter: 1.55, glitterScale: 145, glitterSpread: 0.38 } : {}),
+      ...(preset === 'kintsugi' ? { growthMode: 'kintsugi', growthAmount: 0.78, growthScale: 4.5, growthTint: [248, 212, 110] } : {}),
+      ...(preset === 'patina' ? { growthMode: 'patina', growthAmount: 0.75, growthScale: 5.0, growthTint: [95, 212, 178] } : {}),
+      ...(preset === 'frostCrystal' ? { growthMode: 'frost', growthAmount: 0.82, growthScale: 6.0, growthTint: [210, 238, 255] } : {}),
     });
   }
   const map: Record<string, Record<string, ParamValue>> = {
@@ -506,6 +907,31 @@ function safeId(name: string): string {
   );
 }
 
+/** Synthesize an analytic SDF field node matching a target Creator item (Lens, Orb, SDF, or Form). */
+function synthesizeTargetField(g: ApparitionGraph, target: CreatorItem): GraphNode {
+  const radius =
+    target.kind === 'lens'
+      ? Math.max(0.25, target.radius * target.scale)
+      : target.kind === 'sdf'
+        ? Math.max(0.25, target.radius * target.scale)
+        : target.kind === 'surface'
+          ? Math.max(0.25, target.sizeX * target.scale)
+          : Math.max(0.35, 0.55 * target.scale);
+  const shape =
+    target.kind === 'lens' && target.style === 'toric'
+      ? 'torus'
+      : target.kind === 'sdf'
+        ? target.sdfKind
+        : target.kind === 'surface' && target.shape === 'cube'
+          ? 'box'
+          : 'sphere';
+  return addNode(g, 'sdfShape', {
+    shape,
+    radius: Math.min(2.5, radius),
+    centerY: Math.max(-1, Math.min(3, target.position[1] + 0.94)),
+  });
+}
+
 /** Compile a 3D CreatorScene into a full, GPU-ready ApparitionGraph. */
 export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
   const g: ApparitionGraph = {
@@ -515,6 +941,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     description: 'Built in the 3D Specter Creator.',
     nodes: [],
     wires: [],
+    creatorScene: JSON.parse(JSON.stringify(scene)),
   };
   const out = addNode(g, 'output');
   const activeItems = scene.items.filter((it) => it.enabled);
@@ -524,6 +951,36 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
   const ensureBands = () => {
     if (!bandsNode) bandsNode = addNode(g, 'audioBands');
     return bandsNode;
+  };
+
+  const resolveInteractionTarget = (item: CreatorItem): CreatorItem | null => {
+    if (item.interactionTargetId) {
+      const exact = activeItems.find((x) => x.id === item.interactionTargetId && x.id !== item.id);
+      if (exact) return exact;
+    }
+    return (
+      activeItems.find((x) => x.id !== item.id && (x.kind === 'lens' || x.kind === 'sdf' || x.kind === 'surface')) ??
+      activeItems.find((x) => x.id !== item.id) ??
+      null
+    );
+  };
+
+  // Track mesh slots used (`meshA`, `meshB`, then `forms` via `dressForm`)
+  let meshIndex = 0;
+  const wireMeshAndMaterial = (tail: GraphNode, matNode: GraphNode) => {
+    if (meshIndex === 0) {
+      connect(g, { from: { node: tail.id, port: 'out' }, to: { node: out.id, port: 'meshA' } });
+      connect(g, { from: { node: matNode.id, port: 'out' }, to: { node: out.id, port: 'materialA' } });
+    } else if (meshIndex === 1) {
+      connect(g, { from: { node: tail.id, port: 'out' }, to: { node: out.id, port: 'meshB' } });
+      connect(g, { from: { node: matNode.id, port: 'out' }, to: { node: out.id, port: 'materialB' } });
+    } else if (meshIndex < 7) {
+      const dress = addNode(g, 'dressForm');
+      connect(g, { from: { node: tail.id, port: 'out' }, to: { node: dress.id, port: 'in' } });
+      connect(g, { from: { node: matNode.id, port: 'out' }, to: { node: dress.id, port: 'material' } });
+      connect(g, { from: { node: dress.id, port: 'out' }, to: { node: out.id, port: 'forms' } });
+    }
+    meshIndex++;
   };
 
   // 1. Optical Lenses (up to 7 independent placed volumetric crown-glass cores)
@@ -552,12 +1009,33 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       roll: lens.roll,
       scale: lens.scale,
     });
+    applyPublishedPins(n, lens.label, lens.published, {
+      radius: 'radius',
+      thickness: 'thickness',
+      warp: 'warp',
+      warpFreq: 'warpFreq',
+      warpSpeed: 'warpSpeed',
+      erode: 'erode',
+      spin: 'spin',
+      ior: 'ior',
+      dispersion: 'dispersion',
+      frost: 'frost',
+      tint: 'tint',
+      tintAmount: 'tintAmount',
+      posX: 'x',
+      posY: 'y',
+      posZ: 'z',
+      turn: 'turn',
+      pitch: 'pitch',
+      roll: 'roll',
+      scale: 'scale',
+    });
     connect(g, { from: { node: n.id, port: 'out' }, to: { node: out.id, port: 'lenses' } });
   }
 
-  // 2. Sculptural 3D Forms (each independently dressed & 3D-placed!)
+  // 2. Sculptural 3D Forms (with motion, audio drive, AND Repel / Lock-to-Surface physics!)
   const forms = activeItems.filter((it): it is CreatorFormItem => it.kind === 'form').slice(0, 6);
-  forms.forEach((form, idx) => {
+  for (const form of forms) {
     const formDef = NODE_BY_TYPE.get(form.formType);
     const formVals: Record<string, ParamValue> = {};
     if (formDef?.params.some((p) => p.key === 'count')) formVals.count = form.count;
@@ -572,32 +1050,47 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
           : form.motion === 'standingWave' ? { amplitude: form.motionAmount * 0.45, speed: 2.2 }
           : form.motion === 'radialWave' ? { amplitude: form.motionAmount * 0.5, speed: 1.8 }
           : form.motion === 'vortex' ? { swirl: form.motionAmount * 9, speed: 0.45 }
+          : form.motion === 'shatter' ? { amount: form.motionAmount * 0.9, spin: 0.35 }
           : { amount: form.motionAmount * 0.8 };
       const mNode = addNode(g, form.motion, mVals);
-      connect(g, { from: { node: tail.id, port: 'out' }, to: { node: mNode.id, port: 'in' } });
-      if (form.audioDrive !== 'none') {
-        const bands = ensureBands();
-        const drivePort =
-          form.motion === 'standingWave' || form.motion === 'radialWave'
-            ? 'amplitude'
-            : form.motion === 'vortex'
-              ? 'swirl'
-              : 'amount';
-        if (connect(g, { from: { node: bands.id, port: form.audioDrive }, to: { node: mNode.id, port: drivePort } })) {
-          const w = g.wires[g.wires.length - 1];
-          w.range = [Math.max(0.01, form.motionAmount * 0.35), Math.min(2, form.motionAmount * 2.2 + 0.08)];
+      if (connect(g, { from: { node: tail.id, port: 'out' }, to: { node: mNode.id, port: 'in' } })) {
+        applyPublishedPins(mNode, form.label, form.published, {
+          motionAmount:
+            form.motion === 'standingWave' || form.motion === 'radialWave'
+              ? 'amplitude'
+              : form.motion === 'vortex'
+                ? 'swirl'
+                : 'amount',
+        });
+        if (form.audioDrive !== 'none') {
+          const bands = ensureBands();
+          const drivePort =
+            form.motion === 'standingWave' || form.motion === 'radialWave'
+              ? 'amplitude'
+              : form.motion === 'vortex'
+                ? 'swirl'
+                : 'amount';
+          if (connect(g, { from: { node: bands.id, port: form.audioDrive }, to: { node: mNode.id, port: drivePort } })) {
+            const w = g.wires[g.wires.length - 1];
+            w.range = [Math.max(0.01, form.motionAmount * 0.35), Math.min(2, form.motionAmount * 2.2 + 0.08)];
+          }
         }
+        tail = mNode;
       }
-      tail = mNode;
     }
 
-    // 3D placement via transform node (always emitted if offset/scaled/turned)
+    // 3D placement via transform node
     const needsTransform =
       form.position[0] !== 0 ||
       form.position[1] !== 0 ||
       form.position[2] !== 0 ||
       form.scale !== 1 ||
-      form.turn !== 0;
+      form.turn !== 0 ||
+      !!form.published?.posX ||
+      !!form.published?.posY ||
+      !!form.published?.posZ ||
+      !!form.published?.scale ||
+      !!form.published?.turn;
     if (needsTransform) {
       const xform = addNode(g, 'transform', {
         x: form.position[0],
@@ -606,41 +1099,239 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
         scale: form.scale,
         turn: Number(((form.turn * Math.PI) / 180).toFixed(4)),
       });
+      applyPublishedPins(xform, form.label, form.published, {
+        posX: 'x',
+        posY: 'y',
+        posZ: 'z',
+        scale: 'scale',
+        turn: 'turn',
+      });
       connect(g, { from: { node: tail.id, port: 'out' }, to: { node: xform.id, port: 'in' } });
       tail = xform;
     }
 
-    const matNode = addMaterialNode(g, form.material, form.color, form.glow);
-    if (idx === 0) {
-      connect(g, { from: { node: tail.id, port: 'out' }, to: { node: out.id, port: 'meshA' } });
-      connect(g, { from: { node: matNode.id, port: 'out' }, to: { node: out.id, port: 'materialA' } });
-    } else if (idx === 1) {
-      connect(g, { from: { node: tail.id, port: 'out' }, to: { node: out.id, port: 'meshB' } });
-      connect(g, { from: { node: matNode.id, port: 'out' }, to: { node: out.id, port: 'materialB' } });
-    } else {
-      const dress = addNode(g, 'dressForm');
-      connect(g, { from: { node: tail.id, port: 'out' }, to: { node: dress.id, port: 'in' } });
-      connect(g, { from: { node: matNode.id, port: 'out' }, to: { node: dress.id, port: 'material' } });
-      connect(g, { from: { node: dress.id, port: 'out' }, to: { node: out.id, port: 'forms' } });
+    // Item-to-item physics interaction (Repel / Bend Around or Lock to Surface)
+    if (form.interaction === 'repel' || form.interaction === 'surface') {
+      const tgt = resolveInteractionTarget(form);
+      if (tgt) {
+        const field = synthesizeTargetField(g, tgt);
+        const strength = Math.max(0.05, Math.min(2.0, form.interactionStrength ?? 0.55));
+        if (form.interaction === 'repel') {
+          const rep = addNode(g, 'fieldRepel', { strength, reach: Math.min(2.0, strength * 1.15) });
+          connect(g, { from: { node: tail.id, port: 'out' }, to: { node: rep.id, port: 'in' } });
+          connect(g, { from: { node: field.id, port: 'out' }, to: { node: rep.id, port: 'field' } });
+          tail = rep;
+        } else {
+          const anc = addNode(g, 'anchor', { offset: 0.02 * strength });
+          connect(g, { from: { node: tail.id, port: 'out' }, to: { node: anc.id, port: 'in' } });
+          connect(g, { from: { node: field.id, port: 'out' }, to: { node: anc.id, port: 'field' } });
+          tail = anc;
+        }
+      }
     }
-  });
 
-  // 3. GPU Particle Swarm
-  const swarm = activeItems.find((it): it is CreatorParticlesItem => it.kind === 'particles');
-  if (swarm) {
-    const pNode = addNode(g, 'particleSwarm', {
-      count: swarm.count,
-      centerY: Math.max(-1, Math.min(5, swarm.position[1] + 0.9)),
-      spread: swarm.spread * swarm.scale,
-      height: Math.max(0.5, swarm.spread * 0.72 * swarm.scale),
-      size: swarm.size,
-      flow: swarm.flow,
-      color: swarm.color,
+    const matNode = addMaterialNode(g, form.material, form.color, form.glow);
+    applyPublishedPins(matNode, form.label, form.published, {
+      color: 'albedo',
+      glow: 'glow',
     });
-    connect(g, { from: { node: pNode.id, port: 'out' }, to: { node: out.id, port: 'particles' } });
+    wireMeshAndMaterial(tail, matNode);
   }
 
-  // 4. 3D Models, Splats, SVGs, or 3D Text
+  // 3. Boolean SDF Sculptures (solid marched SDF surface or SDF crystalline scatter)
+  const sdfs = activeItems.filter((it): it is CreatorSdfItem => it.kind === 'sdf').slice(0, 3);
+  for (const sdf of sdfs) {
+    let fieldNode = addNode(g, 'sdfShape', {
+      shape: sdf.sdfKind,
+      radius: sdf.radius * sdf.scale,
+      centerY: Math.max(-1, Math.min(3, sdf.position[1] + 0.94)),
+    });
+    if (sdf.warpKind !== 'none' && sdf.warpAmount > 0.001) {
+      const warp = addNode(g, 'sdfWarp', { mode: sdf.warpKind, amount: sdf.warpAmount });
+      connect(g, { from: { node: fieldNode.id, port: 'out' }, to: { node: warp.id, port: 'in' } });
+      applyPublishedPins(warp, sdf.label, sdf.published, { warpAmount: 'amount' });
+      fieldNode = warp;
+    }
+    let tail: GraphNode;
+    if (sdf.outputMode === 'scatter') {
+      tail = addNode(g, 'sdfScatter', { count: 900, spread: sdf.radius * 1.4 });
+      connect(g, { from: { node: fieldNode.id, port: 'out' }, to: { node: tail.id, port: 'field' } });
+    } else {
+      tail = addNode(g, 'sdfSurface', { detail: sdf.detail, extent: Math.max(0.7, sdf.radius * sdf.scale * 1.65) });
+      connect(g, { from: { node: fieldNode.id, port: 'out' }, to: { node: tail.id, port: 'field' } });
+    }
+    const matNode = addMaterialNode(g, sdf.material, sdf.color, sdf.glow);
+    applyPublishedPins(matNode, sdf.label, sdf.published, { color: 'albedo', glow: 'glow' });
+    wireMeshAndMaterial(tail, matNode);
+  }
+
+  // 4. GPU Particle Field (4M particles) OR Volumetric Dust Swarm
+  const ptItem = activeItems.find((it): it is CreatorParticlesItem => it.kind === 'particles');
+  if (ptItem) {
+    if (ptItem.engine === 'field') {
+      const hub = addNode(g, 'particleField', {
+        count: Math.min(1_000_000, Math.max(10_000, ptItem.count)),
+        speed: Math.max(0.1, Math.min(3, ptItem.flow * 2.1)),
+        centerY: Math.max(-1, Math.min(5, ptItem.position[1] + 1.2)),
+        volume: Math.max(0.8, Math.min(6, ptItem.spread * 0.75 * ptItem.scale)),
+      });
+      applyPublishedPins(hub, ptItem.label, ptItem.published, { flow: 'speed' });
+      const emitter = addNode(g, 'pointSet', {
+        shape: ptItem.emitterShape ?? 'knot',
+        size: Math.max(0.3, Math.min(4, ptItem.spread * 0.42 * ptItem.scale)),
+        centerY: Math.max(-1, Math.min(5, ptItem.position[1] + 1.2)),
+        offsetX: ptItem.position[0],
+      });
+      connect(g, { from: { node: emitter.id, port: 'out' }, to: { node: hub.id, port: 'emitter' } });
+
+      // Forces
+      const flowForce = addNode(g, 'pFlow', { amount: Math.min(3, ptItem.flow), scale: 1.1 });
+      connect(g, { from: { node: flowForce.id, port: 'out' }, to: { node: hub.id, port: 'forces' } });
+      if (ptItem.forceMode === 'swirl') {
+        const sw = addNode(g, 'pSwirl', { strength: 1.2, pull: 0.25 });
+        connect(g, { from: { node: sw.id, port: 'out' }, to: { node: hub.id, port: 'forces' } });
+      } else if (ptItem.forceMode === 'flock') {
+        const fl = addNode(g, 'pFlock', { agents: 120_000, align: 1.2, cohesion: 0.45, separation: 0.7, maxSpeed: 2.2 });
+        connect(g, { from: { node: fl.id, port: 'out' }, to: { node: hub.id, port: 'forces' } });
+      } else if (ptItem.forceMode === 'fluid') {
+        const sph = addNode(g, 'pFluid', { agents: 60_000, pressure: 1.2, viscosity: 0.25 });
+        connect(g, { from: { node: sph.id, port: 'out' }, to: { node: hub.id, port: 'forces' } });
+      } else if (ptItem.forceMode === 'gravity') {
+        const gr = addNode(g, 'pGravity', { gravity: -2.4, floor: 0, bounce: 0.65, drag: 0.12 });
+        connect(g, { from: { node: gr.id, port: 'out' }, to: { node: hub.id, port: 'forces' } });
+      } else if (ptItem.forceMode === 'atoms') {
+        const at = addNode(g, 'pAtoms', { count: 3, shells: 3, orbit: 0.45 });
+        connect(g, { from: { node: at.id, port: 'out' }, to: { node: hub.id, port: 'forces' } });
+      }
+      if (ptItem.interaction === 'attract') {
+        const tgt = resolveInteractionTarget(ptItem);
+        const att = addNode(g, 'pNuclei', {
+          count: 2,
+          pull: Math.min(6, 1.8 * (ptItem.interactionStrength ?? 1)),
+          orbit: 1.1,
+          centerY: tgt ? Math.max(-1, Math.min(5, tgt.position[1] + 0.94)) : 1.1,
+          spread: 0.85,
+        });
+        connect(g, { from: { node: att.id, port: 'out' }, to: { node: hub.id, port: 'forces' } });
+      }
+
+      // Render mode
+      const rType =
+        ptItem.renderMode === 'spheres' ? 'pSpheres'
+          : ptItem.renderMode === 'wires' ? 'pWires'
+          : ptItem.renderMode === 'connectors' ? 'pConnectors'
+          : ptItem.renderMode === 'puffs' ? 'pPuffs'
+          : 'pGrains';
+      const rNode = addNode(g, rType);
+      connect(g, { from: { node: rNode.id, port: 'out' }, to: { node: hub.id, port: 'render' } });
+      const pal = addNode(g, 'pPalette', { colorA: ptItem.color, colorB: [255, 255, 255] });
+      connect(g, { from: { node: pal.id, port: 'out' }, to: { node: hub.id, port: 'finish' } });
+      connect(g, { from: { node: hub.id, port: 'out' }, to: { node: out.id, port: 'field' } });
+    } else {
+      const pNode = addNode(g, 'particleSwarm', {
+        count: ptItem.count,
+        centerY: Math.max(-1, Math.min(5, ptItem.position[1] + 0.9)),
+        spread: ptItem.spread * ptItem.scale,
+        height: Math.max(0.5, ptItem.spread * 0.72 * ptItem.scale),
+        size: ptItem.size,
+        flow: ptItem.flow,
+        color: ptItem.color,
+      });
+      applyPublishedPins(pNode, ptItem.label, ptItem.published, {
+        count: 'count',
+        size: 'size',
+        flow: 'flow',
+        color: 'color',
+      });
+      connect(g, { from: { node: pNode.id, port: 'out' }, to: { node: out.id, port: 'particles' } });
+    }
+  }
+
+  // 5. Zero-G Goo (auto-collides with Stage Surface spheres when interaction === 'collide')
+  const gooItem = activeItems.find((it): it is CreatorGooItem => it.kind === 'goo');
+  if (gooItem) {
+    const gNode = addNode(g, 'goo', {
+      finish: gooItem.finish,
+      motion: gooItem.motion,
+      count: gooItem.count,
+      spread: gooItem.spread * gooItem.scale,
+      swirl: gooItem.swirl,
+      centerY: Math.max(-1, Math.min(5, gooItem.position[1] + 1.05)),
+      colorA: gooItem.colorA,
+      colorB: gooItem.colorB,
+      centre: gooItem.centre,
+      background: 'stage',
+    });
+    applyPublishedPins(gNode, gooItem.label, gooItem.published, {
+      swirl: 'swirl',
+      spread: 'spread',
+      colorA: 'colorA',
+      colorB: 'colorB',
+    });
+    connect(g, { from: { node: gNode.id, port: 'out' }, to: { node: out.id, port: 'goo' } });
+  }
+
+  // 6. XPBD GPU Cloth Sheets
+  const cloths = activeItems.filter((it): it is CreatorClothItem => it.kind === 'cloth').slice(0, 3);
+  for (const cloth of cloths) {
+    const cNode = addNode(g, 'clothSheet', {
+      x: cloth.position[0],
+      y: cloth.position[1],
+      z: cloth.position[2],
+      width: cloth.scale,
+      height: cloth.scale,
+      pin: cloth.pin,
+      windX: cloth.wind,
+      stretch: cloth.stretch,
+      bend: cloth.bend,
+      albedo: cloth.color,
+      finish: cloth.finish,
+    });
+    connect(g, { from: { node: cNode.id, port: 'out' }, to: { node: out.id, port: 'cloth' } });
+  }
+
+  // 7. MLS-MPM Liquid Pour
+  const liqItem = activeItems.find((it): it is CreatorLiquidItem => it.kind === 'liquid');
+  if (liqItem) {
+    const lNode = addNode(g, 'matterSystem', {
+      preset: liqItem.preset,
+      style: liqItem.style,
+      viscosity: liqItem.viscosity,
+      pour: liqItem.pour,
+      stageCollision: liqItem.interaction !== 'pass' && liqItem.stageCollision,
+      liquidSurface: liqItem.liquidSurface,
+      liquidColour: liqItem.color,
+      backdrop: 'black',
+    });
+    applyPublishedPins(lNode, liqItem.label, liqItem.published, {
+      viscosity: 'viscosity',
+      pour: 'pour',
+      color: 'liquidColour',
+    });
+    connect(g, { from: { node: lNode.id, port: 'out' }, to: { node: out.id, port: 'matter' } });
+  }
+
+  // 8. Stage Surfaces (Mirror floor, Plinths, Mirror Orbs — also act as Goo colliders!)
+  const surfaces = activeItems.filter((it): it is CreatorSurfaceItem => it.kind === 'surface').slice(0, 6);
+  for (const surf of surfaces) {
+    const sNode = addNode(g, 'stageSurface', {
+      shape: surf.shape,
+      x: surf.position[0],
+      y: surf.position[1],
+      z: surf.position[2],
+      scaleX: surf.sizeX * surf.scale,
+      scaleY: surf.sizeY * surf.scale,
+      scaleZ: surf.sizeZ * surf.scale,
+      spin: surf.spin,
+      albedo: surf.color,
+      metallic: surf.metallic,
+      roughness: surf.roughness,
+      glow: surf.glow,
+    });
+    connect(g, { from: { node: sNode.id, port: 'out' }, to: { node: out.id, port: 'surfaces' } });
+  }
+
+  // 9. 3D Models, Gaussian Splats, SVGs, or 3D Text
   const medias = activeItems.filter((it): it is CreatorMediaItem => it.kind === 'media').slice(0, 4);
   for (const m of medias) {
     const mNode = addNode(g, 'mediaForm', {
@@ -651,8 +1342,16 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       y: m.position[1],
       z: m.position[2],
       scale: m.scale,
-      turn: m.turn,
+      turn: Number(((m.turn * Math.PI) / 180).toFixed(4)),
       spin: m.spin,
+    });
+    applyPublishedPins(mNode, m.label, m.published, {
+      posX: 'x',
+      posY: 'y',
+      posZ: 'z',
+      scale: 'scale',
+      turn: 'turn',
+      spin: 'spin',
     });
     if (m.scatter && (m.mediaKind === 'text' || m.mediaKind === 'svg')) {
       const sc = addNode(g, 'scatter', { layout: m.scatterLayout, spread: 1.1, scale: 0.75, keep: 0.55 });
@@ -667,13 +1366,23 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     }
   }
 
-  // Fallback: if the user hid/deleted all items, keep a subtle crown lens so the graph always compiles cleanly.
-  if (lenses.length === 0 && forms.length === 0 && !swarm && medias.length === 0) {
+  // Fallback if all items hidden/deleted so the graph always compiles cleanly
+  if (
+    lenses.length === 0 &&
+    forms.length === 0 &&
+    sdfs.length === 0 &&
+    !ptItem &&
+    !gooItem &&
+    cloths.length === 0 &&
+    !liqItem &&
+    surfaces.length === 0 &&
+    medias.length === 0
+  ) {
     const fallback = addNode(g, 'crownLens', { style: 'biconvex', radius: 0.52 });
     connect(g, { from: { node: fallback.id, port: 'out' }, to: { node: out.id, port: 'lenses' } });
   }
 
-  // 5. Lights (Spots & LTC Area Lights)
+  // 10. Lights (Spots & LTC Area Lights)
   const enabledLights = scene.lights.filter((l) => l.enabled);
   const srgb255 = (lin?: Vec3): [number, number, number] =>
     lin
@@ -716,7 +1425,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     }
   }
 
-  // 6. Environment (Physical Sky or IBL Room)
+  // 11. Environment (Physical Sky or IBL Room + Mirror Room)
   if (scene.environment.mode === 'physical-sky') {
     const sky = addNode(g, 'physicalSky', {
       sunElevationDeg: scene.environment.sunElevationDeg ?? 18,
@@ -732,11 +1441,13 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     const env = addNode(g, 'environment', {
       kind: scene.environment.preset ?? 'studio-softbox',
       strips: 6,
+      mirrorFloor: scene.optics.mirrorFloor ?? 'off',
+      mirrorCeiling: !!scene.optics.mirrorCeiling,
     });
     connect(g, { from: { node: env.id, port: 'out' }, to: { node: out.id, port: 'environment' } });
   }
 
-  // 7. Cinema Optics, Haze, Art Medium, Fur
+  // 12. Cinema Optics, Haze, Art Medium, Fur, Post FX
   const lensFx = addNode(g, 'opticalLens', {
     halation: scene.optics.halation,
     starburst: scene.optics.starburst,
@@ -747,6 +1458,11 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     caustics: scene.optics.caustics,
     causticStrength: 1.35,
   });
+  applyPublishedPins(lensFx, 'Optics', scene.publishedGlobal, {
+    halation: 'halation',
+    starburst: 'starburst',
+    catsEye: 'catsEye',
+  });
   connect(g, { from: { node: lensFx.id, port: 'out' }, to: { node: out.id, port: 'opticalLens' } });
 
   if (scene.optics.haze > 0.001) {
@@ -755,14 +1471,29 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
   }
   if (scene.artMedium !== 'none') {
     const art = addNode(g, 'artMedium', { mode: scene.artMedium, amount: scene.artMediumStrength });
+    applyPublishedPins(art, 'Art Medium', scene.publishedGlobal, { artMediumStrength: 'amount' });
     connect(g, { from: { node: art.id, port: 'out' }, to: { node: out.id, port: 'artMedium' } });
   }
   if (scene.furEnabled) {
     const fur = addNode(g, 'hairFur', { length: scene.furLength, sway: scene.furSway });
     connect(g, { from: { node: fur.id, port: 'out' }, to: { node: out.id, port: 'fur' } });
   }
+  if (scene.optics.postFx && scene.optics.postFx !== 'none') {
+    const fx =
+      scene.optics.postFx === 'feedback'
+        ? addNode(g, 'feedback', { decay: 0.91, zoom: 0.14, turn: 0.08, drift: 0.2, hue: 0.06, mix: scene.optics.postFxMix ?? 0.65 })
+        : addNode(g, 'warp', {
+            mode: scene.optics.postFx === 'kaleido' ? '1' : scene.optics.postFx === 'prism-warp' ? '2' : '0',
+            amount: 0.45,
+            scale: 1.2,
+            speed: 0.45,
+            segments: 6,
+            mix: scene.optics.postFxMix ?? 0.65,
+          });
+    connect(g, { from: { node: fx.id, port: 'out' }, to: { node: out.id, port: 'picture' } });
+  }
 
-  // 8. Cinema Camera Rig
+  // 13. Cinema Camera Rig
   const cam = addNode(g, 'camera', {
     orbit: scene.camera.orbit,
     distance: scene.camera.distance,
@@ -774,6 +1505,14 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     bloom: scene.optics.bloom,
     exposure: scene.optics.exposure,
     orbitSpeed: scene.camera.orbitSpeed,
+    dolly: scene.camera.dolly ?? 0,
+    drift: scene.camera.drift ?? 0,
+  });
+  applyPublishedPins(cam, 'Camera', scene.publishedGlobal, {
+    orbitSpeed: 'orbitSpeed',
+    dolly: 'dolly',
+    drift: 'drift',
+    distance: 'distance',
   });
   connect(g, { from: { node: cam.id, port: 'out' }, to: { node: out.id, port: 'camera' } });
 
@@ -783,12 +1522,9 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
 // ── Seeded Random Mode for 3D Specter Creator ────────────────────────────
 
 const LENS_STYLES: OpticalLensStyle[] = ['biconvex', 'concave', 'toric', 'prism', 'droplet', 'pill', 'eye'];
-const FORM_TYPES: CreatorFormType[] = [
-  'gimbalRings', 'petals', 'helix', 'ribbonArray', 'mirrorOrbs', 'peelFoils',
-  'whorl', 'archStrings', 'torusKnot', 'faultSlabs', 'splitLattice', 'blockRing',
-];
-const MOTIONS: CreatorMotionType[] = ['curl', 'twist', 'standingWave', 'radialWave', 'vortex', 'kickBurst'];
-const MATERIALS: CreatorMaterialPreset[] = ['chrome', 'gold', 'porcelain', 'obsidian', 'oilslick', 'pearl', 'copper', 'velvet', 'diffraction', 'glitter'];
+const FORM_TYPES: CreatorFormType[] = CREATOR_FORM_OPTIONS.map((f) => f.value);
+const MOTIONS: CreatorMotionType[] = ['curl', 'twist', 'standingWave', 'radialWave', 'vortex', 'shatter', 'kickBurst'];
+const MATERIALS: CreatorMaterialPreset[] = CREATOR_MATERIAL_OPTIONS.map((m) => m.value);
 const LIGHTING_RIG_IDS: LightingRigId[] = [
   'fashion-softbox-studio',
   'caravaggio-chiaroscuro',
@@ -821,7 +1557,6 @@ export function randomizeCreatorScene(
   const palette = pick(PALETTES);
   const wildFactor = options.intensity === 'subtle' ? 0.55 : options.intensity === 'balanced' ? 0.85 : 1.15;
 
-  // Keep every locked item verbatim!
   const kept: CreatorItem[] = current.items.filter((it) => it.locked).map((it) => JSON.parse(JSON.stringify(it)));
   const items: CreatorItem[] = [...kept];
 
@@ -849,8 +1584,9 @@ export function randomizeCreatorScene(
     });
   };
 
-  const makeRandForm = (pos: Vec3, formOverride?: CreatorFormType): CreatorFormItem => {
+  const makeRandForm = (pos: Vec3, formOverride?: CreatorFormType, targetId?: string): CreatorFormItem => {
     const ft = formOverride ?? pick(FORM_TYPES);
+    const inter: CreatorInteractionMode = targetId && rand() < 0.55 ? pick(['repel', 'surface', 'pass'] as const) : 'pass';
     return createFormItem(ft, {
       position: pos,
       turn: Math.round((rand() - 0.5) * 90),
@@ -861,50 +1597,96 @@ export function randomizeCreatorScene(
       color: palette.primary,
       glow: rand() < 0.5 ? range(0.2, 1.6) : 0.15,
       audioDrive: pick(['bass', 'mid', 'level', 'none'] as const),
+      interaction: inter,
+      ...(targetId ? { interactionTargetId: targetId } : {}),
+      interactionStrength: range(0.35, 0.9),
     });
   };
 
   if (options.style === 'lenses') {
-    const count = 2 + Math.floor(rand() * 3); // 2..4 independent Optical Lenses!
+    const count = 2 + Math.floor(rand() * 3);
     for (let i = 0; i < count; i++) {
       const x = count === 2 ? (i === 0 ? -0.9 : 0.9) : (i - (count - 1) * 0.5) * 0.95;
-      const y = range(-0.35, 0.45);
-      const z = i === 0 ? range(0.1, 0.55) : range(-0.65, 0.55);
-      items.push(makeRandLens([Number(x.toFixed(2)), y, z]));
+      items.push(makeRandLens([Number(x.toFixed(2)), range(-0.35, 0.45), i === 0 ? range(0.1, 0.55) : range(-0.65, 0.55)]));
     }
-    if (rand() < 0.55) {
-      items.push(createParticlesItem({ color: palette.particle, count: 120000, spread: 3.8, flow: range(0.25, 0.65) }));
-    }
+    if (rand() < 0.55) items.push(createParticlesItem({ engine: 'swarm', color: palette.particle, count: 120000, spread: 3.8, flow: range(0.25, 0.65) }));
   } else if (options.style === 'prism-lab') {
-    items.push(makeRandLens([0, 0.05, 0.45], pick(['prism', 'eye', 'toric'] as const)));
+    const l1 = makeRandLens([0, 0.05, 0.45], pick(['prism', 'eye', 'toric'] as const));
+    items.push(l1);
     items.push(makeRandLens([-1.15, range(-0.2, 0.3), -0.15], pick(['biconvex', 'pill', 'concave'] as const)));
     if (rand() < 0.7) items.push(makeRandLens([1.15, range(-0.2, 0.3), -0.15], pick(['prism', 'droplet', 'toric'] as const)));
-    items.push(makeRandForm([0, 0, -0.45], pick(['ribbonArray', 'gimbalRings', 'splitLattice', 'helix'] as const)));
+    items.push(makeRandForm([0, 0, -0.45], pick(['ribbonArray', 'gimbalRings', 'splitLattice', 'helix'] as const), l1.id));
   } else if (options.style === 'swarm') {
-    items.push(createParticlesItem({ color: palette.particle, count: Math.round(160000 + rand() * 180000), spread: range(2.8, 4.8), size: range(0.004, 0.011), flow: range(0.3, 0.9) }));
-    const lensCount = 1 + Math.floor(rand() * 2);
-    for (let i = 0; i < lensCount; i++) {
-      const x = lensCount === 1 ? 0 : i === 0 ? -0.95 : 0.95;
-      items.push(makeRandLens([x, range(-0.2, 0.35), range(0.1, 0.65)]));
-    }
-    if (rand() < 0.65) items.push(makeRandForm([0, 0, -0.3]));
+    const lens = makeRandLens([0, range(-0.1, 0.3), range(0.15, 0.6)]);
+    items.push(lens);
+    if (rand() < 0.55) items.push(makeRandLens([range(-1.1, 1.1), range(-0.2, 0.35), range(-0.3, 0.5)]));
+    items.push(
+      createParticlesItem({
+        engine: 'field',
+        color: palette.particle,
+        count: Math.round(180000 + rand() * 180000),
+        spread: range(2.6, 4.2),
+        flow: range(0.3, 0.85),
+        emitterShape: pick(['knot', 'ball', 'ring', 'gyroid', 'cloud', 'shell'] as const),
+        forceMode: pick(['flow', 'swirl', 'flock', 'fluid', 'atoms'] as const),
+        renderMode: pick(['grains', 'spheres', 'wires', 'connectors', 'puffs'] as const),
+        interaction: 'attract',
+        interactionTargetId: lens.id,
+      }),
+    );
+  } else if (options.style === 'liquid-goo') {
+    const lens = makeRandLens([range(-0.4, 0.4), 0.1, 0.65]);
+    items.push(lens);
+    items.push(
+      createGooItem({
+        finish: pick(['chrome', 'iridescent', 'glass', 'gloss', 'milk'] as const),
+        motion: pick(['cloud', 'vortex', 'tendrils'] as const),
+        colorA: palette.primary,
+        colorB: palette.tint,
+        centre: pick(['mirrorBall', 'crystal', 'knot', 'gyroid', 'star'] as const),
+        interaction: 'collide',
+      }),
+    );
+    if (rand() < 0.6) items.push(createSurfaceItem('sphere', { position: [range(-0.9, 0.9), 1.0, 0.1], sizeX: 0.32, sizeY: 0.32, sizeZ: 0.32 }));
+  } else if (options.style === 'physics-sdf') {
+    const sdf = createSdfItem({
+      sdfKind: pick(['gyroid', 'torus', 'sphere', 'pillars'] as const),
+      warpKind: pick(['twist', 'kaleidoscope', 'curl', 'ripple'] as const),
+      warpAmount: range(0.25, 0.85),
+      outputMode: pick(['surface', 'scatter'] as const),
+      material: pick(MATERIALS),
+      color: palette.primary,
+    });
+    const lens = makeRandLens([range(-0.85, 0.85), 0.1, 0.6]);
+    items.push(sdf, lens);
+    if (rand() < 0.65) items.push(createClothItem({ color: palette.primary, wind: range(0.6, 1.8), interaction: 'collide' }));
+    else items.push(makeRandForm([0, 0, -0.2], undefined, sdf.id));
   } else if (options.style === 'editorial') {
-    items.push(makeRandForm([0, 0, -0.25], pick(['gimbalRings', 'archStrings', 'whorl', 'faultSlabs', 'petals'] as const)));
-    items.push(makeRandLens([0, 0, 0.55], pick(['biconvex', 'concave', 'eye'] as const)));
+    const lens = makeRandLens([0, 0, 0.55], pick(['biconvex', 'concave', 'eye'] as const));
+    items.push(lens);
+    items.push(makeRandForm([0, 0, -0.25], pick(['gimbalRings', 'archStrings', 'whorl', 'faultSlabs', 'petals', 'monolithArray'] as const), lens.id));
   } else if (options.style === 'sculpture') {
-    items.push(makeRandForm([0, 0, 0]));
-    if (rand() < 0.65) items.push(makeRandForm([range(-0.6, 0.6), 0, range(-0.5, 0.3)]));
-    if (rand() < 0.75) items.push(makeRandLens([range(-0.9, 0.9), range(-0.15, 0.35), range(0.4, 0.85)]));
+    const lens = rand() < 0.8 ? makeRandLens([range(-0.9, 0.9), range(-0.15, 0.35), range(0.4, 0.85)]) : null;
+    if (lens) items.push(lens);
+    items.push(makeRandForm([0, 0, 0], undefined, lens?.id));
+    if (rand() < 0.6) items.push(makeRandForm([range(-0.6, 0.6), 0, range(-0.5, 0.3)], undefined, lens?.id));
   } else {
-    // 'wild': rich multi-item showcase combining sculptures + 1..3 independent Optical Lenses + optional swarm
-    items.push(makeRandForm([0, 0, -0.2]));
+    // 'wild'
     const lensCount = 1 + Math.floor(rand() * (options.intensity === 'wild' ? 3 : 2));
+    let firstLensId: string | undefined;
     for (let i = 0; i < lensCount; i++) {
       const x = lensCount === 1 ? range(-0.35, 0.35) : (i - (lensCount - 1) * 0.5) * range(0.9, 1.35);
-      items.push(makeRandLens([Number(x.toFixed(2)), range(-0.3, 0.4), range(0.25, 0.9)]));
+      const l = makeRandLens([Number(x.toFixed(2)), range(-0.3, 0.4), range(0.25, 0.9)]);
+      if (!firstLensId) firstLensId = l.id;
+      items.push(l);
     }
-    if (rand() < 0.5) items.push(makeRandForm([range(-0.8, 0.8), 0, range(-0.7, -0.1)]));
-    if (rand() < 0.45) items.push(createParticlesItem({ color: palette.particle, count: 140000, spread: 3.6, flow: range(0.25, 0.7) }));
+    items.push(makeRandForm([0, 0, -0.2], undefined, firstLensId));
+    const bonus = pick(['form', 'sdf', 'field', 'goo', 'cloth'] as const);
+    if (bonus === 'sdf') items.push(createSdfItem({ sdfKind: pick(['gyroid', 'torus', 'pillars'] as const), material: pick(MATERIALS), color: palette.primary }));
+    else if (bonus === 'field') items.push(createParticlesItem({ engine: 'field', color: palette.particle, interactionTargetId: firstLensId }));
+    else if (bonus === 'goo') items.push(createGooItem({ colorA: palette.primary, colorB: palette.tint }));
+    else if (bonus === 'cloth') items.push(createClothItem({ color: palette.primary }));
+    else items.push(makeRandForm([range(-0.8, 0.8), 0, range(-0.7, -0.1)], undefined, firstLensId));
   }
 
   const rigId: LightingRigId =
@@ -932,6 +1714,8 @@ export function randomizeCreatorScene(
       fStop: range(1.8, 4.5),
       autoFocus: true,
       orbitSpeed: range(-0.22, 0.28),
+      dolly: rand() < 0.35 ? range(0.15, 0.6) : 0,
+      drift: rand() < 0.25 ? range(0.1, 0.35) : 0,
       roll: 0,
     },
     optics: {
@@ -943,8 +1727,10 @@ export function randomizeCreatorScene(
       dispersion: range(0.002, 0.009),
       caustics: 'off',
       haze: range(0.006, 0.022),
+      mirrorFloor: rand() < 0.35 ? pick(['mirror', 'water'] as const) : 'off',
+      postFx: options.intensity === 'wild' && rand() < 0.22 ? pick(['feedback', 'kaleido', 'prism-warp'] as const) : 'none',
     },
-    artMedium: options.intensity === 'wild' && rand() < 0.22 ? pick(['oil', 'ink', 'risograph', 'stained-glass'] as const) : 'none',
-    furEnabled: options.intensity === 'wild' && options.style !== 'lenses' && rand() < 0.18,
+    artMedium: options.intensity === 'wild' && rand() < 0.2 ? pick(['oil', 'ink', 'risograph', 'stained-glass'] as const) : 'none',
+    furEnabled: options.intensity === 'wild' && options.style !== 'lenses' && rand() < 0.16,
   };
 }

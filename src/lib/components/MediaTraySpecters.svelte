@@ -14,6 +14,7 @@
     type SpecterGroup, type SpecterPayload,
   } from '../specters/specters';
   import { apparitionSystems } from '../apparition/registry';
+  import { openSpecterCreator } from '../apparition/actions';
   import { STAGE_SHADER_ID } from '../forge/apparitionStage';
   import type { GpuShaderDef, GpuShaderLook } from '../renderer/gpuShaderTypes';
   import { specterPresets, removeSpecterPreset } from '../stores/specterPresets';
@@ -95,6 +96,7 @@
         <button class:active={group === 'studio'} onclick={() => (group = 'studio')} title="Featured & custom Studio Specters">Studio</button>
       {/if}
       <button class:active={group === 'starred'} onclick={() => (group = 'starred')} title="Starred Specters">★</button>
+      <button class="create-3d-btn" onclick={() => openSpecterCreator()} title="Open the 3D Specter Creator to build a custom Specter">+ Create 3D</button>
     </div>
     <input class="search" type="search" placeholder="Search Specters" bind:value={query} />
   </div>
@@ -271,5 +273,16 @@
     cursor: grab;
   }
   .look:hover { color: var(--ga-ink-0, #eee); border-color: var(--ga-line-3, #4a4a52); }
+  .create-3d-btn {
+    margin-left: auto;
+    border-color: rgba(95, 201, 214, 0.48) !important;
+    background: rgba(95, 201, 214, 0.14) !important;
+    color: #c2f7ff !important;
+    font-weight: 700 !important;
+  }
+  .create-3d-btn:hover {
+    background: rgba(95, 201, 214, 0.25) !important;
+    border-color: rgba(95, 201, 214, 0.8) !important;
+  }
   .look img { height: 18px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 2px; }
 </style>

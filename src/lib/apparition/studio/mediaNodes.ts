@@ -56,10 +56,10 @@ export const MEDIA_NODES: NodeDef[] = [
     ],
     media: (c) => ({
       kind: String(c.v('kind')) as MediaKind,
-      source: String(c.v('source')).trim().slice(0, 80),
+      source: String(c.v('source')).trim().slice(0, 512),
       ...(String(c.v('kind')) === 'text' ? { text: String(c.v('text')).slice(0, 200), font: String(c.v('font')), weight: Number(c.v('weight')) } : {}),
-      position: [c.s('x'), c.s('y'), c.s('z')],
-      scale: c.s('scale'), turn: c.s('turn'), spin: c.s('spin'), depth: Number(c.v('depth')),
+      position: [c.m('x'), c.m('y'), c.m('z')] as [number | string, number | string, number | string],
+      scale: c.m('scale'), turn: c.m('turn'), spin: c.m('spin'), depth: Number(c.v('depth')),
     }),
     shape: () => ({ kind: 'blocks', maxStrips: SHAPE_POINTS, steps: 1, lanes: 1 }),
     helpers: (c) => {

@@ -215,6 +215,13 @@
         onclick={() => addSystem('forge-lens')}
         title="Add an independent refractive Optical Lens to this Stage (stack multiple!)"
       >+ Optical Lens</button>
+      {#if !inStageEditor}
+        <button
+          class="quick-lens-btn"
+          onclick={() => openStageEditor(layerId, 'creator')}
+          title="Open 3D Specter Creator to build a new Specter for this Stage"
+        >+ Build 3D</button>
+      {/if}
     </div>
   {/if}
   {#if message}<p class="msg" role="status">{message}</p>{/if}

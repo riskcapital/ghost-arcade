@@ -22,12 +22,32 @@ export interface StudioEdit {
   instance: string;
   shader: string;
 }
-export const studioTarget = writable<{ graph?: ApparitionGraph; edit?: StudioEdit; stage?: string } | null>(null);
+export const studioTarget = writable<{
+  graph?: ApparitionGraph;
+  edit?: StudioEdit;
+  stage?: string;
+  mode?: 'nodes' | 'creator';
+  creatorScene?: unknown;
+} | null>(null);
 /** The open generator dialog, or null. */
 export const generatorOpen = writable<boolean>(false);
 
+/**
+ * Central entitlement hook for payment-gating Pro 3D Stage & Specter Studio.
+ * Wire license/subscription checks here to gate every 3D Studio entry point uniformly.
+ */
+export function canOpenPro3DStudio(): boolean {
+  return true;
+}
+
 export function openStudio(graph?: ApparitionGraph): void {
-  studioTarget.set({ graph });
+  if (!canOpenPro3DStudio()) return;
+  studioTarget.set({ graph, mode: 'nodes' });
+}
+
+export function openSpecterCreator(options: { creatorScene?: unknown; stage?: string; edit?: StudioEdit } = {}): void {
+  if (!canOpenPro3DStudio()) return;
+  studioTarget.set({ mode: 'creator', ...options });
 }
 
 /** The model chosen in Settings > AI, as the shader generator uses it. */

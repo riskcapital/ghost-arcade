@@ -323,6 +323,11 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     return Number.isFinite(r) ? r : fallback;
   };
 
+  // Resolve exposed hair controls after applying the signal bus. The
+  // native solver needs this frame's values even when the mesh is unchanged.
+  const coat = manifest.stage.fur;
+  const fur = coat && Object.fromEntries(Object.entries(coat).map(([key, v]) =>
+    [key, typeof v === 'string' && v.startsWith('$') ? value(v.slice(1)) : v]));
   const cam = manifest.stage.camera ?? {};
   const target = (cam.target ?? [0, 0.85, 0]).map((x, i) => num(x, [0, 0.85, 0][i])) as [number, number, number];
   const orbit = n('orbit', cam.orbit ?? 0.2);
@@ -493,11 +498,13 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       ];
     };
     manifest.stage.lenses.slice(0, 7).forEach((lens, idx) => {
-      const pos: [number, number, number] = lens.position ?? [0, 0, 0];
-      const turn = Number(lens.turn ?? 0);
-      const pitch = Number(lens.pitch ?? 0);
-      const roll = Number(lens.roll ?? 0);
-      const scale = Math.max(0.15, Math.min(4, Number(lens.scale ?? 1)));
+      const pos: [number, number, number] = lens.position
+        ? [num(lens.position[0], 0), num(lens.position[1], 0), num(lens.position[2], 0)]
+        : [0, 0, 0];
+      const turn = num(lens.turn, 0);
+      const pitch = num(lens.pitch, 0);
+      const roll = num(lens.roll, 0);
+      const scale = Math.max(0.15, Math.min(4, num(lens.scale, 1)));
       const tint = lens.tint ? resolve<unknown>(lens.tint, [1, 1, 1]) : undefined;
       producers.push({
         kind: 'matter',
@@ -849,7 +856,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
         ...(al.roll !== undefined ? { roll: num(al.roll, 0) } : {}),
       })),
     } : {}),
-    ...(manifest.stage.fur ? { fur: manifest.stage.fur } : {}),
+    ...(fur ? { fur } : {}),
     ...(manifest.stage.painterlySplats ? { painterlySplats: manifest.stage.painterlySplats } : {}),
     ...(fluid ? { smoke: fluid } : {}),
     fog: (() => {

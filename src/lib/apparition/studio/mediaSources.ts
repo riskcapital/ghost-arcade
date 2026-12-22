@@ -9,6 +9,7 @@ import { project } from '../../stores/layers';
 import { model3dApparitionSourceId, model3dMeshDiagonal } from '../../renderer/model3dApparition';
 import { svgCreative3dMask, textCreative3dMask, type Creative3dMask } from '../../forge/creative3d';
 import { setMediaResolver, type ResolvedMedia } from '../scene';
+import { resolveCreatorAsset } from '../creatorAssets';
 import { setMediaShapeSampler, type MediaKind } from './mediaNodes';
 import { getApparitionSystem } from '../registry';
 import type { Layer } from '../../types';
@@ -24,6 +25,8 @@ export function findMediaLayer(source: string, kind: string): Layer | undefined 
 }
 
 function resolve(source: string, kind: string): ResolvedMedia | null {
+  const direct = resolveCreatorAsset(source, kind);
+  if (direct) return direct;
   const layer = findMediaLayer(source, kind);
   if (!layer) return null;
   if (kind === 'model') return { id: layer.id, sourceId: model3dApparitionSourceId(layer.id), diagonal: model3dMeshDiagonal(layer.id) };
