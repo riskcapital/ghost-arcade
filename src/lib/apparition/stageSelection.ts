@@ -5,12 +5,40 @@
  */
 import { writable } from 'svelte/store';
 import type { StageInstance, StagePlace } from '../forge/apparitionStage';
+import type { StageLight } from '../forge/stageLighting';
 
 /** Maps Stage layerId -> selected StageInstance.id (or null). */
 export const stageSelection = writable<Record<string, string | null>>({});
+/** Maps Stage layerId -> selected StageLight.id (or null). */
+export const stageLightSelection = writable<Record<string, string | null>>({});
+/** Which kind of Stage entity the 3D gizmo is currently driving per layer. */
+export const stageGizmoKind = writable<Record<string, 'object' | 'light'>>({});
 
 export function selectStageInstance(layerId: string, instanceId: string | null): void {
   stageSelection.update((map) => (map[layerId] === instanceId ? map : { ...map, [layerId]: instanceId }));
+  if (instanceId !== null) {
+    stageGizmoKind.update((map) => (map[layerId] === 'object' ? map : { ...map, [layerId]: 'object' }));
+  }
+}
+
+export function selectStageLight(layerId: string, lightId: string | null): void {
+  stageLightSelection.update((map) => (map[layerId] === lightId ? map : { ...map, [layerId]: lightId }));
+  stageGizmoKind.update((map) => {
+    const next = lightId !== null ? 'light' : 'object';
+    return map[layerId] === next ? map : { ...map, [layerId]: next };
+  });
+}
+
+export function resolveStageLightSelection(
+  list: readonly StageLight[],
+  preferredId: string | null | undefined,
+): StageLight | null {
+  if (!list.length) return null;
+  if (preferredId) {
+    const exact = list.find((l) => l.id === preferredId);
+    if (exact) return exact;
+  }
+  return list.find((l) => l.enabled) ?? list[0] ?? null;
 }
 
 /**

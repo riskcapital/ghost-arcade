@@ -13,6 +13,7 @@
   import { APPARITION_CATEGORY } from '../forge/apparition';
   import { requestPerfectLoopExport } from '../recording/perfectLoop';
   import StageObjects from "../apparition/StageObjects.svelte";
+  import StageLighting from "../apparition/StageLighting.svelte";
   import { gpuLineValue } from '../keyframes/gpuParamValues';
   import { onMount, onDestroy } from 'svelte';
   import { project, selectedLayer, layers, scheduleHistorySnapshot, recordDiscreteAction } from '../stores/layers';
@@ -550,7 +551,10 @@
       {/if}
     </div>
     {#if kind === 'apparition' && shaderDef.category === APPARITION_CATEGORY}<FrameInspector />{/if}
-    {#if kind === 'apparition' && content.shaderId === "apparition-stage"}<StageObjects {layerId} params={content.params} {setParam} />{/if}
+    {#if kind === 'apparition' && content.shaderId === "apparition-stage"}
+      <StageObjects {layerId} params={content.params} {setParam} />
+      <StageLighting {layerId} params={content.params} />
+    {/if}
     {#if isAudioMotionSpecter(content.shaderId)}
       <!-- Music motion: the show's smooth music runs the Specter's motion. -->
       <MusicMotionControl

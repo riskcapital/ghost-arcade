@@ -11,7 +11,24 @@
   import { svgGizmoArtworkSpot, svgGizmoCornerSpot, svgGizmoPrefs } from '../svg/svgGizmoPrefs';
   import { layerUsesPerspective } from '../utils/layerQuad';
   import { STAGE_SHADER_ID, placeUpdate, stageInstances, type StageInstance, type StagePlace } from '../forge/apparitionStage';
-  import { clampStagePlacePatch, resolveStageSelection, selectStageInstance, stageSelection } from '../apparition/stageSelection';
+  import {
+    applyLightGizmoPatch,
+    stageLightAsGizmoTransform,
+    stageLightSwatch,
+    stageLightingModeOf,
+    stageLightsOf,
+    type StageLight,
+  } from '../forge/stageLighting';
+  import {
+    clampStagePlacePatch,
+    resolveStageLightSelection,
+    resolveStageSelection,
+    selectStageInstance,
+    selectStageLight,
+    stageGizmoKind,
+    stageLightSelection,
+    stageSelection,
+  } from '../apparition/stageSelection';
   import { getShaderDef } from '../renderer/gpuShaderCatalog';
   import type { Model3DContent, SplatContent, SVGContent } from '../types';
 
@@ -52,11 +69,21 @@
   $: isStage = !!layer && hasShaderContent(layer.type) && layer.gpuLayerContent?.shaderId === STAGE_SHADER_ID;
   $: stageParams = isStage ? ((layer!.gpuLayerContent?.params ?? {}) as Record<string, unknown>) : null;
   $: stageList = isStage && stageParams ? stageInstances(stageParams) : [];
+  $: stageLightsList = isStage && stageParams && stageLightingModeOf(stageParams) !== 'specters'
+    ? stageLightsOf(stageParams)
+    : [];
+  $: activeGizmoKind = isStage && layer && $stageGizmoKind[layer.id] === 'light' && stageLightsList.length > 0
+    ? 'light'
+    : 'object';
   $: stageActive = isStage && layer ? resolveStageSelection(stageList, $stageSelection[layer.id]) : null;
+  $: stageActiveLight = isStage && layer && activeGizmoKind === 'light'
+    ? resolveStageLightSelection(stageLightsList, $stageLightSelection[layer.id])
+    : null;
+  $: isStageLight = isStage && !!stageActiveLight;
   // Splat "Enable orbit controls": an Orbit mode that turns the camera
   // around the splat (drag) and moves it in and out (wheel).
   // Apparition Stage intentionally excludes Orbit so the gizmo only ever
-  // transforms the selected Specter, never the whole Stage camera.
+  // transforms the selected Specter or Light, never the whole Stage camera.
   $: canOrbit = layer?.type === 'splat' && layer.splatContent?.cameraOrbitEnabled !== false;
   $: if (mode === 'orbit' && !canOrbit) mode = 'move';
   $: isSvg = layer?.type === 'svg';
@@ -68,11 +95,13 @@
       ? layer.model3dContent
       : layer?.type === 'svg' && layer.svgContent
         ? svgAsTransform(layer.svgContent)
-        : stageActive
-          ? stageAsTransform(stageActive.place)
-          : inkParams
-            ? inkAsTransform(inkParams)
-            : null;
+        : stageActiveLight
+          ? stageLightAsGizmoTransform(stageActiveLight)
+          : stageActive
+            ? stageAsTransform(stageActive.place)
+            : inkParams
+              ? inkAsTransform(inkParams)
+              : null;
   // A Glass & Liquid ink layer pouring over a model or logo: the gizmo
   // places that (its Move X / Height / Move Z, Tilt / Turn / Roll, Size).
   $: inkParams = layer && hasShaderContent(layer.type)
@@ -167,6 +196,12 @@
       if (updates.scaleUniform !== undefined) svg.contentScale = clampSvgScale(updates.scaleUniform);
       project.updateSVGContent(layer.id, svg);
       for (const [key, value] of Object.entries(svg)) recordAutomatable(key, value);
+      return;
+    }
+    if (isStageLight && stageActiveLight && stageParams) {
+      const updated = applyLightGizmoPatch(stageActiveLight, updates);
+      const nextLights = stageLightsOf(stageParams).map((l) => (l.id === stageActiveLight.id ? updated : l));
+      project.updateGPULayerParams(layer.id, { stageLights: nextLights });
       return;
     }
     if (isStage && stageActive && stageParams) {
@@ -394,10 +429,35 @@
     dragMoved = false;
   }
 
+  function aimLightCenter(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!layer || !stageActiveLight || !stageParams) return;
+    const nextLights = stageLightsOf(stageParams).map((l) =>
+      l.id === stageActiveLight.id ? { ...l, target: [0, 1.1, 0] as [number, number, number] } : l,
+    );
+    project.updateGPULayerParams(layer.id, { stageLights: nextLights });
+    recordDiscreteAction();
+  }
+
   function frameObject(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
     if (!layer) return;
+    if (isStageLight && stageActiveLight && stageParams) {
+      const nextLights = stageLightsOf(stageParams).map((l) =>
+        l.id === stageActiveLight.id
+          ? {
+              ...l,
+              target: [0, 1.1, 0] as [number, number, number],
+              ...(l.kind === 'spot' ? { angle: 0.45, innerAngle: 0.2 } : { roll: 0 }),
+            }
+          : l,
+      );
+      project.updateGPULayerParams(layer.id, { stageLights: nextLights });
+      recordDiscreteAction();
+      return;
+    }
     const updates = {
       scaleUniform: 1,
       rotationX: 0,
@@ -470,20 +530,37 @@
     class="object-gizmo"
     class:dragging={!!drag}
     style="left: {centerX}px; top: {centerY}px; --gizmo-scale: {displayScale};"
-    aria-label={isStage && stageActive ? `Stage transform: ${stageLabel(stageActive)}` : '3D object transform'}
+    aria-label={isStageLight && stageActiveLight
+      ? `Stage light transform: ${stageActiveLight.label}`
+      : isStage && stageActive
+        ? `Stage transform: ${stageLabel(stageActive)}`
+        : '3D object transform'}
   >
-    {#if isStage && stageList.length > 0}
-      <div class="stage-strip" role="group" aria-label="Stage object to transform">
+    {#if isStage && (stageList.length > 0 || stageLightsList.length > 0)}
+      <div class="stage-strip" role="group" aria-label="Stage object or light to transform">
         {#each stageList as inst, idx (inst.id)}
           {#if !inst.broken}
             <button
-              class:active={stageActive?.id === inst.id}
+              class:active={activeGizmoKind === 'object' && stageActive?.id === inst.id}
               class:dim={!!inst.hidden}
               on:pointerdown|stopPropagation
               on:click|stopPropagation={() => selectStageInstance(layer.id, inst.id)}
               title="Select {stageLabel(inst)} for the 3D gizmo"
             ><span class="stage-idx">{idx + 1}</span><span class="stage-name">{stageLabel(inst)}</span></button>
           {/if}
+        {/each}
+        {#if stageList.length > 0 && stageLightsList.length > 0}
+          <span class="stage-sep" aria-hidden="true"></span>
+        {/if}
+        {#each stageLightsList as light (light.id)}
+          <button
+            class="stage-light-btn"
+            class:active={activeGizmoKind === 'light' && stageActiveLight?.id === light.id}
+            class:dim={!light.enabled}
+            on:pointerdown|stopPropagation
+            on:click|stopPropagation={() => selectStageLight(layer.id, light.id)}
+            title="Transform light: {light.label} (Move position, Rotate aim, Scale {light.kind === 'spot' ? 'cone' : 'size'})"
+          ><span class="light-dot" style="background: {stageLightSwatch(light)};"></span><span class="stage-name">{light.label}</span></button>
         {/each}
       </div>
     {/if}
@@ -500,17 +577,17 @@
         class:active={mode === 'rotate'}
         on:pointerdown|stopPropagation
         on:click|stopPropagation={() => selectMode('rotate')}
-        title="Rotate object (E)"
-        aria-label="Rotate object"
-        ><span class="tool-icon" aria-hidden="true">↻</span><span>Rotate</span><kbd>E</kbd></button
+        title={isStageLight ? 'Aim light beam (E)' : 'Rotate object (E)'}
+        aria-label={isStageLight ? 'Aim light' : 'Rotate object'}
+        ><span class="tool-icon" aria-hidden="true">↻</span><span>{isStageLight ? 'Aim' : 'Rotate'}</span><kbd>E</kbd></button
       >
       <button
         class:active={mode === 'scale'}
         on:pointerdown|stopPropagation
         on:click|stopPropagation={() => selectMode('scale')}
-        title="Scale object (S)"
-        aria-label="Scale object"
-        ><span class="tool-icon" aria-hidden="true">↗</span><span>Scale</span><kbd>S</kbd></button
+        title={isStageLight ? (stageActiveLight?.kind === 'spot' ? 'Widen or narrow spot cone (S)' : 'Resize area light (S)') : 'Scale object (S)'}
+        aria-label={isStageLight ? 'Resize light beam' : 'Scale object'}
+        ><span class="tool-icon" aria-hidden="true">↗</span><span>{isStageLight ? (stageActiveLight?.kind === 'spot' ? 'Cone' : 'Size') : 'Scale'}</span><kbd>S</kbd></button
       >
       {#if canOrbit}
         <button
@@ -551,37 +628,56 @@
 
     {#if mode === 'rotate'}
       <div class="rotation-strip">
-        <span class="rotation-hint">Drag a ring, or step:</span>
-        <button
-          on:pointerdown|stopPropagation
-          on:click={(event) => stepRotation(event, 'x', 90)}
-          title="Rotate 90° on X"
-        >
-          X&nbsp;+90°
-        </button>
-        <button
-          on:pointerdown|stopPropagation
-          on:click={(event) => stepRotation(event, 'y', 90)}
-          title="Rotate 90° on Y"
-        >
-          Y&nbsp;+90°
-        </button>
-        <button
-          on:pointerdown|stopPropagation
-          on:click={(event) => stepRotation(event, 'z', 90)}
-          title="Rotate 90° on Z"
-        >
-          Z&nbsp;+90°
-        </button>
-        {#if !isSvg}
-        <button
-          class="flip-upright"
-          on:pointerdown|stopPropagation
-          on:click={(event) => stepRotation(event, 'x', 180)}
-          title="Flip an upside-down scan 180° on X"
-        >
-          Flip Upright
-        </button>
+        {#if isStageLight}
+          <span class="rotation-hint">Drag rings to aim:</span>
+          <button on:pointerdown|stopPropagation on:click={aimLightCenter} title="Aim this light at Stage center">Aim Center</button>
+          <button on:pointerdown|stopPropagation on:click={(event) => stepRotation(event, 'y', 30)} title="Pan beam +30°">Pan +30°</button>
+          <button on:pointerdown|stopPropagation on:click={(event) => stepRotation(event, 'x', -15)} title="Tilt beam down 15°">Tilt −15°</button>
+        {:else}
+          <span class="rotation-hint">Drag a ring, or step:</span>
+          <button
+            on:pointerdown|stopPropagation
+            on:click={(event) => stepRotation(event, 'x', 90)}
+            title="Rotate 90° on X"
+          >
+            X&nbsp;+90°
+          </button>
+          <button
+            on:pointerdown|stopPropagation
+            on:click={(event) => stepRotation(event, 'y', 90)}
+            title="Rotate 90° on Y"
+          >
+            Y&nbsp;+90°
+          </button>
+          <button
+            on:pointerdown|stopPropagation
+            on:click={(event) => stepRotation(event, 'z', 90)}
+            title="Rotate 90° on Z"
+          >
+            Z&nbsp;+90°
+          </button>
+          {#if !isSvg}
+          <button
+            class="flip-upright"
+            on:pointerdown|stopPropagation
+            on:click={(event) => stepRotation(event, 'x', 180)}
+            title="Flip an upside-down scan 180° on X"
+          >
+            Flip Upright
+          </button>
+          {/if}
+        {/if}
+      </div>
+    {:else if mode === 'scale' && isStageLight && stageActiveLight}
+      <div class="rotation-strip">
+        {#if stageActiveLight.kind === 'spot'}
+          <span class="rotation-hint">Spot cone: {Math.round(((stageActiveLight.angle ?? 0.45) * 2 * 180) / Math.PI)}° · Drag to widen/narrow</span>
+        {:else if stageActiveLight.kind === 'disc'}
+          <span class="rotation-hint">Radius: {(stageActiveLight.radius ?? 0.85).toFixed(2)} m · Drag to resize</span>
+        {:else if stageActiveLight.kind === 'tube'}
+          <span class="rotation-hint">Length: {(stageActiveLight.width ?? 3.0).toFixed(2)} m · Drag to resize</span>
+        {:else}
+          <span class="rotation-hint">Size: {(stageActiveLight.width ?? 2.0).toFixed(2)} × {(stageActiveLight.height ?? 1.6).toFixed(2)} m · Drag to resize</span>
         {/if}
       </div>
     {/if}
@@ -748,6 +844,21 @@
   .stage-name {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .stage-sep {
+    width: 1px;
+    align-self: stretch;
+    margin: 3px 3px;
+    background: var(--ga-line-2);
+  }
+
+  .light-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+    box-shadow: 0 0 6px currentColor;
   }
 
   .mode-strip {

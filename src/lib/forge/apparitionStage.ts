@@ -29,6 +29,14 @@ import { loomParams } from './cathedralLoom';
 import { orreryParams } from './chronoOrrery';
 import { floraParams } from './obsidianFlora';
 import { tectonicParams } from './fractureEngine';
+import {
+  MAX_STAGE_AREAS,
+  MAX_STAGE_SPOTS,
+  stageAtmosphereOf,
+  stageEnvironmentOf,
+  stageLightingModeOf,
+  stageLightsOf,
+} from './stageLighting';
 
 export const STAGE_SHADER_ID = 'apparition-stage';
 export const STAGE_SLOTS = 4;
@@ -421,7 +429,22 @@ export function stageParams(
 ): Scene {
   const p = values ?? {};
   const systems = stageSystems(p, draft?.id);
+  const lightingMode = stageLightingModeOf(p);
+  const storedStageLights = stageLightsOf(p);
+  const stageSoloLight =
+    typeof p.stageLightSolo === 'string' && storedStageLights.some((l) => l.id === p.stageLightSolo)
+      ? p.stageLightSolo
+      : null;
+  const activeStageLights =
+    lightingMode === 'specters'
+      ? []
+      : storedStageLights.filter((l) => (stageSoloLight ? l.id === stageSoloLight : l.enabled));
+  const includeSpecterLights = lightingMode !== 'stage';
+  const stageEnv = stageEnvironmentOf(p);
+  const stageAtmos = stageAtmosphereOf(p);
+
   const lights: Record<string, any>[] = [];
+  const areaLights: Record<string, any>[] = [];
   const producers: Record<string, any>[] = [];
   let first: Record<string, any> | null = null;
   const cores = new Map<string, number>();
@@ -446,6 +469,58 @@ export function stageParams(
   const toLocal = ownerPlace ? invert(fromPlace(ownerPlace)) : IDENT;
   const local = (v: Vec3): Vec3 => point(toLocal, v);
   const ownerScale = ownerPlace?.scale ?? 1;
+
+  // Stage-owned lights come first (transforming world -> volume-local frame)
+  // so every Specter in the Stage is lit by one cohesive cinematography rig.
+  for (const l of activeStageLights) {
+    if (l.kind === 'spot') {
+      if (lights.length >= MAX_STAGE_SPOTS) continue;
+      lights.push({
+        position: local(l.position),
+        target: local(l.target),
+        intensity: l.intensity,
+        ...(l.kelvin !== undefined ? { kelvin: l.kelvin } : {}),
+        ...(l.gel && l.gel !== 'none' ? { gel: l.gel } : {}),
+        ...(l.color ? { color: l.color } : {}),
+        angle: l.angle ?? 0.45,
+        innerAngle: l.innerAngle ?? 0.2,
+        softness: l.softness ?? 1.4,
+        shadow: l.shadow !== false,
+        ...(l.iesProfile && l.iesProfile !== 'uniform' ? { iesProfile: l.iesProfile } : {}),
+        ...(l.frost ? { frost: l.frost } : {}),
+        ...(l.iris !== undefined && l.iris < 0.999 ? { iris: l.iris } : {}),
+        ...(l.barnDoors?.some((b) => b > 0) ? { barnDoors: l.barnDoors } : {}),
+        ...(l.procGobo
+          ? {
+              procGobo: l.procGobo,
+              goboScale: l.goboScale ?? 1,
+              goboSpeed: l.goboSpeed ?? 0.35,
+              goboBlur: l.goboBlur ?? 0,
+              goboAmount: l.goboAmount ?? 0.85,
+            }
+          : {}),
+      });
+    } else {
+      if (areaLights.length >= MAX_STAGE_AREAS) continue;
+      areaLights.push({
+        kind: l.kind,
+        position: local(l.position),
+        target: local(l.target),
+        roll: l.roll ?? 0,
+        ...(l.width !== undefined ? { width: l.width / ownerScale } : {}),
+        ...(l.height !== undefined ? { height: l.height / ownerScale } : {}),
+        ...(l.radius !== undefined ? { radius: l.radius / ownerScale } : {}),
+        intensity: l.intensity,
+        ...(l.kelvin !== undefined ? { kelvin: l.kelvin } : {}),
+        ...(l.gel && l.gel !== 'none' ? { gel: l.gel } : {}),
+        ...(l.color ? { color: l.color } : {}),
+        twoSided: l.twoSided ?? l.kind === 'tube',
+        softFalloff: l.softFalloff ?? 0.3,
+        visible: l.visible ?? 0,
+      });
+    }
+  }
+
   for (const { s, scene, own } of entries) {
     first ??= scene;
     const m = compose(toLocal, fromPlace(s.place));
@@ -456,9 +531,24 @@ export function stageParams(
       scale: m.s,
       matrix: matrix4(m),
     };
-    const hero = lights.length;
-    for (const l of (scene.lights as Record<string, any>[]) ?? []) {
-      lights.push({ ...l, position: point(m, l.position), target: point(m, l.target ?? [0, 1, 0]) });
+    // When Stage Rig mode owns lighting, point heroLight past MAX_LIGHTS so a
+    // built-in Specter's internal lamp never hijacks Stage Light #0.
+    const hero = includeSpecterLights ? lights.length : 99;
+    if (includeSpecterLights) {
+      for (const l of (scene.lights as Record<string, any>[]) ?? []) {
+        lights.push({ ...l, position: point(m, l.position), target: point(m, l.target ?? [0, 1, 0]) });
+      }
+      for (const a of (scene.areaLights as Record<string, any>[]) ?? []) {
+        if (areaLights.length >= MAX_STAGE_AREAS) break;
+        areaLights.push({
+          ...a,
+          position: point(m, a.position ?? [0, 3, 2]),
+          target: point(m, a.target ?? [0, 1, 0]),
+          ...(typeof a.width === 'number' ? { width: a.width * m.s } : {}),
+          ...(typeof a.height === 'number' ? { height: a.height * m.s } : {}),
+          ...(typeof a.radius === 'number' ? { radius: a.radius * m.s } : {}),
+        });
+      }
     }
     for (const q of own) {
       if (q.kind === 'matter') {
@@ -494,7 +584,39 @@ export function stageParams(
     exposure: num(p.exposure, 1, 0.1, 3),
     bloom: num(p.bloom, 0.04, 0, 0.6),
     ...apparitionOptics(p),
+    ...(stageAtmos.halation !== undefined ? { halation: stageAtmos.halation } : {}),
+    ...(stageAtmos.starburst !== undefined ? { starburst: stageAtmos.starburst } : {}),
+    ...(stageAtmos.streak !== undefined ? { streak: stageAtmos.streak } : {}),
     reactiveGlass: entries.some(({ scene }) => scene.optics?.reactiveGlass === true),
+  };
+  const environment =
+    stageEnv.mode === 'physical-sky'
+      ? {
+          kind: 'physical-sky',
+          sunElevationDeg: stageEnv.sunElevationDeg ?? 18,
+          sunAzimuthDeg: stageEnv.sunAzimuthDeg ?? -35,
+          turbidity: stageEnv.turbidity ?? 2.8,
+          ozone: stageEnv.ozone ?? 1.2,
+          cloudCover: stageEnv.cloudCover ?? 0.25,
+          eclipse: stageEnv.eclipse ?? 0,
+          intensity: stageEnv.intensity ?? 1.0,
+        }
+      : stageEnv.mode === 'ibl'
+        ? {
+            preset: stageEnv.preset ?? 'studio-softbox',
+            intensity: stageEnv.intensity ?? 1.0,
+            rotation: stageEnv.rotation ?? 0,
+            ...(stageEnv.tint ? { tint: stageEnv.tint } : {}),
+          }
+        : (f.environment ?? { kind: 'studio', sun: [1.12, 0.35, 40, 6] });
+  const fog = {
+    ...(f.fog ?? { density: 0.01 }),
+    ...(stageAtmos.fogDensity !== undefined ? { density: stageAtmos.fogDensity } : {}),
+    ...(stageAtmos.fogHeightFalloff !== undefined ? { heightFalloff: stageAtmos.fogHeightFalloff } : {}),
+    ...(stageAtmos.fogAnisotropy !== undefined ? { anisotropy: stageAtmos.fogAnisotropy } : {}),
+    ...(stageAtmos.fogNoise !== undefined ? { noise: stageAtmos.fogNoise } : {}),
+    ...(stageAtmos.fogAlbedo ? { albedo: stageAtmos.fogAlbedo } : {}),
+    ...(stageAtmos.mist !== undefined ? { mist: stageAtmos.mist } : {}),
   };
   const target: Vec3 = [0, 1, 0];
   const orbit = num(p.orbit, 0.25);
@@ -557,10 +679,11 @@ export function stageParams(
           lookAtLight: rig === 'look' ? 0 : -1,
         },
       },
-      environment: f.environment ?? { kind: 'studio', sun: [1.12, 0.35, 40, 6] },
-      lights: lights.slice(0, 16),
+      environment,
+      lights: lights.slice(0, MAX_STAGE_SPOTS),
+      ...(areaLights.length > 0 ? { areaLights: areaLights.slice(0, MAX_STAGE_AREAS) } : {}),
       ...(smoke ? { smoke } : {}),
-      fog: f.fog ?? { density: 0.01 },
+      fog,
       optics,
       finish: apparitionFinish(p),
       producers,
