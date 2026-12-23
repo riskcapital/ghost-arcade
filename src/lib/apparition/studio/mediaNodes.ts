@@ -67,9 +67,9 @@ export const MEDIA_NODES: NodeDef[] = [
       return `const media_pts_${c.id} = array<vec2f, ${pts.length}>(${pts.map(([x, y]) => `vec2f(${x.toFixed(3)}, ${y.toFixed(3)})`).join(',')});\n`;
     },
     block: (c) => `let mp = media_pts_${c.id}[index % ${SHAPE_POINTS}u];
-    b.center = vec3f(${c.n('x')}, ${c.n('y')}, ${c.n('z')}) + rotY(vec3f(mp.x, mp.y, 0.0) * ${c.n('scale')}, ${c.n('turn')} + u.time * ${c.n('spin')});
+    b.center = vec3f(${c.n('x')}, ${c.n('y')}, ${c.n('z')}) + rotY(vec3f(mp.x, mp.y, 0.0) * ${c.n('scale')}, ${c.n('turn')} + loopSpin(${c.n('spin')}));
     b.size = vec3f(0.026, 0.026, ${c.n('depth')}) * ${c.n('scale')};
-    b.rotation = vec3f(0.0, ${c.n('turn')} + u.time * ${c.n('spin')}, 0.0);`,
+    b.rotation = vec3f(0.0, ${c.n('turn')} + loopSpin(${c.n('spin')}), 0.0);`,
     fieldPart: (c) => ({ start: { shape: String(c.v('kind')) === 'text' ? 'text' : 'ball', size: Number(c.v('scale')), center: [Number(c.v('x')), Number(c.v('y')), Number(c.v('z'))], jitter: 0.02, text: String(c.v('kind')) === 'text' ? String(c.v('text')).slice(0, 40) : String(c.v('source')).slice(0, 40) } }),
   },
 ];

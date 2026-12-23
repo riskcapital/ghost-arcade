@@ -675,7 +675,13 @@ export const NON_LOOP_SAFE_PARTICLE_FORCES = new Set(['flock', 'fluid', 'gravity
 
 export function isCreatorItemLoopSafe(item: CreatorItem): boolean {
   if (NON_LOOP_SAFE_ITEM_KINDS.has(item.kind)) return false;
-  if (item.kind === 'particles' && item.engine === 'field' && NON_LOOP_SAFE_PARTICLE_FORCES.has(item.forceMode ?? 'flow')) {
+  if (item.kind === 'particles') {
+    if (item.engine === 'swarm') return false;
+    if (item.engine === 'field' && NON_LOOP_SAFE_PARTICLE_FORCES.has(item.forceMode ?? 'flow')) {
+      return false;
+    }
+  }
+  if (item.kind === 'world' && !item.worldKind.startsWith('v3:')) {
     return false;
   }
   return true;
@@ -699,13 +705,27 @@ export function enforcePerfectLoopScene(scene: CreatorScene, loopDuration = scen
     if (NON_LOOP_SAFE_ITEM_KINDS.has(it.kind)) {
       if (it.enabled) adjusted.push(`Disabled ${it.label} (stateful sim)`);
       items.push({ ...it, enabled: false } as CreatorItem);
+    } else if (it.kind === 'particles' && it.engine === 'swarm') {
+      adjusted.push(`Switched ${it.label} to Loop-Safe Particle Field`);
+      items.push({ ...it, engine: 'field', forceMode: 'flow' });
     } else if (it.kind === 'particles' && it.engine === 'field' && NON_LOOP_SAFE_PARTICLE_FORCES.has(it.forceMode ?? 'flow')) {
       adjusted.push(`Switched ${it.label} to Loop-Safe Curl Flow`);
       items.push({ ...it, forceMode: 'flow' });
+    } else if (it.kind === 'world' && !it.worldKind.startsWith('v3:')) {
+      if (it.enabled) adjusted.push(`Disabled ${it.label} (non-loop world)`);
+      items.push({ ...it, enabled: false });
+    } else if (it.kind === 'surface' && (it.spin ?? 0) !== 0) {
+      adjusted.push(`Zeroed spin on ${it.label}`);
+      items.push({ ...it, spin: 0 });
+    } else if (it.kind === 'media' && it.mediaKind !== 'text' && (it.spin ?? 0) !== 0) {
+      adjusted.push(`Zeroed spin on ${it.label}`);
+      items.push({ ...it, spin: 0 });
     } else {
       items.push(it);
     }
   }
+  const worldMode = scene.world?.mode && scene.world.mode !== 'none' && !scene.world.mode.startsWith('v3:') ? 'none' : scene.world?.mode;
+  if (worldMode !== scene.world?.mode) adjusted.push('Cleared non-loop Background World');
   const postFx = scene.optics.postFx === 'feedback' ? 'none' : scene.optics.postFx;
   if (scene.optics.postFx === 'feedback') adjusted.push('Removed Feedback Trails');
   const artMedium = isCreatorArtMediumLoopSafe(scene.artMedium) ? scene.artMedium : 'none';
@@ -718,6 +738,7 @@ export function enforcePerfectLoopScene(scene: CreatorScene, loopDuration = scen
       perfectLoop: true,
       loopDuration,
       items,
+      ...(scene.world ? { world: { ...scene.world, mode: worldMode ?? 'none' } } : {}),
       artMedium,
       camera: {
         ...scene.camera,
@@ -1691,7 +1712,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
                 mode: scene.optics.postFx === 'kaleido' ? '1' : scene.optics.postFx === 'prism-warp' ? '2' : '0',
                 amount: 0.45,
                 scale: 1.2,
-                speed: 0.45,
+                speed: scene.perfectLoop ? 0 : 0.45,
                 segments: 6,
                 mix: scene.optics.postFxMix ?? 0.65,
               });
@@ -2258,7 +2279,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       scaleX: surf.sizeX * surf.scale,
       scaleY: surf.sizeY * surf.scale,
       scaleZ: surf.sizeZ * surf.scale,
-      spin: surf.spin,
+      spin: scene.perfectLoop ? 0 : surf.spin,
       albedo: surf.color,
       metallic: isFabric ? 0.02 : surf.metallic,
       roughness: isFabric ? 0.85 : surf.roughness,
@@ -2283,7 +2304,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       z: m.position[2],
       scale: m.scale,
       turn: Number(((m.turn * Math.PI) / 180).toFixed(4)),
-      spin: m.spin,
+      spin: scene.perfectLoop && m.mediaKind !== 'text' ? 0 : m.spin,
     });
     applyPublishedPins(mNode, m.label, m.published, {
       posX: 'x',
@@ -2472,7 +2493,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
             mode: scene.optics.postFx === 'kaleido' ? '1' : scene.optics.postFx === 'prism-warp' ? '2' : '0',
             amount: 0.45,
             scale: 1.2,
-            speed: 0.45,
+            speed: scene.perfectLoop ? 0 : 0.45,
             segments: 6,
             mix: scene.optics.postFxMix ?? 0.65,
           });
@@ -2604,7 +2625,7 @@ export function randomizeCreatorScene(
       const x = count === 2 ? (i === 0 ? -0.9 : 0.9) : (i - (count - 1) * 0.5) * 0.95;
       items.push(makeRandLens([Number(x.toFixed(2)), range(-0.35, 0.45), i === 0 ? range(0.1, 0.55) : range(-0.65, 0.55)]));
     }
-    if (rand() < 0.55) items.push(createParticlesItem({ engine: 'swarm', color: palette.particle, count: 120000, spread: 3.8, flow: range(0.25, 0.65) }));
+    if (rand() < 0.55) items.push(createParticlesItem({ engine: loopOnly ? 'field' : 'swarm', forceMode: 'flow', color: palette.particle, count: 120000, spread: 3.8, flow: range(0.25, 0.65) }));
   } else if (options.style === 'prism-lab') {
     const l1 = makeRandLens([0, 0.05, 0.45], pick(['prism', 'eye', 'toric'] as const));
     items.push(l1);

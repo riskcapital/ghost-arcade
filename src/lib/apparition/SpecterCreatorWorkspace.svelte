@@ -979,7 +979,8 @@
         return;
       }
       const label = graphWithControls.label;
-      statusMsg = `Saved "${label}" (${compiled.bundle?.manifest.controls.length ?? 0} live controls)`;
+      const loopTag = compiled.bundle?.manifest.loop === 'exact' ? ' · Exact Perfect Loop' : '';
+      statusMsg = `Saved "${label}"${loopTag} (${compiled.bundle?.manifest.controls.length ?? 0} live controls)`;
       if (dest === 'stage' && onAddToStage) {
         onAddToStage(`apparition:${savedId}`, label);
       } else if (dest === 'layer') {
@@ -1273,7 +1274,7 @@
         </div>
         <div class="chip-grid">
           <button class="add-chip" onclick={() => addParticles('field')}>+ 4M Particle Field</button>
-          <button class="add-chip" onclick={() => addParticles('swarm')}>+ Dust Swarm</button>
+          <button class="add-chip" disabled={!!scene.perfectLoop} title={scene.perfectLoop ? 'Disabled in Perfect Loop Mode (stateful boids swarm)' : 'Add GPU Dust Swarm'} onclick={() => addParticles('swarm')}>+ Dust Swarm</button>
           <button class="add-chip" onclick={addSdf}>+ Boolean SDF</button>
           <button class="add-chip" disabled={!!scene.perfectLoop} title={scene.perfectLoop ? 'Disabled in Perfect Loop Mode (stateful sim)' : 'Add Zero-G Goo'} onclick={addGoo}>+ Zero-G Goo</button>
           <button class="add-chip" disabled={!!scene.perfectLoop} title={scene.perfectLoop ? 'Disabled in Perfect Loop Mode (stateful sim)' : 'Add draped XPBD Velvet/Silk Cloth'} onclick={addCloth}>+ XPBD Cloth</button>
@@ -1984,7 +1985,7 @@
                 <span>World / Flagship Generator</span>
                 <select class="c-select" value={w.worldKind} onchange={(e) => patchItem(w.id, { worldKind: e.currentTarget.value })}>
                   {#each CREATOR_WORLD_OPTIONS as opt (opt.value)}
-                    <option value={opt.value}>{opt.label}</option>
+                    <option value={opt.value} disabled={!!scene.perfectLoop && !opt.value.startsWith('v3:')}>{opt.label}{scene.perfectLoop && !opt.value.startsWith('v3:') ? ' (non-loop)' : ''}</option>
                   {/each}
                 </select>
               </label>

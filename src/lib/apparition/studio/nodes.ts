@@ -275,7 +275,7 @@ const forms: NodeDef[] = [
     inputs: [], outputs: [{ key: 'out', label: 'Coils', type: 'strands' }],
     params: [int('count', 'Coils', 1, 400, 6), num('turns', 'Turns', 0.1, 12, 3), num('radiusM', 'Radius (m)', 0.02, 2, 0.5), num('height', 'Height (m)', 0.1, 3, 1.6), num('radius', 'Thickness (mm)', 0.2, 40, 6, 0.1), DETAIL, LANES],
     shape: stripShape,
-    strand: (c) => `let a = t * ${c.n('turns')} * TAU + f32(strip) * TAU / max(f32(u.stripCount), 1.0) + u.phase * 0.2;
+    strand: (c) => `let a = t * ${c.n('turns')} * TAU + f32(strip) * TAU / max(f32(u.stripCount), 1.0) + loopSpin(0.2);
     s.root = vec3f(${c.n('radiusM')}, 0.1, 0.0);
     s.p = vec3f(cos(a) * ${c.n('radiusM')}, 0.1 + t * ${c.n('height')}, sin(a) * ${c.n('radiusM')});
     s.dir = vec3f(0.0, 1.0, 0.0);
@@ -288,7 +288,7 @@ const forms: NodeDef[] = [
     params: [int('count', 'Orbs', 1, 400, 24), num('orbit', 'Orbit (m)', 0, 3, 1.1), num('size', 'Size (m)', 0.005, 0.5, 0.06, 0.005), num('speed', 'Speed', -3, 3, 0.4), select('detail', 'Detail', [['24', 'Light'], ['48', 'Fine']], '24'), select('lanes', 'Sides', [['12', '12'], ['18', '18']], '12')],
     shape: stripShape,
     strand: (c) => `let k = f32(strip);
-    let a = k * 2.39996323 + u.phase * ${c.n('speed')};
+    let a = k * 2.39996323 + loopSpin(${c.n('speed')});
     let y = 0.9 + (hashU(strip + 17u) - 0.5) * 0.9;
     s.root = vec3f(cos(a) * ${c.n('orbit')}, y, sin(a) * ${c.n('orbit')});
     let h = t * 2.0 - 1.0;
@@ -327,11 +327,11 @@ const forms: NodeDef[] = [
     params: [int('count', 'Shards', 1, 100_000, 200), num('radiusM', 'Radius (m)', 0.1, 4, 1.1), num('spreadY', 'Height spread (m)', 0, 3, 1), num('size', 'Size (m)', 0.005, 0.6, 0.07, 0.005), num('speed', 'Speed', -3, 3, 0.2)],
     shape: (c) => ({ kind: 'blocks', maxStrips: Number(c.v('count')), steps: 1, lanes: 1 }),
     block: (c) => `let k = f32(index);
-    let a = k * 2.39996323 + u.phase * ${c.n('speed')} * (0.6 + hashU(index));
+    let a = k * 2.39996323 + loopSpin(${c.n('speed')} * (0.6 + hashU(index)));
     let r = ${c.n('radiusM')} * (0.85 + 0.3 * hashU(index + 11u));
     b.center = vec3f(cos(a) * r, 0.9 + (hashU(index + 5u) - 0.5) * ${c.n('spreadY')}, sin(a) * r);
     b.size = vec3f(1.0, 1.0, 0.07) * ${c.n('size')} * (0.6 + 0.8 * hashU(index + 2u));
-    b.rotation = vec3f(u.phase * 0.6 + k, a + 1.2, k * 0.37);
+    b.rotation = vec3f(loopSpin(0.6) + k, a + 1.2, k * 0.37);
     b.root = b.center;`,
   },
   {
@@ -355,10 +355,10 @@ const forms: NodeDef[] = [
       const head = `let cols = ${cols}u;
     let ring = 0.42 * ${c.n('spacing')};
     let period = ${rings}.0 * ring;
-    let clock = u.phase * 0.6 * ${c.n('speed')};
+    let clock = loopSpin(0.6 * ${c.n('speed')});
     let beat = (u.strain + u.audio.y * 0.38 + kick() * 0.24) * ${c.n('pulse')};
     let fold = ${c.n('fold')};
-    let stride = u.phase * ${c.n('travel')};
+    let stride = select(u.phase * ${c.n('travel')}, loopCount(${c.n('travel')} / max(period, 1e-4)) * period, loopOn());
     let scroll = stride - floor(stride / period) * period;
     let p = f32(index / cols);
     let depth = p * ring - scroll;
@@ -449,7 +449,7 @@ const forms: NodeDef[] = [
     strand: (c) => `let k = f32(strip);
     let n = max(f32(u.stripCount), 1.0);
     let f = k / n;
-    let ang = t * TAU + u.phase * ${c.n('spin')} * 0.25 + f * TAU * 0.15;
+    let ang = t * TAU + loopSpin(${c.n('spin')} * 0.25) + f * TAU * 0.15;
     let pf = ${Math.round(Number(c.v('p'))).toFixed(1)};
     let qf = ${Math.round(Number(c.v('q'))).toFixed(1)};
     let braidA = f * TAU + ang * 2.0;
@@ -503,7 +503,7 @@ const forms: NodeDef[] = [
       return `let h1 = hashU(strip * 3u + 11u);
     let h2 = hashU(strip * 3u + 29u);
     let h3 = hashU(strip * 3u + 53u);
-    let drift = u.phase * 0.08;
+    let drift = loopSpin(0.08);
     let dtStep = ${c.n('stepSize')};
     let targetStep = 16u + u32(clamp(t, 0.0, 1.0) * 31.0);
     var q = ${cfg.init};
@@ -515,7 +515,7 @@ const forms: NodeDef[] = [
     }
     let centered = ${cfg.map};
     s.root = ${HUB};
-    s.p = s.root + rotY(centered * ${c.n('scale')}, u.phase * ${c.n('spin')});
+    s.p = s.root + rotY(centered * ${c.n('scale')}, loopSpin(${c.n('spin')}));
     s.dir = normalize(s.p - s.root + vec3f(1e-4, 0.0, 0.0));
     s.radius = ${c.n('radius')} * 0.001 * (0.4 + 0.6 * sin(PI * clamp(t, 0.02, 0.98)));
     s.flat = ${c.n('flat')};`;
@@ -535,9 +535,9 @@ const forms: NodeDef[] = [
     block: (c) => {
       const layout = String(c.v('layout'));
       const body = layout === 'spiral'
-        ? `let a = k * 2.39996323 + u.phase * 0.08;
+        ? `let a = k * 2.39996323 + loopSpin(0.08);
     let r = sqrt(f) * ${c.n('radiusM')};
-    let h = ${c.n('height')} * (0.25 + 0.85 * (1.0 - f) + 0.25 * sin(u.phase * 1.4 - r * 3.0) * ${c.n('wave')});
+    let h = ${c.n('height')} * (0.25 + 0.85 * (1.0 - f) + 0.25 * sin(loopSpin(1.4) - r * 3.0) * ${c.n('wave')});
     b.center = vec3f(cos(a) * r, h * 0.5, sin(a) * r);
     b.size = vec3f(${c.n('thickness')}, max(0.06, h), ${c.n('thickness')} * 1.35);
     b.rotation = vec3f(0.0, -a + ${c.n('twist')} * f, 0.0);`
@@ -545,24 +545,24 @@ const forms: NodeDef[] = [
           ? `let rings = 6.0;
     let ringIdx = floor(f * rings);
     let inRing = fract(f * rings);
-    let a = inRing * TAU + ringIdx * 0.35 + u.phase * 0.06;
+    let a = inRing * TAU + ringIdx * 0.35 + loopSpin(0.06);
     let r = (0.3 + ringIdx / rings) * ${c.n('radiusM')};
-    let h = ${c.n('height')} * (1.0 - ringIdx / (rings + 1.0)) + sin(a * 3.0 + u.phase * 1.6) * 0.22 * ${c.n('wave')};
+    let h = ${c.n('height')} * (1.0 - ringIdx / (rings + 1.0)) + sin(a * 3.0 + loopSpin(1.6)) * 0.22 * ${c.n('wave')};
     b.center = vec3f(cos(a) * r, max(0.05, h) * 0.5, sin(a) * r);
     b.size = vec3f(${c.n('thickness')} * 1.8, max(0.08, h), ${c.n('thickness')} * 0.7);
     b.rotation = vec3f(0.0, -a + PI * 0.5, ${c.n('twist')} * 0.15);`
           : layout === 'ring'
-            ? `let a = f * TAU + u.phase * 0.1;
+            ? `let a = f * TAU + loopSpin(0.1);
     let r = ${c.n('radiusM')};
-    let lift = sin(a * 4.0 - u.phase * 1.8) * ${c.n('wave')} * 0.38;
+    let lift = sin(a * 4.0 - loopSpin(1.8)) * ${c.n('wave')} * 0.38;
     b.center = vec3f(cos(a) * r, 0.95 + lift, sin(a) * r);
     b.size = vec3f(${c.n('thickness')}, ${c.n('height')} * (0.45 + 0.55 * hashU(index + 5u)), ${c.n('thickness')} * 2.4);
-    b.rotation = vec3f(lift * 0.9, -a, ${c.n('twist')} * sin(a * 2.0 + u.phase * 0.6));`
+    b.rotation = vec3f(lift * 0.9, -a, ${c.n('twist')} * sin(a * 2.0 + loopSpin(0.6)));`
             : layout === 'cathedral'
               ? `let side = select(-1.0, 1.0, index % 2u == 0u);
     let bay = f32(index / 2u) / max(n * 0.5, 1.0);
     let z = (bay - 0.5) * ${c.n('radiusM')} * 2.4;
-    let lean = 0.22 + 0.18 * sin(bay * PI * 2.0 - u.phase * 1.2) * ${c.n('wave')};
+    let lean = 0.22 + 0.18 * sin(bay * PI * 2.0 - loopSpin(1.2)) * ${c.n('wave')};
     let h = ${c.n('height')} * (0.7 + 0.4 * sin(bay * PI));
     b.center = vec3f(side * (${c.n('radiusM')} * 0.52 - lean * 0.25), h * 0.52, z);
     b.size = vec3f(${c.n('thickness')}, h, ${c.n('thickness')} * 1.6);
@@ -570,7 +570,7 @@ const forms: NodeDef[] = [
               : `let a = f * TAU;
     let tier = 0.45 + 0.55 * fract(k * 0.6180339);
     let r = ${c.n('radiusM')} * tier;
-    let h = ${c.n('height')} * (0.4 + 0.7 * (1.0 - tier) + 0.35 * sin(a * 3.0 - u.phase * 1.5) * ${c.n('wave')});
+    let h = ${c.n('height')} * (0.4 + 0.7 * (1.0 - tier) + 0.35 * sin(a * 3.0 - loopSpin(1.5)) * ${c.n('wave')});
     b.center = vec3f(cos(a) * r, max(0.05, h) * 0.5, sin(a) * r);
     b.size = vec3f(${c.n('thickness')}, max(0.08, h), ${c.n('thickness')} * 0.65);
     b.rotation = vec3f(0.0, -a + ${c.n('twist')} * tier, 0.0);`;
@@ -625,24 +625,26 @@ const forms: NodeDef[] = [
           return `let rel = v - ${HUB};
     let folds = ${Math.max(2, Math.round(Number(c.v('folds')))).toFixed(1)};
     let sector = TAU / folds;
-    let ang = atan2(rel.z, rel.x) + u.phase * ${c.n('speed')} * 0.3;
+    let ang = atan2(rel.z, rel.x) + loopSpin(${c.n('speed')} * 0.3);
     let wrapped = ang - sector * floor(ang / sector);
     let folded = abs(wrapped - sector * 0.5);
     let rad = length(rel.xz);
     let q = vec3f(cos(folded) * rad, rel.y, sin(folded) * rad) + ${HUB};
     return ${fn}(q);`;
         case 'curl':
-          return `let q = v + curl3(v * ${c.n('scale')} + vec3f(0.0, u.phase * ${c.n('speed')}, 0.0)) * ${c.n('amount')} * 0.35;
+          return `let sw = loopSpin(${c.n('speed')});
+    let driftV = select(vec3f(0.0, u.phase * ${c.n('speed')}, 0.0), vec3f(cos(sw), sin(sw), 0.0), loopOn());
+    let q = v + curl3(v * ${c.n('scale')} + driftV) * ${c.n('amount')} * 0.35;
     return ${fn}(q);`;
         case 'ripple':
-          return `return ${fn}(v) + sin(length(v - ${HUB}) * ${c.n('scale')} * 6.0 - u.phase * ${c.n('speed')} * 3.0) * ${c.n('amount')} * 0.14;`;
+          return `return ${fn}(v) + sin(length(v - ${HUB}) * ${c.n('scale')} * 6.0 - loopSpin(${c.n('speed')} * 3.0)) * ${c.n('amount')} * 0.14;`;
         case 'mirror':
           return `let rel = v - ${HUB};
     let q = vec3f(abs(rel.x), rel.y, abs(rel.z)) + ${HUB};
     return ${fn}(q);`;
         default:
           return `let rel = v - ${HUB};
-    let q = rotY(rel, ${c.n('amount')} * rel.y + u.phase * ${c.n('speed')}) + ${HUB};
+    let q = rotY(rel, ${c.n('amount')} * rel.y + loopSpin(${c.n('speed')})) + ${HUB};
     return ${fn}(q);`;
       }
     },
@@ -772,22 +774,26 @@ const deformers: NodeDef[] = [
     type: 'curl', label: 'Curl Noise Flow', family: 'deform',
     description: 'Organic, swirling flow that grows toward the tips.',
     inputs: GEO_IN, outputs: GEO_OUT, params: [num('amount', 'Amount (m)', 0, 1, 0.08), num('scale', 'Scale', 0.1, 10, 1.6), num('speed', 'Speed', 0, 3, 0.2)],
-    strand: (c) => `s.p += curl3(s.p * ${c.n('scale')} + vec3f(0.0, u.phase * ${c.n('speed')}, 0.0)) * ${c.n('amount')} * t;`,
-    block: (c) => `b.center += curl3(b.center * ${c.n('scale')} + vec3f(0.0, u.phase * ${c.n('speed')}, 0.0)) * ${c.n('amount')};`,
+    strand: (c) => `let cPh = loopSpin(${c.n('speed')});
+    let cDrift = select(vec3f(0.0, u.phase * ${c.n('speed')}, 0.0), vec3f(cos(cPh), sin(cPh), 0.0), loopOn());
+    s.p += curl3(s.p * ${c.n('scale')} + cDrift) * ${c.n('amount')} * t;`,
+    block: (c) => `let cPh = loopSpin(${c.n('speed')});
+    let cDrift = select(vec3f(0.0, u.phase * ${c.n('speed')}, 0.0), vec3f(cos(cPh), sin(cPh), 0.0), loopOn());
+    b.center += curl3(b.center * ${c.n('scale')} + cDrift) * ${c.n('amount')};`,
   },
   {
     type: 'standingWave', label: 'Standing-Wave Harmonics', family: 'deform',
     description: 'Strings vibrate in a harmonic mode; walls ripple in rows.',
     inputs: GEO_IN, outputs: GEO_OUT, params: [num('mode', 'Mode', 1, 9, 3, 1), num('amplitude', 'Amplitude (m)', 0, 0.5, 0.04), num('speed', 'Speed', 0, 12, 4)],
-    strand: (c) => `let side = normalize(cross(s.dir, vec3f(0.0, 0.0, 1.0)) + vec3f(1e-4, 0.0, 0.0));\n    s.p += side * sin(round(${c.n('mode')}) * PI * t) * sin(u.phase * ${c.n('speed')} + f32(strip) * 0.37) * ${c.n('amplitude')};`,
-    block: (c) => `b.center.z += sin(b.center.x * ${c.n('mode')} * 2.0 + u.phase * ${c.n('speed')}) * ${c.n('amplitude')};`,
+    strand: (c) => `let side = normalize(cross(s.dir, vec3f(0.0, 0.0, 1.0)) + vec3f(1e-4, 0.0, 0.0));\n    s.p += side * sin(round(${c.n('mode')}) * PI * t) * sin(loopSpin(${c.n('speed')}) + f32(strip) * 0.37) * ${c.n('amplitude')};`,
+    block: (c) => `b.center.z += sin(b.center.x * ${c.n('mode')} * 2.0 + loopSpin(${c.n('speed')})) * ${c.n('amplitude')};`,
   },
   {
     type: 'radialWave', label: 'Radial / Golden-Ratio Wave', family: 'deform',
     description: 'Rings of motion spreading out from the center.',
     inputs: GEO_IN, outputs: GEO_OUT, params: [num('amplitude', 'Amplitude (m)', 0, 0.6, 0.08), num('frequency', 'Frequency', 0.1, 20, 4), num('speed', 'Speed', -6, 6, 1.6)],
-    strand: (c) => `s.p.y += sin(length(s.p.xz) * ${c.n('frequency')} - u.phase * ${c.n('speed')}) * ${c.n('amplitude')} * t;`,
-    block: (c) => `b.center.z += sin(length(b.center.xy - vec2f(0.0, 1.0)) * ${c.n('frequency')} - u.phase * ${c.n('speed')}) * ${c.n('amplitude')};`,
+    strand: (c) => `s.p.y += sin(length(s.p.xz) * ${c.n('frequency')} - loopSpin(${c.n('speed')})) * ${c.n('amplitude')} * t;`,
+    block: (c) => `b.center.z += sin(length(b.center.xy - vec2f(0.0, 1.0)) * ${c.n('frequency')} - loopSpin(${c.n('speed')})) * ${c.n('amplitude')};`,
   },
   {
     type: 'twist', label: 'Twist', family: 'deform',
@@ -858,16 +864,16 @@ const deformers: NodeDef[] = [
     params: [num('swirl', 'Swirl', -6, 6, 2.2), num('pull', 'Radial pull', -1, 1, 0.15), num('lift', 'Wave lift (m)', -1.5, 1.5, 0.2), num('speed', 'Speed', -3, 3, 0.45)],
     strand: (c) => `let vrel = s.p - ${HUB};
     let vr = length(vrel.xz);
-    let vang = (${c.n('swirl')} / (0.35 + vr) + u.phase * ${c.n('speed')}) * (0.2 + 0.8 * t);
+    let vang = (${c.n('swirl')} / (0.35 + vr) + loopSpin(${c.n('speed')})) * (0.2 + 0.8 * t);
     let vrad = max(0.15, 1.0 - ${c.n('pull')} * t * 0.4);
     let vspun = rotY(vrel, vang);
-    s.p = ${HUB} + vec3f(vspun.x * vrad, vspun.y + ${c.n('lift')} * t * sin(vr * 2.5 - u.phase), vspun.z * vrad);`,
+    s.p = ${HUB} + vec3f(vspun.x * vrad, vspun.y + ${c.n('lift')} * t * sin(vr * 2.5 - loopSpin(1.0)), vspun.z * vrad);`,
     block: (c) => `let vrel = b.center - ${HUB};
     let vr = length(vrel.xz);
-    let vang = ${c.n('swirl')} / (0.4 + vr) + u.phase * ${c.n('speed')};
+    let vang = ${c.n('swirl')} / (0.4 + vr) + loopSpin(${c.n('speed')});
     let vrad = max(0.2, 1.0 - ${c.n('pull')} * 0.25);
     let vspun = rotY(vrel, vang);
-    b.center = ${HUB} + vec3f(vspun.x * vrad, vspun.y + ${c.n('lift')} * sin(vr * 2.5 - u.phase) * 0.5, vspun.z * vrad);
+    b.center = ${HUB} + vec3f(vspun.x * vrad, vspun.y + ${c.n('lift')} * sin(vr * 2.5 - loopSpin(1.0)) * 0.5, vspun.z * vrad);
     b.rotation.y += vang;`,
   },
   {
@@ -875,10 +881,14 @@ const deformers: NodeDef[] = [
     description: 'Organic 3D turbulence that ripples vertices or tumbles blocks through noise space.',
     inputs: GEO_IN, outputs: GEO_OUT,
     params: [num('amount', 'Amount (m)', 0, 1, 0.14), num('scale', 'Scale', 0.2, 8, 2.2), num('speed', 'Speed', -3, 3, 0.45)],
-    strand: (c) => `let np = s.p * ${c.n('scale')} + vec3f(0.0, u.phase * ${c.n('speed')}, 0.0);
+    strand: (c) => `let nPh = loopSpin(${c.n('speed')});
+    let nDrift = select(vec3f(0.0, u.phase * ${c.n('speed')}, 0.0), vec3f(cos(nPh), sin(nPh), 0.0), loopOn());
+    let np = s.p * ${c.n('scale')} + nDrift;
     let disp = vec3f(noise3(np), noise3(np + vec3f(19.3, 7.1, 3.7)), noise3(np + vec3f(5.2, 23.8, 11.4)));
     s.p += disp * ${c.n('amount')} * (0.15 + 0.85 * t);`,
-    block: (c) => `let np = b.center * ${c.n('scale')} + vec3f(0.0, u.phase * ${c.n('speed')}, 0.0);
+    block: (c) => `let nPh = loopSpin(${c.n('speed')});
+    let nDrift = select(vec3f(0.0, u.phase * ${c.n('speed')}, 0.0), vec3f(cos(nPh), sin(nPh), 0.0), loopOn());
+    let np = b.center * ${c.n('scale')} + nDrift;
     let disp = vec3f(noise3(np), noise3(np + vec3f(19.3, 7.1, 3.7)), noise3(np + vec3f(5.2, 23.8, 11.4)));
     b.center += disp * ${c.n('amount')};
     b.rotation += disp * ${c.n('amount')} * 1.6;`,
@@ -1596,8 +1606,8 @@ const specterForms: NodeDef[] = [
     let a = TAU * t;
     let r = ${c.n('radiusM')} + k * ${c.n('gap')};
     let dirSign = select(1.0, -1.0, (strip % 2u) == 1u);
-    let spin = u.phase * ${c.n('spin')} * (1.0 + 0.13 * k) * dirSign;
-    let tilt = ${c.n('tilt')} * (0.35 + 0.65 * hashU(strip + 4u)) * sin(u.phase * 0.21 + k);
+    let spin = loopSpin(${c.n('spin')} * (1.0 + 0.13 * k)) * dirSign;
+    let tilt = ${c.n('tilt')} * (0.35 + 0.65 * hashU(strip + 4u)) * sin(loopSpin(0.21) + k);
     var q = vec3f(cos(a) * r, 0.0, sin(a) * r);
     q = rotY(rotX(rotY(q, spin), tilt), k * 0.9);
     s.root = ${HUB};
@@ -1679,9 +1689,9 @@ const specterDeformers: NodeDef[] = [
     params: [num('mode', 'Harmonic', 1, 7, 3, 1), num('amplitude', 'Amplitude (m)', 0, 0.3, 0.05), num('strike', 'Strike', 0, 1, 1), num('pitch', 'Pitch', 1, 40, 14)],
     strand: (c) => `let side = normalize(cross(s.dir, vec3f(0.0, 0.0, 1.0)) + vec3f(1e-4, 0.0, 0.0));
     let hit = max(kick(), 0.0) * ${c.n('strike')} * (0.6 + 0.4 * hashU(strip + 61u));
-    s.p += side * sin(round(${c.n('mode')}) * PI * t) * sin(u.time * ${c.n('pitch')} + f32(strip)) * hit * ${c.n('amplitude')};
+    s.p += side * sin(round(${c.n('mode')}) * PI * t) * sin(loopSpin(${c.n('pitch')}) + f32(strip)) * hit * ${c.n('amplitude')};
     s.glow += vec3f(0.9, 0.75, 0.5) * hit * 0.08 * sin(PI * t);`,
-    block: (c) => `b.center.z += sin(u.time * ${c.n('pitch')} + f32(index)) * kick() * ${c.n('strike')} * ${c.n('amplitude')};`,
+    block: (c) => `b.center.z += sin(loopSpin(${c.n('pitch')}) + f32(index)) * kick() * ${c.n('strike')} * ${c.n('amplitude')};`,
   },
   {
     type: 'counterRotate', label: 'Counter-Rotate', family: 'deform',
@@ -1689,12 +1699,12 @@ const specterDeformers: NodeDef[] = [
     inputs: GEO_IN, outputs: GEO_OUT,
     params: [num('speed', 'Speed', -3, 3, 0.35), num('spread', 'Speed spread', 0, 1, 0.3)],
     strand: (c) => `let dirSign = select(1.0, -1.0, (strip % 2u) == 1u);
-    let turn = u.phase * ${c.n('speed')} * dirSign * (1.0 + ${c.n('spread')} * hashU(strip + 5u));
+    let turn = loopSpin(${c.n('speed')} * (1.0 + ${c.n('spread')} * hashU(strip + 5u))) * dirSign;
     s.p = ${HUB} + rotY(s.p - ${HUB}, turn);
     s.root = ${HUB} + rotY(s.root - ${HUB}, turn);
     s.dir = rotY(s.dir, turn);`,
     block: (c) => `let dirSign = select(1.0, -1.0, (index % 2u) == 1u);
-    let turn = u.phase * ${c.n('speed')} * dirSign * (1.0 + ${c.n('spread')} * hashU(index + 5u));
+    let turn = loopSpin(${c.n('speed')} * (1.0 + ${c.n('spread')} * hashU(index + 5u))) * dirSign;
     b.center = ${HUB} + rotY(b.center - ${HUB}, turn);
     b.rotation.y += turn;`,
   },

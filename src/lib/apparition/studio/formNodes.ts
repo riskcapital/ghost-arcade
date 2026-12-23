@@ -29,7 +29,7 @@ function place(c: EmitContext, k: string): string {
     case 'spiral':
       return `(vec3f(cos(f32(${k}) * 2.39996) * sqrt(f32(${k}) / max(f32(u.stripCount), 1.0)), 0.0, sin(f32(${k}) * 2.39996) * sqrt(f32(${k}) / max(f32(u.stripCount), 1.0))) * ${spread} * 1.4 + vec3f(0.0, 0.9 + (f32(${k}) / max(f32(u.stripCount), 1.0) - 0.5) * 0.6, 0.0))`;
     case 'wave':
-      return `(vec3f((${h(3)} - 0.5) * 2.0, 0.0, (${h(5)} - 0.5) * 2.0) * ${spread} * 1.6 + vec3f(0.0, 0.3 + 0.25 * sin(length(vec2f(${h(3)}, ${h(5)}) - 0.5) * 18.0 - u.time * 2.0) * (0.3 + u.audio.y * 1.5), 0.0))`;
+      return `(vec3f((${h(3)} - 0.5) * 2.0, 0.0, (${h(5)} - 0.5) * 2.0) * ${spread} * 1.6 + vec3f(0.0, 0.3 + 0.25 * sin(length(vec2f(${h(3)}, ${h(5)}) - 0.5) * 18.0 - loopSpin(2.0)) * (0.3 + u.audio.y * 1.5), 0.0))`;
     case 'dancer': {
       const dancer = String(c.v('dancer'));
       const slots: SignalSlot[] = Array.from({ length: 54 }, (_, i) => ({ kind: 'joint', dancer, index: i }));
@@ -70,7 +70,7 @@ export const FORM_NODES: NodeDef[] = [
     block: (c) => `let home = ${place(c, 'index')};
     b.center = mix(home, b.center, ${c.n('keep')});
     b.size *= ${c.n('scale')};
-    b.rotation += vec3f(hashU(index * 17u), hashU(index * 19u + 1u), hashU(index * 23u + 2u)) * TAU + vec3f(0.0, u.time * ${c.n('spin')}, 0.0);`,
+    b.rotation += vec3f(hashU(index * 17u), hashU(index * 19u + 1u), hashU(index * 23u + 2u)) * TAU + vec3f(0.0, loopSpin(${c.n('spin')}), 0.0);`,
     strand: (c) => `let home = ${place(c, 'strip')};
     s.p = mix(home + (s.p - vec3f(0.0, 0.9, 0.0)) * ${c.n('scale')}, s.p, ${c.n('keep')});
     s.radius *= ${c.n('scale')};`,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compileGraph } from './compiler';
+import { bundleDef } from './registry';
 import { apparitionParams } from './scene';
 import { opticalLensDef, opticalLensParams } from '../forge/opticalLens';
 import {
@@ -576,5 +577,38 @@ describe('3D Specter Creator & Random Mode', () => {
       ],
     }).forge;
     expect(stageOut.producers.some((p: any) => p.kind === 'apparition')).toBe(true);
+  });
+
+  it('produces exactLoop: true (manifest.loop === exact) for every 3D Creator Specter built or rolled in Perfect Loop mode', () => {
+    // 1. Kitchen-sink Loop Mode scene (Lens + Procedural Forms + SDF + Particle Field + Mirror Floor + 3D Text + Kaleido)
+    const kitchen = createStarterCreatorScene();
+    kitchen.items.push(
+      createFormItem('gimbalRings'),
+      createFormItem('torusKnot'),
+      createFormItem('attractor'),
+      createSdfItem(),
+      createParticlesItem({ engine: 'field', forceMode: 'gravity' }),
+      createParticlesItem({ engine: 'swarm' }),
+      createSurfaceItem('plane'),
+      createMediaItem('text'),
+      createGooItem(),
+      createWorldItem('ink:forge-signal-pass'),
+    );
+    kitchen.optics.postFx = 'kaleido';
+    const { scene: enforced } = enforcePerfectLoopScene(kitchen, 8);
+    const compiled = compileGraph(compileCreatorToGraph(enforced));
+    expect(compiled.issues).toEqual([]);
+    expect(compiled.bundle?.manifest.loop).toBe('exact');
+    expect(bundleDef(compiled.bundle!).exactLoop).toBe(true);
+
+    // 2. Every Random Style rolled in Perfect Loop mode must compile to exactLoop: true
+    for (const style of CREATOR_RANDOM_STYLES) {
+      const rolled = randomizeCreatorScene({ ...createStarterCreatorScene(), perfectLoop: true, loopDuration: 8 }, style.id, 'balanced');
+      const { scene: safeRolled } = enforcePerfectLoopScene(rolled, 8);
+      const c = compileGraph(compileCreatorToGraph(safeRolled));
+      expect(c.issues, `style=${style.id}`).toEqual([]);
+      expect(c.bundle?.manifest.loop, `style=${style.id}`).toBe('exact');
+      expect(bundleDef(c.bundle!).exactLoop, `style=${style.id}`).toBe(true);
+    }
   });
 });
