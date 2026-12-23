@@ -702,12 +702,58 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       producers.push({ kind: 'model', sourceId: found.sourceId, position, scale: [k, k, k], rotationY: turn, spin: num(m.spin, 0), shadow: true });
     } else if (m.kind === 'splat' && found?.path) {
       // Within budget: a system's splat shows at most 600,000 points.
-      producers.push({ kind: 'splat', id: `studio-media:${found.id}`, path: found.path, maxSplats: 600_000, position, scale: [scale, scale, scale], rotationY: turn, spin: num(m.spin, 0), fit: 'box' });
+      producers.push({
+        kind: 'splat',
+        id: `studio-media:${found.id}`,
+        path: found.path,
+        maxSplats: 600_000,
+        position,
+        scale: [scale, scale, scale],
+        rotationY: turn,
+        spin: num(m.spin, 0),
+        fit: 'box',
+        ...(m.splatFx && m.splatFx !== 'none' ? {
+          fx: m.splatFx,
+          fxDrive: m.splatFxDrive ?? 'lfo',
+          fxAmount: m.splatFxAmount ?? 0.65,
+          fxRate: m.splatFxRate ?? 0.45,
+          fxShape: m.splatFxShape ?? 0,
+        } : {}),
+        ...(m.splatStyle ? { style: m.splatStyle } : {}),
+        ...(m.splatPointScale !== undefined ? { pointScale: m.splatPointScale } : {}),
+        ...(m.splatFlow !== undefined ? { flow: m.splatFlow } : {}),
+        ...(m.splatCurl !== undefined ? { curl: m.splatCurl } : {}),
+        ...(m.splatCurlScale !== undefined ? { curlScale: m.splatCurlScale } : {}),
+        ...(m.splatShardSize !== undefined ? { shardSize: m.splatShardSize } : {}),
+        ...(m.splatShardSpin !== undefined ? { shardSpin: m.splatShardSpin } : {}),
+        ...(m.splatRelight !== undefined ? { relight: m.splatRelight } : {}),
+        ...(m.splatRoughness !== undefined ? { roughness: m.splatRoughness } : {}),
+        ...(m.splatSpecular !== undefined ? { specular: m.splatSpecular } : {}),
+        ...(m.splatBakedGain !== undefined ? { bakedGain: m.splatBakedGain } : {}),
+        ...(m.splatSubsurface !== undefined ? { subsurface: m.splatSubsurface } : {}),
+        ...(m.splatCoreAlpha !== undefined ? { coreAlpha: m.splatCoreAlpha } : {}),
+      });
     } else if (m.kind === 'text' || (m.kind === 'svg' && found?.svg)) {
       const mask = m.kind === 'text'
         ? textCreative3dMask({ text: m.text ?? '', fontFamily: m.font ?? 'Inter', fontWeight: m.weight ?? 700, fontSize: 160, alignment: 'center' } as Parameters<typeof textCreative3dMask>[0])
         : svgCreative3dMask(found!.svg as Parameters<typeof svgCreative3dMask>[0]);
-      if (mask) producers.push({ kind: 'creative', mode: 'extrude', material: 'chrome', depth: num(m.depth, 0.06), bevel: num(m.depth, 0.06) * 0.2, color: [1, 0.42, 0.2], glow: 1, mask });
+      if (mask) {
+        const d = num(m.depth, 0.06);
+        producers.push({
+          kind: 'creative',
+          mode: 'extrude',
+          material: m.material ?? 'chrome',
+          ...(m.bevelMaterial ? { bevelMaterial: m.bevelMaterial } : {}),
+          ...(m.sideMaterial ? { sideMaterial: m.sideMaterial } : {}),
+          depth: d,
+          bevel: d * (m.bevel ?? 0.2),
+          color: m.color ?? [1, 0.42, 0.2],
+          tint: true,
+          glow: m.glow ?? 1,
+          music: m.music ?? 0.35,
+          mask,
+        });
+      }
     }
   }
 

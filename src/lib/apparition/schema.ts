@@ -1114,6 +1114,31 @@ function normalizeStage(
         ...(typeof m.text === 'string' ? { text: m.text.slice(0, 200) } : {}),
         ...(typeof m.font === 'string' ? { font: m.font.slice(0, 40) } : {}),
         ...(isNum(m.weight) ? { weight: m.weight } : {}),
+        ...(typeof m.material === 'string' ? { material: m.material.slice(0, 32) } : {}),
+        ...(typeof m.bevelMaterial === 'string' ? { bevelMaterial: m.bevelMaterial.slice(0, 32) } : {}),
+        ...(typeof m.sideMaterial === 'string' ? { sideMaterial: m.sideMaterial.slice(0, 32) } : {}),
+        ...(isVec3(m.color) ? { color: m.color } : {}),
+        ...(isNum(m.glow) ? { glow: m.glow } : {}),
+        ...(isNum(m.bevel) ? { bevel: m.bevel } : {}),
+        ...(isNum(m.music) ? { music: m.music } : {}),
+        ...(typeof m.splatFx === 'string' ? { splatFx: m.splatFx.slice(0, 24) } : {}),
+        ...(typeof m.splatFxDrive === 'string' ? { splatFxDrive: m.splatFxDrive.slice(0, 16) } : {}),
+        ...(isNum(m.splatFxAmount) ? { splatFxAmount: m.splatFxAmount } : {}),
+        ...(isNum(m.splatFxRate) ? { splatFxRate: m.splatFxRate } : {}),
+        ...(isNum(m.splatFxShape) ? { splatFxShape: m.splatFxShape } : {}),
+        ...(typeof m.splatStyle === 'string' ? { splatStyle: m.splatStyle.slice(0, 24) } : {}),
+        ...(isNum(m.splatPointScale) ? { splatPointScale: m.splatPointScale } : {}),
+        ...(isNum(m.splatFlow) ? { splatFlow: m.splatFlow } : {}),
+        ...(isNum(m.splatCurl) ? { splatCurl: m.splatCurl } : {}),
+        ...(isNum(m.splatCurlScale) ? { splatCurlScale: m.splatCurlScale } : {}),
+        ...(isNum(m.splatShardSize) ? { splatShardSize: m.splatShardSize } : {}),
+        ...(isNum(m.splatShardSpin) ? { splatShardSpin: m.splatShardSpin } : {}),
+        ...(isNum(m.splatRelight) ? { splatRelight: m.splatRelight } : {}),
+        ...(isNum(m.splatRoughness) ? { splatRoughness: m.splatRoughness } : {}),
+        ...(isNum(m.splatSpecular) ? { splatSpecular: m.splatSpecular } : {}),
+        ...(isNum(m.splatBakedGain) ? { splatBakedGain: m.splatBakedGain } : {}),
+        ...(isNum(m.splatSubsurface) ? { splatSubsurface: m.splatSubsurface } : {}),
+        ...(isNum(m.splatCoreAlpha) ? { splatCoreAlpha: m.splatCoreAlpha } : {}),
         position: pos as MediaDecl['position'], scale: m.scale ?? 1, turn: m.turn ?? 0, spin: m.spin ?? 0, depth: m.depth ?? 0.06,
       }];
     });
@@ -1181,6 +1206,33 @@ export interface MediaDecl {
   text?: string;
   font?: string;
   weight?: number;
+  /** Extruded 3D text / SVG surface options (creative3d.rs). */
+  material?: string;
+  bevelMaterial?: string;
+  sideMaterial?: string;
+  color?: [number, number, number];
+  glow?: number;
+  bevel?: number;
+  music?: number;
+  /** Native Gaussian Splat FX & Look options (splat_fx.rs / splat_4d.rs). */
+  splatFx?: string;
+  splatFxDrive?: string;
+  splatFxAmount?: number;
+  splatFxRate?: number;
+  splatFxShape?: number;
+  splatStyle?: string;
+  splatPointScale?: number;
+  splatFlow?: number;
+  splatCurl?: number;
+  splatCurlScale?: number;
+  splatShardSize?: number;
+  splatShardSpin?: number;
+  splatRelight?: number;
+  splatRoughness?: number;
+  splatSpecular?: number;
+  splatBakedGain?: number;
+  splatSubsurface?: number;
+  splatCoreAlpha?: number;
   position: [Ref<number>, Ref<number>, Ref<number>];
   scale: Ref<number>;
   turn: Ref<number>;

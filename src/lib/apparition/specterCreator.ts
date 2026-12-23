@@ -389,6 +389,11 @@ export interface CreatorSurfaceItem extends CreatorItemBase {
   furCoat?: boolean;
 }
 
+export type CreatorSplatFx = 'none' | 'shatter' | 'dust' | 'explode' | 'slice' | 'melt' | 'vortex' | 'pulse' | 'magnet';
+export type CreatorSplatFxDrive = 'manual' | 'lfo' | 'loop' | 'beat' | 'audio';
+export type CreatorSplatStyle = 'splats' | 'points' | 'spheres' | 'billboards' | 'cubes';
+export type CreatorTextAnim = 'none' | 'turntable' | 'wave' | 'twist' | 'curl' | 'vortex' | 'shatter' | 'kickBurst';
+
 export interface CreatorMediaItem extends CreatorItemBase {
   kind: 'media';
   mediaKind: 'model' | 'splat' | 'svg' | 'text';
@@ -397,6 +402,40 @@ export interface CreatorMediaItem extends CreatorItemBase {
   spin: number;
   scatter: boolean;
   scatterLayout: 'sphere' | 'ring' | 'spiral' | 'wave';
+  // ── 3D Text options (fonts, materials/textures, extrusion, animations) ──
+  font?: string;
+  fontWeight?: number;
+  textStyle?: 'extrude' | 'sculpt';
+  textLook?: string;
+  bevelLook?: string;
+  sideLook?: string;
+  material?: CreatorMaterialPreset;
+  color?: [number, number, number];
+  glow?: number;
+  depth?: number;
+  bevel?: number;
+  textAnim?: CreatorTextAnim;
+  textAnimAmount?: number;
+  audioBreath?: number;
+  // ── Splat FX & Look options (matches native GhostForge splat_fx.rs / splat_4d.rs) ──
+  splatFx?: CreatorSplatFx;
+  splatFxDrive?: CreatorSplatFxDrive;
+  splatFxAmount?: number;
+  splatFxRate?: number;
+  splatFxShape?: number;
+  splatStyle?: CreatorSplatStyle;
+  splatPointScale?: number;
+  splatFlow?: number;
+  splatCurl?: number;
+  splatCurlScale?: number;
+  splatShardSize?: number;
+  splatShardSpin?: number;
+  splatRelight?: number;
+  splatRoughness?: number;
+  splatSpecular?: number;
+  splatBakedGain?: number;
+  splatSubsurface?: number;
+  splatCoreAlpha?: number;
 }
 
 export interface CreatorWorldItem extends CreatorItemBase {
@@ -1814,7 +1853,7 @@ export const CREATOR_STARTER_PRESETS: readonly CreatorStarterPreset[] = [
       const paint = createLightPaintItem('spiral-halo', {
         label: '3D Light Painting',
         brushStyle: 'neon-plasma',
-        animMode: 'draw-loop',
+        animMode: 'pulse-chase',
         symmetry: 2,
         widthScale: 1.05,
         glow: 2.2,
@@ -2722,16 +2761,49 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
   // 9. 3D Models, Gaussian Splats, SVGs, or 3D Text
   const medias = activeItems.filter((it): it is CreatorMediaItem => it.kind === 'media').slice(0, 4);
   for (const m of medias) {
+    const textAnim = m.textAnim ?? 'none';
+    const effectiveSpin =
+      m.mediaKind === 'text' && textAnim === 'turntable' && Math.abs(m.spin) < 0.01
+        ? 0.55
+        : (scene.perfectLoop && m.mediaKind !== 'text' ? 0 : m.spin);
     const mNode = addNode(g, 'mediaForm', {
       kind: m.mediaKind,
       source: m.source,
       text: m.text || 'GHOST',
+      font: m.font || 'Inter',
+      weight: m.fontWeight ?? 700,
       x: m.position[0],
       y: m.position[1],
       z: m.position[2],
       scale: m.scale,
       turn: Number(((m.turn * Math.PI) / 180).toFixed(4)),
-      spin: scene.perfectLoop && m.mediaKind !== 'text' ? 0 : m.spin,
+      spin: effectiveSpin,
+      depth: m.depth ?? 0.08,
+      material: m.textLook || 'chrome',
+      bevelMaterial: m.bevelLook || '',
+      sideMaterial: m.sideLook || '',
+      color: m.color ?? [255, 168, 92],
+      glow: m.glow ?? 1.2,
+      bevel: m.bevel ?? 0.22,
+      music: m.audioBreath ?? 0.35,
+      splatFx: m.splatFx ?? 'none',
+      splatFxDrive: m.splatFxDrive ?? 'lfo',
+      splatFxAmount: m.splatFxAmount ?? 0.65,
+      splatFxRate: m.splatFxRate ?? 0.45,
+      splatFxShape: m.splatFxShape ?? 0,
+      splatStyle: m.splatStyle ?? 'splats',
+      splatPointScale: m.splatPointScale ?? 1.0,
+      splatFlow: m.splatFlow ?? 0,
+      splatCurl: m.splatCurl ?? 0.004,
+      splatCurlScale: m.splatCurlScale ?? 2.5,
+      splatShardSize: m.splatShardSize ?? 0.07,
+      splatShardSpin: m.splatShardSpin ?? 2.4,
+      splatRelight: m.splatRelight ?? 1.0,
+      splatRoughness: m.splatRoughness ?? 0.45,
+      splatSpecular: m.splatSpecular ?? 0.5,
+      splatBakedGain: m.splatBakedGain ?? 1.0,
+      splatSubsurface: m.splatSubsurface ?? 0.25,
+      splatCoreAlpha: m.splatCoreAlpha ?? 0.5,
     });
     applyPublishedPins(mNode, m.label, m.published, {
       posX: 'x',
@@ -2741,12 +2813,37 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       turn: 'turn',
       spin: 'spin',
     });
-    if (m.scatter && (m.mediaKind === 'text' || m.mediaKind === 'svg')) {
-      const sc = addNode(g, 'scatter', { layout: m.scatterLayout, spread: 1.1, scale: 0.75, keep: 0.55 });
-      const mat = addMaterialNode(g, 'chrome', [235, 240, 250], 0.5);
+    const useSculptPipeline =
+      (m.mediaKind === 'text' || m.mediaKind === 'svg') &&
+      (m.scatter || m.textStyle === 'sculpt' || (textAnim !== 'none' && textAnim !== 'turntable'));
+    if (useSculptPipeline) {
+      let tail: GraphNode = mNode;
+      let outPort = 'shape';
+      if (m.scatter) {
+        const sc = addNode(g, 'scatter', { layout: m.scatterLayout, spread: 1.1, scale: 0.75, keep: 0.55 });
+        connect(g, { from: { node: tail.id, port: outPort }, to: { node: sc.id, port: 'in' } });
+        tail = sc;
+        outPort = 'out';
+      }
+      if (textAnim !== 'none' && textAnim !== 'turntable') {
+        const amt = Math.max(0.02, Math.min(1.5, m.textAnimAmount ?? 0.25));
+        const defType = textAnim === 'wave' ? 'standingWave' : textAnim;
+        const defVals: Record<string, ParamValue> =
+          defType === 'standingWave' ? { amplitude: amt * 0.45, speed: 2.0 }
+            : defType === 'twist' ? { amount: amt * 6 }
+            : defType === 'curl' ? { amount: amt * 0.5, scale: 1.5, speed: 0.35 }
+            : defType === 'vortex' ? { swirl: amt * 7, speed: 0.45 }
+            : defType === 'shatter' ? { amount: amt * 0.85, spin: 0.4 }
+            : { amount: amt * 0.75 };
+        const defNode = addNode(g, defType, defVals);
+        if (connect(g, { from: { node: tail.id, port: outPort }, to: { node: defNode.id, port: 'in' } })) {
+          tail = defNode;
+          outPort = 'out';
+        }
+      }
+      const mat = addMaterialNode(g, m.material ?? 'chrome', m.color ?? [255, 168, 92], m.glow ?? 1.2);
       const dress = addNode(g, 'dressForm');
-      connect(g, { from: { node: mNode.id, port: 'shape' }, to: { node: sc.id, port: 'in' } });
-      connect(g, { from: { node: sc.id, port: 'out' }, to: { node: dress.id, port: 'in' } });
+      connect(g, { from: { node: tail.id, port: outPort }, to: { node: dress.id, port: 'in' } });
       connect(g, { from: { node: mat.id, port: 'out' }, to: { node: dress.id, port: 'material' } });
       connect(g, { from: { node: dress.id, port: 'out' }, to: { node: out.id, port: 'forms' } });
     } else {

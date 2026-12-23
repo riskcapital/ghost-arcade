@@ -16,6 +16,7 @@
   import { installBundle, openStudio, playSystem, takenIds } from './actions';
   import { freeId } from './generator';
   import { availableMedia } from './studio/mediaSources';
+  import { MEDIA_FONTS } from './studio/mediaNodes';
   import type { ApparitionGraph } from './studio/graph';
   import {
     creatorAssetRef,
@@ -119,7 +120,11 @@
     type CreatorRandomStyle,
     type CreatorScene,
     type CreatorSdfItem,
+    type CreatorSplatFx,
+    type CreatorSplatFxDrive,
+    type CreatorSplatStyle,
     type CreatorSurfaceItem,
+    type CreatorTextAnim,
     type CreatorWorldBackdropMode,
     type CreatorWorldConfig,
     type CreatorWorldItem,
@@ -810,10 +815,10 @@
     | { mode: 'moveLight'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startLight: StageLight; axisDir2D?: [number, number]; pxPerM?: number }
     | { mode: 'rotateLight'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startLight: StageLight; basis: ReturnType<typeof stageCameraBasis> }
     | { mode: 'scaleLight'; pointerId: number; x: number; y: number; id: string; startLight: StageLight }
-    | { mode: 'moveCam'; axis: GizmoAxis; pointerId: number; x: number; y: number; startCam: typeof scene.camera; basis: ReturnType<typeof stageCameraBasis> }
+    | { mode: 'moveCam'; axis: GizmoAxis; pointerId: number; x: number; y: number; startCam: typeof scene.camera; basis: ReturnType<typeof stageCameraBasis>; axisDir2D?: [number, number]; pxPerM?: number }
     | { mode: 'rotateCam'; axis: GizmoAxis; pointerId: number; x: number; y: number; startCam: typeof scene.camera }
     | { mode: 'scaleCam'; pointerId: number; x: number; y: number; startLens: number }
-    | { mode: 'paint3d'; pointerId: number; itemId: string; depth: number; basis: ReturnType<typeof buildPaintCameraBasis> }
+    | { mode: 'paint3d'; pointerId: number; x: number; y: number; itemId: string; depth: number; basis: ReturnType<typeof buildPaintCameraBasis> }
     | null = null;
 
   function beginWindowDrag() {
@@ -856,8 +861,8 @@
       const basis = buildPaintCameraBasis(scene.camera, aspect);
       const depth = Math.max(1.2, Math.min(10, lp.paintDepth || scene.camera.distance * 0.88));
       const pt = paintClientToWorld(e.clientX, e.clientY, basis, depth);
-      liveStrokePts = [pt];
-      dragState = { mode: 'paint3d', pointerId: e.pointerId, itemId: lp.id, depth, basis };
+      liveStrokePts = [pt, pt];
+      dragState = { mode: 'paint3d', pointerId: e.pointerId, x: e.clientX, y: e.clientY, itemId: lp.id, depth, basis };
       activeDragHud = `Painting 3D · Depth ${depth.toFixed(1)}m · Sym ${lp.symmetry}×`;
       beginWindowDrag();
       return;
@@ -910,7 +915,7 @@
     } else if (selectedTarget === 'camera') {
       const startCam = { ...scene.camera };
       if (gizmoMode === 'move') {
-        dragState = { mode: 'moveCam', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, startCam, basis: camBasis };
+        dragState = { mode: 'moveCam', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, startCam, basis: camBasis, axisDir2D: metric?.dir, pxPerM: metric?.pxPerM };
       } else if (gizmoMode === 'rotate') {
         dragState = { mode: 'rotateCam', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, startCam };
       } else {
@@ -1006,20 +1011,20 @@
   function onVpMove(e: PointerEvent) {
     if (!dragState) return;
     e.preventDefault();
-    const dx = e.clientX - dragState.x;
-    const dy = e.clientY - dragState.y;
-    const worldScale = Math.max(0.004, scene.camera.distance / Math.max(240, vpFrameH));
-    const wrap180 = (deg: number) => Math.round((((deg + 180) % 360) + 360) % 360 - 180);
-
     if (dragState.mode === 'paint3d') {
       const pt = paintClientToWorld(e.clientX, e.clientY, dragState.basis, dragState.depth);
       const prev = liveStrokePts[liveStrokePts.length - 1];
-      if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1], pt[2] - prev[2]) >= 0.03) {
+      if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1], pt[2] - prev[2]) >= 0.025) {
         liveStrokePts = [...liveStrokePts, pt];
         activeDragHud = `Painting 3D · ${liveStrokePts.length} pts · Depth ${dragState.depth.toFixed(1)}m`;
       }
       return;
     }
+    const dx = e.clientX - dragState.x;
+    const dy = e.clientY - dragState.y;
+    const worldScale = Math.max(0.004, scene.camera.distance / Math.max(240, vpFrameH));
+    const wrap180 = (deg: number) => Math.round((((deg + 180) % 360) + 360) % 360 - 180);
+
     if (dragState.mode === 'orbit') {
       const raw = dragState.orbit - dx * 0.007;
       const wrapped = ((((raw + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
@@ -1125,13 +1130,16 @@
       let ty = dragState.startCam.targetY;
       let tz = dragState.startCam.targetZ;
       let dist = dragState.startCam.distance;
-      if (dragState.axis === 'x') tx += dx * s * b.right[0];
-      else if (dragState.axis === 'y') ty -= dy * s;
-      else if (dragState.axis === 'z') dist = Math.max(1.2, Math.min(12, dist + dy * s * 1.4));
-      else {
+      if (dragState.axis === 'free') {
         tx += (dx * b.right[0] - dy * b.up[0]) * s;
         ty += (dx * b.right[1] - dy * b.up[1]) * s;
         tz += (dx * b.right[2] - dy * b.up[2]) * s;
+      } else {
+        const dir = dragState.axisDir2D ?? [1, 0];
+        const proj = (dx * dir[0] + dy * dir[1]) / Math.max(25, dragState.pxPerM ?? (1 / s));
+        if (dragState.axis === 'x') tx += proj;
+        else if (dragState.axis === 'y') ty += proj;
+        else tz += proj;
       }
       scene = {
         ...scene,
@@ -1143,6 +1151,7 @@
           distance: Number(dist.toFixed(2)),
         },
       };
+      activeDragHud = `Cam Target · X ${tx.toFixed(2)}m · Y ${ty.toFixed(2)}m · Z ${tz.toFixed(2)}m`;
     } else if (dragState.mode === 'rotateCam') {
       const raw = dragState.startCam.orbit - dx * 0.007;
       const wrapped = ((((raw + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
@@ -1718,7 +1727,7 @@
               </g>
             {/if}
 
-            {#if showHandles}
+            {#if showHandles && !paintMode}
               {#each scene.lights as light (light.id)}
                 {@const p = projector.project(light.position)}
                 {#if p.visible}
@@ -1884,7 +1893,7 @@
             value={selectedTarget === 'item' ? (selectedItem?.id ?? '') : ''}
             onchange={(e) => {
               const id = e.currentTarget.value;
-              if (id) { selectedItemId = id; selectedTarget = 'item'; inspectorTab = 'item'; }
+              if (id) { paintMode = false; selectedItemId = id; selectedTarget = 'item'; inspectorTab = 'item'; }
             }}
           >
             <option value="" disabled>Items ({scene.items.length})</option>
@@ -1899,7 +1908,7 @@
             value={selectedTarget === 'light' ? (selectedLight?.id ?? '') : ''}
             onchange={(e) => {
               const id = e.currentTarget.value;
-              if (id) { selectedLightId = id; selectedTarget = 'light'; inspectorTab = 'lighting'; }
+              if (id) { paintMode = false; selectedLightId = id; selectedTarget = 'light'; inspectorTab = 'lighting'; }
             }}
           >
             <option value="" disabled>Lights ({scene.lights.length})</option>
@@ -1909,8 +1918,8 @@
           </select>
           <button
             class="gz-btn"
-            class:on={selectedTarget === 'camera'}
-            onclick={() => { selectedTarget = 'camera'; inspectorTab = 'camera'; }}
+            class:on={!paintMode && selectedTarget === 'camera'}
+            onclick={() => { paintMode = false; selectedTarget = 'camera'; inspectorTab = 'camera'; }}
             title="Select Scene Camera for 3D gizmo"
           >
             <svg class="ga-ic" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8z"/><path d="M16 10l5-3v10l-5-3"/></svg>
@@ -2474,6 +2483,81 @@
               </label>
               {#if m.mediaKind === 'text'}
                 <label class="f-row"><span>Text</span><input class="c-input" value={m.text} oninput={(e) => patchItem(m.id, { text: e.currentTarget.value })} /></label>
+                <label class="f-row">
+                  <span>Font</span>
+                  <select class="c-select" value={m.font ?? 'Inter'} onchange={(e) => patchItem(m.id, { font: e.currentTarget.value })}>
+                    {#each MEDIA_FONTS as [val, lbl] (val)}
+                      <option value={val}>{lbl}</option>
+                    {/each}
+                  </select>
+                </label>
+                <label class="f-row">
+                  <span>Weight</span>
+                  <select class="c-select" value={m.fontWeight ?? 700} onchange={(e) => patchItem(m.id, { fontWeight: Number(e.currentTarget.value) })}>
+                    <option value={300}>Light (300)</option>
+                    <option value={400}>Regular (400)</option>
+                    <option value={700}>Bold (700)</option>
+                    <option value={900}>Heavy (900)</option>
+                  </select>
+                </label>
+                <label class="f-row">
+                  <span>3D Style</span>
+                  <select class="c-select" value={m.textStyle ?? 'extrude'} onchange={(e) => patchItem(m.id, { textStyle: e.currentTarget.value as 'extrude' | 'sculpt' })}>
+                    <option value="extrude">Extruded Bevel Slab</option>
+                    <option value="sculpt">Sculpted 3D Mesh (All Materials &amp; FX)</option>
+                  </select>
+                </label>
+                {#if (m.textStyle ?? 'extrude') === 'extrude' && !m.scatter && (!m.textAnim || m.textAnim === 'none' || m.textAnim === 'turntable')}
+                  <label class="f-row">
+                    <span>Surface Look</span>
+                    <select class="c-select" value={m.textLook ?? 'chrome'} onchange={(e) => patchItem(m.id, { textLook: e.currentTarget.value })}>
+                      <option value="chrome">Mirror Chrome</option>
+                      <option value="liquid-chrome">Liquid Chrome</option>
+                      <option value="fluted-chrome">Fluted Chrome</option>
+                      <option value="brass">Brushed Brass</option>
+                      <option value="gold-leaf">Hammered Gold Leaf</option>
+                      <option value="neon">Glowing Neon</option>
+                      <option value="frosted-neon">Frosted Neon</option>
+                      <option value="laser">High-Intensity Laser</option>
+                      <option value="frosted-glass">Frosted Glass</option>
+                      <option value="glass">Iridescent Glass</option>
+                      <option value="emissive">Emissive Light</option>
+                    </select>
+                  </label>
+                  <div class="s-row"><span>Extrude Depth <b>{(m.depth ?? 0.08).toFixed(3)}m</b></span><input type="range" min="0.01" max="0.35" step="0.005" value={m.depth ?? 0.08} oninput={(e) => patchItem(m.id, { depth: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Bevel Rounding <b>{Math.round((m.bevel ?? 0.22) * 100)}%</b></span><input type="range" min="0" max="0.6" step="0.02" value={m.bevel ?? 0.22} oninput={(e) => patchItem(m.id, { bevel: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Audio Breath <b>{Math.round((m.audioBreath ?? 0.35) * 100)}%</b></span><input type="range" min="0" max="1" step="0.05" value={m.audioBreath ?? 0.35} oninput={(e) => patchItem(m.id, { audioBreath: Number(e.currentTarget.value) })} /></div>
+                {:else}
+                  <label class="f-row">
+                    <span>Material &amp; Texture</span>
+                    <select class="c-select" value={m.material ?? 'chrome'} onchange={(e) => patchItem(m.id, { material: e.currentTarget.value as CreatorMaterialPreset })}>
+                      {#each CREATOR_MATERIAL_OPTIONS as opt (opt.value)}
+                        <option value={opt.value}>{opt.label}</option>
+                      {/each}
+                    </select>
+                  </label>
+                {/if}
+                <div class="color-row">
+                  <span>Color / Tint</span>
+                  <input type="color" value={rgbToHex(m.color ?? [255, 168, 92])} oninput={(e) => patchItem(m.id, { color: hexToRgb(e.currentTarget.value) })} />
+                </div>
+                <div class="s-row"><span>Glow <b>{(m.glow ?? 1.2).toFixed(2)}</b></span><input type="range" min="0" max="6" step="0.05" value={m.glow ?? 1.2} oninput={(e) => patchItem(m.id, { glow: Number(e.currentTarget.value) })} /></div>
+                <label class="f-row">
+                  <span>Animation</span>
+                  <select class="c-select" value={m.textAnim ?? 'none'} onchange={(e) => patchItem(m.id, { textAnim: e.currentTarget.value as CreatorTextAnim })}>
+                    <option value="none">Still / Spin Only</option>
+                    <option value="turntable">Turntable Spin</option>
+                    <option value="wave">3D Standing Wave</option>
+                    <option value="twist">3D Twist Warp</option>
+                    <option value="curl">3D Curl Flow</option>
+                    <option value="vortex">3D Vortex Swirl</option>
+                    <option value="shatter">Tectonic Shatter</option>
+                    <option value="kickBurst">Audio Kick Burst</option>
+                  </select>
+                </label>
+                {#if m.textAnim && m.textAnim !== 'none' && m.textAnim !== 'turntable'}
+                  <div class="s-row"><span>Anim Intensity <b>{(m.textAnimAmount ?? 0.25).toFixed(2)}</b></span><input type="range" min="0.02" max="1.2" step="0.02" value={m.textAnimAmount ?? 0.25} oninput={(e) => patchItem(m.id, { textAnimAmount: Number(e.currentTarget.value) })} /></div>
+                {/if}
               {:else}
                 <div class="chip-grid">
                   {#if m.mediaKind === 'model'}
@@ -2496,6 +2580,76 @@
                 </label>
               {/if}
               <div class="s-row"><span>{@render pubBox('spin')} Spin <b>{m.spin.toFixed(2)}</b></span><input type="range" min="-2" max="2" step="0.05" value={m.spin} oninput={(e) => patchItem(m.id, { spin: Number(e.currentTarget.value) })} /></div>
+              {#if m.mediaKind === 'splat'}
+                <div class="card-sub">SPLAT MOTION &amp; FX (NATIVE 4D)</div>
+                <label class="f-row">
+                  <span>Splat Effect</span>
+                  <select class="c-select" value={m.splatFx ?? 'none'} onchange={(e) => {
+                    const fx = e.currentTarget.value as CreatorSplatFx;
+                    patchItem(m.id, { splatFx: fx, ...(fx !== 'none' && !(m.splatFxAmount ?? 0) ? { splatFxAmount: 0.65 } : {}) });
+                  }}>
+                    <option value="none">None (Static / Flow Only)</option>
+                    <option value="shatter">Shatter Shards</option>
+                    <option value="dust">Dissolve to Dust</option>
+                    <option value="explode">Radial Explode</option>
+                    <option value="slice">3D Slice Sweep</option>
+                    <option value="melt">Liquid Melt</option>
+                    <option value="vortex">Vortex Tornado</option>
+                    <option value="pulse">Harmonic Pulse</option>
+                    <option value="magnet">Magnet Morph (Sphere/Torus/Cube)</option>
+                  </select>
+                </label>
+                {#if m.splatFx && m.splatFx !== 'none'}
+                  <label class="f-row">
+                    <span>Effect Drive</span>
+                    <select class="c-select" value={m.splatFxDrive ?? 'lfo'} onchange={(e) => patchItem(m.id, { splatFxDrive: e.currentTarget.value as CreatorSplatFxDrive })}>
+                      <option value="lfo">Continuous LFO Wave</option>
+                      <option value="loop">Seamless Out &amp; Back Loop</option>
+                      <option value="audio">Live Audio Level</option>
+                      <option value="beat">Beat Kick</option>
+                      <option value="manual">Manual Amount</option>
+                    </select>
+                  </label>
+                  <div class="s-row"><span>Effect Amount <b>{(m.splatFxAmount ?? 0.65).toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={m.splatFxAmount ?? 0.65} oninput={(e) => patchItem(m.id, { splatFxAmount: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Effect Speed <b>{(m.splatFxRate ?? 0.45).toFixed(2)} Hz</b></span><input type="range" min="0.05" max="4" step="0.05" value={m.splatFxRate ?? 0.45} oninput={(e) => patchItem(m.id, { splatFxRate: Number(e.currentTarget.value) })} /></div>
+                  {#if m.splatFx === 'magnet' || m.splatFx === 'slice'}
+                    <label class="f-row">
+                      <span>{m.splatFx === 'magnet' ? 'Magnet Shape' : 'Slice Axis'}</span>
+                      <select class="c-select" value={m.splatFxShape ?? 0} onchange={(e) => patchItem(m.id, { splatFxShape: Number(e.currentTarget.value) })}>
+                        {#if m.splatFx === 'magnet'}
+                          <option value={0}>Sphere</option>
+                          <option value={1}>Torus</option>
+                          <option value={2}>Cube</option>
+                          <option value={3}>Ring</option>
+                        {:else}
+                          <option value={0}>Vertical (Up)</option>
+                          <option value={1}>Horizontal (Across)</option>
+                          <option value={2}>Depth (Z)</option>
+                        {/if}
+                      </select>
+                    </label>
+                  {/if}
+                {/if}
+                <div class="s-row"><span>3D Flow Speed <b>{(m.splatFlow ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="6" step="0.05" value={m.splatFlow ?? 0} oninput={(e) => patchItem(m.id, { splatFlow: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Curl Turbulence <b>{(m.splatCurl ?? 0.004).toFixed(3)}</b></span><input type="range" min="0" max="0.4" step="0.005" value={m.splatCurl ?? 0.004} oninput={(e) => patchItem(m.id, { splatCurl: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Curl Scale <b>{(m.splatCurlScale ?? 2.5).toFixed(1)}</b></span><input type="range" min="0.2" max="16" step="0.2" value={m.splatCurlScale ?? 2.5} oninput={(e) => patchItem(m.id, { splatCurlScale: Number(e.currentTarget.value) })} /></div>
+                <div class="card-sub">SPLAT RENDER STYLE &amp; RELIGHTING</div>
+                <label class="f-row">
+                  <span>Render Style</span>
+                  <select class="c-select" value={m.splatStyle ?? 'splats'} onchange={(e) => patchItem(m.id, { splatStyle: e.currentTarget.value as CreatorSplatStyle })}>
+                    <option value="splats">Gaussian Splats (Full)</option>
+                    <option value="points">Point Cloud</option>
+                    <option value="spheres">3D Spheres</option>
+                    <option value="billboards">Luminous Billboards</option>
+                    <option value="cubes">Voxel Cubes</option>
+                  </select>
+                </label>
+                <div class="s-row"><span>Point / Splat Scale <b>{(m.splatPointScale ?? 1).toFixed(2)}×</b></span><input type="range" min="0.1" max="4" step="0.05" value={m.splatPointScale ?? 1} oninput={(e) => patchItem(m.id, { splatPointScale: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Scene Relight <b>{Math.round((m.splatRelight ?? 1) * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={m.splatRelight ?? 1} oninput={(e) => patchItem(m.id, { splatRelight: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Brightness <b>{(m.splatBakedGain ?? 1).toFixed(2)}×</b></span><input type="range" min="0.1" max="6" step="0.05" value={m.splatBakedGain ?? 1} oninput={(e) => patchItem(m.id, { splatBakedGain: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Specular <b>{(m.splatSpecular ?? 0.5).toFixed(2)}</b></span><input type="range" min="0" max="3" step="0.05" value={m.splatSpecular ?? 0.5} oninput={(e) => patchItem(m.id, { splatSpecular: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Core Opacity <b>{Math.round((m.splatCoreAlpha ?? 0.5) * 100)}%</b></span><input type="range" min="0.05" max="0.99" step="0.02" value={m.splatCoreAlpha ?? 0.5} oninput={(e) => patchItem(m.id, { splatCoreAlpha: Number(e.currentTarget.value) })} /></div>
+              {/if}
               {#if m.mediaKind === 'text' || m.mediaKind === 'svg'}
                 <label class="chk-row">
                   <input type="checkbox" checked={m.scatter} onchange={(e) => patchItem(m.id, { scatter: e.currentTarget.checked })} />

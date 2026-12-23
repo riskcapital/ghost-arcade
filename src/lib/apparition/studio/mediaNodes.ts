@@ -18,7 +18,22 @@ const select = (key: string, label: string, options: Array<[string, string]>, de
 
 export type MediaKind = 'model' | 'splat' | 'svg' | 'text';
 export const MEDIA_KINDS: Array<[MediaKind, string]> = [['model', '3D model'], ['splat', 'Splat or point cloud'], ['svg', 'SVG or logo'], ['text', 'Text']];
-export const MEDIA_FONTS: Array<[string, string]> = [['Inter', 'Inter'], ['Helvetica Neue', 'Helvetica Neue'], ['Georgia', 'Georgia'], ['Futura', 'Futura'], ['Menlo', 'Menlo'], ['Didot', 'Didot']];
+export const MEDIA_FONTS: Array<[string, string]> = [
+  ['Inter', 'Inter'],
+  ['Helvetica Neue', 'Helvetica Neue'],
+  ['Futura', 'Futura'],
+  ['Didot', 'Didot'],
+  ['Georgia', 'Georgia'],
+  ['Impact', 'Impact'],
+  ['Baskerville', 'Baskerville'],
+  ['Copperplate', 'Copperplate'],
+  ['Avenir Next', 'Avenir Next'],
+  ['Optima', 'Optima'],
+  ['Rockwell', 'Rockwell'],
+  ['Menlo', 'Menlo'],
+  ['Courier New', 'Courier New'],
+  ['Brush Script MT', 'Brush Script'],
+];
 
 /** Silhouette points (x, y in -1..1, aspect kept) of a text or SVG, or null when there is no canvas yet. */
 type Sampler = (media: { kind: MediaKind; source: string; text: string; font: string; weight: number }, count: number) => Array<[number, number]> | null;
@@ -53,14 +68,80 @@ export const MEDIA_NODES: NodeDef[] = [
       num('x', 'X (m)', -4, 4, 0), num('y', 'Height (m)', -2, 6, 0.9), num('z', 'Z (m)', -4, 4, 0),
       num('scale', 'Size', 0.05, 6, 1), num('turn', 'Turn', -3.14, 3.14, 0), num('spin', 'Spin', -6, 6, 0),
       num('depth', 'Depth (m)', 0.005, 0.5, 0.06, 0.005),
+      { key: 'material', label: 'Text material', kind: 'text', default: 'chrome' },
+      { key: 'bevelMaterial', label: 'Bevel material', kind: 'text', default: '' },
+      { key: 'sideMaterial', label: 'Side material', kind: 'text', default: '' },
+      { key: 'color', label: 'Text color', kind: 'color', default: [255, 168, 92] },
+      num('glow', 'Text glow', 0, 6, 1.0, 0.05),
+      num('bevel', 'Bevel', 0, 0.6, 0.2, 0.01),
+      num('music', 'Audio breath', 0, 1, 0.35, 0.05),
+      { key: 'splatFx', label: 'Splat FX', kind: 'text', default: 'none' },
+      { key: 'splatFxDrive', label: 'Splat FX drive', kind: 'text', default: 'lfo' },
+      num('splatFxAmount', 'Splat FX amount', 0, 1.5, 0, 0.02),
+      num('splatFxRate', 'Splat FX rate', 0.05, 6, 0.45, 0.05),
+      num('splatFxShape', 'Splat FX shape', 0, 3, 0, 1),
+      { key: 'splatStyle', label: 'Splat style', kind: 'text', default: 'splats' },
+      num('splatPointScale', 'Point scale', 0.1, 4, 1.0, 0.05),
+      num('splatFlow', 'Splat flow', 0, 10, 0, 0.05),
+      num('splatCurl', 'Splat curl', 0, 0.5, 0.004, 0.005),
+      num('splatCurlScale', 'Splat curl scale', 0.1, 20, 2.5, 0.1),
+      num('splatShardSize', 'Shard size', 0.005, 0.5, 0.07, 0.005),
+      num('splatShardSpin', 'Shard spin', 0, 12, 2.4, 0.1),
+      num('splatRelight', 'Relight', 0, 1, 1.0, 0.02),
+      num('splatRoughness', 'Roughness', 0.04, 1, 0.45, 0.02),
+      num('splatSpecular', 'Specular', 0, 4, 0.5, 0.05),
+      num('splatBakedGain', 'Baked brightness', 0, 8, 1.0, 0.05),
+      num('splatSubsurface', 'Subsurface', 0, 4, 0.25, 0.05),
+      num('splatCoreAlpha', 'Core alpha', 0.05, 0.99, 0.5, 0.02),
     ],
-    media: (c) => ({
-      kind: String(c.v('kind')) as MediaKind,
-      source: String(c.v('source')).trim().slice(0, 512),
-      ...(String(c.v('kind')) === 'text' ? { text: String(c.v('text')).slice(0, 200), font: String(c.v('font')), weight: Number(c.v('weight')) } : {}),
-      position: [c.m('x'), c.m('y'), c.m('z')] as [number | string, number | string, number | string],
-      scale: c.m('scale'), turn: c.m('turn'), spin: c.m('spin'), depth: Number(c.v('depth')),
-    }),
+    media: (c) => {
+      const kind = String(c.v('kind')) as MediaKind;
+      const col = c.v('color') as [number, number, number] | undefined;
+      const linCol = Array.isArray(col) && col.length >= 3
+        ? (col.slice(0, 3).map((x) => Math.round(Math.pow(Math.max(0, Math.min(255, Number(x) || 0)) / 255, 2.2) * 1e4) / 1e4) as [number, number, number])
+        : undefined;
+      const sFx = String(c.v('splatFx') ?? 'none');
+      return {
+        kind,
+        source: String(c.v('source')).trim().slice(0, 512),
+        ...(kind === 'text' ? {
+          text: String(c.v('text')).slice(0, 200),
+          font: String(c.v('font')),
+          weight: Number(c.v('weight')),
+          ...(String(c.v('material') || 'chrome') !== 'chrome' ? { material: String(c.v('material')) } : {}),
+          ...(String(c.v('bevelMaterial') || '') ? { bevelMaterial: String(c.v('bevelMaterial')) } : {}),
+          ...(String(c.v('sideMaterial') || '') ? { sideMaterial: String(c.v('sideMaterial')) } : {}),
+          ...(linCol ? { color: linCol } : {}),
+          ...(Number(c.v('glow') ?? 1) !== 1 ? { glow: Number(c.v('glow')) } : {}),
+          ...(Number(c.v('bevel') ?? 0.2) !== 0.2 ? { bevel: Number(c.v('bevel')) } : {}),
+          ...(Number(c.v('music') ?? 0.35) !== 0.35 ? { music: Number(c.v('music')) } : {}),
+        } : {}),
+        ...(kind === 'splat' ? {
+          ...(sFx && sFx !== 'none' ? {
+            splatFx: sFx,
+            splatFxDrive: String(c.v('splatFxDrive') || 'lfo'),
+            splatFxAmount: Number(c.v('splatFxAmount') ?? 0.65),
+            splatFxRate: Number(c.v('splatFxRate') ?? 0.45),
+            splatFxShape: Number(c.v('splatFxShape') ?? 0),
+          } : {}),
+          ...(String(c.v('splatStyle') || 'splats') !== 'splats' ? { splatStyle: String(c.v('splatStyle')) } : {}),
+          ...(Number(c.v('splatPointScale') ?? 1) !== 1 ? { splatPointScale: Number(c.v('splatPointScale')) } : {}),
+          ...(Number(c.v('splatFlow') ?? 0) > 0 ? { splatFlow: Number(c.v('splatFlow')) } : {}),
+          ...(Number(c.v('splatCurl') ?? 0.004) !== 0.004 ? { splatCurl: Number(c.v('splatCurl')) } : {}),
+          ...(Number(c.v('splatCurlScale') ?? 2.5) !== 2.5 ? { splatCurlScale: Number(c.v('splatCurlScale')) } : {}),
+          ...(Number(c.v('splatShardSize') ?? 0.07) !== 0.07 ? { splatShardSize: Number(c.v('splatShardSize')) } : {}),
+          ...(Number(c.v('splatShardSpin') ?? 2.4) !== 2.4 ? { splatShardSpin: Number(c.v('splatShardSpin')) } : {}),
+          ...(Number(c.v('splatRelight') ?? 1) !== 1 ? { splatRelight: Number(c.v('splatRelight')) } : {}),
+          ...(Number(c.v('splatRoughness') ?? 0.45) !== 0.45 ? { splatRoughness: Number(c.v('splatRoughness')) } : {}),
+          ...(Number(c.v('splatSpecular') ?? 0.5) !== 0.5 ? { splatSpecular: Number(c.v('splatSpecular')) } : {}),
+          ...(Number(c.v('splatBakedGain') ?? 1) !== 1 ? { splatBakedGain: Number(c.v('splatBakedGain')) } : {}),
+          ...(Number(c.v('splatSubsurface') ?? 0.25) !== 0.25 ? { splatSubsurface: Number(c.v('splatSubsurface')) } : {}),
+          ...(Number(c.v('splatCoreAlpha') ?? 0.5) !== 0.5 ? { splatCoreAlpha: Number(c.v('splatCoreAlpha')) } : {}),
+        } : {}),
+        position: [c.m('x'), c.m('y'), c.m('z')] as [number | string, number | string, number | string],
+        scale: c.m('scale'), turn: c.m('turn'), spin: c.m('spin'), depth: Number(c.v('depth')),
+      };
+    },
     shape: () => ({ kind: 'blocks', maxStrips: SHAPE_POINTS, steps: 1, lanes: 1 }),
     helpers: (c) => {
       const pts = silhouette(c, SHAPE_POINTS);

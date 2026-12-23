@@ -856,7 +856,7 @@ export const FRONTIER_NODES: NodeDef[] = [
       {
         key: 'strokesData',
         label: '3D Strokes JSON',
-        kind: 'string',
+        kind: 'text',
         default: serializeLightPaintStrokes(makeLightPaintPreset('spiral-halo')),
       },
     ],
