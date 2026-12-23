@@ -1156,6 +1156,9 @@ pub(crate) struct GhostForge {
     strand_fur: Option<strand_fur::Pass>,
     shell_fur: Option<shell_fur::ShellFurPass>,
     pub(crate) fur_spec: Option<shell_fur::ShellFurSpec>,
+    /// Preferred `scene.meshes` index for GPU strand hair so stage primitives
+    /// (Mirror Floor, Plinth, Cloth, Lamps) or extra objects never steal the groom.
+    pub(crate) fur_target: Option<usize>,
     /// Lazy Pluggable 3D Art Medium pass (art_medium.rs).
     art_medium: Option<art_medium::ArtMediumPass>,
     pub(crate) art_medium_params: art_medium::ArtMediumParams,
@@ -1261,6 +1264,7 @@ impl GhostForge {
             strand_fur: None,
             shell_fur: None,
             fur_spec: None,
+            fur_target: None,
             art_medium: None,
             art_medium_params: art_medium::ArtMediumParams::default(),
             painterly_splats: None,
@@ -1689,12 +1693,23 @@ impl GhostForge {
             .iter()
             .map(|field| self.field_pass.prepare(device, field, &self.targets.depth.1, ssr_views.as_ref(), tw, th))
             .collect();
-        // Strand dynamics read the indexed emitter after deformation. Only allocate
-        // history on demand and drop it when switching to another look.
-        let strands = if let Some((spec, draw)) = self.fur_spec.filter(|s| s.groom.is_some()).and_then(|spec| {
-            scene.meshes.iter().find(|d| !d.material.finish.shadow_only && d.mesh.index_count >= 3
+        // Strand dynamics read the indexed emitter after deformation. Prefer the
+        // layer's explicit scalp target (e.g. Soft Signal / hair-coated apparition mesh)
+        // so adding a Mirror Floor, Plinth, Cloth, or extra object never steals the groom.
+        let is_strand_host = |d: &&gbuffer::MeshDraw| {
+            !d.material.finish.shadow_only
+                && d.mesh.index_count >= 3
                 && d.mesh.vertices.usage().contains(wgpu::BufferUsages::STORAGE)
-                && d.mesh.indices.usage().contains(wgpu::BufferUsages::STORAGE)).map(|d| (spec, d))
+                && d.mesh.indices.usage().contains(wgpu::BufferUsages::STORAGE)
+        };
+        let strands = if let Some((spec, draw)) = self.fur_spec.filter(|s| s.groom.is_some()).and_then(|spec| {
+            let picked = self
+                .fur_target
+                .and_then(|idx| scene.meshes.get(idx))
+                .filter(is_strand_host)
+                .or_else(|| scene.meshes.iter().find(|d| is_strand_host(d) && d.mesh.index_count > 36))
+                .or_else(|| scene.meshes.iter().find(is_strand_host));
+            picked.map(|d| (spec, d))
         }) {
             let pass = self.strand_fur.get_or_insert_with(|| strand_fur::Pass::new(device, &self.lit_layout, self.geometry.shadow_frame_layout()));
             Some(pass.prepare(device, queue, draw, spec, scene.time, self.loop_period))

@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { compileGraph } from './compiler';
 import { apparitionParams } from './scene';
 import { opticalLensDef, opticalLensParams } from '../forge/opticalLens';
+import {
+  ETERNAL_BLOOM_SPECIES_OPTIONS,
+  ETERNAL_BLOOM_TEXTURE_OPTIONS,
+  eternalBloomDef,
+  eternalBloomParams,
+} from '../forge/eternalBloom';
 import { stageParams } from '../forge/apparitionStage';
 import {
   moveStageCameraInCameraSpace,
@@ -135,8 +141,8 @@ describe('3D Specter Creator & Random Mode', () => {
     expect(sawLens).toBe(true);
   });
 
-  it('compiles all 7 starter presets cleanly and stores creatorScene for round-trip editing', () => {
-    expect(CREATOR_STARTER_PRESETS).toHaveLength(7);
+  it('compiles all 8 starter presets cleanly and stores creatorScene for round-trip editing', () => {
+    expect(CREATOR_STARTER_PRESETS).toHaveLength(8);
     for (const preset of CREATOR_STARTER_PRESETS) {
       const scene = preset.make();
       const graph = compileCreatorToGraph(scene);
@@ -458,5 +464,72 @@ describe('3D Specter Creator & Random Mode', () => {
       const c = compileGraph(compileCreatorToGraph(rolled));
       expect(c.issues, `loop-style=${style.id}`).toEqual([]);
     }
+  });
+
+  it('compiles Eternal Bloom (forge-eternal-bloom) across all 7 looks, 6 species, 7 textures, Stage Mode, and 3D Creator', () => {
+    expect(eternalBloomDef.exactLoop).toBe(true);
+    expect(eternalBloomDef.looks?.length).toBe(7);
+
+    for (const look of eternalBloomDef.looks!) {
+      const out = eternalBloomParams(look.params).forge;
+      const app = out.producers.find((p: any) => p.kind === 'apparition');
+      expect(app, `look=${look.id}`).toBeDefined();
+      expect(app.meshes.length).toBe(4);
+      if (look.params.texture === 'hair') {
+        expect(out.fur?.mode).toBe('strands');
+        expect(out.fur?.plume).toBe(true);
+      }
+      if (look.params.texture === 'ink') {
+        expect(out.optics?.medium?.kind).toBe('signal-ink');
+      }
+    }
+
+    for (const sp of ETERNAL_BLOOM_SPECIES_OPTIONS) {
+      for (const tex of ETERNAL_BLOOM_TEXTURE_OPTIONS) {
+        const out = eternalBloomParams({ species: sp.value, texture: tex.value, mutation: 0.9 }).forge;
+        expect(out.producers.some((p: any) => p.kind === 'apparition')).toBe(true);
+      }
+    }
+
+    // Works on Stage Mode
+    const stageOut = stageParams({
+      systems: [
+        { id: 'eb1', system: 'forge-eternal-bloom', params: { species: 'evolving', texture: 'velvet' }, place: { position: [0, 0, 0], turn: 0, scale: 1 } },
+      ],
+    }).forge;
+    expect(stageOut.producers.some((p: any) => p.kind === 'apparition')).toBe(true);
+
+    // Works in 3D Specter Creator as a Hero Generator & Starter Preset
+    const preset = CREATOR_STARTER_PRESETS.find((p) => p.id === 'eternal-bloom-fractal')!;
+    expect(preset).toBeDefined();
+    const compiled = compileGraph(compileCreatorToGraph(preset.make()));
+    expect(compiled.issues).toEqual([]);
+    expect(compiled.bundle?.manifest.meshes.length).toBe(4);
+    expect(compiled.bundle?.manifest.loop).toBe('exact');
+  });
+
+  it('keeps Astra Hair Ball as primary scalp mesh 0 with active GPU Strand Hair when Mirror Floor, Particles, Forms, SDF, or Lenses are added', () => {
+    const base = CREATOR_STARTER_PRESETS.find((p) => p.id === 'soft-signal-hair')!.make();
+    base.items.push(
+      createSurfaceItem('plane'),
+      createParticlesItem({ engine: 'field' }),
+      createFormItem('ribbonArray'),
+      createSdfItem(),
+      createLensItem('biconvex'),
+    );
+    const compiled = compileGraph(compileCreatorToGraph(base));
+    expect(compiled.issues).toEqual([]);
+    const native = apparitionParams(compiled.bundle!, {}).forge as any;
+    expect(native.fur?.enabled).toBe(true);
+    expect(native.fur?.mode).toBe('strands');
+    expect(native.fur?.plume).toBe(true);
+    const app = native.producers.find((p: any) => p.kind === 'apparition');
+    expect(app).toBeDefined();
+    // Hair Ball scalp (128x32 spherical panel = 8192 triangles) stays at mesh index 0 even when Ribbon Array & SDF were added!
+    expect(app.meshes[0].strips).toBe(1);
+    expect(app.meshes[0].steps).toBe(128);
+    expect(app.meshes[0].lanes).toBe(33);
+    expect(native.producers.some((p: any) => p.kind === 'primitive')).toBe(true);
+    expect(native.producers.some((p: any) => p.kind === 'particleField')).toBe(true);
   });
 });

@@ -11,11 +11,11 @@
 import type { ApparitionGraph } from './graph';
 
 export const LOOP_EXACT_TYPES = new Set([
-  'v3-sun-eater', 'v3-glasswing', 'v3-red-crossing', 'v3-soft-signal',
+  'v3-sun-eater', 'v3-glasswing', 'v3-red-crossing', 'v3-soft-signal', 'eternalBloom',
   // Forms and looks written on loop-safe time.
   'phasePod', 'glowChase', 'phaseCells', 'phaseGeometry', 'phaseCity', 'orbitFold', 'splitLattice', 'emberStream',
   // Surfaces, dressing, light, camera, sky and controls.
-  'pbrMetal', 'surface', 'materialLayer', 'dressForm', 'output', 'camera', 'spotlight', 'rimLight', 'areaLight',
+  'pbrMetal', 'surface', 'materialLayer', 'clothMaterial', 'transform', 'dressForm', 'output', 'camera', 'spotlight', 'rimLight', 'areaLight',
   'environment', 'physicalSky', 'lightingRig', 'hairFur', 'artMedium', 'opticalLens', 'crownLens', 'smoke', 'stageSurface',
   'expose', 'colorControl', 'midiCc', 'menuControl', 'toggleControl', 'audioBands', 'practicalLamp',
 ]);

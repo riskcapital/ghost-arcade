@@ -1963,6 +1963,8 @@ impl ForgeLayer {
         }
         let mut models = Vec::new();
         let mut meshes = Vec::new();
+        let mut fur_target: Option<usize> = None;
+        let mut fur_target_is_scalp = false;
         self.forge.geometry.film = None;
         if let Some((m,(solver,shape,water,gravity))) = primary.and_then(|m| {
             Some((m, self.matter.as_ref()?.runoff_inputs(m)?))
@@ -2104,6 +2106,15 @@ impl ForgeLayer {
         for (index, runtime) in self.apparition.iter().enumerate() {
             let model = desc.places.instance("apparition", index);
             for (mesh, material, casts_shadow) in runtime.draws() {
+                if !material.finish.shadow_only && mesh.index_count >= 3 {
+                    // Prefer the dedicated 8192-triangle spherical scalp (Soft Signal) when present,
+                    // otherwise lock onto the first visible apparition mesh ahead of stage primitives.
+                    let is_scalp = mesh.index_count == 8192 * 3;
+                    if fur_target.is_none() || (is_scalp && !fur_target_is_scalp) {
+                        fur_target = Some(meshes.len());
+                        fur_target_is_scalp = is_scalp;
+                    }
+                }
                 meshes.push(MeshDraw { mesh, model, prev_model: model, material, casts_shadow, look: None, texture: None });
             }
         }
@@ -2561,6 +2572,7 @@ impl ForgeLayer {
             self.forge.hrc_params = desc.hrc;
             self.forge.sssss_params = desc.sssss;
             self.forge.fur_spec = desc.fur;
+            self.forge.fur_target = fur_target;
             self.forge.art_medium_params = desc.art_medium;
             self.forge.painterly_spec = desc.painterly_splats;
             self.forge.nrc_params = desc.nrc;

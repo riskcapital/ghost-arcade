@@ -120,6 +120,7 @@ export type CreatorWorldKind =
   | 'mercurial:ocean'
   | 'mercurial:space'
   | 'v3:v3-soft-signal'
+  | 'v3:eternalBloom'
   | 'v3:v3-glasswing'
   | 'v3:v3-red-crossing'
   | 'v3:v3-sun-eater';
@@ -379,10 +380,14 @@ export interface CreatorWorldItem extends CreatorItemBase {
   inkColor: [number, number, number];
   paperColor: [number, number, number];
   accentColor: [number, number, number];
-  /** Hero v3 generator controls (Soft Signal Hair Ball, Glasswing, Red Crossing, Sun Eater). */
+  /** Hero v3 generator controls (Soft Signal Hair Ball, Eternal Bloom, Glasswing, Red Crossing, Sun Eater). */
   coldColor?: [number, number, number];
   hotColor?: [number, number, number];
   trimColor?: [number, number, number];
+  vineColor?: [number, number, number];
+  bloomSpecies?: number;
+  bloomMutation?: number;
+  bloomVineCurve?: number;
   shape?: number;
   motion?: number;
   detail?: number;
@@ -546,6 +551,7 @@ export const CREATOR_BACKDROP_WORLD_OPTIONS: ReadonlyArray<{
 
 export const CREATOR_HERO_FLAGSHIP_OPTIONS: ReadonlyArray<{ value: CreatorWorldKind; label: string }> = [
   { value: 'v3:v3-soft-signal', label: 'Soft Signal (GPU Strand Hair)' },
+  { value: 'v3:eternalBloom', label: 'Eternal Bloom (Flower Fractal)' },
   { value: 'v3:v3-glasswing', label: 'Glasswing (Diffraction Moth)' },
   { value: 'v3:v3-red-crossing', label: 'Red Crossing (Indigo Ink Waves)' },
   { value: 'v3:v3-sun-eater', label: 'Sun Eater (Solar Eclipse)' },
@@ -599,6 +605,7 @@ export const CREATOR_WORLD_OPTIONS: ReadonlyArray<{ value: CreatorWorldKind; lab
   { value: 'mercurial:ocean', label: 'Mercurial Ocean Passage', group: 'Passage Worlds' },
   { value: 'mercurial:space', label: 'Mercurial Deep Space', group: 'Passage Worlds' },
   { value: 'v3:v3-soft-signal', label: 'Soft Signal (GPU Strand Hair)', group: 'Visual v3 Flagships' },
+  { value: 'v3:eternalBloom', label: 'Eternal Bloom (Flower Fractal)', group: 'Visual v3 Flagships' },
   { value: 'v3:v3-glasswing', label: 'Glasswing (Diffraction Moth)', group: 'Visual v3 Flagships' },
   { value: 'v3:v3-red-crossing', label: 'Red Crossing (Indigo Ink Waves)', group: 'Visual v3 Flagships' },
   { value: 'v3:v3-sun-eater', label: 'Sun Eater (Solar Eclipse)', group: 'Visual v3 Flagships' },
@@ -790,6 +797,19 @@ export function createWorldItem(
     accentColor: [251, 47, 15],
     material: worldKind === 'v3:v3-soft-signal' ? 'silk' : 'velvet',
     furCoat: worldKind === 'v3:v3-soft-signal',
+    ...(worldKind === 'v3:eternalBloom'
+      ? {
+          coldColor: [92, 18, 86] as [number, number, number],
+          hotColor: [255, 62, 128] as [number, number, number],
+          trimColor: [255, 206, 86] as [number, number, number],
+          vineColor: [32, 128, 84] as [number, number, number],
+          bloomSpecies: 5,
+          bloomMutation: 0.78,
+          bloomVineCurve: 0.9,
+          shape: 1.0,
+          speed: 0.85,
+        }
+      : {}),
     ...overrides,
   };
 }
@@ -1360,6 +1380,55 @@ export const CREATOR_STARTER_PRESETS: readonly CreatorStarterPreset[] = [
     },
   },
   {
+    id: 'eternal-bloom-fractal',
+    label: 'Eternal Bloom · Fractal Flora',
+    make: () => {
+      const s = createStarterCreatorScene();
+      const bloom = createWorldItem('v3:eternalBloom', {
+        label: 'Eternal Bloom Fractal',
+        material: 'velvet',
+        coldColor: [82, 14, 92],
+        hotColor: [255, 58, 126],
+        trimColor: [255, 210, 92],
+        vineColor: [28, 126, 82],
+        bloomSpecies: 5,
+        bloomMutation: 0.82,
+        bloomVineCurve: 0.95,
+        shape: 1.05,
+        speed: 0.85,
+      });
+      const pkg = lightingPackage('fashion-softbox-studio');
+      return {
+        ...s,
+        name: 'Eternal Bloom',
+        items: [bloom],
+        lights: pkg.lights,
+        lightingPackage: pkg.id,
+        environment: pkg.environment,
+        camera: {
+          ...s.camera,
+          orbit: 0.16,
+          distance: 4.1,
+          height: 0.28,
+          targetX: 0,
+          targetY: 1.08,
+          targetZ: 0,
+          lens: 38,
+          fStop: 3.4,
+          focus: 4.1,
+        },
+        optics: {
+          ...s.optics,
+          bloom: 0.065,
+          halation: 0.16,
+          sssss: 0.35,
+          hrcGi: 0.3,
+          caustics: 'off',
+        },
+      };
+    },
+  },
+  {
     id: 'signal-ink-sculpture',
     label: 'Signal Ink · 3D Drawing',
     make: () => {
@@ -1752,6 +1821,82 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     connect(g, { from: { node: n.id, port: 'out' }, to: { node: out.id, port: 'lenses' } });
   }
 
+  // 1b. Visual v3 3D Hero Generators FIRST (Astra Hair Ball Soft Signal, Eternal Bloom, Glasswing,
+  // Red Crossing, Sun Eater) — emitting hair-bearing hero meshes first guarantees GPU Strand Hair
+  // locks onto the Hair Ball even when Forms, SDFs, Mirror Floor, or Particles are also in the scene.
+  const v3Worlds = activeItems
+    .filter((it): it is CreatorWorldItem => it.kind === 'world' && it.worldKind.startsWith('v3:'))
+    .sort((a, b) => Number(b.worldKind === 'v3:v3-soft-signal') - Number(a.worldKind === 'v3:v3-soft-signal'))
+    .slice(0, 2);
+  for (const w of v3Worlds) {
+    const nodeType = w.worldKind.slice(3);
+    if (nodeType === 'eternalBloom' && NODE_BY_TYPE.has('eternalBloom')) {
+      const parts = ['Petals', 'Vine & Leaves', 'Stamen Crown', 'Sepals & Calyx'] as const;
+      const needsXf = w.position[0] !== 0 || w.position[1] !== 0 || w.position[2] !== 0 || w.turn !== 0 || Math.abs(w.scale - 1) > 0.001;
+      for (const part of parts) {
+        let inst: GraphNode = addNode(g, 'eternalBloom', {
+          part,
+          speciesIdx: Math.max(0, Math.min(5, Math.round(w.bloomSpecies ?? 5))),
+          speed: Math.max(0.05, Math.min(3, w.speed ?? 0.85)),
+          mutation: Math.max(0, Math.min(1, w.bloomMutation ?? 0.78)),
+          fullness: Math.max(0.4, Math.min(1.6, w.shape ?? 1.0)),
+          vineCurve: Math.max(0, Math.min(1.8, w.bloomVineCurve ?? 0.9)),
+          petalA: w.coldColor ?? [92, 18, 86],
+          petalB: w.hotColor ?? [255, 62, 128],
+          accent: w.trimColor ?? [255, 206, 86],
+          vineColor: w.vineColor ?? [32, 128, 84],
+        });
+        if (needsXf) {
+          const xf = addNode(g, 'transform', {
+            x: w.position[0],
+            y: w.position[1],
+            z: w.position[2],
+            scale: Math.max(0.2, Math.min(3, w.scale)),
+            turn: Number(((w.turn * Math.PI) / 180).toFixed(4)),
+          });
+          connect(g, { from: { node: inst.id, port: 'out' }, to: { node: xf.id, port: 'in' } });
+          inst = xf;
+        }
+        const mat =
+          part === 'Stamen Crown'
+            ? addNode(g, 'materialLayer', { albedo: [255, 255, 255], metallic: 0.25, roughness: 0.24, clearcoat: 0.4, glow: 1.35 })
+            : part === 'Petals'
+              ? addMaterialNode(g, w.material, [255, 255, 255], 0.14)
+              : addMaterialNode(g, w.material === 'chrome' || w.material === 'gold' || w.material === 'oilslick' ? w.material : 'velvet', [255, 255, 255], 0.08);
+        wireMeshAndMaterial(inst, mat);
+      }
+      continue;
+    }
+    if (NODE_BY_TYPE.has(nodeType)) {
+      const isHairBall = nodeType === 'v3-soft-signal';
+      let inst: GraphNode = addNode(g, nodeType, {
+        size: Math.max(0.45, Math.min(1.8, w.scale)),
+        ...(w.speed !== undefined ? { speed: w.speed } : {}),
+        ...(w.shape !== undefined ? { shape: w.shape } : {}),
+        ...(w.motion !== undefined ? { motion: w.motion } : {}),
+        ...(w.detail !== undefined ? { detail: w.detail } : {}),
+        ...(w.coldColor ? { cold: w.coldColor } : {}),
+        ...(w.hotColor ? { hot: w.hotColor } : {}),
+        ...(w.trimColor ? { trim: w.trimColor } : {}),
+      });
+      if (w.position[0] !== 0 || w.position[1] !== 0 || w.position[2] !== 0 || w.turn !== 0) {
+        const xf = addNode(g, 'transform', {
+          x: w.position[0],
+          y: w.position[1],
+          z: w.position[2],
+          scale: 1,
+          turn: Number(((w.turn * Math.PI) / 180).toFixed(4)),
+        });
+        connect(g, { from: { node: inst.id, port: 'out' }, to: { node: xf.id, port: 'in' } });
+        inst = xf;
+      }
+      const mat = isHairBall
+        ? addNode(g, 'materialLayer', { albedo: [255, 255, 255], metallic: 0, clearcoat: 0, roughness: 0.94, glow: 0 })
+        : addMaterialNode(g, w.material, w.accentColor, 0.25);
+      wireMeshAndMaterial(inst, mat);
+    }
+  }
+
   // 2. Sculptural 3D Forms (with motion, audio drive, AND Repel / Lock-to-Surface physics!)
   const forms = activeItems.filter((it): it is CreatorFormItem => it.kind === 'form').slice(0, 6);
   for (const form of forms) {
@@ -2124,39 +2269,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     connect(g, { from: { node: sNode.id, port: 'out' }, to: { node: out.id, port: 'surfaces' } });
   }
 
-  // 8b. Visual v3 3D Hero Generators (Astra Hair Ball Soft Signal, Glasswing, Red Crossing, Sun Eater)
-  const worlds = activeItems.filter((it): it is CreatorWorldItem => it.kind === 'world' && it.worldKind.startsWith('v3:')).slice(0, 2);
-  for (const w of worlds) {
-    const nodeType = w.worldKind.slice(3);
-    if (NODE_BY_TYPE.has(nodeType)) {
-      const isHairBall = nodeType === 'v3-soft-signal';
-      let inst: GraphNode = addNode(g, nodeType, {
-        size: Math.max(0.45, Math.min(1.8, w.scale)),
-        ...(w.speed !== undefined ? { speed: w.speed } : {}),
-        ...(w.shape !== undefined ? { shape: w.shape } : {}),
-        ...(w.motion !== undefined ? { motion: w.motion } : {}),
-        ...(w.detail !== undefined ? { detail: w.detail } : {}),
-        ...(w.coldColor ? { cold: w.coldColor } : {}),
-        ...(w.hotColor ? { hot: w.hotColor } : {}),
-        ...(w.trimColor ? { trim: w.trimColor } : {}),
-      });
-      if (w.position[0] !== 0 || w.position[1] !== 0 || w.position[2] !== 0 || w.turn !== 0) {
-        const xf = addNode(g, 'transform', {
-          x: w.position[0],
-          y: w.position[1],
-          z: w.position[2],
-          scale: 1,
-          turn: Number(((w.turn * Math.PI) / 180).toFixed(4)),
-        });
-        connect(g, { from: { node: inst.id, port: 'out' }, to: { node: xf.id, port: 'in' } });
-        inst = xf;
-      }
-      const mat = isHairBall
-        ? addNode(g, 'materialLayer', { albedo: [255, 255, 255], metallic: 0, clearcoat: 0, roughness: 0.94, glow: 0 })
-        : addMaterialNode(g, w.material, w.accentColor, 0.25);
-      wireMeshAndMaterial(inst, mat);
-    }
-  }
+  // (Visual v3 Hero Generators were emitted in step 1b above so Hair Ball stays primary scalp)
 
   // 9. 3D Models, Gaussian Splats, SVGs, or 3D Text
   const medias = activeItems.filter((it): it is CreatorMediaItem => it.kind === 'media').slice(0, 4);
@@ -2204,7 +2317,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     cloths.length === 0 &&
     !liqItem &&
     surfaces.length === 0 &&
-    worlds.length === 0 &&
+    v3Worlds.length === 0 &&
     medias.length === 0
   ) {
     const fallback = addNode(g, 'crownLens', { style: 'biconvex', radius: 0.52 });

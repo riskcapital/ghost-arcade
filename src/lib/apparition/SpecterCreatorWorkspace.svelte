@@ -2005,7 +2005,33 @@
                     {/each}
                   </select>
                 </label>
-                {#if w.worldKind.startsWith('v3:')}
+                {#if w.worldKind === 'v3:eternalBloom'}
+                  <label class="f-row">
+                    <span>Flower Species</span>
+                    <select class="c-select" value={String(Math.round(w.bloomSpecies ?? 5))} onchange={(e) => patchItem(w.id, { bloomSpecies: Number(e.currentTarget.value) })}>
+                      <option value="5">Evolving Mix (Unique Each Bloom)</option>
+                      <option value="0">Lotus Cathedral</option>
+                      <option value="1">Velvet Peony / Rose</option>
+                      <option value="2">Stargazer Orchid</option>
+                      <option value="3">Sacred Dahlia</option>
+                      <option value="4">Bioluminescent Flora</option>
+                    </select>
+                  </label>
+                  <div class="s-row"><span>Time-Lapse Speed <b>{(w.speed ?? 0.85).toFixed(2)}</b></span><input type="range" min="0.05" max="3" step="0.05" value={w.speed ?? 0.85} oninput={(e) => patchItem(w.id, { speed: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Unique Mutation <b>{Math.round((w.bloomMutation ?? 0.78) * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={w.bloomMutation ?? 0.78} oninput={(e) => patchItem(w.id, { bloomMutation: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Bloom Fullness <b>{(w.shape ?? 1.0).toFixed(2)}</b></span><input type="range" min="0.4" max="1.6" step="0.02" value={w.shape ?? 1.0} oninput={(e) => patchItem(w.id, { shape: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Vine Spiral Curve <b>{(w.bloomVineCurve ?? 0.9).toFixed(2)}</b></span><input type="range" min="0" max="1.8" step="0.02" value={w.bloomVineCurve ?? 0.9} oninput={(e) => patchItem(w.id, { bloomVineCurve: Number(e.currentTarget.value) })} /></div>
+                  <div class="color-row">
+                    <span>Heart</span><input type="color" value={rgbToHex(w.coldColor ?? [92, 18, 86])} oninput={(e) => patchItem(w.id, { coldColor: hexToRgb(e.currentTarget.value) })} />
+                    <span>Petal</span><input type="color" value={rgbToHex(w.hotColor ?? [255, 62, 128])} oninput={(e) => patchItem(w.id, { hotColor: hexToRgb(e.currentTarget.value) })} />
+                    <span>Glow</span><input type="color" value={rgbToHex(w.trimColor ?? [255, 206, 86])} oninput={(e) => patchItem(w.id, { trimColor: hexToRgb(e.currentTarget.value) })} />
+                    <span>Vine</span><input type="color" value={rgbToHex(w.vineColor ?? [32, 128, 84])} oninput={(e) => patchItem(w.id, { vineColor: hexToRgb(e.currentTarget.value) })} />
+                  </div>
+                  <label class="chk-row">
+                    <input type="checkbox" checked={!!w.furCoat} onchange={(e) => patchItem(w.id, { furCoat: e.currentTarget.checked })} />
+                    <span>Grow GPU Strand Hair / Fur on Petals</span>
+                  </label>
+                {:else if w.worldKind.startsWith('v3:')}
                   <div class="s-row"><span>Fullness / Shape <b>{(w.shape ?? 0.54).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={w.shape ?? 0.54} oninput={(e) => patchItem(w.id, { shape: Number(e.currentTarget.value) })} /></div>
                   <div class="s-row"><span>Breathing / Motion <b>{(w.motion ?? 0.67).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={w.motion ?? 0.67} oninput={(e) => patchItem(w.id, { motion: Number(e.currentTarget.value) })} /></div>
                   <div class="s-row"><span>Pigment Swirl <b>{(w.detail ?? 0.58).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={w.detail ?? 0.58} oninput={(e) => patchItem(w.id, { detail: Number(e.currentTarget.value) })} /></div>
@@ -2425,8 +2451,8 @@
             <label class="f-row">
               <span>Sensor Format</span>
               <select class="c-select" value={scene.camera.sensorWidth ?? 36} onchange={(e) => (scene = { ...scene, camera: { ...scene.camera, sensorWidth: Number(e.currentTarget.value) } })}>
-                {#each STAGE_SENSOR_OPTIONS as opt (opt.mm)}
-                  <option value={opt.mm}>{opt.label}</option>
+                {#each STAGE_SENSOR_OPTIONS as opt (opt.value)}
+                  <option value={opt.value}>{opt.label}</option>
                 {/each}
               </select>
             </label>
@@ -2502,12 +2528,11 @@
                 </button>
               {/if}
             </div>
-            <div class="card-sub">HAND-DRAWN &amp; PRINT (3D-AWARE)</div>
+            <div class="card-sub">HAND-DRAWN &amp; PRINT (3D-AWARE · PICK ONE)</div>
             <div class="chip-grid">
               {#each CREATOR_ART_MEDIUMS.filter((m) => m.group === 'Hand-Drawn & Print') as m (m.value)}
                 <button
                   class="add-chip"
-                  class:accent={m.value === 'signal-ink' || m.value === 'scratchboard' || m.value === 'charcoal' || m.value === 'manga' || m.value === 'sumi-e'}
                   class:on={scene.artMedium === m.value}
                   onclick={() => (scene = { ...scene, artMedium: scene.artMedium === m.value ? 'none' : m.value, artMediumStrength: scene.artMediumStrength || 0.92 })}
                 >+ {m.label.split(' (')[0]}</button>
@@ -2517,14 +2542,14 @@
             <div class="chip-grid">
               {#each CREATOR_ART_MEDIUMS.filter((m) => m.group === 'Apparition 3D FX') as m (m.value)}
                 <button
-                  class="add-chip accent"
+                  class="add-chip"
                   class:on={scene.artMedium === m.value}
                   disabled={!!scene.perfectLoop && !m.loopSafe}
                   title={scene.perfectLoop && !m.loopSafe ? 'Disabled in Perfect Loop Mode (temporal trail)' : m.label}
                   onclick={() => (scene = { ...scene, artMedium: scene.artMedium === m.value ? 'none' : m.value, artMediumStrength: scene.artMediumStrength || 0.92 })}
                 >+ {m.label}</button>
               {/each}
-              <button class="add-chip accent" class:on={furActive} onclick={() => {
+              <button class="add-chip" class:on={furActive} onclick={() => {
                 if (furActive) {
                   scene = { ...scene, furEnabled: false, items: scene.items.map((it) => ('furCoat' in it ? ({ ...it, furCoat: false } as CreatorItem) : it)) };
                 } else {
@@ -2535,8 +2560,8 @@
             </div>
             <div class="card-sub">NEXT-GEN GI, WARP &amp; MIRROR FX</div>
             <div class="chip-grid">
-              <button class="add-chip accent" class:on={(scene.optics.hrcGi ?? 0) > 0.02} onclick={() => (scene = { ...scene, optics: { ...scene.optics, hrcGi: (scene.optics.hrcGi ?? 0) > 0.02 ? 0 : 0.75 } })}>+ HRC 2.5D GI</button>
-              <button class="add-chip accent" class:on={(scene.optics.nrcGi ?? 0) > 0.02} onclick={() => (scene = { ...scene, optics: { ...scene.optics, nrcGi: (scene.optics.nrcGi ?? 0) > 0.02 ? 0 : 0.7 } })}>+ Neural GI</button>
+              <button class="add-chip" class:on={(scene.optics.hrcGi ?? 0) > 0.02} onclick={() => (scene = { ...scene, optics: { ...scene.optics, hrcGi: (scene.optics.hrcGi ?? 0) > 0.02 ? 0 : 0.75 } })}>+ HRC 2.5D GI</button>
+              <button class="add-chip" class:on={(scene.optics.nrcGi ?? 0) > 0.02} onclick={() => (scene = { ...scene, optics: { ...scene.optics, nrcGi: (scene.optics.nrcGi ?? 0) > 0.02 ? 0 : 0.7 } })}>+ Neural GI</button>
               <button class="add-chip" class:on={(scene.optics.sssss ?? 0) > 0.02} onclick={() => (scene = { ...scene, optics: { ...scene.optics, sssss: (scene.optics.sssss ?? 0) > 0.02 ? 0 : 0.55 } })}>+ Subsurface SSS</button>
               <button class="add-chip" class:on={(scene.optics.ssr ?? 0) > 0.02} onclick={() => (scene = { ...scene, optics: { ...scene.optics, ssr: (scene.optics.ssr ?? 0) > 0.02 ? 0 : 0.65 } })}>+ SSR Reflections</button>
               <button class="add-chip" class:on={scene.optics.postFx === 'kaleido'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: scene.optics.postFx === 'kaleido' ? 'none' : 'kaleido', postFxMix: scene.optics.postFxMix || 0.65 } })}>+ Kaleidoscope</button>

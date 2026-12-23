@@ -33,6 +33,7 @@ import { TEXTILE_NODES } from './textiles';
 import { STUDY_NODES } from './fieldStudies';
 import { MATERIAL_FORMS } from './materialForms';
 import { MEDIA_NODES, type MediaKind } from './mediaNodes';
+import { ETERNAL_BLOOM_NODE } from './eternalBloomNode';
 
 type PicturePass = { kind: 'feedback' | 'warp' | 'custom'; params: Array<number | string>; mix: number | string; code?: string };
 
@@ -2090,7 +2091,7 @@ const worlds: NodeDef[] = [
     worldSettings('audioDrive', 'impact', 'bassForce', 'spark', 'release')),
 ];
 
-export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, ...FORM_NODES, ...MEDIA_NODES, output, reroute, subBlock];
+export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ETERNAL_BLOOM_NODE, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, ...FORM_NODES, ...MEDIA_NODES, output, reroute, subBlock];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 // Keep the original Floating Negative available to previously saved compositions.
 NODE_BY_TYPE.set('negativePlate', negativePlate);
