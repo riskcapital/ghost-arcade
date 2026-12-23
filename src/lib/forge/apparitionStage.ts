@@ -731,6 +731,23 @@ export function stageParams(
   const totalRoll = Math.round(wrapDeg(num(p.cameraRoll, 0) + compensatingRoll) * 1000) / 1000;
   const autoFocus = p.rackFocus !== false;
   const focusDistWorld = autoFocus ? distance : num(p.focusDistance, distance, 0.4, 50);
+  const stageSkydome = stageEnv.skydome && stageEnv.skydome.mode !== 'none'
+    ? (() => {
+        const srgbToLin = (c?: [number, number, number]) =>
+          c ? ([0, 1, 2].map((i) => Math.pow(Math.max(0, Math.min(255, c[i])) / 255, 2.2)) as [number, number, number]) : undefined;
+        return {
+          mode: stageEnv.skydome.mode,
+          intensity: stageEnv.skydome.intensity ?? 1.15,
+          speed: stageEnv.skydome.speed ?? 1.0,
+          rotation: stageEnv.skydome.rotation ?? 0,
+          scale: stageEnv.skydome.scale ?? 1.0,
+          ...(stageEnv.skydome.colorA ? { colorA: srgbToLin(stageEnv.skydome.colorA) } : {}),
+          ...(stageEnv.skydome.colorB ? { colorB: srgbToLin(stageEnv.skydome.colorB) } : {}),
+          ...(stageEnv.skydome.colorC ? { colorC: srgbToLin(stageEnv.skydome.colorC) } : {}),
+        };
+      })()
+    : (entries.map(({ scene }) => scene.skydome).find(Boolean) ?? undefined);
+
   return {
     forge: {
       secondaryGlass: p.secondaryGlass ?? 'full',
@@ -758,6 +775,7 @@ export function stageParams(
         },
       },
       environment,
+      ...(stageSkydome ? { skydome: stageSkydome } : {}),
       lights: lights.slice(0, MAX_STAGE_SPOTS),
       ...(areaLights.length > 0 ? { areaLights: areaLights.slice(0, MAX_STAGE_AREAS) } : {}),
       ...(smoke ? { smoke } : {}),

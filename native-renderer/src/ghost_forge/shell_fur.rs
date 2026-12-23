@@ -95,6 +95,10 @@ impl ShellFurSpec {
             stiffness: num("stiffness", 0., 1., 0.45),
             frequency: num("windFreq", 0., 8., 2.),
             shift: num("shift", -0.3, 0.3, 0.05),
+            glow_wave: num("glowWave", 0., 4., 0.),
+            glow_speed: num("glowSpeed", -6., 6., 1.8),
+            glow_freq: num("glowFreq", 0.5, 10., 2.4),
+            glow_color: v3("glowColor", [0.18, 0.92, 1.0]),
         });
         Some(Self {
             groom,

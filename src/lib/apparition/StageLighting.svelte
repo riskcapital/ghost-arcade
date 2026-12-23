@@ -504,6 +504,40 @@
     {#if showEnv}
       <div class="inspector">
         <label class="param">
+          <span>3D Skydome</span>
+          <select
+            value={env.skydome?.mode ?? 'none'}
+            onchange={(e) => {
+              const m = e.currentTarget.value as NonNullable<StageEnvironmentConfig['skydome']>['mode'];
+              patchEnv({ skydome: { ...(env.skydome ?? { intensity: 1.15, speed: 1, rotation: 0, scale: 1 }), mode: m } });
+            }}
+          >
+            <option value="none">Off (Inherit / Studio)</option>
+            <option value="aurora">Aurora Borealis</option>
+            <option value="nebula">Deep Space Nebula</option>
+            <option value="sunset-clouds">Volumetric Sunset Clouds</option>
+            <option value="stained-glass">Cathedral Stained Glass</option>
+            <option value="underwater-caustics">Underwater Caustics</option>
+            <option value="cyber-rain">Cyberpunk Neon Rain</option>
+            <option value="holodeck">Sci-Fi Holodeck Grid</option>
+            <option value="sumi-sky">Sumi-e Ink Wash Sky</option>
+          </select>
+          <span></span>
+        </label>
+        {#if env.skydome && env.skydome.mode !== 'none'}
+          <label class="param">
+            <span>Dome Glow</span>
+            <input type="range" min="0.1" max="3.5" step="0.05" value={env.skydome.intensity ?? 1.15} oninput={(e) => patchEnv({ skydome: { ...env.skydome!, intensity: e.currentTarget.valueAsNumber } }, true)} />
+            <output>{(env.skydome.intensity ?? 1.15).toFixed(2)}</output>
+          </label>
+          <label class="param">
+            <span>Dome Speed</span>
+            <input type="range" min="-4" max="4" step="0.05" value={env.skydome.speed ?? 1} oninput={(e) => patchEnv({ skydome: { ...env.skydome!, speed: e.currentTarget.valueAsNumber } }, true)} />
+            <output>{(env.skydome.speed ?? 1).toFixed(2)}</output>
+          </label>
+        {/if}
+
+        <label class="param">
           <span>Environment</span>
           <select value={env.mode} onchange={(e) => patchEnv({ mode: e.currentTarget.value as StageEnvironmentConfig['mode'] })}>
             <option value="inherit">Inherit from Specters</option>

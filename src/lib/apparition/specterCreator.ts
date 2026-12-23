@@ -13,7 +13,7 @@
  * - Per-parameter Publish checkboxes (`layerControls` pin) for custom VJ decks
  * - Seeded Random Mode with per-item Lock toggles across 8 styles
  */
-import type { StageLight, StageEnvironmentConfig, Vec3 } from '../forge/stageLighting';
+import type { StageLight, StageEnvironmentConfig, StageSkydomeConfig, StageSkydomeMode, Vec3 } from '../forge/stageLighting';
 import { buildLightingPresetParams, createDefaultStageLight, stageEnvironmentOf, stageLightsOf } from '../forge/stageLighting';
 import { kelvinToLinearRgb } from '../forge/colorScience';
 import type { LightingRigId } from '../forge/lightingRigs';
@@ -23,6 +23,14 @@ import { NODE_BY_TYPE, defaultValues } from './studio/nodes';
 import { connect } from './studio/creative';
 import { layoutGraph } from './studio/templates';
 import { prng } from './studio/random';
+import {
+  makeLightPaintPreset,
+  serializeLightPaintStrokes,
+  type LightPaintAnimMode,
+  type LightPaintBrushStyle,
+  type LightPaintPresetId,
+  type LightPaintStroke3D,
+} from './lightPaint3d';
 
 export type CreatorFormType =
   | 'gimbalRings'
@@ -48,7 +56,8 @@ export type CreatorFormType =
   | 'phaseCity'
   | 'fractal3d'
   | 'terrainOcean'
-  | 'organicGrowth';
+  | 'organicGrowth'
+  | 'seaAnemone';
 
 export type CreatorMotionType =
   | 'none'
@@ -199,6 +208,14 @@ export interface CreatorFurConfig {
   tipColor: [number, number, number];
   roughness: number;
   shift: number;
+  /** Bioluminescent traveling wave intensity along GPU hair strands (0 = off, 0.1..4 = glowing waves). */
+  glowWave?: number;
+  /** Traveling wave speed (-6..6, loop-exact). */
+  glowSpeed?: number;
+  /** Spatial frequency of ripples along strand length (0.5..10). */
+  glowFreq?: number;
+  /** sRGB 0..255 traveling wave emission color. */
+  glowColor?: [number, number, number];
 }
 
 export interface CreatorArtConfig {
@@ -411,6 +428,22 @@ export interface CreatorWorldItem extends CreatorItemBase {
   furCoat?: boolean;
 }
 
+export interface CreatorLightPaintItem extends CreatorItemBase {
+  kind: 'lightpaint';
+  brushStyle: LightPaintBrushStyle;
+  animMode: LightPaintAnimMode;
+  symmetry: number;
+  widthScale: number;
+  glow: number;
+  speed: number;
+  audioDrive: number;
+  strokes: LightPaintStroke3D[];
+  /** Active brush settings for painting new strokes in the 3D viewport. */
+  brushColor: [number, number, number];
+  brushWidth: number;
+  paintDepth: number;
+}
+
 export type CreatorItem =
   | CreatorLensItem
   | CreatorFormItem
@@ -421,7 +454,8 @@ export type CreatorItem =
   | CreatorLiquidItem
   | CreatorSurfaceItem
   | CreatorMediaItem
-  | CreatorWorldItem;
+  | CreatorWorldItem
+  | CreatorLightPaintItem;
 
 export interface CreatorCamera {
   orbit: number;
@@ -483,6 +517,8 @@ export interface CreatorScene {
   lights: StageLight[];
   lightingPackage: string;
   environment: StageEnvironmentConfig;
+  /** Animated 360° procedural 3D skydome / cubemap (loop-exact). */
+  skydome?: StageSkydomeConfig;
   camera: CreatorCamera;
   optics: CreatorOptics;
   artMedium: CreatorArtMedium;
@@ -521,7 +557,45 @@ export const CREATOR_FORM_OPTIONS: ReadonlyArray<{ value: CreatorFormType; label
   { value: 'fractal3d', label: '3D Fractal World', category: 'Frontier' },
   { value: 'terrainOcean', label: 'Terrain & Gerstner Ocean', category: 'Frontier' },
   { value: 'organicGrowth', label: 'Organic Growth & Coral', category: 'Frontier' },
+  { value: 'seaAnemone', label: 'Sea Anemone & Abyssal Creature', category: 'Frontier' },
 ];
+
+export const CREATOR_SKYDOME_OPTIONS: ReadonlyArray<{ value: StageSkydomeMode; label: string; blurb: string }> = [
+  { value: 'none', label: 'Off (Studio / Sky)', blurb: 'Use standard studio IBL or physical sky' },
+  { value: 'aurora', label: 'Aurora Borealis', blurb: '360° shimmering polar curtain ribbons' },
+  { value: 'nebula', label: 'Deep Space Nebula', blurb: 'Cosmic gas clouds & volumetric starfield' },
+  { value: 'sunset-clouds', label: 'Volumetric Sunset Clouds', blurb: 'Golden-hour backlit atmospheric clouds' },
+  { value: 'stained-glass', label: 'Cathedral Stained Glass', blurb: 'Luminous 360° mosaic rose-window dome' },
+  { value: 'underwater-caustics', label: 'Underwater Caustics Dome', blurb: 'Abyssal sunlit ocean rays & caustic shimmer' },
+  { value: 'cyber-rain', label: 'Cyberpunk Neon Rain', blurb: '360° rain-streaked neon horizon' },
+  { value: 'holodeck', label: 'Sci-Fi Holodeck Grid', blurb: 'Infinite perspective energy grid dome' },
+  { value: 'sumi-sky', label: 'Sumi-e Ink Wash Sky', blurb: 'Animated brushstroke sky & mist horizons' },
+];
+
+export function defaultSkydomeConfig(mode: StageSkydomeMode = 'none'): StageSkydomeConfig {
+  const palettes: Record<StageSkydomeMode, { a: [number, number, number]; b: [number, number, number]; c: [number, number, number]; intensity: number }> = {
+    none: { a: [38, 224, 184], b: [118, 62, 245], c: [6, 12, 28], intensity: 1.15 },
+    aurora: { a: [36, 245, 178], b: [128, 64, 255], c: [6, 12, 32], intensity: 1.25 },
+    nebula: { a: [255, 78, 176], b: [52, 168, 255], c: [6, 8, 22], intensity: 1.2 },
+    'sunset-clouds': { a: [255, 138, 64], b: [212, 72, 148], c: [26, 22, 58], intensity: 1.15 },
+    'stained-glass': { a: [255, 196, 68], b: [56, 192, 255], c: [38, 16, 62], intensity: 1.15 },
+    'underwater-caustics': { a: [42, 242, 255], b: [18, 118, 186], c: [4, 14, 34], intensity: 1.25 },
+    'cyber-rain': { a: [255, 46, 168], b: [28, 224, 255], c: [8, 10, 26], intensity: 1.2 },
+    holodeck: { a: [52, 232, 255], b: [148, 82, 255], c: [5, 8, 18], intensity: 1.1 },
+    'sumi-sky': { a: [238, 234, 224], b: [48, 56, 72], c: [18, 22, 30], intensity: 1.05 },
+  };
+  const p = palettes[mode] ?? palettes.none;
+  return {
+    mode,
+    intensity: p.intensity,
+    speed: 1.0,
+    rotation: 0,
+    scale: 1.0,
+    colorA: p.a,
+    colorB: p.b,
+    colorC: p.c,
+  };
+}
 
 export const FRONTIER_FORM_PRESETS: Record<string, ReadonlyArray<{ value: string; label: string }>> = {
   fractal3d: [
@@ -544,6 +618,12 @@ export const FRONTIER_FORM_PRESETS: Record<string, ReadonlyArray<{ value: string
     { value: 'tree', label: 'Recursive Sculpture Tree' },
     { value: 'ice-dendrite', label: '6-Fold Dendritic Ice Crystal' },
     { value: 'lightning', label: '3D Volumetric Lightning' },
+  ],
+  seaAnemone: [
+    { value: 'anemone', label: 'Sea Anemone Crown' },
+    { value: 'jellyfish', label: 'Abyssal Moon Jellyfish' },
+    { value: 'comb-jelly', label: 'Bioluminescent Comb Jelly' },
+    { value: 'nudibranch', label: 'Spanish Dancer Nudibranch' },
   ],
 };
 
@@ -825,6 +905,10 @@ export function defaultFurConfig(): CreatorFurConfig {
     tipColor: [244, 198, 168],
     roughness: 0.38,
     shift: 0.05,
+    glowWave: 0,
+    glowSpeed: 1.8,
+    glowFreq: 2.4,
+    glowColor: [46, 235, 255],
   };
 }
 
@@ -1009,13 +1093,45 @@ export function createFormItem(
     interactionStrength: 0.5,
     formType,
     count: defaultCount,
-    motion: formType === 'fractal3d' || formType === 'terrainOcean' || formType === 'organicGrowth' ? 'none' : 'curl',
+    motion: formType === 'fractal3d' || formType === 'terrainOcean' || formType === 'organicGrowth' || formType === 'seaAnemone' ? 'none' : 'curl',
     motionAmount: 0.12,
-    material: formType === 'terrainOcean' ? 'oilslick' : formType === 'organicGrowth' ? 'pearl' : 'chrome',
-    color: [232, 224, 210],
-    glow: 0.4,
+    material: formType === 'terrainOcean' ? 'oilslick' : formType === 'organicGrowth' ? 'pearl' : formType === 'seaAnemone' ? 'velvet' : 'chrome',
+    color: formType === 'seaAnemone' ? [34, 22, 84] : [232, 224, 210],
+    glow: formType === 'seaAnemone' ? 0.65 : 0.4,
     audioDrive: 'bass',
+    ...(formType === 'seaAnemone' ? { furCoat: true } : {}),
     ...(defaultPreset ? { preset: defaultPreset } : {}),
+    ...overrides,
+  };
+}
+
+export function createLightPaintItem(
+  preset: LightPaintPresetId = 'spiral-halo',
+  overrides: Partial<CreatorLightPaintItem> = {},
+): CreatorLightPaintItem {
+  return {
+    id: nextId('lpaint'),
+    kind: 'lightpaint',
+    label: '3D Light Painting',
+    enabled: true,
+    locked: false,
+    position: [0, 0, 0],
+    turn: 0,
+    pitch: 0,
+    roll: 0,
+    scale: 1,
+    published: { glow: true, speed: true },
+    brushStyle: 'neon-plasma',
+    animMode: 'pulse-chase',
+    symmetry: 2,
+    widthScale: 1.0,
+    glow: 2.1,
+    speed: 1.0,
+    audioDrive: 0.7,
+    strokes: makeLightPaintPreset(preset),
+    brushColor: [54, 232, 255],
+    brushWidth: 0.032,
+    paintDepth: 3.6,
     ...overrides,
   };
 }
@@ -1621,8 +1737,111 @@ export const CREATOR_STARTER_PRESETS: readonly CreatorStarterPreset[] = [
         lights: pkg.lights,
         lightingPackage: pkg.id,
         environment: pkg.environment,
+        skydome: defaultSkydomeConfig('underwater-caustics'),
         camera: { ...s.camera, orbit: 0.22, distance: 3.9, height: 0.45, targetY: 1.05, lens: 58, fStop: 2.0, focus: 3.9, orbitSpeed: 0.16 },
         optics: { ...s.optics, sssss: 0.48, hrcGi: 0.5, halation: 0.32, bloom: 0.11, caustics: 'off' },
+      };
+    },
+  },
+  {
+    id: 'bioluminescent-anemone',
+    label: 'Bioluminescent Sea Anemone · Glowing Hair Waves',
+    make: () => {
+      const s = createStarterCreatorScene();
+      const anemone = createFormItem('seaAnemone', {
+        label: 'Sea Anemone Crown',
+        preset: 'anemone',
+        material: 'velvet',
+        color: [28, 16, 74],
+        glow: 0.85,
+        furCoat: true,
+        extraParams: { scale: 1.08, pulse: 1.1, speed: 0.55, bodyColor: [32, 16, 86], glowColor: [42, 242, 255], glowStrength: 0.9 },
+      });
+      const coral = createFormItem('organicGrowth', {
+        label: 'Abyssal Reef Coral',
+        preset: 'coral',
+        position: [0, -0.52, -0.35],
+        scale: 1.15,
+        count: 140,
+        material: 'pearl',
+        color: [38, 128, 168],
+        glow: 0.22,
+        extraParams: { spread: 2.1, height: 1.5, branchiness: 0.8, thickness: 0.024, speed: 0.3, tipColor: [255, 86, 198], tipGlow: 1.25 },
+      });
+      const pkg = lightingPackage('bioluminescent-abyss');
+      return {
+        ...s,
+        name: 'Bioluminescent Anemone',
+        perfectLoop: true,
+        loopDuration: 10,
+        items: [anemone, coral],
+        lights: pkg.lights,
+        lightingPackage: pkg.id,
+        environment: pkg.environment,
+        skydome: defaultSkydomeConfig('underwater-caustics'),
+        camera: { ...s.camera, orbit: 0.18, distance: 4.5, height: 0.35, targetY: 1.05, lens: 44, fStop: 2.8, focus: 4.5, orbitSpeed: 0.14 },
+        optics: { ...s.optics, sssss: 0.45, hrcGi: 0.42, halation: 0.24, bloom: 0.095, haze: 0.012, caustics: 'off' },
+        furEnabled: true,
+        furConfig: {
+          ...defaultFurConfig(),
+          mode: 'strands',
+          plume: true,
+          length: 0.68,
+          density: 165,
+          thickness: 0.54,
+          curl: 0.52,
+          gravity: -0.05,
+          clump: 0.52,
+          stiffness: 0.26,
+          windStrength: 0.78,
+          windFreq: 1.6,
+          rootColor: [24, 12, 68],
+          tipColor: [255, 96, 212],
+          roughness: 0.32,
+          glowWave: 2.25,
+          glowSpeed: 2.2,
+          glowFreq: 2.8,
+          glowColor: [36, 244, 255],
+        },
+      };
+    },
+  },
+  {
+    id: 'light-painting-studio',
+    label: '3D Light Painting Studio · Space Ribbons',
+    make: () => {
+      const s = createStarterCreatorScene();
+      const paint = createLightPaintItem('spiral-halo', {
+        label: '3D Light Painting',
+        brushStyle: 'neon-plasma',
+        animMode: 'draw-loop',
+        symmetry: 2,
+        widthScale: 1.05,
+        glow: 2.2,
+        speed: 0.85,
+      });
+      const lens = createLensItem('biconvex', {
+        label: 'Center Crown Lens',
+        position: [0, 0.12, 0],
+        radius: 0.52,
+        warp: 0.12,
+        dispersion: 0.045,
+        tint: [168, 224, 255],
+        tintAmount: 0.16,
+      });
+      const pkg = lightingPackage('blade-runner-neon-rain');
+      return {
+        ...s,
+        name: '3D Light Painting',
+        perfectLoop: true,
+        loopDuration: 8,
+        items: [paint, lens],
+        lights: pkg.lights,
+        lightingPackage: pkg.id,
+        environment: pkg.environment,
+        skydome: defaultSkydomeConfig('nebula'),
+        camera: { ...s.camera, orbit: 0.28, distance: 4.3, height: 0.35, targetY: 1.05, lens: 38, fStop: 3.2, focus: 4.3, orbitSpeed: 0.16 },
+        optics: { ...s.optics, bloom: 0.12, halation: 0.36, starburst: 0.22, streak: 0.022, hrcGi: 0.38, caustics: 'off' },
       };
     },
   },
@@ -2125,6 +2344,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     const formVals: Record<string, ParamValue> = {};
     if (formDef?.params.some((p) => p.key === 'count')) formVals.count = form.count;
     if (form.preset && formDef?.params.some((p) => p.key === 'preset')) formVals.preset = form.preset;
+    if (form.preset && formDef?.params.some((p) => p.key === 'species')) formVals.species = form.preset;
     if (form.extraParams && formDef) {
       const validKeys = new Set(formDef.params.map((p) => p.key));
       for (const [k, v] of Object.entries(form.extraParams)) {
@@ -2534,6 +2754,51 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     }
   }
 
+  // 9b. 3D Light Painting in Space (VR-style sculptural light ribbons)
+  const lightPaints = activeItems.filter((it): it is CreatorLightPaintItem => it.kind === 'lightpaint').slice(0, 3);
+  for (const lp of lightPaints) {
+    let lpNode: GraphNode = addNode(g, 'lightPaint3d', {
+      brushStyle: lp.brushStyle,
+      animMode: lp.animMode,
+      symmetry: Math.max(1, Math.min(8, Math.round(lp.symmetry || 1))),
+      widthScale: Math.max(0.2, Math.min(3.0, lp.widthScale || 1)),
+      glow: Math.max(0.1, Math.min(6.0, lp.glow || 1.8)),
+      speed: Math.max(-4, Math.min(4, lp.speed ?? 1)),
+      audioDrive: Math.max(0, Math.min(2, lp.audioDrive ?? 0.65)),
+      strokesData: serializeLightPaintStrokes(lp.strokes),
+    });
+    applyPublishedPins(lpNode, lp.label, lp.published, {
+      glow: 'glow',
+      widthScale: 'widthScale',
+      speed: 'speed',
+      audioDrive: 'audioDrive',
+    });
+    const needsLpXf =
+      lp.position[0] !== 0 ||
+      lp.position[1] !== 0 ||
+      lp.position[2] !== 0 ||
+      lp.turn !== 0 ||
+      Math.abs(lp.scale - 1) > 0.001;
+    if (needsLpXf) {
+      const xf = addNode(g, 'transform', {
+        x: lp.position[0],
+        y: lp.position[1],
+        z: lp.position[2],
+        scale: Math.max(0.2, Math.min(3, lp.scale)),
+        turn: Number(((lp.turn * Math.PI) / 180).toFixed(4)),
+      });
+      connect(g, { from: { node: lpNode.id, port: 'out' }, to: { node: xf.id, port: 'in' } });
+      lpNode = xf;
+    }
+    const lpMatPreset: CreatorMaterialPreset =
+      lp.brushStyle === 'chrome-tube' ? 'chrome'
+        : lp.brushStyle === 'iridescent-silk' ? 'oilslick'
+        : lp.brushStyle === 'prism-crystal' ? 'diffraction'
+        : 'neon';
+    const lpMat = addMaterialNode(g, lpMatPreset, lp.brushColor ?? [54, 232, 255], Math.max(0.8, lp.glow));
+    wireMeshAndMaterial(lpNode, lpMat);
+  }
+
   // Fallback if all items hidden/deleted and no Passage/Ink World is active so the graph always compiles cleanly
   if (
     resolvedWorld.mode === 'studio' &&
@@ -2546,7 +2811,8 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     !liqItem &&
     surfaces.length === 0 &&
     v3Worlds.length === 0 &&
-    medias.length === 0
+    medias.length === 0 &&
+    lightPaints.length === 0
   ) {
     const fallback = addNode(g, 'crownLens', { style: 'biconvex', radius: 0.52 });
     connect(g, { from: { node: fallback.id, port: 'out' }, to: { node: out.id, port: 'lenses' } });
@@ -2622,6 +2888,27 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     connect(g, { from: { node: env.id, port: 'out' }, to: { node: out.id, port: 'environment' } });
   }
 
+  // 11b. Animated 360° Procedural 3D Skydome / Cubemap
+  if (scene.skydome && scene.skydome.mode && scene.skydome.mode !== 'none') {
+    const sk = { ...defaultSkydomeConfig(scene.skydome.mode), ...scene.skydome };
+    const skyNode = addNode(g, 'skydome', {
+      mode: sk.mode,
+      intensity: sk.intensity ?? 1.15,
+      speed: sk.speed ?? 1.0,
+      rotation: sk.rotation ?? 0,
+      scale: sk.scale ?? 1.0,
+      colorA: sk.colorA ?? [36, 245, 178],
+      colorB: sk.colorB ?? [128, 64, 255],
+      colorC: sk.colorC ?? [6, 12, 32],
+    });
+    applyPublishedPins(skyNode, '3D Skydome', scene.publishedGlobal, {
+      skydomeIntensity: 'intensity',
+      skydomeSpeed: 'speed',
+      skydomeRotation: 'rotation',
+    });
+    connect(g, { from: { node: skyNode.id, port: 'out' }, to: { node: out.id, port: 'skydome' } });
+  }
+
   // 12. Cinema Optics, Next-Gen GI, Haze, Art Medium, Fur, Post FX
   const toneStr = scene.optics.tone === 'punchy' ? '1' : scene.optics.tone === 'soft' ? '2' : '0';
   const lensFx = addNode(g, 'opticalLens', {
@@ -2694,11 +2981,16 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       tipColor: fc.tipColor,
       roughness: fc.roughness,
       shift: fc.shift,
+      glowWave: fc.glowWave ?? 0,
+      glowSpeed: fc.glowSpeed ?? 1.8,
+      glowFreq: fc.glowFreq ?? 2.4,
+      glowColor: fc.glowColor ?? [46, 235, 255],
     });
     applyPublishedPins(fur, 'Hair / Fur', scene.publishedGlobal, {
       furLength: 'length',
       furWind: 'windStrength',
       furCurl: 'curl',
+      furGlowWave: 'glowWave',
     });
     connect(g, { from: { node: fur.id, port: 'out' }, to: { node: out.id, port: 'fur' } });
   }
@@ -2994,8 +3286,10 @@ export function randomizeCreatorScene(
 
   let shot: ShotArchetype = pick(['hero', 'wide-epic', 'macro', 'worms-eye', 'top-down', 'dutch'] as const);
   let usePhysicalSky = rand() < 0.22;
+  let forceSkydome: StageSkydomeMode | null = null;
   let forceArtMedium: CreatorArtMedium | null = null;
   let forceFur = false;
+  let forceFurGlowWave = 0;
   let forceSssss = 0;
 
   if (options.style === 'liquid-goo' && !loopOnly) {
@@ -3030,30 +3324,55 @@ export function randomizeCreatorScene(
     usePhysicalSky = rand() < 0.78;
     shot = pick(['wide-epic', 'worms-eye', 'hero'] as const);
   } else if (director === 'organic-reef') {
-    const pickKind = pick(['coral-only', 'lumen-flora', 'eternal-bloom', 'coral-plus-flora'] as const);
-    if (pickKind === 'coral-only' || pickKind === 'coral-plus-flora') {
-      items.push(makeRandForm([0, 0, 0], 'organicGrowth'));
-    }
-    if (pickKind === 'lumen-flora' || pickKind === 'coral-plus-flora') {
-      items.push(createWorldItem('v3:lumenFlora', {
-        position: pickKind === 'coral-plus-flora' ? [0, 0.1, 0.45] : [0, 0, 0],
-        scale: pickKind === 'coral-plus-flora' ? 0.82 : 1.05,
-        material: pick(['velvet', 'pearl', 'silk', 'oilslick'] as const),
-        bloomSpecies: Math.floor(rand() * 5),
-        coldColor: palette.secondary,
-        hotColor: palette.primary,
-        trimColor: palette.tint,
-        accentColor: palette.particle,
+    const pickKind = pick(['sea-anemone', 'coral-only', 'lumen-flora', 'eternal-bloom', 'coral-plus-flora'] as const);
+    if (pickKind === 'sea-anemone') {
+      const sp = pick(['anemone', 'jellyfish', 'comb-jelly', 'nudibranch'] as const);
+      items.push(createFormItem('seaAnemone', {
+        label: FRONTIER_FORM_PRESETS.seaAnemone.find((x) => x.value === sp)?.label ?? 'Sea Anemone',
+        preset: sp,
+        material: 'velvet',
+        color: palette.secondary,
+        glow: 0.85,
+        furCoat: true,
+        extraParams: {
+          scale: range(0.95, 1.25),
+          pulse: range(0.75, 1.35),
+          speed: range(0.35, 0.85),
+          bodyColor: palette.secondary,
+          glowColor: palette.tint,
+          glowStrength: range(0.75, 1.4),
+        },
       }));
-    } else if (pickKind === 'eternal-bloom') {
-      items.push(createWorldItem('v3:eternalBloom', {
-        material: pick(['velvet', 'silk', 'pearl', 'gold', 'oilslick'] as const),
-        bloomSpecies: Math.floor(rand() * 6),
-        coldColor: palette.secondary,
-        hotColor: palette.primary,
-        trimColor: palette.tint,
-        vineColor: [28, 128, 86],
-      }));
+      if (rand() < 0.55) items.push(makeRandForm([0, -0.45, -0.4], 'organicGrowth'));
+      forceFur = true;
+      forceFurGlowWave = range(1.4, 2.8);
+      forceSkydome = 'underwater-caustics';
+    } else {
+      if (pickKind === 'coral-only' || pickKind === 'coral-plus-flora') {
+        items.push(makeRandForm([0, 0, 0], 'organicGrowth'));
+      }
+      if (pickKind === 'lumen-flora' || pickKind === 'coral-plus-flora') {
+        items.push(createWorldItem('v3:lumenFlora', {
+          position: pickKind === 'coral-plus-flora' ? [0, 0.1, 0.45] : [0, 0, 0],
+          scale: pickKind === 'coral-plus-flora' ? 0.82 : 1.05,
+          material: pick(['velvet', 'pearl', 'silk', 'oilslick'] as const),
+          bloomSpecies: Math.floor(rand() * 5),
+          coldColor: palette.secondary,
+          hotColor: palette.primary,
+          trimColor: palette.tint,
+          accentColor: palette.particle,
+        }));
+      } else if (pickKind === 'eternal-bloom') {
+        items.push(createWorldItem('v3:eternalBloom', {
+          material: pick(['velvet', 'silk', 'pearl', 'gold', 'oilslick'] as const),
+          bloomSpecies: Math.floor(rand() * 6),
+          coldColor: palette.secondary,
+          hotColor: palette.primary,
+          trimColor: palette.tint,
+          vineColor: [28, 128, 86],
+        }));
+      }
+      if (rand() < 0.55) forceSkydome = 'underwater-caustics';
     }
     if (rand() < 0.4) items.push(createParticlesItem({ engine: 'field', forceMode: 'flow', renderMode: 'grains', color: palette.particle, count: 110000, spread: 3.0, flow: 0.32 }));
     forceSssss = range(0.32, 0.65);
@@ -3081,6 +3400,14 @@ export function randomizeCreatorScene(
       items.push(l);
     }
     if (rand() < 0.65) items.push(makeRandForm([0, 0, -0.55], pick(['ribbonArray', 'gimbalRings', 'splitLattice', 'helix', 'fractal3d'] as const), firstId));
+    if (rand() < 0.35) {
+      items.push(createLightPaintItem(pick(['spiral-halo', 'dna-ribbons', 'neon-crown'] as const), {
+        brushStyle: pick(['neon-plasma', 'calligraphy', 'iridescent-silk', 'starlight'] as const),
+        animMode: pick(['pulse-chase', 'draw-loop', 'float-curl'] as const),
+        symmetry: pick([1, 2, 4] as const),
+        brushColor: palette.tint,
+      }));
+    }
     shot = pick(['macro', 'hero', 'dutch'] as const);
   } else if (director === 'swarm-cosmos') {
     const anchor = rand() < 0.7 ? makeRandLens([0, range(-0.1, 0.35), range(0.15, 0.55)]) : makeRandForm([0, 0, 0], 'fractal3d');
@@ -3219,6 +3546,30 @@ export function randomizeCreatorScene(
   const hrcGi = giRoll < 0.42 ? range(0.28, 0.72) : 0;
   const nrcGi = giRoll >= 0.42 && giRoll < 0.62 ? range(0.32, 0.78) : 0;
 
+  const chosenSkydomeMode: StageSkydomeMode =
+    forceSkydome
+      ?? (rand() < (options.intensity === 'subtle' ? 0.25 : 0.48)
+        ? (director === 'swarm-cosmos' ? pick(['nebula', 'aurora', 'holodeck'] as const)
+          : director === 'fractal-cathedral' ? pick(['nebula', 'stained-glass', 'holodeck', 'aurora'] as const)
+          : director === 'terrain-horizon' ? pick(['sunset-clouds', 'aurora', 'nebula'] as const)
+          : director === 'illustrative-print' ? pick(['sumi-sky', 'stained-glass', 'sunset-clouds'] as const)
+          : director === 'brutalist-megalith' ? pick(['stained-glass', 'cyber-rain', 'holodeck'] as const)
+          : director === 'optical-atelier' ? pick(['cyber-rain', 'aurora', 'nebula', 'stained-glass'] as const)
+          : pick(['aurora', 'nebula', 'sunset-clouds', 'stained-glass', 'underwater-caustics', 'cyber-rain', 'holodeck', 'sumi-sky'] as const))
+        : 'none');
+  const skydomeConfig: StageSkydomeConfig =
+    chosenSkydomeMode !== 'none'
+      ? {
+          ...defaultSkydomeConfig(chosenSkydomeMode),
+          colorA: palette.primary,
+          colorB: palette.tint,
+          colorC: [Math.round(palette.secondary[0] * 0.16), Math.round(palette.secondary[1] * 0.16), Math.round(palette.secondary[2] * 0.22)],
+          intensity: range(0.95, 1.4),
+          speed: range(0.6, 1.6),
+          rotation: range(-3.14, 3.14),
+        }
+      : defaultSkydomeConfig('none');
+
   return {
     ...current,
     name: `${pick(ADJ)} ${pick(NOUN)}`,
@@ -3227,6 +3578,7 @@ export function randomizeCreatorScene(
     lights: pkg.lights.length ? pkg.lights : current.lights,
     lightingPackage: pkg.id,
     environment: envConfig,
+    skydome: skydomeConfig,
     camera: {
       ...current.camera,
       orbit: range(-1.1, 1.1),
@@ -3273,6 +3625,10 @@ export function randomizeCreatorScene(
         windStrength: range(0.35, 0.85),
         rootColor: palette.secondary,
         tipColor: palette.tint,
+        glowWave: forceFurGlowWave > 0 ? forceFurGlowWave : (rand() < 0.45 ? range(0.9, 2.4) : 0),
+        glowSpeed: range(1.2, 3.0),
+        glowFreq: range(1.6, 4.2),
+        glowColor: palette.particle,
       },
     } : {}),
   };

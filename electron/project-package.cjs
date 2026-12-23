@@ -176,18 +176,98 @@ async function createZipWriter(outputPath, { zip64Threshold = U32 } = {}) {
 }
 
 const projectFileName = (name) => `${String(name || 'Project').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'Project'}.gha`;
+const APPARITION_PREFIX = 'apparition:';
+const SAFE_BUNDLE_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
+
+/** Walk a project object (layers, Stage systems, VJ decks, presets) and collect every referenced `apparition:<id>` bundle ID. */
+function collectApparitionIds(data) {
+  const ids = new Set();
+  const seen = new Set();
+  const visit = (value) => {
+    if (!value) return;
+    if (typeof value === 'string') {
+      if (value.startsWith(APPARITION_PREFIX)) {
+        const id = value.slice(APPARITION_PREFIX.length).trim().toLowerCase();
+        if (SAFE_BUNDLE_ID.test(id)) ids.add(id);
+      }
+      return;
+    }
+    if (typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+    } else {
+      for (const v of Object.values(value)) visit(v);
+    }
+  };
+  visit(data);
+  return [...ids].sort();
+}
+
+async function planPackedApparitions(data, apparitionDir) {
+  const files = [];
+  const ids = [];
+  if (!apparitionDir) return { files, ids };
+  for (const id of collectApparitionIds(data)) {
+    const dir = path.join(apparitionDir, id);
+    let entries;
+    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { continue; }
+    let added = false;
+    for (const entry of entries) {
+      if (!entry.isFile() || entry.name.startsWith('._')) continue;
+      const source = path.join(dir, entry.name);
+      try {
+        const stat = await fs.stat(source);
+        files.push({ source, target: `Apparition/${id}/${entry.name}`, size: stat.size });
+        added = true;
+      } catch { /* skip unreadable file */ }
+    }
+    if (added) ids.push(id);
+  }
+  return { files, ids };
+}
+
+/** Install any custom `.apparition` bundles packaged beside a `.gha` project (without overwriting existing newer local bundles). */
+async function installBundledApparitionsFromDir(projectDir, apparitionDir) {
+  const installed = [];
+  if (!projectDir || !apparitionDir) return installed;
+  const srcRoot = path.join(projectDir, 'Apparition');
+  let dirs;
+  try { dirs = await fs.readdir(srcRoot, { withFileTypes: true }); } catch { return installed; }
+  await fs.mkdir(apparitionDir, { recursive: true });
+  for (const entry of dirs) {
+    if (!entry.isDirectory() || !SAFE_BUNDLE_ID.test(entry.name)) continue;
+    const dstDir = path.join(apparitionDir, entry.name);
+    const exists = await fs.stat(dstDir).then(() => true, () => false);
+    if (exists) continue;
+    const srcDir = path.join(srcRoot, entry.name);
+    let files;
+    try { files = await fs.readdir(srcDir, { withFileTypes: true }); } catch { continue; }
+    await fs.mkdir(dstDir, { recursive: true });
+    let copied = 0;
+    for (const f of files) {
+      if (!f.isFile() || f.name.startsWith('._')) continue;
+      await fs.copyFile(path.join(srcDir, f.name), path.join(dstDir, f.name));
+      copied++;
+    }
+    if (copied > 0) installed.push(entry.name);
+  }
+  return installed;
+}
 
 /**
  * Write the show into `outputPath` (.zip). The project data is changed in
- * place to point at the packed media. The zip is written beside the target
- * and renamed into place when complete, so a cancelled or failed pack never
- * leaves a broken file under the chosen name.
+ * place to point at the packed media. Custom `apparition:<id>` Specters used
+ * anywhere in Mapping layers, Stage Mode, presets, or VJ decks are packed
+ * into `Apparition/<id>/` so the package opens intact on any machine.
  */
-async function exportProjectPackage(data, projectDir, outputPath, { projectName, onProgress, signal, zip64Threshold } = {}) {
+async function exportProjectPackage(data, projectDir, outputPath, { projectName, onProgress, signal, zip64Threshold, apparitionDir } = {}) {
   if (!path.isAbsolute(outputPath) || path.extname(outputPath).toLowerCase() !== '.zip') throw new Error('Choose a .zip file name.');
   const plan = await planPackedMedia(data, projectDir, 'Media');
+  const apparitions = await planPackedApparitions(data, apparitionDir);
   const project = Buffer.from(JSON.stringify(data, null, 2), 'utf8');
-  const total = project.length + plan.files.reduce((sum, file) => sum + file.size, 0);
+  const allFiles = [...plan.files, ...apparitions.files];
+  const total = project.length + allFiles.reduce((sum, file) => sum + file.size, 0);
   const partial = `${outputPath}.partial`;
   const zip = await createZipWriter(partial, { zip64Threshold });
   let done = 0;
@@ -196,7 +276,7 @@ async function exportProjectPackage(data, projectDir, outputPath, { projectName,
     await zip.addBuffer(projectFileName(projectName || path.basename(outputPath, path.extname(outputPath))), project);
     done += project.length;
     report(null);
-    for (const file of plan.files) {
+    for (const file of allFiles) {
       await zip.addFile(file.target, file.source, { signal, onBytes: (bytes) => { done += bytes; report(file.target); } });
     }
     await zip.finish();
@@ -206,15 +286,15 @@ async function exportProjectPackage(data, projectDir, outputPath, { projectName,
     await fs.rm(partial, { force: true });
     throw error;
   }
-  return { outputPath, files: plan.files.length, bytes: total, missing: plan.missing, fonts: plan.fonts };
+  return { outputPath, files: plan.files.length, apparitions: apparitions.ids, bytes: total, missing: plan.missing, fonts: plan.fonts };
 }
 
 /**
  * Unpack a package into a new folder named after it inside `parentDir`
- * ("Name 2"… when taken) and return the project file in it. A zip made by
- * hand from a show folder has the project one folder down; that is found too.
+ * ("Name 2"… when taken) and return the project file in it. Any bundled
+ * `Apparition/<id>/` custom Specters are installed into `apparitionDir` if provided.
  */
-async function unpackProjectPackage(zipPath, parentDir) {
+async function unpackProjectPackage(zipPath, parentDir, { apparitionDir } = {}) {
   const extract = require('extract-zip');
   const base = path.basename(zipPath).replace(/\.zip$/i, '').trim() || 'Project';
   let folder = path.join(parentDir, base);
@@ -240,7 +320,15 @@ async function unpackProjectPackage(zipPath, parentDir) {
     await fs.rm(folder, { recursive: true, force: true });
     throw new Error('This zip has no Ghost Arcade project (.gha) in it.');
   }
-  return { folder, projectPath };
+  const installedApparitions = await installBundledApparitionsFromDir(path.dirname(projectPath), apparitionDir);
+  return { folder, projectPath, installedApparitions };
 }
 
-module.exports = { createZipWriter, exportProjectPackage, unpackProjectPackage, PackageCancelled };
+module.exports = {
+  createZipWriter,
+  exportProjectPackage,
+  unpackProjectPackage,
+  collectApparitionIds,
+  installBundledApparitionsFromDir,
+  PackageCancelled,
+};

@@ -33,6 +33,10 @@ pub(crate) struct Groom {
     pub stiffness: f32,
     pub frequency: f32,
     pub shift: f32,
+    pub glow_wave: f32,
+    pub glow_speed: f32,
+    pub glow_freq: f32,
+    pub glow_color: [f32; 3],
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -44,6 +48,8 @@ struct Params {
     wind: [f32; 4],
     root: [f32; 4],
     tip: [f32; 4],
+    bio_wave: [f32; 4],
+    bio_color: [f32; 4],
 }
 pub(crate) struct Pass {
     solve: wgpu::ComputePipeline,
@@ -260,6 +266,8 @@ impl Pass {
                 spec.tip_color[2],
                 g.shift,
             ],
+            bio_wave: [g.glow_wave, g.glow_speed, g.glow_freq, 0.0],
+            bio_color: [g.glow_color[0], g.glow_color[1], g.glow_color[2], 0.0],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniforms));
         let group = crate::gpu_object_cache::bind_group(

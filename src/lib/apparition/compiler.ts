@@ -721,6 +721,8 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const memoryNode = graph.nodes.find((n) => n.type === 'memory');
   const cam = cameraNode?.def.camera?.(ctx(cameraNode.node)) as Record<string, number> | undefined;
   const envData = envNode?.def.environment?.(ctx(envNode.node));
+  const skydomeNode = one('skydome');
+  const skydome = skydomeNode?.def.skydome?.(ctx(skydomeNode.node));
   const rigData = envNode?.def.lightingRig?.(ctx(envNode.node));
   const lights = [...(rigData?.lights ?? []), ...directLights];
   const areaLights = [...(rigData?.areaLights ?? []), ...directAreaLights];
@@ -865,6 +867,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
         },
       } : {}),
       ...(resolvedEnvironment ? { environment: resolvedEnvironment } : {}),
+      ...(skydome ? { skydome } : {}),
       ...(lights.length ? { lights } : {}),
       ...(areaLights.length ? { areaLights } : {}),
       ...(fur ? { fur } : {}),

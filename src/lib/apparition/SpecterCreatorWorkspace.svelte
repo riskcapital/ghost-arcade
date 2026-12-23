@@ -40,7 +40,24 @@
     type StageEnvironmentConfig,
     type StageLight,
     type StageLightKind,
+    type StageSkydomeConfig,
+    type StageSkydomeMode,
   } from '../forge/stageLighting';
+  import {
+    LIGHT_PAINT_ANIM_OPTIONS,
+    LIGHT_PAINT_BRUSH_OPTIONS,
+    LIGHT_PAINT_PRESET_OPTIONS,
+    LIGHT_PAINT_SYMMETRY_OPTIONS,
+    buildPaintCameraBasis,
+    makeLightPaintPreset,
+    projectPoint3D,
+    resampleStroke3D,
+    unprojectToPaintPlane,
+    type LightPaintAnimMode,
+    type LightPaintBrushStyle,
+    type LightPaintPresetId,
+    type LightPaintStroke3D,
+  } from './lightPaint3d';
   import type { LightingRigId } from '../forge/lightingRigs';
   import { ENVIRONMENT_ROOMS } from '../forge/environmentRooms';
   import { createStageProjector, floorGridSegments, stageCameraBasis, type StageCameraView } from './stageProjection';
@@ -54,6 +71,7 @@
     CREATOR_MATERIAL_OPTIONS,
     CREATOR_MOTION_OPTIONS,
     CREATOR_RANDOM_STYLES,
+    CREATOR_SKYDOME_OPTIONS,
     CREATOR_STARTER_PRESETS,
     CREATOR_WORLD_OPTIONS,
     clearAllFx,
@@ -64,6 +82,7 @@
     createFormItem,
     createGooItem,
     createLensItem,
+    createLightPaintItem,
     createLiquidItem,
     createMediaItem,
     createParticlesItem,
@@ -73,6 +92,7 @@
     createWorldItem,
     defaultArtConfig,
     defaultFurConfig,
+    defaultSkydomeConfig,
     defaultWorldConfig,
     enforcePerfectLoopScene,
     isCreatorArtMediumLoopSafe,
@@ -89,6 +109,7 @@
     type CreatorInteractionMode,
     type CreatorItem,
     type CreatorLensItem,
+    type CreatorLightPaintItem,
     type CreatorLiquidItem,
     type CreatorMaterialPreset,
     type CreatorMediaItem,
@@ -128,6 +149,8 @@
   let selectedLightId = $state<string | null>(untrack(() => scene.lights[0]?.id ?? null));
   let inspectorTab = $state<'item' | 'world' | 'lighting' | 'camera' | 'fx'>('item');
   let gizmoMode = $state<'move' | 'rotate' | 'scale'>('move');
+  let paintMode = $state(false);
+  let liveStrokePts = $state<[number, number, number][]>([]);
   let showGrid = $state(true);
   let showHandles = $state(true);
   let previewHd = $state(true);
@@ -138,10 +161,72 @@
   let statusMsg = $state('');
   let latestThumb: (() => string) | null = null;
   let vpEl: HTMLDivElement | undefined = $state();
+  let vpFrameEl: HTMLDivElement | undefined = $state();
   let modelInputEl: HTMLInputElement | undefined = $state();
   let splatInputEl: HTMLInputElement | undefined = $state();
   let vpWidth = $state(1280);
   let vpHeight = $state(720);
+
+  // ── 60-Step Undo / Redo History Stack (coalesced across slider/gizmo drags) ──
+  const MAX_HISTORY = 60;
+  let undoStack = $state<string[]>([]);
+  let redoStack = $state<string[]>([]);
+  let lastSnapshot = JSON.stringify(initialScene);
+  let historyTimer: ReturnType<typeof setTimeout> | null = null;
+  let applyingHistory = false;
+
+  $effect(() => {
+    const snap = JSON.stringify(scene);
+    if (applyingHistory || snap === lastSnapshot) return;
+    const prev = lastSnapshot;
+    if (historyTimer) clearTimeout(historyTimer);
+    // Coalesce continuous pointer/slider drags into one clean Undo step.
+    const delay = dragState ? 450 : 220;
+    historyTimer = setTimeout(() => {
+      if (applyingHistory) return;
+      const cur = JSON.stringify(scene);
+      if (cur === prev) return;
+      undoStack = [...undoStack.slice(-(MAX_HISTORY - 1)), prev];
+      redoStack = [];
+      lastSnapshot = cur;
+    }, delay);
+  });
+
+  function undoCreator() {
+    if (historyTimer) { clearTimeout(historyTimer); historyTimer = null; }
+    const cur = JSON.stringify(scene);
+    if (cur !== lastSnapshot) {
+      undoStack = [...undoStack.slice(-(MAX_HISTORY - 1)), lastSnapshot];
+      lastSnapshot = cur;
+    }
+    if (undoStack.length === 0) return;
+    const target = undoStack[undoStack.length - 1];
+    applyingHistory = true;
+    redoStack = [...redoStack.slice(-(MAX_HISTORY - 1)), cur];
+    undoStack = undoStack.slice(0, -1);
+    scene = JSON.parse(target);
+    lastSnapshot = target;
+    statusMsg = `Undo (${undoStack.length} left)`;
+    queueMicrotask(() => { applyingHistory = false; });
+  }
+
+  function redoCreator() {
+    if (historyTimer) { clearTimeout(historyTimer); historyTimer = null; }
+    if (redoStack.length === 0) return;
+    const cur = JSON.stringify(scene);
+    const target = redoStack[redoStack.length - 1];
+    applyingHistory = true;
+    undoStack = [...undoStack.slice(-(MAX_HISTORY - 1)), cur];
+    redoStack = redoStack.slice(0, -1);
+    scene = JSON.parse(target);
+    lastSnapshot = target;
+    statusMsg = `Redo (${redoStack.length} left)`;
+    queueMicrotask(() => { applyingHistory = false; });
+  }
+
+  onDestroy(() => {
+    if (historyTimer) clearTimeout(historyTimer);
+  });
 
   const mediaPool = $derived(availableMedia());
   const selectedItem = $derived(
@@ -166,6 +251,7 @@
       world: scene.world,
       lights: scene.lights,
       environment: scene.environment,
+      skydome: scene.skydome,
       artMedium: scene.artMedium,
       artMediumStrength: scene.artMediumStrength,
       artConfig: scene.artConfig,
@@ -214,10 +300,26 @@
     const hasMotion = Boolean(cam.orbitSpeed || cam.dolly || cam.drift);
     const prevCam = (baseNativeScene.forge.camera ?? {}) as Record<string, any>;
     const prevOpt = (baseNativeScene.forge.optics ?? {}) as Record<string, any>;
+    const srgbToLin = (c?: [number, number, number]) =>
+      c ? ([0, 1, 2].map((i) => Math.pow(Math.max(0, Math.min(255, c[i])) / 255, 2.2)) as [number, number, number]) : undefined;
+    const liveSkydome =
+      scene.skydome && scene.skydome.mode !== 'none'
+        ? {
+            mode: scene.skydome.mode,
+            intensity: scene.skydome.intensity ?? 1.15,
+            speed: scene.skydome.speed ?? 1.0,
+            rotation: scene.skydome.rotation ?? 0,
+            scale: scene.skydome.scale ?? 1.0,
+            ...(scene.skydome.colorA ? { colorA: srgbToLin(scene.skydome.colorA) } : {}),
+            ...(scene.skydome.colorB ? { colorB: srgbToLin(scene.skydome.colorB) } : {}),
+            ...(scene.skydome.colorC ? { colorC: srgbToLin(scene.skydome.colorC) } : {}),
+          }
+        : undefined;
     return {
       ...baseNativeScene,
       forge: {
         ...baseNativeScene.forge,
+        ...(liveSkydome ? { skydome: liveSkydome } : { skydome: undefined }),
         camera: {
           ...prevCam,
           position: [target[0] + dist * Math.sin(orbit), target[1] + height, target[2] + dist * Math.cos(orbit)],
@@ -373,7 +475,85 @@
   }
 
   function addForm(formType: CreatorFormType) {
-    selectCreated(createFormItem(formType));
+    const item = createFormItem(formType);
+    selectCreated(item);
+    if (formType === 'seaAnemone') {
+      scene = {
+        ...scene,
+        furEnabled: true,
+        furConfig: {
+          ...defaultFurConfig(),
+          ...(scene.furConfig ?? {}),
+          mode: 'strands',
+          plume: true,
+          length: 0.64,
+          density: 165,
+          thickness: 0.52,
+          curl: 0.48,
+          gravity: -0.04,
+          windStrength: 0.72,
+          rootColor: [24, 14, 68],
+          tipColor: [255, 96, 212],
+          glowWave: 2.1,
+          glowSpeed: 2.2,
+          glowFreq: 2.8,
+          glowColor: [36, 244, 255],
+        },
+      };
+      statusMsg = 'Added Sea Anemone + Bioluminescent GPU Strand Hair waves';
+    }
+  }
+
+  function activeLightPaint(): CreatorLightPaintItem | null {
+    if (selectedItem?.kind === 'lightpaint') return selectedItem;
+    return (scene.items.find((it): it is CreatorLightPaintItem => it.kind === 'lightpaint') ?? null);
+  }
+
+  function addLightPainting(preset: LightPaintPresetId = 'spiral-halo', enterPaint = true) {
+    const item = createLightPaintItem(preset);
+    selectCreated(item);
+    if (enterPaint) {
+      paintMode = true;
+      statusMsg = '3D Light Paint active — drag in viewport to paint in 3D space (Scroll = depth)';
+    }
+  }
+
+  function ensureLightPaintItem(): CreatorLightPaintItem {
+    const existing = activeLightPaint();
+    if (existing) return existing;
+    const fresh = createLightPaintItem('spiral-halo', { strokes: [] });
+    selectCreated(fresh);
+    return fresh;
+  }
+
+  function setSkydomeMode(mode: StageSkydomeMode) {
+    const next = mode === 'none'
+      ? defaultSkydomeConfig('none')
+      : { ...defaultSkydomeConfig(mode), ...(scene.skydome?.mode === mode ? scene.skydome : {}), mode };
+    scene = { ...scene, skydome: next };
+    const lbl = CREATOR_SKYDOME_OPTIONS.find((o) => o.value === mode)?.label ?? mode;
+    statusMsg = mode === 'none' ? '3D Skydome: Off' : `3D Skydome: ${lbl}`;
+  }
+
+  function patchSkydome(patch: Partial<StageSkydomeConfig>) {
+    const cur = scene.skydome ?? defaultSkydomeConfig('aurora');
+    scene = { ...scene, skydome: { ...cur, ...patch } };
+  }
+
+  function undoLightPaintStroke(item: CreatorLightPaintItem) {
+    if (item.strokes.length === 0) return;
+    patchItem(item.id, { strokes: item.strokes.slice(0, -1) });
+    statusMsg = `Removed last stroke (${Math.max(0, item.strokes.length - 1)} remaining)`;
+  }
+
+  function clearLightPaintStrokes(item: CreatorLightPaintItem) {
+    patchItem(item.id, { strokes: [] });
+    statusMsg = 'Cleared 3D Light Painting canvas — drag in viewport to paint!';
+  }
+
+  function applyLightPaintPresetTo(item: CreatorLightPaintItem, preset: LightPaintPresetId) {
+    patchItem(item.id, { strokes: makeLightPaintPreset(preset) });
+    statusMsg = `Loaded 3D Light Paint preset: ${preset}`;
   }
 
   function addSdf() {
@@ -633,6 +813,7 @@
     | { mode: 'moveCam'; axis: GizmoAxis; pointerId: number; x: number; y: number; startCam: typeof scene.camera; basis: ReturnType<typeof stageCameraBasis> }
     | { mode: 'rotateCam'; axis: GizmoAxis; pointerId: number; x: number; y: number; startCam: typeof scene.camera }
     | { mode: 'scaleCam'; pointerId: number; x: number; y: number; startLens: number }
+    | { mode: 'paint3d'; pointerId: number; itemId: string; depth: number; basis: ReturnType<typeof buildPaintCameraBasis> }
     | null = null;
 
   function beginWindowDrag() {
@@ -659,9 +840,28 @@
 
   let activeDragHud = $state('');
 
+  function paintClientToWorld(clientX: number, clientY: number, basis: ReturnType<typeof buildPaintCameraBasis>, depth: number): [number, number, number] {
+    const rect = (vpFrameEl ?? vpEl)?.getBoundingClientRect();
+    const u = rect && rect.width > 0 ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) : 0.5;
+    const v = rect && rect.height > 0 ? Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)) : 0.5;
+    return unprojectToPaintPlane(u, v, basis, depth);
+  }
+
   function onVpDown(e: PointerEvent) {
     if (e.button !== 0 && e.button !== 1) return;
     e.preventDefault();
+    if (paintMode && e.button === 0 && !e.shiftKey && !e.altKey) {
+      const lp = ensureLightPaintItem();
+      const aspect = Math.max(0.2, vpFrameW / Math.max(1, vpFrameH));
+      const basis = buildPaintCameraBasis(scene.camera, aspect);
+      const depth = Math.max(1.2, Math.min(10, lp.paintDepth || scene.camera.distance * 0.88));
+      const pt = paintClientToWorld(e.clientX, e.clientY, basis, depth);
+      liveStrokePts = [pt];
+      dragState = { mode: 'paint3d', pointerId: e.pointerId, itemId: lp.id, depth, basis };
+      activeDragHud = `Painting 3D · Depth ${depth.toFixed(1)}m · Sym ${lp.symmetry}×`;
+      beginWindowDrag();
+      return;
+    }
     if (e.shiftKey || e.button === 1) {
       dragState = {
         mode: 'pan',
@@ -777,11 +977,29 @@
 
   function onCreatorKeyDown(e: KeyboardEvent) {
     const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     const k = e.key.toLowerCase();
-    if (k === 'w') { gizmoMode = 'move'; }
-    else if (k === 'e') { gizmoMode = 'rotate'; }
-    else if (k === 's') { gizmoMode = 'scale'; }
+    if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+      if (k === 'z' && !e.shiftKey) { e.preventDefault(); undoCreator(); return; }
+      if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redoCreator(); return; }
+      return;
+    }
+    if (e.altKey) return;
+    if (k === 'w') { paintMode = false; gizmoMode = 'move'; }
+    else if (k === 'e') { paintMode = false; gizmoMode = 'rotate'; }
+    else if (k === 's') { paintMode = false; gizmoMode = 'scale'; }
+    else if (k === 'b') {
+      paintMode = !paintMode;
+      if (paintMode) {
+        const lp = ensureLightPaintItem();
+        selectedItemId = lp.id;
+        selectedTarget = 'item';
+        inspectorTab = 'item';
+        statusMsg = 'Paint 3D mode ON — drag in viewport to sculpt light ribbons in 3D space';
+      } else {
+        statusMsg = 'Paint 3D mode OFF';
+      }
+    }
     else if (k === 'f') { e.preventDefault(); resetSelectedTransform(); }
   }
 
@@ -793,6 +1011,15 @@
     const worldScale = Math.max(0.004, scene.camera.distance / Math.max(240, vpFrameH));
     const wrap180 = (deg: number) => Math.round((((deg + 180) % 360) + 360) % 360 - 180);
 
+    if (dragState.mode === 'paint3d') {
+      const pt = paintClientToWorld(e.clientX, e.clientY, dragState.basis, dragState.depth);
+      const prev = liveStrokePts[liveStrokePts.length - 1];
+      if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1], pt[2] - prev[2]) >= 0.03) {
+        liveStrokePts = [...liveStrokePts, pt];
+        activeDragHud = `Painting 3D · ${liveStrokePts.length} pts · Depth ${dragState.depth.toFixed(1)}m`;
+      }
+      return;
+    }
     if (dragState.mode === 'orbit') {
       const raw = dragState.orbit - dx * 0.007;
       const wrapped = ((((raw + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
@@ -939,6 +1166,25 @@
   }
 
   function onVpUp() {
+    if (dragState?.mode === 'paint3d') {
+      const itemId = dragState.itemId;
+      const pts = liveStrokePts;
+      liveStrokePts = [];
+      if (pts.length >= 2) {
+        const cur = scene.items.find((it): it is CreatorLightPaintItem => it.id === itemId && it.kind === 'lightpaint');
+        if (cur) {
+          const newStroke: LightPaintStroke3D = {
+            id: `lp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+            color: [...cur.brushColor] as [number, number, number],
+            width: cur.brushWidth,
+            points: resampleStroke3D(pts),
+          };
+          const nextStrokes = [...cur.strokes.slice(-15), newStroke];
+          patchItem(cur.id, { strokes: nextStrokes });
+          statusMsg = `Painted 3D stroke #${nextStrokes.length} (${cur.symmetry}× symmetry)`;
+        }
+      }
+    }
     dragState = null;
     activeDragHud = '';
     window.removeEventListener('pointermove', onVpMove);
@@ -948,6 +1194,15 @@
 
   function onVpWheel(e: WheelEvent) {
     e.preventDefault();
+    if (paintMode) {
+      const lp = activeLightPaint();
+      if (lp) {
+        const nextDepth = Number(Math.max(1.2, Math.min(10, (lp.paintDepth || 3.6) + e.deltaY * 0.004)).toFixed(2));
+        patchItem(lp.id, { paintDepth: nextDepth });
+        statusMsg = `Paint plane depth: ${nextDepth.toFixed(2)}m`;
+        return;
+      }
+    }
     const nextDist = Math.max(1.2, Math.min(12, scene.camera.distance * Math.exp(e.deltaY * 0.0014)));
     scene = { ...scene, camera: { ...scene.camera, distance: Number(nextDist.toFixed(2)) } };
   }
@@ -1066,6 +1321,14 @@
         <option value={pr.id}>{pr.label}</option>
       {/each}
     </select>
+    <div class="bar-seg" role="group" aria-label="Undo and redo">
+      <button disabled={undoStack.length === 0} onclick={undoCreator} title="Undo (Cmd/Ctrl+Z)">
+        <svg class="ga-ic" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+      </button>
+      <button disabled={redoStack.length === 0} onclick={redoCreator} title="Redo (Cmd/Ctrl+Shift+Z)">
+        <svg class="ga-ic" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+      </button>
+    </div>
     <div class="bar-seg" role="group" aria-label="Viewport guides">
       <button class:on={showGrid} onclick={() => (showGrid = !showGrid)} title="Toggle 3D floor grid">
         <svg class="ga-ic" viewBox="0 0 24 24"><path d="M3 15l9-5 9 5-9 5-9-5z"/><path d="M7.5 12.5l9 5M16.5 12.5l-9 5"/></svg>
@@ -1203,6 +1466,17 @@
           <button class="add-chip" class:on={activeWorld.mode === 'ink:forge-signal-pass'} onclick={() => setWorldMode('ink:forge-signal-pass')}>Signal Pass</button>
           <button class="add-chip" class:on={activeWorld.mode === 'ink:forge-black-rain'} onclick={() => setWorldMode('ink:forge-black-rain')}>Black Rain</button>
         </div>
+        <div class="card-sub" style="margin-top:6px;">360° ANIMATED 3D SKYDOME</div>
+        <select
+          class="c-select"
+          aria-label="360 animated 3D skydome"
+          value={scene.skydome?.mode ?? 'none'}
+          onchange={(e) => setSkydomeMode(e.currentTarget.value as StageSkydomeMode)}
+        >
+          {#each CREATOR_SKYDOME_OPTIONS as sk (sk.value)}
+            <option value={sk.value}>{sk.label}</option>
+          {/each}
+        </select>
       </section>
 
       <section class="card">
@@ -1270,6 +1544,8 @@
           <button class="add-chip add-btn" onclick={() => addForm(addFormPick)}>+ Add</button>
         </div>
         <div class="chip-grid">
+          <button class="add-chip" onclick={() => addForm('seaAnemone')} title="Abyssal Sea Anemone + Bioluminescent GPU Strand Hair waves">+ Sea Anemone</button>
+          <button class="add-chip" onclick={() => addLightPainting('spiral-halo', true)} title="Paint glowing 3D sculptural ribbons directly in space">+ 3D Light Paint</button>
           <button class="add-chip" onclick={() => addForm('fractal3d')}>+ 3D Fractal</button>
           <button class="add-chip" onclick={() => addForm('terrainOcean')}>+ Terrain / Ocean</button>
           <button class="add-chip" onclick={() => addForm('organicGrowth')}>+ Coral / Growth</button>
@@ -1410,12 +1686,13 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="vp-stage"
+        class:paint-cursor={paintMode}
         bind:this={vpEl}
         onpointerdown={onVpDown}
         onwheel={onVpWheel}
       >
         <!-- Exact 16:9 locked frame so the 3D Metal render, grid & gizmo match pixel-for-pixel -->
-        <div class="vp-frame" style="width:{vpFrameW}px; height:{vpFrameH}px;">
+        <div class="vp-frame" bind:this={vpFrameEl} style="width:{vpFrameW}px; height:{vpFrameH}px;">
           <div class="monitor-wrap">
             <Monitor
               chromeless
@@ -1569,6 +1846,31 @@
                 </g>
               {/if}
             {/if}
+            {#if liveStrokePts.length >= 2}
+              {@const paintLp = activeLightPaint()}
+              {@const paintBasis = buildPaintCameraBasis(scene.camera, Math.max(0.2, vpFrameW / Math.max(1, vpFrameH)))}
+              {@const symCount = Math.max(1, Math.min(8, Math.round(paintLp?.symmetry ?? 1)))}
+              {@const strokeCol = paintLp ? `rgb(${paintLp.brushColor[0]},${paintLp.brushColor[1]},${paintLp.brushColor[2]})` : '#38e8ff'}
+              <g class="live-paint-preview" pointer-events="none">
+                {#each Array.from({ length: symCount }, (_, si) => si) as si (si)}
+                  {@const ang = (si / symCount) * Math.PI * 2}
+                  {@const ca = Math.cos(ang)}
+                  {@const sa = Math.sin(ang)}
+                  {@const poly = liveStrokePts
+                    .map((pt) => {
+                      const rot: [number, number, number] = [pt[0] * ca + pt[2] * sa, pt[1], -pt[0] * sa + pt[2] * ca];
+                      const p2 = projectPoint3D(rot, paintBasis, vpFrameW, vpFrameH);
+                      return p2 ? `${p2.x.toFixed(1)},${p2.y.toFixed(1)}` : '';
+                    })
+                    .filter(Boolean)
+                    .join(' ')}
+                  {#if poly}
+                    <polyline points={poly} fill="none" stroke={strokeCol} stroke-width="6" stroke-linecap="round" stroke-linejoin="round" opacity="0.32" />
+                    <polyline points={poly} fill="none" stroke={strokeCol} stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.95" />
+                  {/if}
+                {/each}
+              </g>
+            {/if}
           </svg>
         </div>
 
@@ -1615,17 +1917,37 @@
             Cam
           </button>
           <span class="gz-sep"></span>
-          <button class="gz-btn" class:on={gizmoMode === 'move'} onclick={() => (gizmoMode = 'move')} title="Move (W)">
+          <button class="gz-btn" class:on={!paintMode && gizmoMode === 'move'} onclick={() => { paintMode = false; gizmoMode = 'move'; }} title="Move (W)">
             <svg class="ga-ic" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>
             Move <kbd>W</kbd>
           </button>
-          <button class="gz-btn" class:on={gizmoMode === 'rotate'} onclick={() => (gizmoMode = 'rotate')} title="Rotate (E)">
+          <button class="gz-btn" class:on={!paintMode && gizmoMode === 'rotate'} onclick={() => { paintMode = false; gizmoMode = 'rotate'; }} title="Rotate (E)">
             <svg class="ga-ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3.2-6.9"/><path d="M21 3v6h-6"/></svg>
             Rotate <kbd>E</kbd>
           </button>
-          <button class="gz-btn" class:on={gizmoMode === 'scale'} onclick={() => (gizmoMode = 'scale')} title="Scale (S)">
+          <button class="gz-btn" class:on={!paintMode && gizmoMode === 'scale'} onclick={() => { paintMode = false; gizmoMode = 'scale'; }} title="Scale (S)">
             <svg class="ga-ic" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
             Scale <kbd>S</kbd>
+          </button>
+          <button
+            class="gz-btn"
+            class:on={paintMode}
+            onclick={() => {
+              paintMode = !paintMode;
+              if (paintMode) {
+                const lp = ensureLightPaintItem();
+                selectedItemId = lp.id;
+                selectedTarget = 'item';
+                inspectorTab = 'item';
+                statusMsg = 'Paint 3D mode ON — drag in viewport to paint light ribbons (Scroll = depth)';
+              } else {
+                statusMsg = 'Paint 3D mode OFF';
+              }
+            }}
+            title="Paint 3D Light Ribbons in Space (B)"
+          >
+            <svg class="ga-ic" viewBox="0 0 24 24"><path d="M18.5 3.5a2.1 2.1 0 0 1 3 3L10 18l-5 1 1-5L18.5 3.5z"/><path d="M4 20c2 0 3.5-1 4.5-2.5"/></svg>
+            Paint 3D <kbd>B</kbd>
           </button>
           <button class="gz-btn" onclick={resetSelectedTransform} title="Reset selected transform (F)">
             <svg class="ga-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
@@ -1643,7 +1965,13 @@
       </div>
 
       <footer class="c-hud">
-        <span>Drag: Orbit · Shift+Drag: Pan · Scroll: Zoom · W Move · E Rotate · S Scale · F Reset</span>
+        <span>
+          {#if paintMode}
+            Paint 3D Active: Drag to paint in space · Scroll: Paint depth · Shift+Drag: Pan · B: Exit Paint
+          {:else}
+            Drag: Orbit · Shift+Drag: Pan · Scroll: Zoom · W Move · E Rotate · S Scale · B Paint 3D · F Reset
+          {/if}
+        </span>
         <span class="mono">{scene.camera.lens}mm ({scene.camera.sensorWidth ?? 36}mm) · f/{scene.camera.fStop.toFixed(1)} · {scene.camera.distance.toFixed(1)}m</span>
       </footer>
     </main>
@@ -2079,6 +2407,60 @@
                   <div class="s-row"><span>Flight Speed <b>{w.travel.toFixed(2)}</b></span><input type="range" min="0.1" max="2" step="0.05" value={w.travel} oninput={(e) => patchItem(w.id, { travel: Number(e.currentTarget.value) })} /></div>
                 {/if}
               {/if}
+            {:else if selectedItem.kind === 'lightpaint'}
+              {@const lp = selectedItem as CreatorLightPaintItem}
+              <div class="chip-grid" style="margin-bottom:4px;">
+                <button
+                  class="add-chip"
+                  class:on={paintMode}
+                  onclick={() => {
+                    paintMode = !paintMode;
+                    statusMsg = paintMode ? 'Paint 3D ON — drag in viewport to paint (Scroll = depth)' : 'Paint 3D OFF';
+                  }}
+                >{paintMode ? '● Painting in 3D (Active)' : 'Start Painting in 3D (B)'}</button>
+                <button class="add-chip" disabled={lp.strokes.length === 0} onclick={() => undoLightPaintStroke(lp)}>Undo Stroke</button>
+                <button class="add-chip" disabled={lp.strokes.length === 0} onclick={() => clearLightPaintStrokes(lp)}>Clear ({lp.strokes.length})</button>
+              </div>
+              <label class="f-row">
+                <span>Brush Style</span>
+                <select class="c-select" value={lp.brushStyle} onchange={(e) => patchItem(lp.id, { brushStyle: e.currentTarget.value as LightPaintBrushStyle })}>
+                  {#each LIGHT_PAINT_BRUSH_OPTIONS as b (b.value)}
+                    <option value={b.value}>{b.label}</option>
+                  {/each}
+                </select>
+              </label>
+              <label class="f-row">
+                <span>Animation Mode</span>
+                <select class="c-select" value={lp.animMode} onchange={(e) => patchItem(lp.id, { animMode: e.currentTarget.value as LightPaintAnimMode })}>
+                  {#each LIGHT_PAINT_ANIM_OPTIONS as a (a.value)}
+                    <option value={a.value}>{a.label}</option>
+                  {/each}
+                </select>
+              </label>
+              <label class="f-row">
+                <span>Radial Symmetry</span>
+                <select class="c-select" value={lp.symmetry} onchange={(e) => patchItem(lp.id, { symmetry: Number(e.currentTarget.value) })}>
+                  {#each LIGHT_PAINT_SYMMETRY_OPTIONS as sy (sy.value)}
+                    <option value={sy.value}>{sy.label}</option>
+                  {/each}
+                </select>
+              </label>
+              <div class="color-row">
+                <span>New Stroke Color</span>
+                <input type="color" value={rgbToHex(lp.brushColor)} oninput={(e) => patchItem(lp.id, { brushColor: hexToRgb(e.currentTarget.value) })} />
+              </div>
+              <div class="s-row"><span>Brush Thickness <b>{(lp.brushWidth * 1000).toFixed(0)}mm</b></span><input type="range" min="0.008" max="0.09" step="0.002" value={lp.brushWidth} oninput={(e) => patchItem(lp.id, { brushWidth: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Paint Plane Depth <b>{lp.paintDepth.toFixed(2)}m</b></span><input type="range" min="1.2" max="9.0" step="0.1" value={lp.paintDepth} oninput={(e) => patchItem(lp.id, { paintDepth: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>{@render pubBox('widthScale')} Ribbon Width <b>{lp.widthScale.toFixed(2)}×</b></span><input type="range" min="0.25" max="3.0" step="0.05" value={lp.widthScale} oninput={(e) => patchItem(lp.id, { widthScale: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>{@render pubBox('glow')} Light Intensity <b>{lp.glow.toFixed(2)}</b></span><input type="range" min="0.2" max="5.5" step="0.1" value={lp.glow} oninput={(e) => patchItem(lp.id, { glow: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>{@render pubBox('speed')} Anim Speed <b>{lp.speed.toFixed(2)}</b></span><input type="range" min="-3" max="3" step="0.05" value={lp.speed} oninput={(e) => patchItem(lp.id, { speed: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>{@render pubBox('audioDrive')} Audio Pulse <b>{lp.audioDrive.toFixed(2)}</b></span><input type="range" min="0" max="2" step="0.05" value={lp.audioDrive} oninput={(e) => patchItem(lp.id, { audioDrive: Number(e.currentTarget.value) })} /></div>
+              <div class="card-sub">QUICK 3D SCULPT PRESETS</div>
+              <div class="chip-grid">
+                {#each LIGHT_PAINT_PRESET_OPTIONS as pr (pr.value)}
+                  <button class="add-chip" onclick={() => applyLightPaintPresetTo(lp, pr.value)}>{pr.label}</button>
+                {/each}
+              </div>
             {:else if selectedItem.kind === 'media'}
               {@const m = selectedItem as CreatorMediaItem}
               <label class="f-row">
@@ -2215,6 +2597,46 @@
                   Your 3D items, lenses, hair &amp; all FX (Ink Print, Oil, Kaleidoscope, Caustics) render live inside this 3D World.
                 {/if}
               </p>
+            {/if}
+          </section>
+
+          {@const skCfg = scene.skydome ?? defaultSkydomeConfig('none')}
+          <section class="card">
+            <div class="card-head">
+              <span class="card-title">
+                <svg class="ga-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>
+                ANIMATED 360° 3D SKYDOME
+              </span>
+              {#if skCfg.mode !== 'none'}
+                <button class="mini-btn" onclick={() => setSkydomeMode('none')}>Off</button>
+              {/if}
+            </div>
+            <label class="f-row">
+              <span>Skydome Style</span>
+              <select
+                class="c-select"
+                value={skCfg.mode}
+                onchange={(e) => setSkydomeMode(e.currentTarget.value as StageSkydomeMode)}
+              >
+                {#each CREATOR_SKYDOME_OPTIONS as sk (sk.value)}
+                  <option value={sk.value}>{sk.label}</option>
+                {/each}
+              </select>
+            </label>
+            {#if skCfg.mode !== 'none'}
+              <div class="s-row"><span>Brightness <b>{(skCfg.intensity ?? 1.15).toFixed(2)}</b></span><input type="range" min="0.05" max="3.5" step="0.05" value={skCfg.intensity ?? 1.15} oninput={(e) => patchSkydome({ intensity: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Anim Speed <b>{(skCfg.speed ?? 1).toFixed(2)}</b></span><input type="range" min="-4" max="4" step="0.05" value={skCfg.speed ?? 1} oninput={(e) => patchSkydome({ speed: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Azimuth Spin <b>{(skCfg.rotation ?? 0).toFixed(2)}</b></span><input type="range" min="-6.28" max="6.28" step="0.05" value={skCfg.rotation ?? 0} oninput={(e) => patchSkydome({ rotation: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Pattern Scale <b>{(skCfg.scale ?? 1).toFixed(2)}</b></span><input type="range" min="0.25" max="3.5" step="0.05" value={skCfg.scale ?? 1} oninput={(e) => patchSkydome({ scale: Number(e.currentTarget.value) })} /></div>
+              <div class="color-row">
+                <span>Color A</span>
+                <input type="color" value={rgbToHex(skCfg.colorA ?? [36, 245, 178])} oninput={(e) => patchSkydome({ colorA: hexToRgb(e.currentTarget.value) })} />
+                <span>Color B</span>
+                <input type="color" value={rgbToHex(skCfg.colorB ?? [128, 64, 255])} oninput={(e) => patchSkydome({ colorB: hexToRgb(e.currentTarget.value) })} />
+                <span>Zenith</span>
+                <input type="color" value={rgbToHex(skCfg.colorC ?? [6, 12, 32])} oninput={(e) => patchSkydome({ colorC: hexToRgb(e.currentTarget.value) })} />
+              </div>
+              <p class="hint">360° loop-exact dome rendered behind all 3D geometry and physically refracted by Optical Lenses.</p>
             {/if}
           </section>
 
@@ -2711,6 +3133,16 @@
                 <span>Tip</span>
                 <input type="color" value={rgbToHex(furCfg.tipColor)} oninput={(e) => patchFur({ tipColor: hexToRgb(e.currentTarget.value) })} />
               </div>
+              <div class="card-sub">BIOLUMINESCENT HAIR WAVES (ANEMONE / ABYSSAL)</div>
+              <div class="s-row"><span>Glow Wave Intensity <b>{(furCfg.glowWave ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="4" step="0.05" value={furCfg.glowWave ?? 0} oninput={(e) => patchFur({ glowWave: Number(e.currentTarget.value) })} /></div>
+              {#if (furCfg.glowWave ?? 0) > 0.01}
+                <div class="s-row"><span>Wave Speed <b>{(furCfg.glowSpeed ?? 1.8).toFixed(2)}</b></span><input type="range" min="-6" max="6" step="0.1" value={furCfg.glowSpeed ?? 1.8} oninput={(e) => patchFur({ glowSpeed: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Wave Ripples <b>{(furCfg.glowFreq ?? 2.4).toFixed(1)}</b></span><input type="range" min="0.5" max="10" step="0.1" value={furCfg.glowFreq ?? 2.4} oninput={(e) => patchFur({ glowFreq: Number(e.currentTarget.value) })} /></div>
+                <div class="color-row">
+                  <span>Wave Glow Color</span>
+                  <input type="color" value={rgbToHex(furCfg.glowColor ?? [46, 235, 255])} oninput={(e) => patchFur({ glowColor: hexToRgb(e.currentTarget.value) })} />
+                </div>
+              {/if}
             </section>
           {/if}
 
@@ -3360,6 +3792,7 @@
     cursor: grab;
   }
   .vp-stage:active { cursor: grabbing; }
+  .vp-stage.paint-cursor, .vp-stage.paint-cursor:active { cursor: crosshair; }
   .vp-frame {
     position: relative;
     flex: none;

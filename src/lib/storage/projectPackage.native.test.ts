@@ -107,4 +107,38 @@ describe('project packages', () => {
     await expect(unpackProjectPackage(empty, target)).rejects.toThrow('no Ghost Arcade project');
     await expect(fs.stat(path.join(target, 'empty'))).rejects.toThrow();
   });
+
+  it('packs custom 3D Creator / Apparition Specters from Mapping, Stage & VJ decks and auto-installs them on unpack', async () => {
+    const srcApparitions = path.join(root, 'src-apparitions');
+    const dstApparitions = path.join(root, 'dst-apparitions');
+    await write(path.join(srcApparitions, 'menger-custom', 'manifest.json'), '{"id":"menger-custom","label":"Menger Custom"}');
+    await write(path.join(srcApparitions, 'menger-custom', 'mesh.wgsl'), '// wgsl');
+    await write(path.join(srcApparitions, 'stage-orb', 'manifest.json'), '{"id":"stage-orb","label":"Stage Orb"}');
+    await write(path.join(srcApparitions, 'vj-coral', 'manifest.json'), '{"id":"vj-coral","label":"VJ Coral"}');
+
+    const data: any = {
+      name: 'Apparition Show',
+      layers: [
+        { type: 'apparition', gpuLayerContent: { shaderId: 'apparition:menger-custom', params: { glow: 1.4 } } },
+        { type: 'apparition', gpuLayerContent: { shaderId: 'apparition-stage', params: { systems: [{ id: 's1', system: 'apparition:stage-orb', params: { scale: 1.2 } }] } } },
+      ],
+      vj: {
+        clipGrid: [[{ type: 'gpu', gpuLayerContent: { shaderId: 'apparition:vj-coral', params: { speed: 0.8 } } }]],
+      },
+    };
+    const zip = path.join(root, 'out', 'ApparitionShow.zip');
+    const packed = await exportProjectPackage(data, root, zip, { projectName: 'Apparition Show', apparitionDir: srcApparitions });
+    expect(packed.apparitions).toEqual(['menger-custom', 'stage-orb', 'vj-coral']);
+    expect(systemUnzipOk(zip)).toBe(true);
+
+    const dest = path.join(root, 'clean-machine');
+    await fs.mkdir(dest, { recursive: true });
+    const unpacked = await unpackProjectPackage(zip, dest, { apparitionDir: dstApparitions });
+    expect(unpacked.installedApparitions.sort()).toEqual(['menger-custom', 'stage-orb', 'vj-coral']);
+    expect(await fs.readFile(path.join(dstApparitions, 'menger-custom', 'mesh.wgsl'), 'utf8')).toBe('// wgsl');
+    const opened = JSON.parse(await fs.readFile(unpacked.projectPath, 'utf8'));
+    expect(opened.layers[0].gpuLayerContent.params.glow).toBe(1.4);
+    expect(opened.layers[1].gpuLayerContent.params.systems[0].params.scale).toBe(1.2);
+    expect(opened.vj.clipGrid[0][0].gpuLayerContent.params.speed).toBe(0.8);
+  });
 });

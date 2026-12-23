@@ -81,6 +81,21 @@ struct HairOutput {
     let rough=fur.root.w;
     let ao=.12+.88*smoothstep(.0,.92,s);
     let dye=f.color;
+    var bio = vec3f(0.0);
+    if (fur.bio_wave.x > 0.001) {
+        let period = fur.motion.z;
+        let spd = fur.bio_wave.y;
+        let omega = select(
+            spd,
+            max(round(abs(spd) * period / 6.2831853), 1.0) * sign(spd) * 6.2831853 / max(period, 1e-4),
+            period > 0.001 && abs(spd) > 1e-4,
+        );
+        let az = atan2(f.world.z, f.world.x);
+        let wave_arg = s * fur.bio_wave.z * 6.2831853 - fur.motion.x * omega + az * 2.0 + sin(f.world.y * 2.4) * 1.3;
+        let pulse = pow(0.5 + 0.5 * sin(wave_arg), 3.0);
+        let tip_boost = smoothstep(0.1, 0.92, s);
+        bio = fur.bio_color.rgb * fur.bio_wave.x * (0.1 * tip_boost + 1.55 * pulse * (0.35 + 0.65 * tip_boost));
+    }
     if fur.counts.w!=0u {
         // Cylindrical fibres: a shifted specular band, warm internal scatter
         // and back transmission around the silhouette. The shadow map stores
@@ -115,7 +130,7 @@ struct HairOutput {
         // Keep bright flyaways from blooming to full width at the tip.
         let fade=1.-.58*smoothstep(.73,1.,s);
         let alpha=clamp((.14+.86*coverage)*f.coverage.y*1.95*fade,0.,1.);
-        return HairOutput(vec4f(col*ao*(.49+1.03*rim+.50*open),alpha),vec4f(n,rough),f.velocity);
+        return HairOutput(vec4f(col*ao*(.49+1.03*rim+.50*open)+bio,alpha),vec4f(n,rough),f.velocity);
     }
     var lit=dye*(.105+.21*env_diffuse(n));
     for(var i=0u;i<min(light_count(),4u);i++){
@@ -129,5 +144,5 @@ struct HairOutput {
     lit+=.32*area_lights_radiance(f.world,facing,v,dye,vec3f(.035),rough,0.);
     let edge=1.-smoothstep(.48,1.,abs(f.coverage.x));
     let alpha=clamp((.25+.75*edge)*f.coverage.y*1.45,0.,1.);
-    return HairOutput(vec4f(lit*ao,alpha),vec4f(n,rough),f.velocity);
+    return HairOutput(vec4f(lit*ao+bio,alpha),vec4f(n,rough),f.velocity);
 }

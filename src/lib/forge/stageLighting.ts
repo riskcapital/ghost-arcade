@@ -74,6 +74,28 @@ export type StageIblPreset =
   | 'stage-rig'
   | 'void';
 
+export type StageSkydomeMode =
+  | 'none'
+  | 'aurora'
+  | 'nebula'
+  | 'sunset-clouds'
+  | 'stained-glass'
+  | 'underwater-caustics'
+  | 'cyber-rain'
+  | 'holodeck'
+  | 'sumi-sky';
+
+export interface StageSkydomeConfig {
+  mode: StageSkydomeMode;
+  intensity?: number;
+  speed?: number;
+  rotation?: number;
+  scale?: number;
+  colorA?: [number, number, number];
+  colorB?: [number, number, number];
+  colorC?: [number, number, number];
+}
+
 export interface StageEnvironmentConfig {
   mode: StageEnvMode;
   preset?: StageIblPreset;
@@ -87,6 +109,8 @@ export interface StageEnvironmentConfig {
   ozone?: number;
   cloudCover?: number;
   eclipse?: number;
+  // Animated 360° 3D Skydome
+  skydome?: StageSkydomeConfig;
 }
 
 export interface StageAtmosphereConfig {
@@ -523,6 +547,20 @@ export function stageEnvironmentOf(p: Record<string, unknown> = {}): StageEnviro
     ozone: finite(raw.ozone, 1.2, 0, 3),
     cloudCover: finite(raw.cloudCover, 0.25, 0, 1),
     eclipse: finite(raw.eclipse, 0, 0, 1),
+    ...(raw.skydome && typeof raw.skydome === 'object' && typeof raw.skydome.mode === 'string'
+      ? {
+          skydome: {
+            mode: raw.skydome.mode as StageSkydomeMode,
+            intensity: finite(raw.skydome.intensity, 1.15, 0.05, 4),
+            speed: finite(raw.skydome.speed, 1.0, -4, 4),
+            rotation: finite(raw.skydome.rotation, 0, -6.28, 6.28),
+            scale: finite(raw.skydome.scale, 1.0, 0.25, 4),
+            ...(Array.isArray(raw.skydome.colorA) ? { colorA: readVec3(raw.skydome.colorA, [36, 245, 178], 0, 255) } : {}),
+            ...(Array.isArray(raw.skydome.colorB) ? { colorB: readVec3(raw.skydome.colorB, [128, 64, 255], 0, 255) } : {}),
+            ...(Array.isArray(raw.skydome.colorC) ? { colorC: readVec3(raw.skydome.colorC, [6, 12, 32], 0, 255) } : {}),
+          },
+        }
+      : {}),
   };
 }
 

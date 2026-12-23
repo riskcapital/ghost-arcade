@@ -5,7 +5,7 @@
 
 export type PortType =
   | 'strands' | 'blocks' | 'geo' | 'scalar' | 'color' | 'field'
-  | 'material' | 'glass' | 'lens' | 'matter' | 'cloth' | 'surface' | 'particles' | 'goo' | 'environment'
+  | 'material' | 'glass' | 'lens' | 'matter' | 'cloth' | 'surface' | 'particles' | 'goo' | 'environment' | 'skydome'
   | 'light' | 'camera' | 'smoke' | 'fluid'
   | 'fur' | 'artMedium' | 'opticalLens'
   | 'pelagic' | 'plankton' | 'thermocline' | 'school'
@@ -48,7 +48,7 @@ const PORT_CATEGORY: Record<PortType, Category> = {
   relics: 'forms', garden: 'forms', flight: 'forms',
   ink: 'forms', inkShadow: 'forms', inkFigure: 'forms', inkTerrain: 'forms', inkArchitecture: 'forms', inkTraffic: 'forms',
   inkSky: 'forms', inkWeather: 'forms',
-  color: 'look', material: 'look', glass: 'look', surface: 'look', environment: 'look', light: 'look', camera: 'look', smoke: 'look',
+  color: 'look', material: 'look', glass: 'look', surface: 'look', environment: 'look', skydome: 'look', light: 'look', camera: 'look', smoke: 'look',
   fluid: 'look', palette: 'look', coating: 'look', prender: 'look', pfinish: 'look', pquality: 'look',
   fur: 'look', artMedium: 'look', opticalLens: 'look',
   inkLighting: 'look', inkCamera: 'look', inkPrint: 'look',

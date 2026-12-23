@@ -365,6 +365,30 @@ const GOO_BACKGROUNDS = ['stage', 'sweep', 'transparent'];
 const GOO_CENTRES = ['none', 'sphere', 'mirrorBall', 'blob', 'crystal', 'knot', 'gyroid', 'star', 'cycle', 'atom'];
 const GOO_CENTRE_FINISHES = ['auto', 'mirror', 'gold', 'lacquer', 'pearl', 'glass', 'iridescent', 'goo'];
 
+/** Animated 360° procedural 3D skydome / cubemap (skydome.rs). */
+export const SKYDOME_MODES = [
+  'aurora',
+  'nebula',
+  'sunset-clouds',
+  'stained-glass',
+  'underwater-caustics',
+  'cyber-rain',
+  'holodeck',
+  'sumi-sky',
+] as const;
+export type SkydomeMode = typeof SKYDOME_MODES[number];
+
+export interface SkydomeDecl {
+  mode: SkydomeMode;
+  intensity?: Ref<number> | SigRef;
+  speed?: Ref<number> | SigRef;
+  rotation?: Ref<number> | SigRef;
+  scale?: Ref<number> | SigRef;
+  colorA?: Ref<[number, number, number]>;
+  colorB?: Ref<[number, number, number]>;
+  colorC?: Ref<[number, number, number]>;
+}
+
 /** Reflected HDR sky/studio environment & ambient balance. */
 export interface EnvironmentDecl {
   kind?: 'studio' | 'dusk' | 'physical-sky' | EnvironmentRoom;
@@ -408,6 +432,8 @@ export interface StageDecl {
     drift?: number;
   };
   environment?: EnvironmentDecl;
+  /** Animated 360° procedural 3D skydome rendered behind all 3D geometry & refracted by lenses. */
+  skydome?: SkydomeDecl;
   lights?: LightDecl[];
   /** Analytical LTC Area Lights (ltc_lights.rs). */
   areaLights?: AreaLightDecl[];
@@ -769,6 +795,21 @@ function normalizeStage(
       ...(isNum(e.cloudCover) || isSigRef(e.cloudCover) || (typeof e.cloudCover === 'string' && e.cloudCover.startsWith('$')) ? { cloudCover: e.cloudCover } : {}),
       ...(isNum(e.intensity) || isSigRef(e.intensity) || (typeof e.intensity === 'string' && e.intensity.startsWith('$')) ? { intensity: e.intensity } : {}),
       ...(isVec3(e.skyTint) ? { skyTint: e.skyTint } : {}),
+    };
+  }
+  if (isObject(s.skydome) && typeof s.skydome.mode === 'string' && (SKYDOME_MODES as readonly string[]).includes(s.skydome.mode)) {
+    const sk = s.skydome;
+    for (const k of ['intensity', 'speed', 'rotation', 'scale']) refOk(`stage.skydome.${k}`, sk[k], isNum);
+    for (const k of ['colorA', 'colorB', 'colorC']) refOk(`stage.skydome.${k}`, sk[k], isVec3);
+    out.skydome = {
+      mode: sk.mode as SkydomeMode,
+      ...(sk.intensity !== undefined ? { intensity: sk.intensity } : {}),
+      ...(sk.speed !== undefined ? { speed: sk.speed } : {}),
+      ...(sk.rotation !== undefined ? { rotation: sk.rotation } : {}),
+      ...(sk.scale !== undefined ? { scale: sk.scale } : {}),
+      ...(sk.colorA !== undefined ? { colorA: sk.colorA } : {}),
+      ...(sk.colorB !== undefined ? { colorB: sk.colorB } : {}),
+      ...(sk.colorC !== undefined ? { colorC: sk.colorC } : {}),
     };
   }
   if (Array.isArray(s.lights)) {

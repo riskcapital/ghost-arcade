@@ -6,6 +6,8 @@ struct GroomParams {
     wind: vec4f,   // gravity, curl, wind, frequency
     root: vec4f,   // pigment and roughness
     tip: vec4f,    // tint and cuticle tilt
+    bio_wave: vec4f,  // glow_wave, glow_speed, glow_freq, pad
+    bio_color: vec4f, // bioluminescent wave linear rgb
 };
 struct HairPoint { p: vec4f, prev: vec4f, velocity: vec4f };
 struct Guide {

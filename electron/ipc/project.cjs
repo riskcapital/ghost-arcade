@@ -15,6 +15,14 @@ function register(ctx) {
 
   // --- Project save dialog ---
   const projectMedia = require('../project-media.cjs');
+  const projectPackage = require('../project-package.cjs');
+  const apparitionDir = () => path.join(app.getPath('userData'), 'apparition-systems');
+  const notifyInstalledApparitions = (ids) => {
+    if (!Array.isArray(ids) || !ids.length) return;
+    if (ctx.mainWindow && !ctx.mainWindow.isDestroyed()) {
+      for (const id of ids) ctx.mainWindow.webContents.send('apparition-changed', { id });
+    }
+  };
   ipcMain.handle('inspect_video_import', async (_, args) => {
     const inputPath = assertAbsolutePath(args?.inputPath, 'input video path');
     if (!fs.statSync(inputPath).isFile()) throw new Error('Choose a video file.');
@@ -26,6 +34,10 @@ function register(ctx) {
     try { data = JSON.parse(content); } catch { return { content, media: null }; }
     if (!data || typeof data !== 'object' || Array.isArray(data)) return { content, media: null };
     try {
+      if (dir) {
+        const installed = await projectPackage.installBundledApparitionsFromDir(dir, apparitionDir());
+        notifyInstalledApparitions(installed);
+      }
       const media = await projectMedia.prepareProjectMediaForOpen(data, dir);
       // Files still in iCloud start downloading now, so they are here by
       // the time the show needs them (a read would otherwise stall on them).
@@ -68,7 +80,6 @@ function register(ctx) {
   // ── Project packages: the show and its media in one .zip ──
   // The zip's location comes from a save dialog shown here, never from the
   // renderer. Progress goes to the window that asked; one pack at a time.
-  const projectPackage = require('../project-package.cjs');
   let packing = null;
   ipcMain.handle('export_project_package', async (event, args) => {
     if (packing) throw new Error('A package is already being written.');
@@ -89,6 +100,7 @@ function register(ctx) {
     try {
       const result = await projectPackage.exportProjectPackage(data, dir, outputPath, {
         projectName: safeName,
+        apparitionDir: apparitionDir(),
         signal: controller.signal,
         onProgress: (progress) => {
           const now = Date.now();
@@ -130,10 +142,13 @@ function register(ctx) {
       properties: ['openDirectory', 'createDirectory'],
     });
     if (where.canceled || !where.filePaths[0]) return { canceled: true };
-    const { folder, projectPath } = await projectPackage.unpackProjectPackage(zip.filePaths[0], where.filePaths[0]);
+    const { folder, projectPath, installedApparitions } = await projectPackage.unpackProjectPackage(zip.filePaths[0], where.filePaths[0], {
+      apparitionDir: apparitionDir(),
+    });
+    notifyInstalledApparitions(installedApparitions);
     pathGrants.registerPickedFile(projectPath);
     pathGrants.allowWriteFile(projectPath);
-    return { canceled: false, folder, projectPath };
+    return { canceled: false, folder, projectPath, installedApparitions };
   });
   ipcMain.handle('project_media_collect', async (_, args) => {
     const { data, dir } = mediaRequest(args);

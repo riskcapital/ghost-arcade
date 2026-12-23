@@ -77,6 +77,7 @@ pub(crate) mod color_science;
 pub(crate) mod ies_profiles;
 pub(crate) mod ltc_lights;
 pub(crate) mod sky;
+mod skydome;
 pub(crate) mod resolution;
 pub(crate) mod taa;
 pub(crate) mod finish;
@@ -1153,6 +1154,9 @@ pub(crate) struct GhostForge {
     pub(crate) area_lights: Vec<ltc_lights::AreaLight>,
     /// Cached Physical Atmospheric Sky generator (updated only on param change).
     pub(crate) sky: Option<sky::PhysicalSky>,
+    /// Lazy Animated 360° Procedural 3D Skydome pass (skydome.rs).
+    skydome_pass: Option<skydome::SkydomePass>,
+    pub(crate) skydome_params: Option<skydome::SkydomeParams>,
     /// Lazy Screen-Space Separable Subsurface Scattering pass (sssss.rs).
     sssss_pass: Option<sssss::SssssPass>,
     pub(crate) sssss_params: sssss::SssssParams,
@@ -1263,6 +1267,8 @@ impl GhostForge {
             area_lights_buf,
             area_lights: Vec::new(),
             sky: None,
+            skydome_pass: None,
+            skydome_params: None,
             sssss_pass: None,
             sssss_params: sssss::SssssParams::default(),
             strand_fur: None,
@@ -1537,6 +1543,12 @@ impl GhostForge {
         } else {
             self.nrc = None;
         }
+        if let Some(dome_p) = self.skydome_params.filter(skydome::SkydomeParams::active) {
+            let pass = self.skydome_pass.get_or_insert_with(|| skydome::SkydomePass::new(device, &self.lit_layout));
+            pass.update(queue, dome_p);
+        } else {
+            self.skydome_pass = None;
+        }
         if let Some(pspec) = self.painterly_spec {
             self.painterly_splats.get_or_insert_with(|| painterly_splats::PainterlySplatPass::new(device, &self.lit_layout));
             if self.painterly_cards.as_ref().is_none_or(|(s, _, _)| *s != pspec) {
@@ -1788,6 +1800,9 @@ impl GhostForge {
         self.splat_pass.encode_shade_sort(encoder, &frame.lit_group, &frame.splats);
         let prepassed = self.geometry.encode_prepass(encoder, &self.targets.depth.1, &frame.lit_group, &frame.draws, frame.mirror_instances);
         let mut pass = if prepassed { self.targets.begin_pass_prepassed(encoder) } else { self.targets.begin_pass(encoder, true) };
+        if let Some(dome) = self.skydome_pass.as_ref() {
+            dome.draw(&mut pass, &frame.lit_group);
+        }
         self.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws, frame.mirror_instances, prepassed);
         if let Some((strands, groom)) = hair {
             strands.render(&mut pass, groom, &frame.lit_group);

@@ -11,6 +11,15 @@
  * and unlock exact Perfect Loop video export in both Studio and 3D Specter Creator.
  */
 import type { EmitContext, NodeDef, ParamDef } from './nodes';
+import {
+  buildLightPaintHelpers,
+  buildLightPaintStrandWgsl,
+  makeLightPaintPreset,
+  parseLightPaintStrokes,
+  serializeLightPaintStrokes,
+  type LightPaintAnimMode,
+  type LightPaintBrushStyle,
+} from '../lightPaint3d';
 
 const num = (key: string, label: string, min: number, max: number, def: number, step = 0.01): ParamDef => ({
   key,
@@ -568,6 +577,100 @@ function organicStrandWgsl(c: EmitContext): string {
     s.glow = ${tipCol} * ${tipGlow} * (0.08 + polyp * (0.95 + 1.15 * hi) + 0.25 * beat * t);`;
 }
 
+function seaAnemoneStrandWgsl(c: EmitContext): string {
+  const species = String(c.v('species') || 'anemone');
+  const scale = c.n('scale');
+  const pulse = c.n('pulse');
+  const speed = c.n('speed');
+  const cold = c.col('bodyColor');
+  const hot = c.col('glowColor');
+  const glowStr = c.n('glowStrength');
+  const drive = c.n('audioDrive');
+
+  const common = `
+    let lon = TAU * t;
+    let z_lat = (panelV * 2.0 - 1.0) * 0.99996;
+    let eq = sqrt(max(0.0, 1.0 - z_lat * z_lat));
+    let sp = vec3f(eq * cos(lon), z_lat, eq * sin(lon));
+    let spd = ${speed};
+    let ph = loopSpin(spd);
+    let ph2 = loopSpin(spd * 2.0);
+    let beat = min(1.5, ${drive} * (0.48 * u.audio.y + 0.55 * kick() + 0.32 * u.strain));
+    let hi = min(1.5, ${drive} * (0.6 * u.audio.w + 0.45 * snare()));
+    let sc = ${scale};
+    let pls = ${pulse};
+    let wave_bio = pow(0.5 + 0.5 * sin(z_lat * 8.0 + lon * 2.0 - ph2 * 1.5), 3.0);
+  `;
+
+  if (species === 'jellyfish') {
+    return `${common}
+    // Abyssal Moon Jellyfish bell (8192-tri scalp panel — GPU Strand Hair trails like glowing oral arms!).
+    let stroke = sin(ph - z_lat * 1.8) * (0.14 * pls + 0.1 * beat);
+    let bell_r = (0.62 + 0.24 * (1.0 - abs(z_lat)) + stroke) * (1.0 + 0.1 * cos(lon * 8.0 + ph) * smoothstep(0.1, -0.85, z_lat));
+    let dome_y = select(z_lat * 0.55 + 0.22, -0.18 + 0.16 * (1.0 + z_lat) * 0.5 + 0.08 * sin(lon * 12.0 - ph2), z_lat < -0.1);
+    let bob = sin(ph) * 0.16 * pls;
+    let p_bell = vec3f(eq * cos(lon) * bell_r, dome_y + bob, eq * sin(lon) * bell_r) * sc;
+    let canal = pow(0.5 + 0.5 * cos(lon * 8.0), 6.0);
+    let margin = smoothstep(0.15, -0.75, z_lat);
+    s.root = vec3f(0.0, 1.15, 0.0);
+    s.p = p_bell + vec3f(0.0, 1.15, 0.0);
+    s.dir = normalize(sp);
+    s.glow = mix(${cold}, ${hot}, clamp(canal * 0.65 + margin * 0.55 + wave_bio * 0.4, 0.0, 1.0)) * ${glowStr} * (0.28 + 1.15 * wave_bio + 0.75 * canal + 0.6 * beat);`;
+  }
+
+  if (species === 'comb-jelly') {
+    return `${common}
+    // Bioluminescent Ctenophore (Comb Jelly) with 8 meridional prismatic cilia rows!
+    let rib = pow(0.5 + 0.5 * cos(lon * 8.0), 5.0);
+    let breathe = 1.0 + 0.12 * sin(ph + z_lat * 2.5) * pls + 0.12 * beat;
+    let rx = (0.52 + 0.08 * rib) * breathe;
+    let ry = 0.86 * (1.0 + 0.06 * cos(ph) * pls);
+    let p_ct = vec3f(eq * cos(lon) * rx, z_lat * ry, eq * sin(lon) * rx) * sc;
+    let rot_a = ph * 0.35;
+    let cr = cos(rot_a); let sr = sin(rot_a);
+    let pr = vec3f(p_ct.x * cr + p_ct.z * sr, p_ct.y, -p_ct.x * sr + p_ct.z * cr);
+    let cilia = rib * (0.45 + 0.55 * sin(z_lat * 18.0 - ph2 * 2.0));
+    let prism = 0.5 + 0.5 * cos(vec3f(0.0, 2.094, 4.188) + z_lat * 5.0 - ph2);
+    s.root = vec3f(0.0, 1.15, 0.0);
+    s.p = pr + vec3f(0.0, 1.15, 0.0);
+    s.dir = normalize(sp);
+    s.glow = (mix(${cold}, ${hot}, rib) * 0.55 + prism * cilia * (1.45 + hi)) * ${glowStr} * (0.35 + 0.85 * beat);`;
+  }
+
+  if (species === 'nudibranch') {
+    return `${common}
+    // Deep-sea Nudibranch / Spanish Dancer mantle with undulating ruffled skirt & glowing cerata.
+    let ruffle = sin(lon * 6.0 - ph2) * 0.18 * pls * (1.0 - abs(z_lat));
+    let undul = sin(z_lat * 4.2 - ph) * 0.24 * pls;
+    let rx = (0.48 + 0.28 * eq + ruffle) * (1.0 + 0.1 * beat);
+    let rz = (0.85 + 0.15 * cos(lon * 2.0 + ph)) * (1.0 + 0.08 * beat);
+    let ry = 0.34 + 0.16 * sin(lon * 4.0 + ph) * eq + undul;
+    let p_nb = vec3f(eq * cos(lon) * rx, z_lat * ry + 0.15 * sin(z_lat * 3.0 - ph), eq * sin(lon) * rz) * sc;
+    let skirt_edge = smoothstep(0.45, 0.98, eq);
+    s.root = vec3f(0.0, 1.05, 0.0);
+    s.p = p_nb + vec3f(0.0, 1.05, 0.0);
+    s.dir = normalize(sp);
+    s.glow = mix(${cold}, ${hot}, clamp(skirt_edge * 0.8 + wave_bio * 0.5, 0.0, 1.0)) * ${glowStr} * (0.25 + 1.2 * skirt_edge * (0.6 + wave_bio) + 0.55 * hi);`;
+  }
+
+  // Default: 'anemone' — Bioluminescent Sea Anemone Crown (8192-tri scalp for GPU Strand Hair tentacles!)
+  return `${common}
+    // Fluted fleshy Sea Anemone polyp crown & breathing oral disc (paired with GPU Strand Hair tentacles + glowing waves!).
+    let crown = smoothstep(-0.35, 0.65, z_lat);
+    let flute = 1.0 + (0.14 * crown + 0.05) * cos(lon * 10.0 + sin(ph) * 0.6);
+    let breathe = 1.0 + 0.14 * sin(ph - z_lat * 2.2) * pls + 0.15 * beat;
+    let waist = mix(0.44, 0.78, crown);
+    let r_an = waist * flute * breathe;
+    let y_an = z_lat * 0.58 + 0.12 * crown * sin(lon * 5.0 - ph) * pls - 0.14 * smoothstep(0.65, 1.0, z_lat);
+    let sway = vec2f(sin(ph + z_lat), cos(ph * 0.5 + z_lat)) * 0.08 * (z_lat + 1.0) * pls;
+    let p_an = vec3f(eq * cos(lon) * r_an + sway.x, y_an, eq * sin(lon) * r_an + sway.y) * sc;
+    let oral_ring = smoothstep(0.15, 0.85, z_lat);
+    s.root = vec3f(0.0, 1.05, 0.0);
+    s.p = p_an + vec3f(0.0, 1.05, 0.0);
+    s.dir = normalize(sp);
+    s.glow = mix(${cold}, ${hot}, clamp(oral_ring * 0.72 + wave_bio * 0.55, 0.0, 1.0)) * ${glowStr} * (0.22 + 1.25 * wave_bio + 0.65 * oral_ring + 0.5 * hi);`;
+}
+
 export const FRONTIER_NODES: NodeDef[] = [
   {
     type: 'fractal3d',
@@ -678,5 +781,106 @@ export const FRONTIER_NODES: NodeDef[] = [
       steps: 36,
     }),
     strand: (c) => organicStrandWgsl(c),
+  },
+  {
+    type: 'seaAnemone',
+    label: 'Sea Anemone & Abyssal Creature',
+    family: 'form',
+    description:
+      'Loop-exact 8192-triangle abyssal creature body (Sea Anemone Crown, Moon Jellyfish, Comb Jelly, or Nudibranch) designed to pair with GPU Strand Hair & bioluminescent traveling glow waves.',
+    inputs: [],
+    outputs: [{ key: 'out', label: 'Creature', type: 'strands' }],
+    params: [
+      select(
+        'species',
+        'Abyssal species',
+        [
+          ['anemone', 'Sea Anemone Crown'],
+          ['jellyfish', 'Abyssal Moon Jellyfish'],
+          ['comb-jelly', 'Bioluminescent Comb Jelly'],
+          ['nudibranch', 'Spanish Dancer Nudibranch'],
+        ],
+        'anemone',
+      ),
+      num('scale', 'Body scale', 0.4, 2.2, 1.05, 0.05),
+      num('pulse', 'Breathing pulse', 0, 2, 1.0, 0.05),
+      num('speed', 'Cycle speed', -2, 2, 0.55, 0.05),
+      color('bodyColor', 'Mantle color', [28, 18, 72]),
+      color('glowColor', 'Bioluminescent color', [42, 238, 255]),
+      num('glowStrength', 'Mantle glow', 0, 4, 0.85, 0.05),
+      num('audioDrive', 'Audio pulse', 0, 2, 0.75, 0.05),
+    ],
+    panelMaterial: () => ({ albedo: [0.16, 0.12, 0.34], metallic: 0.02, roughness: 0.72, clearcoat: 0.25, glow: 0.85 }),
+    shape: () => ({ kind: 'strip', maxStrips: 1, steps: 128, lanes: 33, castsShadow: true }),
+    strand: (c) => seaAnemoneStrandWgsl(c),
+  },
+  {
+    type: 'lightPaint3d',
+    label: '3D Light Painting',
+    family: 'form',
+    description:
+      'Sculptural 3D light-painted ribbons authored directly in the 3D viewport with radial symmetry and loop-exact Static, Draw-On Loop, Pulse Chase, or Zero-G Float animation.',
+    inputs: [],
+    outputs: [{ key: 'out', label: 'Strokes', type: 'strands' }],
+    params: [
+      select(
+        'brushStyle',
+        'Brush style',
+        [
+          ['neon-plasma', 'Neon Plasma Ribbon'],
+          ['calligraphy', 'Calligraphy Light Blade'],
+          ['starlight', 'Starlight Beads'],
+          ['chrome-tube', 'Liquid Chrome Tube'],
+          ['iridescent-silk', 'Iridescent Silk Trail'],
+          ['prism-crystal', 'Prism Crystal Facet'],
+          ['fire-embers', 'Solar Fire Embers'],
+        ],
+        'neon-plasma',
+      ),
+      select(
+        'animMode',
+        'Animation mode',
+        [
+          ['pulse-chase', 'Pulse Chase'],
+          ['draw-loop', 'Draw-On Loop'],
+          ['float-curl', 'Zero-G Float'],
+          ['static', 'Static Sculpture'],
+        ],
+        'pulse-chase',
+      ),
+      int('symmetry', 'Radial symmetry', 1, 8, 1),
+      num('widthScale', 'Stroke width', 0.2, 3.0, 1.0, 0.05),
+      num('glow', 'Light intensity', 0.1, 6.0, 1.8, 0.05),
+      num('speed', 'Cycle speed', -4, 4, 1.0, 0.05),
+      num('audioDrive', 'Audio pulse', 0, 2, 0.65, 0.05),
+      {
+        key: 'strokesData',
+        label: '3D Strokes JSON',
+        kind: 'string',
+        default: serializeLightPaintStrokes(makeLightPaintPreset('spiral-halo')),
+      },
+    ],
+    shape: (c) => {
+      const strokes = parseLightPaintStrokes(c.v('strokesData'));
+      const sym = Math.max(1, Math.min(8, Math.round(Number(c.v('symmetry') ?? 1))));
+      return {
+        kind: 'strip',
+        maxStrips: Math.max(1, Math.min(128, strokes.length * sym)),
+        steps: 64,
+        lanes: 7,
+        castsShadow: false,
+      };
+    },
+    helpers: (c) => buildLightPaintHelpers(parseLightPaintStrokes(c.v('strokesData'))),
+    strand: (c) =>
+      buildLightPaintStrandWgsl({
+        brushStyle: String(c.v('brushStyle') || 'neon-plasma') as LightPaintBrushStyle,
+        animMode: String(c.v('animMode') || 'pulse-chase') as LightPaintAnimMode,
+        symmetry: Number(c.v('symmetry') ?? 1),
+        widthScaleExpr: c.n('widthScale'),
+        glowExpr: c.n('glow'),
+        speedExpr: c.n('speed'),
+        audioDriveExpr: c.n('audioDrive'),
+      }),
   },
 ];

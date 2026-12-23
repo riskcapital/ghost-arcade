@@ -848,6 +848,20 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     ...(opt?.medium ? { medium: opt.medium } : {}),
   };
 
+  const skydomeDecl = manifest.stage.skydome;
+  const skydome = skydomeDecl
+    ? {
+        mode: skydomeDecl.mode,
+        intensity: num(skydomeDecl.intensity, 1.0),
+        speed: num(skydomeDecl.speed, 1.0),
+        rotation: num(skydomeDecl.rotation, 0),
+        scale: num(skydomeDecl.scale, 1.0),
+        ...(skydomeDecl.colorA !== undefined ? { colorA: resolve<unknown>(skydomeDecl.colorA, [0.1, 0.85, 0.65]) } : {}),
+        ...(skydomeDecl.colorB !== undefined ? { colorB: resolve<unknown>(skydomeDecl.colorB, [0.28, 0.22, 0.95]) } : {}),
+        ...(skydomeDecl.colorC !== undefined ? { colorC: resolve<unknown>(skydomeDecl.colorC, [0.02, 0.04, 0.1]) } : {}),
+      }
+    : undefined;
+
   if (worldScene) {
     const mist = manifest.stage.fog?.mist;
     const fog = mist ? { ...(worldScene.fog as Record<string, unknown> | undefined), mist } : worldScene.fog;
@@ -862,6 +876,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       forge: {
         ...worldScene,
         ...(inkBackdropPlate ? { inkPlate: inkBackdropPlate } : {}),
+        ...(skydome ? { skydome } : {}),
         ...(post ? { post } : {}),
         ...(areaLightsOut ? { areaLights: areaLightsOut } : {}),
         ...(fur ? { fur } : {}),
@@ -890,6 +905,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
   const hasAmbient = darkStage || !!(env?.ambientSky || env?.ambientGround || env?.ambientStrips !== undefined);
   return { forge: {
     ...(inkBackdropPlate ? { inkPlate: inkBackdropPlate } : {}),
+    ...(skydome ? { skydome } : {}),
     ...(post ? { post } : {}),
     camera,
     environment: env

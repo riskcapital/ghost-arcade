@@ -116,6 +116,9 @@ impl Matter {
         {
             let mut pass = targets.begin_pass_timed(encoder, true, "matter-opaque (meshes + SDF)");
             self.backdrop.draw(&mut pass);
+            if let Some(dome) = forge.skydome_pass.as_ref() {
+                dome.draw(&mut pass, &frame.lit_group);
+            }
             forge.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws, frame.mirror_instances, false);
             if let Some((strands, groom)) = hair {
                 strands.render(&mut pass, groom, &frame.lit_group);

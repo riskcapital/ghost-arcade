@@ -32,6 +32,7 @@ import {
   CREATOR_FORM_OPTIONS,
   CREATOR_MATERIAL_OPTIONS,
   CREATOR_RANDOM_STYLES,
+  CREATOR_SKYDOME_OPTIONS,
   CREATOR_STARTER_PRESETS,
   CREATOR_WORLD_OPTIONS,
   FRONTIER_FORM_PRESETS,
@@ -43,6 +44,9 @@ import {
   createFormItem,
   createGooItem,
   createLensItem,
+  createLightPaintItem,
+  defaultFurConfig,
+  defaultSkydomeConfig,
   defaultWorldConfig,
   createLiquidItem,
   createMediaItem,
@@ -51,11 +55,18 @@ import {
   createStarterCreatorScene,
   createSurfaceItem,
   createWorldItem,
-  defaultWorldConfig,
   enforcePerfectLoopScene,
   isCreatorItemLoopSafe,
   randomizeCreatorScene,
 } from './specterCreator';
+import {
+  buildPaintCameraBasis,
+  makeLightPaintPreset,
+  projectPoint3D,
+  resampleStroke3D,
+  unprojectToPaintPlane,
+  type LightPaintAnimMode,
+} from './lightPaint3d';
 import { creatorAssets, creatorAssetRef, resolveCreatorAsset } from './creatorAssets';
 import { wildMixGraph } from './studio/wildMix';
 import { prng } from './studio/random';
@@ -154,8 +165,8 @@ describe('3D Specter Creator & Random Mode', () => {
     expect(sawLens).toBe(true);
   });
 
-  it('compiles all 11 starter presets cleanly and stores creatorScene for round-trip editing', () => {
-    expect(CREATOR_STARTER_PRESETS).toHaveLength(11);
+  it('compiles all 13 starter presets cleanly and stores creatorScene for round-trip editing', () => {
+    expect(CREATOR_STARTER_PRESETS).toHaveLength(13);
     for (const preset of CREATOR_STARTER_PRESETS) {
       const scene = preset.make();
       const graph = compileCreatorToGraph(scene);
@@ -741,6 +752,16 @@ describe('3D Specter Creator & Random Mode', () => {
         labels.push(`director:${style}`);
       }
     }
+    for (const animMode of ['static', 'draw-loop', 'pulse-chase', 'float-curl'] as const satisfies readonly LightPaintAnimMode[]) {
+      const s = createStarterCreatorScene();
+      s.perfectLoop = true;
+      s.items = [createLightPaintItem('spiral-halo', { animMode, symmetry: 4, brushStyle: animMode === 'static' ? 'calligraphy' : 'neon-plasma' })];
+      const c = compileGraph(compileCreatorToGraph(s));
+      expect(c.issues, `lightPaint3d:${animMode}`).toEqual([]);
+      expect(c.bundle?.manifest.loop).toBe('exact');
+      cmds.push({ id: rpcId++, method: 'apparition_validate', params: { test: true, ...bundleProducer(c.bundle!) } });
+      labels.push(`lightPaint3d:${animMode}`);
+    }
     const res = spawnSync(metalBin, ['--stdio'], {
       input: cmds.map((c) => JSON.stringify(c)).join('\n') + '\n',
       encoding: 'utf8',
@@ -754,4 +775,53 @@ describe('3D Specter Creator & Random Mode', () => {
       expect(body.ok, `Metal WGSL failed for ${labels[idx]}: ${JSON.stringify(r)}`).toBe(true);
     }
   }, 30000);
+
+  it('compiles all 8 Animated 3D Skydomes, Bioluminescent Hair Waves + Sea Anemone, and 3D Light Painting math cleanly', () => {
+    // 1. All 8 Animated 360° Skydomes (loop-exact + Stage forwarding)
+    const domeModes = CREATOR_SKYDOME_OPTIONS.filter((o) => o.value !== 'none');
+    expect(domeModes).toHaveLength(8);
+    for (const dm of domeModes) {
+      const s = createStarterCreatorScene();
+      s.perfectLoop = true;
+      s.skydome = defaultSkydomeConfig(dm.value);
+      const c = compileGraph(compileCreatorToGraph(s));
+      expect(c.issues, `skydome:${dm.value}`).toEqual([]);
+      expect(c.bundle?.manifest.loop).toBe('exact');
+      const native = apparitionParams(c.bundle!, {}).forge as any;
+      expect(native.skydome?.mode).toBe(dm.value);
+    }
+    const stageWithDome = stageParams({
+      systems: [{ id: 'l1', system: 'forge-lens', params: {}, place: { position: [0, 0, 0], turn: 0, scale: 1 } }],
+      stageEnv: { mode: 'ibl', preset: 'studio-softbox', skydome: { mode: 'aurora', intensity: 1.4, speed: 1.2 } },
+    }).forge as any;
+    expect(stageWithDome.skydome?.mode).toBe('aurora');
+    expect(stageWithDome.skydome?.intensity).toBeCloseTo(1.4, 2);
+
+    // 2. Sea Anemone + Bioluminescent Hair Waves (8192-tri scalp panel + exact Perfect Loop)
+    const anemonePreset = CREATOR_STARTER_PRESETS.find((p) => p.id === 'bioluminescent-anemone')!;
+    const aScene = anemonePreset.make();
+    const aCompiled = compileGraph(compileCreatorToGraph(aScene));
+    expect(aCompiled.issues).toEqual([]);
+    expect(aCompiled.bundle?.manifest.loop).toBe('exact');
+    expect(aCompiled.bundle?.manifest.meshes[0]).toMatchObject({ maxStrips: 1, steps: 128, lanes: 33 });
+    const aNative = apparitionParams(aCompiled.bundle!, {}).forge as any;
+    expect(aNative.fur?.mode).toBe('strands');
+    expect(aNative.fur?.glowWave).toBeGreaterThan(1.5);
+    expect(aNative.skydome?.mode).toBe('underwater-caustics');
+
+    // 3. 3D Light Painting unprojection, projection round-trip, and arc-length resampling
+    const basis = buildPaintCameraBasis({ orbit: 0, distance: 4.0, height: 0, targetX: 0, targetY: 1.0, targetZ: 0, lens: 50 }, 16 / 9);
+    const p3 = unprojectToPaintPlane(0.5, 0.5, basis, 4.0);
+    expect(p3[0]).toBeCloseTo(0, 2);
+    expect(p3[1]).toBeCloseTo(1.0, 2);
+    expect(p3[2]).toBeCloseTo(0, 2);
+    const p2 = projectPoint3D(p3, basis, 1280, 720);
+    expect(p2).not.toBeNull();
+    expect(p2!.x).toBeCloseTo(640, 0);
+    expect(p2!.y).toBeCloseTo(360, 0);
+    const resampled = resampleStroke3D([[0, 0, 0], [1, 0, 0], [2, 0, 0]], 16);
+    expect(resampled).toHaveLength(16);
+    expect(resampled[15][0]).toBeCloseTo(2, 2);
+    expect(makeLightPaintPreset('dna-ribbons').length).toBeGreaterThanOrEqual(3);
+  });
 });

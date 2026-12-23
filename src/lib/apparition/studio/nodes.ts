@@ -13,7 +13,7 @@
  */
 import { POUR_SETTINGS } from '../schema';
 import { ENVIRONMENT_ROOMS } from '$lib/forge/environmentRooms';
-import type { AreaLightDecl, ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LensDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
+import type { AreaLightDecl, ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LensDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, SkydomeDecl, StageDecl, SurfaceDecl } from '../schema';
 import { CLOTH_FABRIC_OPTIONS, apparitionControls, apparitionFinish, clothFinish, type ClothFabric, type ClothWeave } from '../../forge/apparitionLook';
 import { THEATRICAL_GELS } from '../../forge/colorScience';
 import { CINEMA_LIGHTING_RIGS, getLightingRig } from '../../forge/lightingRigs';
@@ -168,6 +168,7 @@ export interface NodeDef {
   /** Particle field nodes: their part of the field's description (particleNodes.ts). */
   fieldPart?(c: EmitContext): Record<string, unknown>;
   environment?(c: EmitContext): { environment: EnvironmentDecl; optics?: StageDecl['optics']; fog?: StageDecl['fog'] };
+  skydome?(c: EmitContext): SkydomeDecl;
   lightingRig?(c: EmitContext): { lights?: LightDecl[]; areaLights?: AreaLightDecl[]; environment?: EnvironmentDecl; optics?: StageDecl['optics']; fog?: StageDecl['fog'] };
   light?(c: EmitContext): LightDecl;
   areaLight?(c: EmitContext): AreaLightDecl;
@@ -1540,6 +1541,7 @@ const output: NodeDef = {
     { key: 'field', label: 'Particle Field', type: 'pfield' },
     { key: 'lights', label: 'Lights', type: 'light', multi: true },
     { key: 'environment', label: 'Sky & Optics', type: 'environment' },
+    { key: 'skydome', label: '3D Skydome', type: 'skydome' },
     { key: 'fur', label: 'Fur', type: 'fur' },
     { key: 'artMedium', label: 'Art Medium', type: 'artMedium' },
     { key: 'opticalLens', label: 'Lens & GI', type: 'opticalLens' },
@@ -1801,6 +1803,40 @@ const specterLooks: NodeDef[] = [
     },
   },
   {
+    type: 'skydome', label: 'Animated 3D Skydome', family: 'look',
+    description: 'Loop-exact 360° procedural 3D skydome / cubemap (Aurora, Nebula, Sunset Clouds, Stained Glass, Underwater Caustics, Cyber Rain, Holodeck, Sumi Sky) visible behind all geometry and refracted by lenses.',
+    inputs: [], outputs: [{ key: 'out', label: '3D Skydome', type: 'skydome' }],
+    params: [
+      select('mode', 'Skydome style', [
+        ['aurora', 'Aurora Borealis Ribbons'],
+        ['nebula', 'Deep Space Nebula'],
+        ['sunset-clouds', 'Volumetric Sunset Clouds'],
+        ['stained-glass', 'Cathedral Stained Glass'],
+        ['underwater-caustics', 'Underwater Caustics Dome'],
+        ['cyber-rain', 'Cyberpunk Neon Rain'],
+        ['holodeck', 'Sci-Fi Holodeck Grid'],
+        ['sumi-sky', 'Sumi-e Ink Wash Sky'],
+      ], 'aurora'),
+      num('intensity', 'Brightness', 0.05, 4, 1.15, 0.05),
+      num('speed', 'Animation speed', -4, 4, 1.0, 0.05),
+      num('rotation', 'Azimuth spin (rad)', -6.28, 6.28, 0, 0.05),
+      num('scale', 'Pattern scale', 0.25, 4, 1.0, 0.05),
+      color('colorA', 'Primary sky color', [28, 224, 178]),
+      color('colorB', 'Secondary sky color', [118, 62, 245]),
+      color('colorC', 'Zenith / shadow color', [6, 12, 28]),
+    ],
+    skydome: (c) => ({
+      mode: String(c.v('mode')) as SkydomeDecl['mode'],
+      intensity: c.m('intensity'),
+      speed: c.m('speed'),
+      rotation: c.m('rotation'),
+      scale: c.m('scale'),
+      colorA: c.mc('colorA') as [number, number, number],
+      colorB: c.mc('colorB') as [number, number, number],
+      colorC: c.mc('colorC') as [number, number, number],
+    }),
+  },
+  {
     type: 'physicalSky', label: 'Physical Atmospheric Sky', family: 'look',
     description: 'Physically based Rayleigh + Mie + Ozone atmospheric sky dome with solar eclipse and clouds, feeding the IBL cubemap in real time.',
     inputs: [], outputs: [{ key: 'out', label: 'Sky & Optics', type: 'environment' }],
@@ -1883,27 +1919,41 @@ const specterLooks: NodeDef[] = [
       color('tipColor', 'Tip color', [218, 178, 136]),
       num('roughness', 'Hair roughness', 0.05, 0.9, 0.32),
       num('shift', 'Cuticle shift', -0.3, 0.3, 0.05),
+      num('glowWave', 'Bio glow wave', 0, 4, 0, 0.05),
+      num('glowSpeed', 'Wave speed', -6, 6, 1.8, 0.1),
+      num('glowFreq', 'Wave ripples', 0.5, 10, 2.4, 0.1),
+      color('glowColor', 'Wave color', [46, 235, 255]),
     ],
-    fur: (c) => ({
-      enabled: !!c.v('enabled'),
-      ...(String(c.v('mode')) === 'strands' ? { mode: 'strands', ...(c.v('plume') ? { plume: true } : {}) } : {}),
-      shells: Number(c.v('layers')),
-      length: c.m('length'),
-      density: c.m('density'),
-      thickness: c.m('thickness'),
-      taper: c.m('taper'),
-      clump: c.m('clump'),
-      stiffness: c.m('stiffness'),
-      gravity: c.m('gravity'),
-      curl: c.m('curl'),
-      wind: c.m('windStrength'),
-      windFreq: c.m('windFreq'),
-      rootColor: c.mc('rootColor'),
-      tipColor: c.mc('tipColor'),
-      roughness: c.m('roughness'),
-      shift: c.m('shift'),
-      rootAo: 0.78,
-    }),
+    fur: (c) => {
+      const gw = c.m('glowWave');
+      const hasWave = typeof gw !== 'number' || gw > 0.001;
+      return {
+        enabled: !!c.v('enabled'),
+        ...(String(c.v('mode')) === 'strands' ? { mode: 'strands', ...(c.v('plume') ? { plume: true } : {}) } : {}),
+        shells: Number(c.v('layers')),
+        length: c.m('length'),
+        density: c.m('density'),
+        thickness: c.m('thickness'),
+        taper: c.m('taper'),
+        clump: c.m('clump'),
+        stiffness: c.m('stiffness'),
+        gravity: c.m('gravity'),
+        curl: c.m('curl'),
+        wind: c.m('windStrength'),
+        windFreq: c.m('windFreq'),
+        rootColor: c.mc('rootColor'),
+        tipColor: c.mc('tipColor'),
+        roughness: c.m('roughness'),
+        shift: c.m('shift'),
+        rootAo: 0.78,
+        ...(hasWave ? {
+          glowWave: gw,
+          glowSpeed: c.m('glowSpeed'),
+          glowFreq: c.m('glowFreq'),
+          glowColor: c.mc('glowColor'),
+        } : {}),
+      };
+    },
   },
   {
     type: 'materialLayer', label: 'Exotic Material Layer', family: 'look',

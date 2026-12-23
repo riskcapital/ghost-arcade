@@ -610,6 +610,7 @@ pub(crate) struct ForgeSceneDesc {
     pub(crate) area_lights: Vec<super::ltc_lights::AreaLight>,
     /// Physical Atmospheric Sky Dome (sky.rs), feeding IBL automatically.
     pub(crate) physical_sky: Option<super::sky::PhysicalSkyParams>,
+    pub(crate) skydome: Option<super::skydome::SkydomeParams>,
     pub(crate) fog: FogSettings,
     smoke: [[f32; 4]; 5],
     pub(crate) optics: OpticsSettings,
@@ -931,6 +932,7 @@ impl ForgeSceneDesc {
         });
         let physical_sky = p.get("environment").and_then(super::sky::PhysicalSkyParams::parse)
             .or_else(|| super::sky::PhysicalSkyParams::parse(p));
+        let skydome = super::skydome::SkydomeParams::parse(p);
         let fog_v = p.get("fog").unwrap_or(&null);
         let fog = FogSettings {
             density: f(fog_v, "density", 0.0, 1.0, 0.03),
@@ -1063,7 +1065,7 @@ impl ForgeSceneDesc {
         let loop_period = f(p, "loopPeriod", 0.0, 600.0, 0.0);
         let loop_camera = LoopCamera::parse(p.get("loopCamera").and_then(Value::as_str));
         let beams = p.get("beams").and_then(Value::as_array).map_or_else(Vec::new, |list| list.iter().take(MAX_BEAMS).filter_map(beam).collect());
-        Self { ink: p.get("inkPlate").filter(|v| v.is_object()).map(super::ink_art::Spec::read), camera, lights, spot_fixtures, proc_gobos, area_lights, physical_sky, fog, smoke, optics, ambient, producers, environment, room, motion, finish, gobos, caustics, hrc, sssss, fur, art_medium, painterly_splats, nrc, impulses, beams, places, rig, loop_period, loop_camera,
+        Self { ink: p.get("inkPlate").filter(|v| v.is_object()).map(super::ink_art::Spec::read), camera, lights, spot_fixtures, proc_gobos, area_lights, physical_sky, skydome, fog, smoke, optics, ambient, producers, environment, room, motion, finish, gobos, caustics, hrc, sssss, fur, art_medium, painterly_splats, nrc, impulses, beams, places, rig, loop_period, loop_camera,
             post: p.get("post").and_then(super::apparition::post::PostSpec::parse), audio_shape: None }
     }
 
@@ -2572,6 +2574,7 @@ impl ForgeLayer {
             self.forge.area_lights = desc.area_lights.clone();
             self.forge.hrc_params = desc.hrc;
             self.forge.sssss_params = desc.sssss;
+            self.forge.skydome_params = desc.skydome;
             self.forge.fur_spec = desc.fur;
             self.forge.fur_target = fur_target;
             self.forge.art_medium_params = desc.art_medium;
