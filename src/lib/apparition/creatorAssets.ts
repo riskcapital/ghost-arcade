@@ -28,6 +28,7 @@ export interface CreatorAsset {
 
 const STORAGE_KEY = 'ga.apparition.creatorAssets.v1';
 const uploadedIds = new Set<string>();
+const uploadingIds = new Set<string>();
 const textureSeqs = new Map<string, number>();
 
 function loadPersisted(): CreatorAsset[] {
@@ -117,7 +118,7 @@ export async function loadCreatorModelFile(file: File): Promise<CreatorAsset> {
       uploaded: true,
     };
     creatorAssets.update((list) => {
-      const next = [asset, ...list.filter((a) => a.id !== id)].slice(0, 32);
+      const next = [asset, ...list.filter((a) => a.id !== id && (!filePath || a.filePath !== filePath))].slice(0, 32);
       savePersisted(next);
       return next;
     });
@@ -149,6 +150,19 @@ export function loadCreatorSplatFile(file: File): CreatorAsset {
   return asset;
 }
 
+/** Re-upload a persisted 3D model from disk if the native core restarted. */
+export function ensureCreatorModelUploaded(asset: CreatorAsset): void {
+  if (asset.kind !== 'model' || !asset.filePath) return;
+  if (uploadedIds.has(asset.sourceId) || uploadingIds.has(asset.sourceId)) return;
+  uploadingIds.add(asset.sourceId);
+  const url = asset.filePath.startsWith('file://') ? asset.filePath : `file://${encodeURI(asset.filePath)}`;
+  const fmt = asset.format ?? inferModelFormat(asset.filePath);
+  void loadModel3DNativeMesh(url, fmt)
+    .then((mesh) => uploadMeshToForge(asset.sourceId, mesh))
+    .catch(() => { /* file may have been moved; keep entry harmless */ })
+    .finally(() => { uploadingIds.delete(asset.sourceId); });
+}
+
 /** Resolve `asset:<id>` or `file:<path>` references for `mediaSources.ts`. */
 export function resolveCreatorAsset(
   source: string,
@@ -166,6 +180,7 @@ export function resolveCreatorAsset(
     const found = get(creatorAssets).find((a) => a.id === id);
     if (!found) return null;
     if (kind === 'model' && found.kind === 'model') {
+      ensureCreatorModelUploaded(found);
       return { id: found.id, sourceId: found.sourceId, diagonal: found.diagonal };
     }
     if (kind === 'splat' && found.kind === 'splat' && found.filePath) {

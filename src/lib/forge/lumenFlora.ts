@@ -686,12 +686,14 @@ export function lumenFloraParams(
     out.forge.camera.focalLength = lens;
     out.forge.camera.fStop = aperture;
     out.forge.camera.focusDistance = Math.max(0.4, dist + focusOffset);
-    const orbitRate = Math.abs(autoOrbit) > 0.001 ? autoOrbit * 0.35 : md.orbitSpeed;
+    const orbitRate = v.autoOrbit !== undefined ? autoOrbit * 0.35 : md.orbitSpeed;
     if (Math.abs(orbitRate) > 0.001 || sway > 0.001) {
       out.forge.camera.motion = {
         ...(Math.abs(orbitRate) > 0.001 ? { orbit: orbitRate } : {}),
         ...(sway > 0.001 ? { drift: sway * 0.18 } : {}),
       };
+    } else {
+      delete out.forge.camera.motion;
     }
   }
 
@@ -705,9 +707,9 @@ export function lumenFloraParams(
       vignette: 0.22,
       ...(extraOptics.hrc ? { hrc: extraOptics.hrc } : {}),
       ...(extraOptics.nrc ? { nrc: extraOptics.nrc } : {}),
-      ...(extraOptics.halation ? { halation: extraOptics.halation } : {}),
-      ...(extraOptics.starburst ? { starburst: extraOptics.starburst } : {}),
-      ...(extraOptics.denoise ? { denoise: extraOptics.denoise } : {}),
+      ...(v.halation !== undefined ? { halation: num(v.halation, 0, 0, 2) } : extraOptics.halation ? { halation: extraOptics.halation } : {}),
+      ...(v.starburst !== undefined ? { starburst: num(v.starburst, 0, 0, 2) } : extraOptics.starburst ? { starburst: extraOptics.starburst } : {}),
+      ...(v.denoise !== undefined ? { denoise: num(v.denoise, 0, 0, 1) } : extraOptics.denoise ? { denoise: extraOptics.denoise } : {}),
       ...(extraOptics.medium ? { medium: extraOptics.medium } : {}),
       ...(extraOptics.cinematic ? { cinematic: true, grain: extraOptics.grain, tone: extraOptics.tone } : {}),
     };

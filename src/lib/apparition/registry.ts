@@ -167,7 +167,7 @@ async function check(stored: StoredBundle): Promise<InstalledSystem> {
 
 function publish(list: InstalledSystem[]): void {
   byShaderId.clear();
-  for (const s of list) byShaderId.set(s.shaderId, s);
+  for (const s of list) byShaderId.set(s.shaderId.toLowerCase(), s);
   apparitionSystems.set(list.filter(s => !s.retired).sort((a, b) => (a.bundle?.manifest.label ?? a.id).localeCompare(b.bundle?.manifest.label ?? b.id)));
 }
 

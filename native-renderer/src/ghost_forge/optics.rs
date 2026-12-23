@@ -141,16 +141,21 @@ fn fs_cas(in: FullOut) -> @location(0) vec4f {
     let s = textureLoad(tex_a, clamp(p + vec2i(0, 1), vec2i(0), size - 1), 0).rgb;
     let e = textureLoad(tex_a, clamp(p + vec2i(1, 0), vec2i(0), size - 1), 0).rgb;
     let w = textureLoad(tex_a, clamp(p + vec2i(-1, 0), vec2i(0), size - 1), 0).rgb;
-    let tm = c.rgb / (1.0 + c.rgb);
-    let tn = n / (1.0 + n);
-    let ts = s / (1.0 + s);
-    let te = e / (1.0 + e);
-    let tw = w / (1.0 + w);
+    let c_rgb = max(c.rgb, vec3f(0.0));
+    let n_rgb = max(n, vec3f(0.0));
+    let s_rgb = max(s, vec3f(0.0));
+    let e_rgb = max(e, vec3f(0.0));
+    let w_rgb = max(w, vec3f(0.0));
+    let tm = c_rgb / (1.0 + c_rgb);
+    let tn = n_rgb / (1.0 + n_rgb);
+    let ts = s_rgb / (1.0 + s_rgb);
+    let te = e_rgb / (1.0 + e_rgb);
+    let tw = w_rgb / (1.0 + w_rgb);
     let lo = min(tm, min(min(tn, ts), min(te, tw)));
     let hi = max(tm, max(max(tn, ts), max(te, tw)));
     let amp = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, vec3f(1e-4)), vec3f(0.0), vec3f(1.0)));
     let peak = -amp * mix(0.125, 0.2, params[0].x);
-    let rgb = (c.rgb + (n + s + e + w) * peak) / (1.0 + 4.0 * peak);
+    let rgb = (c_rgb + (n_rgb + s_rgb + e_rgb + w_rgb) * peak) / (1.0 + 4.0 * peak);
     return vec4f(max(rgb, vec3f(0.0)), c.a);
 }
 
@@ -1065,6 +1070,10 @@ impl Optics {
 
     pub(crate) fn output_height(&self) -> u32 {
         self.history[0].0.size().height
+    }
+
+    pub(crate) fn reset_history(&mut self) {
+        self.settled_live = false;
     }
 
     /// Resize the internal fog input texture when temporal render scale changes,

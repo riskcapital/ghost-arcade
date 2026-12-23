@@ -1743,6 +1743,7 @@ impl ForgeLayer {
     ) {
         if let Some(spec) = &desc.ink {
             if desc.producers.is_empty() {
+                self.release_departed_assets(desc);
                 let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
                 let press = self.ink.get_or_insert_with(|| super::ink::Press::new(device, self.width, self.height, self.format));
                 match desc.post.as_ref() {
@@ -2286,7 +2287,7 @@ impl ForgeLayer {
         let mut mercurial_camera = None;
         if let Some(settings) = desc.producers.iter().find_map(|p| match p { Producer::Mercurial(s) => Some(s), _ => None }) {
             let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
-            if self.mercurial.is_none() {
+            if self.mercurial.as_ref().is_none_or(|(s, _)| *s != settings.seed) {
                 self.mercurial = Some((settings.seed, super::mercurial::MercurialRuntime::new(device, settings.seed)));
             }
             if let Some((_, rt)) = self.mercurial.as_mut() {
@@ -2597,7 +2598,9 @@ impl ForgeLayer {
                     self.forge.caustic_lights[i] = strength;
                 }
             }
-            if !spots.is_empty() && self.forge.caustics.is_none()
+            if mode == super::caustics::CausticMode::Off || self.matter.is_none() {
+                self.forge.caustics = None;
+            } else if !spots.is_empty() && self.forge.caustics.is_none()
                 && let Some(matter) = &self.matter
             {
                 let grid = if mode == super::caustics::CausticMode::Floor {
@@ -2605,7 +2608,13 @@ impl ForgeLayer {
                 } else {
                     super::caustics::MAP
                 };
-                self.forge.caustics = Some(super::caustics::Caustics::with_grid(device, matter.volume_layout(), self.width.max(1), self.height.max(1), grid));
+                self.forge.caustics = Some(super::caustics::Caustics::with_grid(
+                    device,
+                    matter.volume_layout(),
+                    self.forge.targets.width.max(1),
+                    self.forge.targets.height.max(1),
+                    grid,
+                ));
             }
             let prepared = self.forge.prepare(device, queue, &scene);
             if let Some(caustics) = &self.forge.caustics {

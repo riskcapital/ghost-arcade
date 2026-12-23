@@ -15,6 +15,7 @@
  */
 import type { StageLight, StageEnvironmentConfig, Vec3 } from '../forge/stageLighting';
 import { buildLightingPresetParams, createDefaultStageLight, stageEnvironmentOf, stageLightsOf } from '../forge/stageLighting';
+import { kelvinToLinearRgb } from '../forge/colorScience';
 import type { LightingRigId } from '../forge/lightingRigs';
 import type { OpticalLensStyle } from '../forge/opticalLens';
 import type { ApparitionGraph, GraphNode, ParamValue } from './studio/graph';
@@ -43,7 +44,11 @@ export type CreatorFormType =
   | 'splitLattice'
   | 'blockRing'
   | 'phasePod'
-  | 'phaseCells';
+  | 'phaseCells'
+  | 'phaseCity'
+  | 'fractal3d'
+  | 'terrainOcean'
+  | 'organicGrowth';
 
 export type CreatorMotionType =
   | 'none'
@@ -121,6 +126,7 @@ export type CreatorWorldKind =
   | 'mercurial:space'
   | 'v3:v3-soft-signal'
   | 'v3:eternalBloom'
+  | 'v3:lumenFlora'
   | 'v3:v3-glasswing'
   | 'v3:v3-red-crossing'
   | 'v3:v3-sun-eater';
@@ -209,6 +215,11 @@ export interface CreatorArtConfig {
 
 export type CreatorRandomStyle =
   | 'wild'
+  | 'fractal'
+  | 'landscape'
+  | 'botanical'
+  | 'illustrative'
+  | 'architecture'
   | 'lenses'
   | 'sculpture'
   | 'prism-lab'
@@ -268,6 +279,10 @@ export interface CreatorFormItem extends CreatorItemBase {
   audioDrive: CreatorAudioDrive;
   /** Grow Astra's GPU Strand Hair / Fur directly off this form. */
   furCoat?: boolean;
+  /** Optional sub-preset for frontier generators (fractal3d, terrainOcean, organicGrowth). */
+  preset?: string;
+  /** Optional node-specific parameters forwarded directly into the compiled generator node. */
+  extraParams?: Record<string, ParamValue>;
 }
 
 export interface CreatorSdfItem extends CreatorItemBase {
@@ -502,7 +517,35 @@ export const CREATOR_FORM_OPTIONS: ReadonlyArray<{ value: CreatorFormType; label
   { value: 'blockRing', label: 'Shard Ring', category: 'Architectural' },
   { value: 'phasePod', label: 'Lantern Colony', category: 'Procedural' },
   { value: 'phaseCells', label: 'Phase Cells', category: 'Procedural' },
+  { value: 'phaseCity', label: 'Skyscraper Cityscape', category: 'Architectural' },
+  { value: 'fractal3d', label: '3D Fractal World', category: 'Frontier' },
+  { value: 'terrainOcean', label: 'Terrain & Gerstner Ocean', category: 'Frontier' },
+  { value: 'organicGrowth', label: 'Organic Growth & Coral', category: 'Frontier' },
 ];
+
+export const FRONTIER_FORM_PRESETS: Record<string, ReadonlyArray<{ value: string; label: string }>> = {
+  fractal3d: [
+    { value: 'menger', label: 'Menger Sponge Cathedral' },
+    { value: 'mandelbulb', label: 'Mandelbulb Shell' },
+    { value: 'apollonian', label: 'Apollonian Gasket' },
+    { value: 'hyperbolic', label: 'Hyperbolic Tessellation' },
+    { value: 'megastructure', label: 'Escher Megastructure' },
+  ],
+  terrainOcean: [
+    { value: 'ocean', label: 'Gerstner Storm Ocean' },
+    { value: 'mountains', label: 'Alpine Mountain Range' },
+    { value: 'dunes', label: 'Desert Wind Dunes' },
+    { value: 'basalt', label: 'Hexagonal Basalt Cliffs' },
+    { value: 'lunar', label: 'Alien Lunar Craters' },
+  ],
+  organicGrowth: [
+    { value: 'coral', label: 'Deep-Sea Gorgonian Coral' },
+    { value: 'mycelium', label: 'Bioluminescent Mycelium' },
+    { value: 'tree', label: 'Recursive Sculpture Tree' },
+    { value: 'ice-dendrite', label: '6-Fold Dendritic Ice Crystal' },
+    { value: 'lightning', label: '3D Volumetric Lightning' },
+  ],
+};
 
 export const CREATOR_MATERIAL_OPTIONS: ReadonlyArray<{ value: CreatorMaterialPreset; label: string; group: 'Fabric' | 'Hair' | 'Metal' | 'Exotic' }> = [
   { value: 'velvet', label: 'Fabric · Velvet', group: 'Fabric' },
@@ -552,6 +595,7 @@ export const CREATOR_BACKDROP_WORLD_OPTIONS: ReadonlyArray<{
 export const CREATOR_HERO_FLAGSHIP_OPTIONS: ReadonlyArray<{ value: CreatorWorldKind; label: string }> = [
   { value: 'v3:v3-soft-signal', label: 'Soft Signal (GPU Strand Hair)' },
   { value: 'v3:eternalBloom', label: 'Eternal Bloom (Flower Fractal)' },
+  { value: 'v3:lumenFlora', label: 'Lumen Flora (UV Macro Bloom)' },
   { value: 'v3:v3-glasswing', label: 'Glasswing (Diffraction Moth)' },
   { value: 'v3:v3-red-crossing', label: 'Red Crossing (Indigo Ink Waves)' },
   { value: 'v3:v3-sun-eater', label: 'Sun Eater (Solar Eclipse)' },
@@ -606,6 +650,7 @@ export const CREATOR_WORLD_OPTIONS: ReadonlyArray<{ value: CreatorWorldKind; lab
   { value: 'mercurial:space', label: 'Mercurial Deep Space', group: 'Passage Worlds' },
   { value: 'v3:v3-soft-signal', label: 'Soft Signal (GPU Strand Hair)', group: 'Visual v3 Flagships' },
   { value: 'v3:eternalBloom', label: 'Eternal Bloom (Flower Fractal)', group: 'Visual v3 Flagships' },
+  { value: 'v3:lumenFlora', label: 'Lumen Flora (UV Macro Bloom)', group: 'Visual v3 Flagships' },
   { value: 'v3:v3-glasswing', label: 'Glasswing (Diffraction Moth)', group: 'Visual v3 Flagships' },
   { value: 'v3:v3-red-crossing', label: 'Red Crossing (Indigo Ink Waves)', group: 'Visual v3 Flagships' },
   { value: 'v3:v3-sun-eater', label: 'Sun Eater (Solar Eclipse)', group: 'Visual v3 Flagships' },
@@ -631,14 +676,19 @@ export const CREATOR_INTERACTION_OPTIONS: ReadonlyArray<{ value: CreatorInteract
 ];
 
 export const CREATOR_RANDOM_STYLES: ReadonlyArray<{ id: CreatorRandomStyle; label: string; blurb: string }> = [
-  { id: 'wild', label: 'Everything (Wild)', blurb: 'Sculptures + independent Optical Lenses + physics + cinema rig' },
+  { id: 'wild', label: 'Everything (10 Directors)', blurb: 'Cycles across all 10 compositional directors: fractals, oceans, botanical, ink, optics, hair & architecture' },
+  { id: 'fractal', label: '3D Fractals & Megastructures', blurb: 'Menger Sponge, Mandelbulb, Apollonian Gasket, Hyperbolic & Escher worlds' },
+  { id: 'landscape', label: 'Terrain, Ocean & Sky', blurb: 'Gerstner Storm Ocean, Alpine Peaks, Dunes, Basalt Cliffs & Physical Sky' },
+  { id: 'botanical', label: 'Bioluminescent Flora & Coral', blurb: 'Deep-Sea Coral, Mycelium, Lumen Flora & Eternal Bloom macro photography' },
+  { id: 'illustrative', label: 'Ink, Oil & Risograph Print', blurb: '3D-aware hand-drawn ink, woodblock, charcoal, impasto oil & blueprint worlds' },
+  { id: 'architecture', label: 'Monumental Architecture', blurb: 'Skyscraper cityscapes, monolith fields, endless corridors & dramatic low angles' },
   { id: 'lenses', label: 'Optical Lenses & Glass', blurb: '2–4 independent warping crown, meniscus, prism & halo lenses' },
-  { id: 'sculpture', label: 'Kinetic Sculpture', blurb: 'Hero kinetic forms with floating optical accent lenses' },
-  { id: 'prism-lab', label: 'Refractive Prism Lab', blurb: 'Twisted prisms, compound eyes, rainbow diffraction & streaks' },
-  { id: 'swarm', label: '4M Particle & Lens Swarm', blurb: 'GPU particle fields (Boids/Spheres/Plexus) + gravity lenses' },
+  { id: 'sculpture', label: 'Kinetic Sculpture & Hair', blurb: 'Hero kinetic forms, Astra GPU Strand Hair & floating optical accents' },
+  { id: 'prism-lab', label: 'Refractive Prism Lab', blurb: 'Twisted prisms, compound eyes, rainbow diffraction & anamorphic streaks' },
+  { id: 'swarm', label: '4M Particle & Lens Swarm', blurb: 'GPU particle fields (Flow/Swirl/Atoms/Flock) + gravity lenses' },
   { id: 'liquid-goo', label: 'Zero-G Goo & Liquid Lab', blurb: 'Chrome/iridescent metaball goo + optical lenses + mirror floor' },
   { id: 'physics-sdf', label: 'SDF & Cloth Physics', blurb: 'Boolean SDF sculptures, XPBD cloth & surface-repel interactions' },
-  { id: 'editorial', label: 'Minimal Editorial', blurb: 'Gallery-grade sculpture + crown lens + softbox studio' },
+  { id: 'editorial', label: 'High-Key Editorial', blurb: 'Gallery-grade sculpture + macro framing + textile finishes' },
 ];
 
 export const CREATOR_ART_MEDIUMS: ReadonlyArray<{
@@ -724,7 +774,10 @@ export function enforcePerfectLoopScene(scene: CreatorScene, loopDuration = scen
       items.push(it);
     }
   }
-  const worldMode = scene.world?.mode && scene.world.mode !== 'none' && !scene.world.mode.startsWith('v3:') ? 'none' : scene.world?.mode;
+  const worldMode: CreatorWorldBackdropMode | undefined =
+    scene.world?.mode && scene.world.mode !== 'studio'
+      ? 'studio'
+      : scene.world?.mode;
   if (worldMode !== scene.world?.mode) adjusted.push('Cleared non-loop Background World');
   const postFx = scene.optics.postFx === 'feedback' ? 'none' : scene.optics.postFx;
   if (scene.optics.postFx === 'feedback') adjusted.push('Removed Feedback Trails');
@@ -738,7 +791,7 @@ export function enforcePerfectLoopScene(scene: CreatorScene, loopDuration = scen
       perfectLoop: true,
       loopDuration,
       items,
-      ...(scene.world ? { world: { ...scene.world, mode: worldMode ?? 'none' } } : {}),
+      ...(scene.world ? { world: { ...scene.world, mode: worldMode ?? 'studio' } } : {}),
       artMedium,
       camera: {
         ...scene.camera,
@@ -936,7 +989,10 @@ export function createFormItem(
       : formType === 'splitLattice' ? 14
       : formType === 'blockRing' ? 32
       : formType === 'monolithArray' ? 36
+      : formType === 'fractal3d' ? 1600
+      : formType === 'organicGrowth' ? 200
       : 64;
+  const defaultPreset = FRONTIER_FORM_PRESETS[formType]?.[0]?.value;
   return {
     id: nextId('form'),
     kind: 'form',
@@ -953,12 +1009,13 @@ export function createFormItem(
     interactionStrength: 0.5,
     formType,
     count: defaultCount,
-    motion: 'curl',
+    motion: formType === 'fractal3d' || formType === 'terrainOcean' || formType === 'organicGrowth' ? 'none' : 'curl',
     motionAmount: 0.12,
-    material: 'chrome',
+    material: formType === 'terrainOcean' ? 'oilslick' : formType === 'organicGrowth' ? 'pearl' : 'chrome',
     color: [232, 224, 210],
     glow: 0.4,
     audioDrive: 'bass',
+    ...(defaultPreset ? { preset: defaultPreset } : {}),
     ...overrides,
   };
 }
@@ -1470,6 +1527,105 @@ export const CREATOR_STARTER_PRESETS: readonly CreatorStarterPreset[] = [
       };
     },
   },
+  {
+    id: 'menger-cathedral',
+    label: 'Menger Sponge Cathedral · 3D Fractal',
+    make: () => {
+      const s = createStarterCreatorScene();
+      const frac = createFormItem('fractal3d', {
+        label: 'Menger Sponge Cathedral',
+        preset: 'menger',
+        count: 1800,
+        material: 'kintsugi',
+        color: [34, 38, 48],
+        glow: 0.35,
+        motion: 'none',
+        extraParams: { scale: 1.45, fold: 0.65, speed: 0.25, glowColor: [255, 178, 84], glowStrength: 1.15 },
+      });
+      const pkg = lightingPackage('cathedral-clerestory');
+      return {
+        ...s,
+        name: 'Menger Cathedral',
+        perfectLoop: true,
+        loopDuration: 12,
+        items: [frac],
+        lights: pkg.lights,
+        lightingPackage: pkg.id,
+        environment: pkg.environment,
+        camera: { ...s.camera, orbit: 0.42, distance: 4.8, height: 0.35, targetY: 1.2, lens: 28, fStop: 3.6, focus: 4.8, orbitSpeed: 0.14 },
+        optics: { ...s.optics, hrcGi: 0.55, halation: 0.28, starburst: 0.22, haze: 0.018, bloom: 0.09 },
+      };
+    },
+  },
+  {
+    id: 'gerstner-storm',
+    label: 'Gerstner Storm Ocean & Sky',
+    make: () => {
+      const s = createStarterCreatorScene();
+      const ocean = createFormItem('terrainOcean', {
+        label: 'Gerstner Storm Ocean',
+        preset: 'ocean',
+        material: 'oilslick',
+        color: [32, 86, 132],
+        glow: 0.2,
+        motion: 'none',
+        extraParams: { width: 10.5, depth: 10.5, height: 1.2, frequency: 1.15, speed: 0.5, crestColor: [148, 232, 255], crestGlow: 0.75 },
+      });
+      const lens = createLensItem('biconvex', { label: 'Solar Meniscus', position: [0, 1.35, -0.4], radius: 0.72, warp: 0.14, tint: [255, 206, 138], tintAmount: 0.24 });
+      const pkg = lightingPackage('caravaggio-chiaroscuro');
+      return {
+        ...s,
+        name: 'Gerstner Horizon',
+        perfectLoop: true,
+        loopDuration: 10,
+        items: [ocean, lens],
+        lights: pkg.lights,
+        lightingPackage: pkg.id,
+        environment: { mode: 'physical-sky', preset: 'studio-softbox', intensity: 1.15, rotation: 0, sunElevationDeg: 9, sunAzimuthDeg: -22, turbidity: 3.4, ozone: 1.5, cloudCover: 0.35, eclipse: 0 },
+        camera: { ...s.camera, orbit: 0.18, distance: 5.8, height: 0.85, targetY: 0.7, lens: 26, fStop: 4.0, focus: 5.8, orbitSpeed: 0.12 },
+        optics: { ...s.optics, hrcGi: 0.4, halation: 0.36, starburst: 0.28, streak: 0.028, haze: 0.014, bloom: 0.1 },
+      };
+    },
+  },
+  {
+    id: 'bioluminescent-reef',
+    label: 'Bioluminescent Coral & Lumen Flora',
+    make: () => {
+      const s = createStarterCreatorScene();
+      const coral = createFormItem('organicGrowth', {
+        label: 'Gorgonian Sea Coral',
+        preset: 'coral',
+        count: 220,
+        material: 'pearl',
+        color: [64, 198, 224],
+        glow: 0.25,
+        motion: 'none',
+        extraParams: { spread: 1.9, height: 2.15, branchiness: 0.78, thickness: 0.026, speed: 0.35, tipColor: [255, 92, 186], tipGlow: 1.35 },
+      });
+      const flora = createWorldItem('v3:lumenFlora', {
+        label: 'Lumen Flora (UV Bloom)',
+        position: [0, 0.15, 0.35],
+        scale: 0.85,
+        material: 'velvet',
+        coldColor: [98, 42, 138],
+        hotColor: [255, 178, 92],
+        trimColor: [118, 92, 255],
+      });
+      const pkg = lightingPackage('bioluminescent-abyss');
+      return {
+        ...s,
+        name: 'Abyssal Flora',
+        perfectLoop: true,
+        loopDuration: 10,
+        items: [coral, flora],
+        lights: pkg.lights,
+        lightingPackage: pkg.id,
+        environment: pkg.environment,
+        camera: { ...s.camera, orbit: 0.22, distance: 3.9, height: 0.45, targetY: 1.05, lens: 58, fStop: 2.0, focus: 3.9, orbitSpeed: 0.16 },
+        optics: { ...s.optics, sssss: 0.48, hrcGi: 0.5, halation: 0.32, bloom: 0.11, caustics: 'off' },
+      };
+    },
+  },
 ];
 
 // ── Graph Compiler: CreatorScene -> real ApparitionGraph ─────────────────
@@ -1623,8 +1779,10 @@ function synthesizeTargetField(g: ApparitionGraph, target: CreatorItem): GraphNo
           : 'sphere';
   return addNode(g, 'sdfShape', {
     shape,
-    radius: Math.min(2.5, radius),
-    centerY: Math.max(-1, Math.min(3, target.position[1] + 0.94)),
+    size: Math.min(2.5, radius),
+    x: Math.max(-3, Math.min(3, target.position[0])),
+    y: Math.max(-1, Math.min(4, target.position[1] + 0.94)),
+    z: Math.max(-3, Math.min(3, target.position[2])),
   });
 }
 
@@ -1783,7 +1941,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     } else if (meshIndex === 1) {
       connect(g, { from: { node: tail.id, port: 'out' }, to: { node: out.id, port: 'meshB' } });
       connect(g, { from: { node: matNode.id, port: 'out' }, to: { node: out.id, port: 'materialB' } });
-    } else if (meshIndex < 7) {
+    } else if (meshIndex < 8) {
       const dress = addNode(g, 'dressForm');
       connect(g, { from: { node: tail.id, port: 'out' }, to: { node: dress.id, port: 'in' } });
       connect(g, { from: { node: matNode.id, port: 'out' }, to: { node: dress.id, port: 'material' } });
@@ -1888,33 +2046,75 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       }
       continue;
     }
+    if (nodeType === 'lumenFlora' && NODE_BY_TYPE.has('lumenFlora')) {
+      const floraDef = NODE_BY_TYPE.get('lumenFlora');
+      const partParam = floraDef?.params.find((p) => p.key === 'part');
+      const parts = partParam?.options?.map((o) => o.value) ?? ['Stem & Calyx', 'Inner Chalice', 'Whip Tendrils', 'Stamen Crown'];
+      const needsXf = w.position[0] !== 0 || w.position[1] !== 0 || w.position[2] !== 0 || w.turn !== 0 || Math.abs(w.scale - 1) > 0.001;
+      for (const part of parts) {
+        if (meshIndex >= 8) break;
+        let inst: GraphNode = addNode(g, 'lumenFlora', {
+          part,
+          speciesIdx: Math.max(0, Math.min(4, Math.round(w.bloomSpecies ?? 0))),
+          speed: Math.max(0.05, Math.min(3, w.speed ?? 0.55)),
+          mutation: Math.max(0, Math.min(1, w.bloomMutation ?? 0.35)),
+          fullness: Math.max(0.45, Math.min(1.75, w.shape ?? 1.05)),
+          stemColor: w.coldColor ?? [98, 42, 138],
+          calyxColor: w.hotColor ?? [176, 86, 224],
+          heartColor: w.trimColor ?? [255, 178, 92],
+          stamenColor: w.accentColor ?? [255, 132, 182],
+          tipColor: w.vineColor ?? [118, 92, 255],
+        });
+        if (needsXf) {
+          const xf = addNode(g, 'transform', {
+            x: w.position[0],
+            y: w.position[1],
+            z: w.position[2],
+            scale: Math.max(0.2, Math.min(3, w.scale)),
+            turn: Number(((w.turn * Math.PI) / 180).toFixed(4)),
+          });
+          connect(g, { from: { node: inst.id, port: 'out' }, to: { node: xf.id, port: 'in' } });
+          inst = xf;
+        }
+        const mat = addMaterialNode(g, w.material, [255, 255, 255], part.includes('Stamen') || part.includes('Core') ? 0.85 : 0.16);
+        wireMeshAndMaterial(inst, mat);
+      }
+      continue;
+    }
     if (NODE_BY_TYPE.has(nodeType)) {
       const isHairBall = nodeType === 'v3-soft-signal';
-      let inst: GraphNode = addNode(g, nodeType, {
-        size: Math.max(0.45, Math.min(1.8, w.scale)),
-        ...(w.speed !== undefined ? { speed: w.speed } : {}),
-        ...(w.shape !== undefined ? { shape: w.shape } : {}),
-        ...(w.motion !== undefined ? { motion: w.motion } : {}),
-        ...(w.detail !== undefined ? { detail: w.detail } : {}),
-        ...(w.coldColor ? { cold: w.coldColor } : {}),
-        ...(w.hotColor ? { hot: w.hotColor } : {}),
-        ...(w.trimColor ? { trim: w.trimColor } : {}),
-      });
-      if (w.position[0] !== 0 || w.position[1] !== 0 || w.position[2] !== 0 || w.turn !== 0) {
-        const xf = addNode(g, 'transform', {
-          x: w.position[0],
-          y: w.position[1],
-          z: w.position[2],
-          scale: 1,
-          turn: Number(((w.turn * Math.PI) / 180).toFixed(4)),
+      const nodeDef = NODE_BY_TYPE.get(nodeType);
+      const partOpt = nodeDef?.params.find((p) => p.key === 'part')?.options;
+      const parts = !isHairBall && partOpt && partOpt.length > 1 ? partOpt.map((o) => o.value) : [undefined];
+      for (const partName of parts) {
+        if (meshIndex >= 8) break;
+        let inst: GraphNode = addNode(g, nodeType, {
+          ...(partName ? { part: partName } : {}),
+          size: Math.max(0.45, Math.min(1.8, w.scale)),
+          ...(w.speed !== undefined ? { speed: w.speed } : {}),
+          ...(w.shape !== undefined ? { shape: w.shape } : {}),
+          ...(w.motion !== undefined ? { motion: w.motion } : {}),
+          ...(w.detail !== undefined ? { detail: w.detail } : {}),
+          ...(w.coldColor ? { cold: w.coldColor } : {}),
+          ...(w.hotColor ? { hot: w.hotColor } : {}),
+          ...(w.trimColor ? { trim: w.trimColor } : {}),
         });
-        connect(g, { from: { node: inst.id, port: 'out' }, to: { node: xf.id, port: 'in' } });
-        inst = xf;
+        if (w.position[0] !== 0 || w.position[1] !== 0 || w.position[2] !== 0 || w.turn !== 0) {
+          const xf = addNode(g, 'transform', {
+            x: w.position[0],
+            y: w.position[1],
+            z: w.position[2],
+            scale: 1,
+            turn: Number(((w.turn * Math.PI) / 180).toFixed(4)),
+          });
+          connect(g, { from: { node: inst.id, port: 'out' }, to: { node: xf.id, port: 'in' } });
+          inst = xf;
+        }
+        const mat = isHairBall
+          ? addNode(g, 'materialLayer', { albedo: [255, 255, 255], metallic: 0, clearcoat: 0, roughness: 0.94, glow: 0 })
+          : addMaterialNode(g, w.material, w.accentColor, 0.25);
+        wireMeshAndMaterial(inst, mat);
       }
-      const mat = isHairBall
-        ? addNode(g, 'materialLayer', { albedo: [255, 255, 255], metallic: 0, clearcoat: 0, roughness: 0.94, glow: 0 })
-        : addMaterialNode(g, w.material, w.accentColor, 0.25);
-      wireMeshAndMaterial(inst, mat);
     }
   }
 
@@ -1924,6 +2124,13 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     const formDef = NODE_BY_TYPE.get(form.formType);
     const formVals: Record<string, ParamValue> = {};
     if (formDef?.params.some((p) => p.key === 'count')) formVals.count = form.count;
+    if (form.preset && formDef?.params.some((p) => p.key === 'preset')) formVals.preset = form.preset;
+    if (form.extraParams && formDef) {
+      const validKeys = new Set(formDef.params.map((p) => p.key));
+      for (const [k, v] of Object.entries(form.extraParams)) {
+        if (validKeys.has(k)) formVals[k] = v;
+      }
+    }
     const fNode = addNode(g, form.formType, formVals);
     let tail: GraphNode = fNode;
 
@@ -2007,7 +2214,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
           connect(g, { from: { node: field.id, port: 'out' }, to: { node: rep.id, port: 'field' } });
           tail = rep;
         } else {
-          const anc = addNode(g, 'anchor', { offset: 0.02 * strength });
+          const anc = addNode(g, 'anchor', { strength: Math.max(0.1, Math.min(1, strength)) });
           connect(g, { from: { node: tail.id, port: 'out' }, to: { node: anc.id, port: 'in' } });
           connect(g, { from: { node: field.id, port: 'out' }, to: { node: anc.id, port: 'field' } });
           tail = anc;
@@ -2353,6 +2560,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       : [255, 236, 212];
   for (const l of enabledLights.slice(0, 8)) {
     if (l.kind === 'spot') {
+      const spotLin = l.color ?? (l.kelvin !== undefined ? kelvinToLinearRgb(l.kelvin) : undefined);
       const n = addNode(g, 'spotlight', {
         x: l.position[0],
         y: l.position[1],
@@ -2360,7 +2568,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
         targetX: l.target[0],
         targetY: l.target[1],
         targetZ: l.target[2],
-        color: srgb255(l.color),
+        color: srgb255(spotLin),
         intensity: Math.min(6000, Math.max(10, l.intensity)),
         angle: l.angle ?? 0.45,
         softness: l.softness ?? 1.2,
@@ -2375,7 +2583,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
         targetX: l.target[0],
         targetY: l.target[1],
         targetZ: l.target[2],
-        roll: l.roll ?? 0,
+        roll: Number((((l.roll ?? 0) * Math.PI) / 180).toFixed(4)),
         width: l.width ?? 2.0,
         height: l.height ?? 1.6,
         radius: l.radius ?? 0.85,
@@ -2401,10 +2609,13 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     });
     connect(g, { from: { node: sky.id, port: 'out' }, to: { node: out.id, port: 'environment' } });
   } else {
+    const mirrorActive = (scene.optics.mirrorFloor ?? 'off') !== 'off' || !!scene.optics.mirrorCeiling;
     const env = addNode(g, 'environment', {
       kind: scene.environment.preset ?? 'studio-softbox',
+      intensity: scene.environment.intensity ?? 1.0,
       strips: 6,
       ssr: scene.optics.ssr ?? 0,
+      mirrorRoom: mirrorActive,
       mirrorFloor: scene.optics.mirrorFloor ?? 'off',
       mirrorCeiling: !!scene.optics.mirrorCeiling,
     });
@@ -2412,6 +2623,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
   }
 
   // 12. Cinema Optics, Next-Gen GI, Haze, Art Medium, Fur, Post FX
+  const toneStr = scene.optics.tone === 'punchy' ? '1' : scene.optics.tone === 'soft' ? '2' : '0';
   const lensFx = addNode(g, 'opticalLens', {
     halation: scene.optics.halation,
     starburst: scene.optics.starburst,
@@ -2425,6 +2637,11 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     nrcGi: scene.optics.nrcGi ?? 0,
     caustics: scene.optics.caustics,
     causticStrength: 1.35,
+    shutter: scene.camera.shutter ?? 0,
+    maxCoc: scene.camera.maxCoc ?? 13,
+    cinematic: !!scene.optics.cinematic,
+    grain: scene.optics.grain ?? 0.14,
+    tone: toneStr,
   });
   applyPublishedPins(lensFx, 'Optics', scene.publishedGlobal, {
     halation: 'halation',
@@ -2533,12 +2750,13 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
   return layoutGraph(g);
 }
 
-// ── Seeded Random Mode for 3D Specter Creator ────────────────────────────
+// ── Visual Director Randomizer v2 (10 Compositional Directors · 24 Palettes) ──
 
 const LENS_STYLES: OpticalLensStyle[] = ['biconvex', 'concave', 'toric', 'prism', 'droplet', 'pill', 'eye'];
-const FORM_TYPES: CreatorFormType[] = CREATOR_FORM_OPTIONS.map((f) => f.value);
+const CLASSIC_FORM_TYPES: CreatorFormType[] = CREATOR_FORM_OPTIONS.filter((f) => f.category !== 'Frontier').map((f) => f.value);
 const MOTIONS: CreatorMotionType[] = ['curl', 'twist', 'standingWave', 'radialWave', 'vortex', 'shatter', 'kickBurst'];
 const MATERIALS: CreatorMaterialPreset[] = CREATOR_MATERIAL_OPTIONS.map((m) => m.value);
+const FABRIC_MATERIALS: CreatorMaterialPreset[] = ['velvet', 'silk', 'satin', 'wool', 'felt', 'denim', 'linen'];
 const LIGHTING_RIG_IDS: LightingRigId[] = [
   'fashion-softbox-studio',
   'caravaggio-chiaroscuro',
@@ -2548,19 +2766,73 @@ const LIGHTING_RIG_IDS: LightingRigId[] = [
   'arena-truss-rig',
 ];
 
-const PALETTES: Array<{ name: string; primary: [number, number, number]; tint: [number, number, number]; particle: [number, number, number] }> = [
-  { name: 'Celadon Crown', primary: [215, 232, 224], tint: [155, 240, 220], particle: [180, 255, 235] },
-  { name: 'Solar Amber', primary: [248, 206, 138], tint: [255, 195, 135], particle: [255, 220, 165] },
-  { name: 'Prism Violet', primary: [188, 170, 255], tint: [195, 165, 255], particle: [220, 195, 255] },
-  { name: 'Cobalt Ice', primary: [175, 215, 255], tint: [130, 205, 255], particle: [175, 230, 255] },
-  { name: 'Rose Quartz', primary: [250, 180, 215], tint: [255, 160, 220], particle: [255, 200, 235] },
-  { name: 'Obsidian Gold', primary: [240, 195, 105], tint: [245, 238, 225], particle: [255, 225, 160] },
+const ART_MEDIUMS_LOOP_SAFE: CreatorArtMedium[] = [
+  'signal-ink', 'ink', 'charcoal', 'scratchboard', 'manga', 'sumi-e', 'pastel',
+  'architect', 'oil', 'watercolor', 'cel', 'risograph', 'woodblock', 'stained-glass',
+  'claymation', 'cyanotype', 'holo-scan', 'xray', 'thermal',
 ];
 
-const ADJ = ['Solar', 'Prism', 'Gravity', 'Velvet', 'Obsidian', 'Crown', 'Chromatic', 'Aether', 'Lumen', 'Meridian', 'Quartz', 'Glass'];
-const NOUN = ['Orrery', 'Refractor', 'Loom', 'Lens', 'Cathedral', 'Array', 'Chorus', 'Vortex', 'Halo', 'Relic', 'Meniscus', 'Prism'];
+interface DirectorPalette {
+  name: string;
+  primary: [number, number, number];
+  secondary: [number, number, number];
+  tint: [number, number, number];
+  particle: [number, number, number];
+}
 
-/** Generate a fresh, coherent 3D Specter — preserving all locked items! */
+const PALETTES: DirectorPalette[] = [
+  { name: 'Celadon Crown', primary: [210, 236, 224], secondary: [46, 132, 118], tint: [152, 242, 218], particle: [182, 255, 236] },
+  { name: 'Solar Eclipse', primary: [255, 168, 62], secondary: [26, 28, 38], tint: [255, 198, 112], particle: [255, 224, 152] },
+  { name: 'UV Orchid & Gold', primary: [186, 78, 255], secondary: [78, 24, 134], tint: [255, 188, 92], particle: [255, 122, 210] },
+  { name: 'Swiss Vermilion', primary: [242, 244, 240], secondary: [24, 26, 30], tint: [252, 56, 32], particle: [255, 86, 54] },
+  { name: 'Abyssal Cyan Coral', primary: [54, 228, 255], secondary: [255, 72, 128], tint: [122, 108, 255], particle: [140, 246, 255] },
+  { name: 'Obsidian Kintsugi', primary: [28, 30, 38], secondary: [248, 206, 98], tint: [255, 226, 146], particle: [255, 212, 110] },
+  { name: 'Glacial Sapphire', primary: [156, 214, 255], secondary: [22, 54, 128], tint: [194, 236, 255], particle: [212, 244, 255] },
+  { name: 'Risograph Coral Teal', primary: [255, 96, 86], secondary: [22, 156, 168], tint: [255, 218, 126], particle: [88, 235, 224] },
+  { name: 'Acid Chartreuse', primary: [198, 255, 58], secondary: [28, 36, 112], tint: [110, 255, 142], particle: [214, 255, 108] },
+  { name: 'Crimson Lacquer', primary: [198, 24, 48], secondary: [32, 14, 22], tint: [255, 102, 122], particle: [255, 142, 112] },
+  { name: 'Porcelain Daylight', primary: [244, 240, 232], secondary: [192, 178, 158], tint: [255, 232, 198], particle: [255, 246, 228] },
+  { name: 'Verdigris Bronze', primary: [82, 196, 168], secondary: [138, 86, 54], tint: [148, 238, 212], particle: [242, 184, 120] },
+  { name: 'Tokyo Neon Rain', primary: [255, 42, 156], secondary: [24, 210, 255], tint: [154, 86, 255], particle: [84, 232, 255] },
+  { name: 'Desert Terracotta', primary: [224, 118, 72], secondary: [92, 46, 38], tint: [255, 186, 118], particle: [255, 214, 154] },
+  { name: 'Indigo Woodblock', primary: [34, 62, 138], secondary: [232, 226, 212], tint: [236, 72, 52], particle: [146, 194, 255] },
+  { name: 'Emerald Malachite', primary: [28, 186, 116], secondary: [16, 52, 46], tint: [128, 255, 192], particle: [196, 255, 168] },
+  { name: 'Rose Quartz Silk', primary: [252, 182, 214], secondary: [134, 58, 102], tint: [255, 206, 232], particle: [255, 224, 240] },
+  { name: 'Cobalt Blueprint', primary: [48, 122, 255], secondary: [12, 28, 86], tint: [188, 228, 255], particle: [224, 242, 255] },
+  { name: 'Molten Basalt', primary: [42, 38, 44], secondary: [255, 86, 24], tint: [255, 148, 46], particle: [255, 192, 82] },
+  { name: 'Iridescent Petrol', primary: [48, 112, 148], secondary: [152, 68, 192], tint: [92, 238, 216], particle: [176, 255, 232] },
+  { name: 'Raw Linen & Ochre', primary: [226, 206, 174], secondary: [184, 126, 46], tint: [248, 212, 142], particle: [255, 234, 188] },
+  { name: 'Amethyst Geode', primary: [138, 66, 218], secondary: [232, 222, 246], tint: [204, 146, 255], particle: [238, 196, 255] },
+  { name: 'Arctic Aurora', primary: [62, 248, 192], secondary: [98, 72, 242], tint: [124, 255, 224], particle: [182, 146, 255] },
+  { name: 'Silver Mercury', primary: [222, 228, 238], secondary: [72, 82, 102], tint: [198, 222, 255], particle: [238, 244, 255] },
+];
+
+const ADJ = [
+  'Solar', 'Fractal', 'Abyssal', 'Velvet', 'Obsidian', 'Kintsugi', 'Chromatic', 'Aether',
+  'Lumen', 'Brutalist', 'Quartz', 'Gerstner', 'Menger', 'Hyperbolic', 'Astral', 'Cobalt',
+  'Indigo', 'Emerald', 'Tectonic', 'Crystalline',
+];
+const NOUN = [
+  'Cathedral', 'Orrery', 'Horizon', 'Reef', 'Megastructure', 'Monolith', 'Flora', 'Gasket',
+  'Tempest', 'Mycelium', 'Sanctuary', 'Refractor', 'Dune', 'Nexus', 'Atoll', 'Citadel',
+  'Spire', 'Crown', 'Basalt', 'Archive',
+];
+
+type DirectorArchetype =
+  | 'fractal-cathedral'
+  | 'terrain-horizon'
+  | 'organic-reef'
+  | 'illustrative-print'
+  | 'optical-atelier'
+  | 'swarm-cosmos'
+  | 'kinetic-hair'
+  | 'brutalist-megalith'
+  | 'boolean-sdf'
+  | 'v3-flagship-remix';
+
+type ShotArchetype = 'macro' | 'hero' | 'wide-epic' | 'worms-eye' | 'top-down' | 'dutch';
+
+/** Generate a fresh, radically diverse, coherent 3D Specter — preserving all locked items! */
 export function randomizeCreatorScene(
   current: CreatorScene,
   options: { style: CreatorRandomStyle; intensity: CreatorRandomIntensity; seed: number },
@@ -2569,7 +2841,7 @@ export function randomizeCreatorScene(
   const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(rand() * arr.length) % arr.length];
   const range = (lo: number, hi: number) => Number((lo + rand() * (hi - lo)).toFixed(2));
   const palette = pick(PALETTES);
-  const wildFactor = options.intensity === 'subtle' ? 0.55 : options.intensity === 'balanced' ? 0.85 : 1.15;
+  const wildFactor = options.intensity === 'subtle' ? 0.6 : options.intensity === 'balanced' ? 0.92 : 1.22;
   const loopOnly = !!current.perfectLoop;
   const loopDur = current.loopDuration ?? 8;
 
@@ -2580,79 +2852,153 @@ export function randomizeCreatorScene(
     const style = styleOverride ?? pick(LENS_STYLES);
     return createLensItem(style, {
       position: pos,
-      radius: range(0.42, 0.88),
-      thickness: range(0.68, 1.45),
-      warp: rand() < 0.75 ? range(0.08, Math.min(0.95, 0.62 * wildFactor)) : 0,
-      warpFreq: range(1.3, 3.8),
-      warpSpeed: range(0.3, 1.15),
-      erode: rand() < 0.35 ? range(0.04, 0.24) : 0,
-      spin: range(-0.7, 0.7),
-      twist: range(-2.2, 2.4),
-      ior: range(1.36, 1.96),
-      dispersion: range(0.024, Math.min(0.115, 0.085 * wildFactor)),
-      frost: rand() < 0.25 ? range(0.03, 0.14) : 0.015,
-      tint: rand() < 0.7 ? palette.tint : [242, 248, 255],
-      tintAmount: range(0.08, 0.34),
-      turn: Math.round((rand() - 0.5) * 48),
-      pitch: Math.round((rand() - 0.5) * 26),
-      roll: Math.round((rand() - 0.5) * 28),
-      scale: range(0.75, 1.25),
+      radius: range(0.38, 0.92),
+      thickness: range(0.65, 1.5),
+      warp: rand() < 0.72 ? range(0.06, Math.min(0.95, 0.58 * wildFactor)) : 0,
+      warpFreq: range(1.2, 4.0),
+      warpSpeed: range(0.28, 1.15),
+      erode: rand() < 0.32 ? range(0.04, 0.24) : 0,
+      spin: range(-0.75, 0.75),
+      twist: range(-2.4, 2.4),
+      ior: range(1.36, 1.98),
+      dispersion: range(0.022, Math.min(0.115, 0.088 * wildFactor)),
+      frost: rand() < 0.24 ? range(0.03, 0.16) : 0.014,
+      tint: rand() < 0.75 ? palette.tint : [242, 248, 255],
+      tintAmount: range(0.08, 0.38),
+      turn: Math.round((rand() - 0.5) * 56),
+      pitch: Math.round((rand() - 0.5) * 28),
+      roll: Math.round((rand() - 0.5) * 30),
+      scale: range(0.7, 1.3),
     });
   };
 
-  const makeRandForm = (pos: Vec3, formOverride?: CreatorFormType, targetId?: string): CreatorFormItem => {
-    const ft = formOverride ?? pick(FORM_TYPES);
-    const inter: CreatorInteractionMode = targetId && rand() < 0.55 ? pick(['repel', 'surface', 'pass'] as const) : 'pass';
+  const makeRandForm = (pos: Vec3, formOverride?: CreatorFormType, targetId?: string, matPool?: readonly CreatorMaterialPreset[]): CreatorFormItem => {
+    const ft = formOverride ?? pick(CLASSIC_FORM_TYPES);
+    const inter: CreatorInteractionMode = targetId && rand() < 0.5 ? pick(['repel', 'surface', 'pass'] as const) : 'pass';
+    const extra: Record<string, ParamValue> = {};
+    if (ft === 'fractal3d') {
+      const p = pick(['menger', 'mandelbulb', 'apollonian', 'hyperbolic', 'megastructure'] as const);
+      extra.power = range(3.5, 8.5);
+      extra.scale = range(1.05, 1.75);
+      extra.fold = range(0.25, 1.15);
+      extra.speed = range(0.16, 0.55) * (rand() < 0.5 ? 1 : -1);
+      extra.glowColor = palette.tint;
+      extra.glowStrength = range(0.45, 1.5);
+      return createFormItem(ft, {
+        label: FRONTIER_FORM_PRESETS.fractal3d.find((x) => x.value === p)?.label ?? '3D Fractal',
+        preset: p,
+        count: Math.round(range(950, 2600)),
+        position: pos,
+        turn: Math.round((rand() - 0.5) * 60),
+        scale: range(0.85, 1.25),
+        motion: rand() < 0.25 ? pick(['twist', 'standingWave'] as const) : 'none',
+        motionAmount: range(0.04, 0.14),
+        material: pick(matPool ?? MATERIALS),
+        color: palette.primary,
+        glow: range(0.15, 0.85),
+        audioDrive: pick(['bass', 'mid', 'high', 'level'] as const),
+        extraParams: extra,
+      });
+    }
+    if (ft === 'terrainOcean') {
+      const p = pick(['ocean', 'mountains', 'dunes', 'basalt', 'lunar'] as const);
+      extra.width = range(8.0, 12.5);
+      extra.depth = range(8.0, 12.5);
+      extra.height = range(0.75, 1.85);
+      extra.frequency = range(0.75, 1.85);
+      extra.speed = range(0.25, 0.85);
+      extra.crestColor = palette.tint;
+      extra.crestGlow = range(0.35, 1.25);
+      return createFormItem(ft, {
+        label: FRONTIER_FORM_PRESETS.terrainOcean.find((x) => x.value === p)?.label ?? 'Terrain & Ocean',
+        preset: p,
+        position: pos,
+        scale: 1,
+        motion: 'none',
+        motionAmount: 0,
+        material: p === 'ocean' ? pick(['oilslick', 'chrome', 'pearl'] as const) : pick(['obsidian', 'kintsugi', 'patina', 'porcelain', 'velvet', 'frostCrystal'] as const),
+        color: palette.secondary,
+        glow: range(0.08, 0.45),
+        audioDrive: 'bass',
+        extraParams: extra,
+      });
+    }
+    if (ft === 'organicGrowth') {
+      const p = pick(['coral', 'mycelium', 'tree', 'ice-dendrite', 'lightning'] as const);
+      extra.spread = range(1.3, 2.5);
+      extra.height = range(1.4, 2.8);
+      extra.branchiness = range(0.45, 1.15);
+      extra.thickness = range(0.014, 0.042);
+      extra.speed = range(0.2, 0.7);
+      extra.tipColor = palette.tint;
+      extra.tipGlow = range(0.65, 1.85);
+      return createFormItem(ft, {
+        label: FRONTIER_FORM_PRESETS.organicGrowth.find((x) => x.value === p)?.label ?? 'Organic Growth',
+        preset: p,
+        count: Math.round(range(140, 280)),
+        position: pos,
+        turn: Math.round((rand() - 0.5) * 80),
+        scale: range(0.85, 1.25),
+        motion: 'none',
+        motionAmount: 0,
+        material: p === 'lightning' ? 'neon' : p === 'ice-dendrite' ? 'frostCrystal' : pick(['pearl', 'velvet', 'oilslick', 'porcelain', 'diffraction', 'silk'] as const),
+        color: palette.primary,
+        glow: p === 'lightning' ? range(1.8, 3.6) : range(0.15, 0.9),
+        audioDrive: pick(['bass', 'high', 'mid'] as const),
+        extraParams: extra,
+      });
+    }
     return createFormItem(ft, {
       position: pos,
-      turn: Math.round((rand() - 0.5) * 90),
-      scale: range(0.75, 1.25),
-      motion: rand() < 0.85 ? pick(MOTIONS) : 'none',
-      motionAmount: range(0.06, 0.26 * wildFactor),
-      material: pick(MATERIALS),
-      color: palette.primary,
-      glow: rand() < 0.5 ? range(0.2, 1.6) : 0.15,
-      audioDrive: pick(['bass', 'mid', 'level', 'none'] as const),
+      turn: Math.round((rand() - 0.5) * 110),
+      scale: range(0.72, 1.35),
+      motion: rand() < 0.8 ? pick(MOTIONS) : 'none',
+      motionAmount: range(0.05, 0.28 * wildFactor),
+      material: pick(matPool ?? MATERIALS),
+      color: rand() < 0.7 ? palette.primary : palette.secondary,
+      glow: rand() < 0.55 ? range(0.2, 1.9) : 0.12,
+      audioDrive: pick(['bass', 'mid', 'high', 'level', 'none'] as const),
       interaction: inter,
       ...(targetId ? { interactionTargetId: targetId } : {}),
-      interactionStrength: range(0.35, 0.9),
+      interactionStrength: range(0.35, 0.95),
     });
   };
 
-  if (options.style === 'lenses') {
-    const count = 2 + Math.floor(rand() * 3);
-    for (let i = 0; i < count; i++) {
-      const x = count === 2 ? (i === 0 ? -0.9 : 0.9) : (i - (count - 1) * 0.5) * 0.95;
-      items.push(makeRandLens([Number(x.toFixed(2)), range(-0.35, 0.45), i === 0 ? range(0.1, 0.55) : range(-0.65, 0.55)]));
-    }
-    if (rand() < 0.55) items.push(createParticlesItem({ engine: loopOnly ? 'field' : 'swarm', forceMode: 'flow', color: palette.particle, count: 120000, spread: 3.8, flow: range(0.25, 0.65) }));
-  } else if (options.style === 'prism-lab') {
-    const l1 = makeRandLens([0, 0.05, 0.45], pick(['prism', 'eye', 'toric'] as const));
-    items.push(l1);
-    items.push(makeRandLens([-1.15, range(-0.2, 0.3), -0.15], pick(['biconvex', 'pill', 'concave'] as const)));
-    if (rand() < 0.7) items.push(makeRandLens([1.15, range(-0.2, 0.3), -0.15], pick(['prism', 'droplet', 'toric'] as const)));
-    items.push(makeRandForm([0, 0, -0.45], pick(['ribbonArray', 'gimbalRings', 'splitLattice', 'helix'] as const), l1.id));
-  } else if (options.style === 'swarm') {
-    const lens = makeRandLens([0, range(-0.1, 0.3), range(0.15, 0.6)]);
-    items.push(lens);
-    if (rand() < 0.55) items.push(makeRandLens([range(-1.1, 1.1), range(-0.2, 0.35), range(-0.3, 0.5)]));
-    items.push(
-      createParticlesItem({
-        engine: 'field',
-        color: palette.particle,
-        count: Math.round(180000 + rand() * 180000),
-        spread: range(2.6, 4.2),
-        flow: range(0.3, 0.85),
-        emitterShape: pick(['knot', 'ball', 'ring', 'gyroid', 'cloud', 'shell'] as const),
-        forceMode: loopOnly
-          ? pick(['flow', 'swirl', 'atoms'] as const)
-          : pick(['flow', 'swirl', 'flock', 'fluid', 'atoms'] as const),
-        renderMode: pick(['grains', 'spheres', 'wires', 'connectors', 'puffs'] as const),
-        interaction: 'attract',
-        interactionTargetId: lens.id,
-      }),
-    );
-  } else if (options.style === 'liquid-goo' && !loopOnly) {
+  // Pick one of 10 Compositional Directors (or follow explicit user style pick)
+  const ALL_DIRECTORS: DirectorArchetype[] = [
+    'fractal-cathedral',
+    'terrain-horizon',
+    'organic-reef',
+    'illustrative-print',
+    'optical-atelier',
+    'swarm-cosmos',
+    'kinetic-hair',
+    'brutalist-megalith',
+    'boolean-sdf',
+    'v3-flagship-remix',
+  ];
+
+  const director: DirectorArchetype =
+    options.style === 'fractal' ? 'fractal-cathedral'
+      : options.style === 'landscape' ? 'terrain-horizon'
+      : options.style === 'botanical' ? 'organic-reef'
+      : options.style === 'illustrative' ? 'illustrative-print'
+      : options.style === 'architecture' ? 'brutalist-megalith'
+      : options.style === 'lenses' || options.style === 'prism-lab' ? 'optical-atelier'
+      : options.style === 'swarm' ? 'swarm-cosmos'
+      : options.style === 'physics-sdf' ? 'boolean-sdf'
+      : options.style === 'sculpture' ? 'kinetic-hair'
+      : options.style === 'editorial' ? pick(['v3-flagship-remix', 'kinetic-hair', 'fractal-cathedral'] as const)
+      : options.style === 'liquid-goo' ? (loopOnly ? 'boolean-sdf' : 'optical-atelier')
+      : pick(ALL_DIRECTORS);
+
+  let shot: ShotArchetype = pick(['hero', 'wide-epic', 'macro', 'worms-eye', 'top-down', 'dutch'] as const);
+  let usePhysicalSky = rand() < 0.22;
+  let forceArtMedium: CreatorArtMedium | null = null;
+  let forceFur = false;
+  let forceSssss = 0;
+
+  if (options.style === 'liquid-goo' && !loopOnly) {
     const lens = makeRandLens([range(-0.4, 0.4), 0.1, 0.65]);
     items.push(lens);
     items.push(
@@ -2665,100 +3011,269 @@ export function randomizeCreatorScene(
         interaction: 'collide',
       }),
     );
-    if (rand() < 0.6) items.push(createSurfaceItem('sphere', { position: [range(-0.9, 0.9), 1.0, 0.1], sizeX: 0.32, sizeY: 0.32, sizeZ: 0.32 }));
-  } else if (options.style === 'physics-sdf') {
+    if (rand() < 0.6) items.push(createSurfaceItem('sphere', { position: [range(-0.9, 0.9), 1.0, 0.1], sizeX: 0.34, sizeY: 0.34, sizeZ: 0.34 }));
+    shot = pick(['hero', 'macro'] as const);
+  } else if (director === 'fractal-cathedral') {
+    const frac = makeRandForm([0, 0, 0], 'fractal3d');
+    items.push(frac);
+    if (rand() < 0.4) items.push(makeRandLens([range(-1.1, 1.1), range(0.1, 0.6), range(0.6, 1.1)]));
+    else if (rand() < 0.45) items.push(createParticlesItem({ engine: 'field', forceMode: 'swirl', renderMode: pick(['grains', 'wires', 'connectors'] as const), color: palette.particle, count: 140000, spread: 3.6, flow: range(0.2, 0.6) }));
+    shot = pick(['wide-epic', 'worms-eye', 'top-down', 'dutch'] as const);
+  } else if (director === 'terrain-horizon') {
+    const land = makeRandForm([0, -0.25, 0], 'terrainOcean');
+    items.push(land);
+    const skyHero = pick(['lens', 'sun-eater', 'monolith', 'growth', 'none'] as const);
+    if (skyHero === 'lens') items.push(makeRandLens([0, range(1.1, 1.8), range(-0.6, 0.2)], pick(['biconvex', 'toric', 'eye'] as const)));
+    else if (skyHero === 'sun-eater') items.push(createWorldItem('v3:v3-sun-eater', { position: [0, 0.75, -0.8], scale: 1.05, coldColor: palette.secondary, hotColor: palette.primary, trimColor: palette.tint }));
+    else if (skyHero === 'monolith') items.push(makeRandForm([0, 0.25, -0.5], pick(['monolithArray', 'gimbalRings', 'fractal3d'] as const)));
+    else if (skyHero === 'growth') items.push(makeRandForm([0, 0.05, 0], 'organicGrowth'));
+    usePhysicalSky = rand() < 0.78;
+    shot = pick(['wide-epic', 'worms-eye', 'hero'] as const);
+  } else if (director === 'organic-reef') {
+    const pickKind = pick(['coral-only', 'lumen-flora', 'eternal-bloom', 'coral-plus-flora'] as const);
+    if (pickKind === 'coral-only' || pickKind === 'coral-plus-flora') {
+      items.push(makeRandForm([0, 0, 0], 'organicGrowth'));
+    }
+    if (pickKind === 'lumen-flora' || pickKind === 'coral-plus-flora') {
+      items.push(createWorldItem('v3:lumenFlora', {
+        position: pickKind === 'coral-plus-flora' ? [0, 0.1, 0.45] : [0, 0, 0],
+        scale: pickKind === 'coral-plus-flora' ? 0.82 : 1.05,
+        material: pick(['velvet', 'pearl', 'silk', 'oilslick'] as const),
+        bloomSpecies: Math.floor(rand() * 5),
+        coldColor: palette.secondary,
+        hotColor: palette.primary,
+        trimColor: palette.tint,
+        accentColor: palette.particle,
+      }));
+    } else if (pickKind === 'eternal-bloom') {
+      items.push(createWorldItem('v3:eternalBloom', {
+        material: pick(['velvet', 'silk', 'pearl', 'gold', 'oilslick'] as const),
+        bloomSpecies: Math.floor(rand() * 6),
+        coldColor: palette.secondary,
+        hotColor: palette.primary,
+        trimColor: palette.tint,
+        vineColor: [28, 128, 86],
+      }));
+    }
+    if (rand() < 0.4) items.push(createParticlesItem({ engine: 'field', forceMode: 'flow', renderMode: 'grains', color: palette.particle, count: 110000, spread: 3.0, flow: 0.32 }));
+    forceSssss = range(0.32, 0.65);
+    shot = pick(['macro', 'hero', 'worms-eye'] as const);
+  } else if (director === 'illustrative-print') {
+    const subj = pick(['fractal', 'growth', 'terrain', 'city', 'classic'] as const);
+    if (subj === 'fractal') items.push(makeRandForm([0, 0, 0], 'fractal3d'));
+    else if (subj === 'growth') items.push(makeRandForm([0, 0, 0], 'organicGrowth'));
+    else if (subj === 'terrain') items.push(makeRandForm([0, -0.2, 0], 'terrainOcean'));
+    else if (subj === 'city') items.push(makeRandForm([0, 0, 0], 'phaseCity'));
+    else {
+      items.push(makeRandForm([0, 0, 0], pick(['monolithArray', 'torusKnot', 'archStrings', 'blockPassage', 'faultSlabs'] as const)));
+      if (rand() < 0.6) items.push(makeRandForm([range(-0.6, 0.6), 0.1, range(-0.4, 0.4)], pick(['gimbalRings', 'petals', 'whorl'] as const)));
+    }
+    forceArtMedium = pick(['signal-ink', 'ink', 'charcoal', 'scratchboard', 'manga', 'sumi-e', 'architect', 'oil', 'watercolor', 'risograph', 'woodblock', 'stained-glass', 'claymation', 'cyanotype'] as const);
+    shot = pick(['hero', 'wide-epic', 'worms-eye', 'dutch'] as const);
+  } else if (director === 'optical-atelier') {
+    const count = options.style === 'prism-lab' ? 2 + (rand() < 0.65 ? 1 : 0) : 2 + Math.floor(rand() * 3);
+    let firstId: string | undefined;
+    for (let i = 0; i < count; i++) {
+      const x = count === 2 ? (i === 0 ? -0.9 : 0.9) : (i - (count - 1) * 0.5) * 0.98;
+      const st = options.style === 'prism-lab' ? pick(['prism', 'eye', 'toric', 'pill'] as const) : undefined;
+      const l = makeRandLens([Number(x.toFixed(2)), range(-0.3, 0.45), i === 0 ? range(0.15, 0.55) : range(-0.55, 0.5)], st);
+      if (!firstId) firstId = l.id;
+      items.push(l);
+    }
+    if (rand() < 0.65) items.push(makeRandForm([0, 0, -0.55], pick(['ribbonArray', 'gimbalRings', 'splitLattice', 'helix', 'fractal3d'] as const), firstId));
+    shot = pick(['macro', 'hero', 'dutch'] as const);
+  } else if (director === 'swarm-cosmos') {
+    const anchor = rand() < 0.7 ? makeRandLens([0, range(-0.1, 0.35), range(0.15, 0.55)]) : makeRandForm([0, 0, 0], 'fractal3d');
+    items.push(anchor);
+    items.push(
+      createParticlesItem({
+        engine: 'field',
+        color: palette.particle,
+        count: Math.round(160000 + rand() * 200000),
+        spread: range(2.5, 4.4),
+        flow: range(0.28, 0.88),
+        emitterShape: pick(['knot', 'ball', 'ring', 'gyroid', 'cloud', 'shell', 'funnel'] as const),
+        forceMode: loopOnly
+          ? pick(['flow', 'swirl', 'atoms'] as const)
+          : pick(['flow', 'swirl', 'flock', 'fluid', 'atoms'] as const),
+        renderMode: pick(['grains', 'spheres', 'wires', 'connectors', 'puffs'] as const),
+        particleCoat: pick(['standard', 'hair', 'fabric', 'mirror', 'glass'] as const),
+        interaction: 'attract',
+        interactionTargetId: anchor.id,
+      }),
+    );
+    shot = pick(['wide-epic', 'hero', 'top-down'] as const);
+  } else if (director === 'kinetic-hair') {
+    if (rand() < 0.52) {
+      items.push(createWorldItem('v3:v3-soft-signal', {
+        label: 'Astra Hair Ball',
+        material: 'silk',
+        furCoat: true,
+        coldColor: palette.secondary,
+        hotColor: palette.primary,
+        trimColor: palette.tint,
+        shape: range(0.38, 0.82),
+        motion: range(0.45, 0.88),
+        detail: range(0.4, 0.8),
+        speed: range(0.65, 1.25),
+      }));
+      forceFur = true;
+    } else {
+      const f = makeRandForm([0, 0, 0], pick(['torusKnot', 'whorl', 'petals', 'ribbonArray', 'attractor', 'organicGrowth'] as const), undefined, FABRIC_MATERIALS);
+      f.furCoat = rand() < 0.65;
+      forceFur = !!f.furCoat;
+      items.push(f);
+      if (rand() < 0.45) items.push(makeRandLens([range(-0.95, 0.95), range(-0.1, 0.35), 0.55]));
+    }
+    shot = pick(['macro', 'hero'] as const);
+  } else if (director === 'brutalist-megalith') {
+    const arch = pick(['phaseCity', 'monolithArray', 'blockPassage', 'faultSlabs', 'splitLattice', 'blockGrid', 'fractal3d'] as const);
+    items.push(makeRandForm([0, 0, 0], arch, undefined, ['obsidian', 'kintsugi', 'porcelain', 'chrome', 'patina', 'copper', 'gold']));
+    if (rand() < 0.45) items.push(makeRandForm([0, 0.2, -0.35], pick(['archStrings', 'gimbalRings', 'blockRing'] as const)));
+    usePhysicalSky = rand() < 0.4;
+    shot = pick(['worms-eye', 'wide-epic', 'top-down', 'dutch'] as const);
+  } else if (director === 'boolean-sdf') {
     const sdf = createSdfItem({
       sdfKind: pick(['gyroid', 'torus', 'sphere', 'pillars'] as const),
-      warpKind: pick(['twist', 'kaleidoscope', 'curl', 'ripple'] as const),
-      warpAmount: range(0.25, 0.85),
+      warpKind: pick(['twist', 'kaleidoscope', 'curl', 'ripple', 'mirror'] as const),
+      warpAmount: range(0.25, 0.9),
       outputMode: pick(['surface', 'scatter'] as const),
       material: pick(MATERIALS),
       color: palette.primary,
+      glow: range(0.2, 1.2),
     });
-    const lens = makeRandLens([range(-0.85, 0.85), 0.1, 0.6]);
-    items.push(sdf, lens);
-    if (!loopOnly && rand() < 0.65) items.push(createClothItem({ color: palette.primary, wind: range(0.6, 1.8), interaction: 'collide' }));
-    else items.push(makeRandForm([0, 0, -0.2], undefined, sdf.id));
-  } else if (options.style === 'editorial') {
-    const lens = makeRandLens([0, 0, 0.55], pick(['biconvex', 'concave', 'eye'] as const));
-    items.push(lens);
-    items.push(makeRandForm([0, 0, -0.25], pick(['gimbalRings', 'archStrings', 'whorl', 'faultSlabs', 'petals', 'monolithArray'] as const), lens.id));
-  } else if (options.style === 'sculpture') {
-    const lens = rand() < 0.8 ? makeRandLens([range(-0.9, 0.9), range(-0.15, 0.35), range(0.4, 0.85)]) : null;
-    if (lens) items.push(lens);
-    items.push(makeRandForm([0, 0, 0], undefined, lens?.id));
-    if (rand() < 0.6) items.push(makeRandForm([range(-0.6, 0.6), 0, range(-0.5, 0.3)], undefined, lens?.id));
+    items.push(sdf);
+    if (!loopOnly && rand() < 0.55) items.push(createClothItem({ color: palette.secondary, wind: range(0.6, 1.8), interaction: 'collide' }));
+    else items.push(makeRandLens([range(-0.85, 0.85), 0.15, 0.6]));
+    shot = pick(['hero', 'macro', 'dutch'] as const);
   } else {
-    // 'wild'
-    const lensCount = 1 + Math.floor(rand() * (options.intensity === 'wild' ? 3 : 2));
-    let firstLensId: string | undefined;
-    for (let i = 0; i < lensCount; i++) {
-      const x = lensCount === 1 ? range(-0.35, 0.35) : (i - (lensCount - 1) * 0.5) * range(0.9, 1.35);
-      const l = makeRandLens([Number(x.toFixed(2)), range(-0.3, 0.4), range(0.25, 0.9)]);
-      if (!firstLensId) firstLensId = l.id;
-      items.push(l);
-    }
-    items.push(makeRandForm([0, 0, -0.2], undefined, firstLensId));
-    const bonus = loopOnly
-      ? pick(['form', 'sdf', 'field', 'surface'] as const)
-      : pick(['form', 'sdf', 'field', 'goo', 'cloth'] as const);
-    if (bonus === 'sdf') items.push(createSdfItem({ sdfKind: pick(['gyroid', 'torus', 'pillars'] as const), material: pick(MATERIALS), color: palette.primary }));
-    else if (bonus === 'field') items.push(createParticlesItem({ engine: 'field', forceMode: loopOnly ? 'flow' : 'flock', color: palette.particle, interactionTargetId: firstLensId }));
-    else if (bonus === 'goo') items.push(createGooItem({ colorA: palette.primary, colorB: palette.tint }));
-    else if (bonus === 'cloth') items.push(createClothItem({ color: palette.primary }));
-    else if (bonus === 'surface') items.push(createSurfaceItem('sphere', { material: pick(['velvet', 'silk', 'chrome', 'oilslick'] as const), color: palette.primary }));
-    else items.push(makeRandForm([range(-0.8, 0.8), 0, range(-0.7, -0.1)], undefined, firstLensId));
+    // 'v3-flagship-remix'
+    const heroKind = pick(['v3:v3-sun-eater', 'v3:v3-glasswing', 'v3:v3-red-crossing', 'v3:lumenFlora', 'v3:eternalBloom'] as const);
+    items.push(createWorldItem(heroKind, {
+      material: pick(['oilslick', 'diffraction', 'velvet', 'silk', 'kintsugi', 'pearl', 'chrome', 'gold'] as const),
+      coldColor: palette.secondary,
+      hotColor: palette.primary,
+      trimColor: palette.tint,
+      accentColor: palette.particle,
+      shape: range(0.65, 1.2),
+      motion: range(0.45, 0.95),
+      detail: range(0.45, 0.9),
+      speed: range(0.6, 1.2),
+    }));
+    if (rand() < 0.38) items.push(makeRandLens([range(-1.0, 1.0), range(0, 0.4), 0.75]));
+    shot = pick(['hero', 'macro', 'wide-epic'] as const);
   }
+
+  // Dynamic Camera Framing Grammar matched to ShotArchetype
+  const camSpec =
+    shot === 'macro'
+      ? { distance: range(2.4, 3.6), height: range(-0.1, 0.65), lens: Math.round(range(62, 110)), fStop: range(1.4, 2.6), roll: 0 }
+      : shot === 'wide-epic'
+        ? { distance: range(5.0, 7.4), height: range(0.55, 1.9), lens: Math.round(range(20, 32)), fStop: range(4.0, 7.1), roll: 0 }
+        : shot === 'worms-eye'
+          ? { distance: range(3.8, 5.6), height: range(-0.85, -0.15), lens: Math.round(range(24, 38)), fStop: range(2.8, 5.6), roll: 0 }
+          : shot === 'top-down'
+            ? { distance: range(4.2, 6.4), height: range(2.3, 3.6), lens: Math.round(range(28, 48)), fStop: range(3.5, 6.3), roll: 0 }
+            : shot === 'dutch'
+              ? { distance: range(3.4, 5.4), height: range(0.0, 1.15), lens: Math.round(range(26, 52)), fStop: range(2.0, 4.5), roll: Math.round(range(6, 18) * (rand() < 0.5 ? 1 : -1)) }
+              : { distance: range(3.5, 5.2), height: range(0.15, 1.1), lens: Math.round(range(34, 58)), fStop: range(2.0, 4.5), roll: 0 };
 
   const rigId: LightingRigId =
     options.style === 'prism-lab' ? pick(['blade-runner-neon-rain', 'arena-truss-rig'] as const)
       : options.style === 'editorial' ? pick(['fashion-softbox-studio', 'caravaggio-chiaroscuro'] as const)
+      : director === 'organic-reef' ? pick(['bioluminescent-abyss', 'fashion-softbox-studio'] as const)
+      : director === 'fractal-cathedral' || director === 'brutalist-megalith' ? pick(['cathedral-clerestory', 'caravaggio-chiaroscuro', 'arena-truss-rig'] as const)
       : pick(LIGHTING_RIG_IDS);
   const pkg = lightingPackage(rigId);
+
+  const envConfig: StageEnvironmentConfig = usePhysicalSky
+    ? {
+        mode: 'physical-sky',
+        preset: pkg.environment.preset,
+        intensity: range(0.85, 1.4),
+        rotation: 0,
+        sunElevationDeg: range(-2, 42),
+        sunAzimuthDeg: range(-160, 160),
+        turbidity: range(1.6, 5.2),
+        ozone: range(0.6, 2.4),
+        cloudCover: range(0.05, 0.72),
+        eclipse: rand() < 0.18 ? range(0.6, 0.98) : 0,
+      }
+    : pkg.environment;
+
+  // Unlock Art Mediums, Fur, GI & Post-FX at ALL intensities (including default Balanced!)
+  const artChance = options.intensity === 'subtle' ? 0.14 : options.intensity === 'balanced' ? 0.28 : 0.44;
+  const chosenArt: CreatorArtMedium =
+    forceArtMedium ?? (rand() < artChance ? pick(ART_MEDIUMS_LOOP_SAFE) : 'none');
+
+  const furChance = options.intensity === 'subtle' ? 0.08 : options.intensity === 'balanced' ? 0.2 : 0.3;
+  const furOn = forceFur || (options.style !== 'lenses' && director !== 'terrain-horizon' && rand() < furChance);
+
+  const postChance = options.intensity === 'subtle' ? 0 : options.intensity === 'balanced' ? 0.16 : 0.32;
+  const chosenPost: CreatorOptics['postFx'] =
+    rand() < postChance
+      ? (loopOnly ? pick(['kaleido', 'liquid-warp', 'prism-warp'] as const) : pick(['feedback', 'kaleido', 'liquid-warp', 'prism-warp'] as const))
+      : 'none';
+
+  const giRoll = rand();
+  const hrcGi = giRoll < 0.42 ? range(0.28, 0.72) : 0;
+  const nrcGi = giRoll >= 0.42 && giRoll < 0.62 ? range(0.32, 0.78) : 0;
 
   return {
     ...current,
     name: `${pick(ADJ)} ${pick(NOUN)}`,
     items,
+    ...(current.world ? { world: { ...current.world, mode: 'studio' as CreatorWorldBackdropMode } } : {}),
     lights: pkg.lights.length ? pkg.lights : current.lights,
     lightingPackage: pkg.id,
-    environment: pkg.environment,
+    environment: envConfig,
     camera: {
       ...current.camera,
-      orbit: range(-0.85, 0.85),
-      distance: range(3.5, 5.2),
-      height: range(0.15, 1.1),
+      orbit: range(-1.1, 1.1),
+      distance: camSpec.distance,
+      height: camSpec.height,
       targetX: 0,
-      targetY: 0.94,
+      targetY: director === 'terrain-horizon' ? 0.65 : 1.0,
       targetZ: 0,
-      lens: Math.round(range(30, 62)),
-      fStop: range(1.8, 4.5),
+      lens: camSpec.lens,
+      fStop: camSpec.fStop,
       autoFocus: true,
-      orbitSpeed: range(-0.22, 0.28),
-      dolly: rand() < 0.35 ? range(0.15, 0.6) : 0,
+      orbitSpeed: range(-0.26, 0.32),
+      dolly: rand() < 0.4 ? range(0.15, 0.65) : 0,
       dollyPeriod: loopOnly ? loopDur : 24,
-      drift: loopOnly ? 0 : (rand() < 0.25 ? range(0.1, 0.35) : 0),
-      roll: 0,
+      drift: loopOnly ? 0 : (rand() < 0.28 ? range(0.08, 0.32) : 0),
+      roll: camSpec.roll,
     },
     optics: {
       ...current.optics,
       bloom: range(0.04, 0.14),
-      halation: options.style === 'prism-lab' ? range(0.35, 0.85) : range(0.1, 0.45),
-      starburst: options.style === 'prism-lab' ? range(0.25, 0.65) : range(0.05, 0.35),
-      streak: options.style === 'prism-lab' ? range(0.02, 0.06) : range(0.004, 0.024),
-      dispersion: range(0.002, 0.009),
-      caustics: 'auto',
-      haze: range(0.006, 0.022),
-      mirrorFloor: rand() < 0.35 ? pick(['mirror', 'water'] as const) : 'off',
-      postFx:
-        options.intensity === 'wild' && rand() < 0.22
-          ? (loopOnly ? pick(['kaleido', 'liquid-warp', 'prism-warp'] as const) : pick(['feedback', 'kaleido', 'prism-warp'] as const))
-          : 'none',
+      halation: options.style === 'prism-lab' ? range(0.35, 0.85) : range(0.08, 0.48),
+      starburst: options.style === 'prism-lab' ? range(0.25, 0.68) : range(0.04, 0.36),
+      streak: options.style === 'prism-lab' ? range(0.02, 0.065) : range(0.004, 0.028),
+      dispersion: range(0.002, 0.01),
+      caustics: director === 'optical-atelier' ? 'full' : 'auto',
+      haze: range(0.005, 0.024),
+      hrcGi,
+      nrcGi,
+      sssss: forceSssss > 0 ? forceSssss : (rand() < 0.2 ? range(0.22, 0.48) : 0),
+      mirrorFloor: director === 'terrain-horizon' ? 'off' : (rand() < 0.38 ? pick(['mirror', 'water'] as const) : 'off'),
+      mirrorCeiling: director !== 'terrain-horizon' && rand() < 0.16,
+      postFx: chosenPost,
     },
-    artMedium:
-      options.intensity === 'wild' && rand() < 0.22
-        ? pick(['signal-ink', 'charcoal', 'scratchboard', 'manga', 'sumi-e', 'architect', 'oil', 'risograph', 'holo-scan'] as const)
-        : 'none',
-    furEnabled: options.intensity === 'wild' && options.style !== 'lenses' && rand() < 0.16,
+    artMedium: chosenArt,
+    artMediumStrength: chosenArt === 'none' ? current.artMediumStrength : range(0.68, 0.96),
+    furEnabled: furOn,
+    ...(furOn ? {
+      furConfig: {
+        ...defaultFurConfig(),
+        ...(current.furConfig ?? {}),
+        plume: rand() < 0.72,
+        length: range(0.32, 0.68),
+        curl: range(0.18, 0.65),
+        windStrength: range(0.35, 0.85),
+        rootColor: palette.secondary,
+        tipColor: palette.tint,
+      },
+    } : {}),
   };
 }

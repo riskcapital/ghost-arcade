@@ -6,6 +6,7 @@
   - Dragging empty viewport space orbits the Stage camera; scrolling zooms Distance
 -->
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { project, recordDiscreteAction } from '../stores/layers';
   import { getShaderDef } from '../renderer/gpuShaderCatalog';
   import { stageInstances, type StageInstance } from '../forge/apparitionStage';
@@ -75,6 +76,12 @@
     window.addEventListener('pointerup', onBgPointerUp, { once: true });
     window.addEventListener('pointercancel', onBgPointerUp, { once: true });
   }
+
+  onDestroy(() => {
+    window.removeEventListener('pointermove', onBgPointerMove);
+    window.removeEventListener('pointerup', onBgPointerUp);
+    window.removeEventListener('pointercancel', onBgPointerUp);
+  });
 
   function onBgPointerMove(e: PointerEvent) {
     if (!camDrag || e.pointerId !== camDrag.pointerId) return;

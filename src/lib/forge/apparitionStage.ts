@@ -191,7 +191,7 @@ export const stageControls: ParamControl[] = [
   { ...slider('Camera', 'cameraAngle', 'Camera angle', 0, 3, 0), showWhen: { stageCameraMode: 'switcher' } },
   slider('Camera', 'exposure', 'Exposure', 0.1, 3, 1),
   slider('Camera', 'bloom', 'Bloom', 0, 0.6, 0.04),
-  ...apparitionControls,
+  ...apparitionControls.filter((c) => c.key !== 'halation' && c.key !== 'starburst'),
 ];
 
 export const stageDef: GpuShaderDef = {
@@ -343,7 +343,7 @@ export function uniqueInstanceId(list: { id: string }[], base = 'obj'): string {
 /** Duplicate an object next to the original, with its own copy of every setting. */
 export function duplicateInstance(list: StageInstance[], id: string): StageInstance[] | null {
   const i = list.findIndex((s) => s.id === id);
-  if (i < 0 || list.length >= STAGE_SLOTS) return null;
+  if (i < 0 || list.length >= STAGE_MAX_OBJECTS) return null;
   const src = list[i];
   const x = src.place.position[0];
   const copy: StageInstance = {
@@ -580,20 +580,40 @@ export function stageParams(
         });
       }
     }
+    let localCoreIdx = 0;
     for (const q of own) {
       if (q.kind === 'matter') {
         if ((pour ? q !== pour : cores.size > 0) && q.preset !== 'gyroid-glass') continue;
         const occurrence = cores.get(s.system) ?? 0;
         cores.set(s.system, occurrence + 1);
-        const coreId = s.id ? `${s.id}` : String(occurrence);
-        const core = { ...q, stageCore: `${s.system}#${coreId}`, place: placed };
+        const coreId = s.id ? (localCoreIdx === 0 ? `${s.id}` : `${s.id}:${localCoreIdx}`) : String(occurrence);
+        localCoreIdx++;
+        // Preserve a Specter's internal lens offset/rotation when composed onto a Stage!
+        let itemPlaced = placed;
+        if (q.place && typeof q.place === 'object') {
+          const inner: StagePlace = {
+            position: Array.isArray(q.place.position) ? (q.place.position as Vec3) : [0, 0, 0],
+            turn: Number(q.place.rotationY ?? q.place.turn ?? 0),
+            scale: Number(q.place.scale ?? 1),
+            pitch: Number(q.place.pitch ?? 0),
+            roll: Number(q.place.roll ?? 0),
+          };
+          const combined = compose(m, fromPlace(inner));
+          itemPlaced = {
+            position: combined.t,
+            rotationY: s.place.turn + inner.turn - (ownerPlace?.turn ?? 0),
+            scale: combined.s,
+            matrix: matrix4(combined),
+          };
+        }
+        const core = { ...q, stageCore: `${s.system}#${coreId}`, place: itemPlaced };
         if (q === pour) producers.unshift(core);
         else producers.push(core);
       } else if (q.kind === 'mercurial') {
         // A world must not take over the shared stage camera.
         producers.push({ ...q, stageCamera: true });
       } else if (PLACED_KINDS.has(q.kind)) {
-        if (q.kind !== 'apparition' && kinds.has(q.kind)) continue;
+        if (q.kind !== 'apparition' && q.kind !== 'cloth' && kinds.has(q.kind)) continue;
         kinds.add(q.kind);
         producers.push({ ...q, place: placed, heroLight: hero });
       } else if (q.kind === 'primitive' && Array.isArray(q.position)) {
@@ -608,13 +628,17 @@ export function stageParams(
     }
   }
   const smoke = entries.find((e) => e.scene.smoke)?.scene.smoke;
+  const fur = entries.find((e) => e.scene.fur)?.scene.fur;
+  const painterlySplats = entries.find((e) => e.scene.painterlySplats)?.scene.painterlySplats;
+  const post = entries.find((e) => e.scene.post)?.scene.post;
+  const ambient = entries.find((e) => e.scene.ambient)?.scene.ambient;
   const f = first ?? {};
   const optNum = (v: unknown, fallback: number | undefined, lo: number, hi: number) =>
     v !== undefined && Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : fallback;
-  const halation = optNum(p.halation, stageAtmos.halation, 0, 2);
-  const starburst = optNum(p.starburst, stageAtmos.starburst, 0, 2);
-  const streak = optNum(p.streak, stageAtmos.streak, 0, 1);
-  const denoise = optNum(p.denoise, stageAtmos.denoise, 0, 1);
+  const halation = stageAtmos.halation !== undefined && Number(p.halation ?? 0) === 0 ? stageAtmos.halation : optNum(p.halation, stageAtmos.halation, 0, 2);
+  const starburst = stageAtmos.starburst !== undefined && Number(p.starburst ?? 0) === 0 ? stageAtmos.starburst : optNum(p.starburst, stageAtmos.starburst, 0, 2);
+  const streak = stageAtmos.streak !== undefined && Number(p.streak ?? 0) === 0 ? stageAtmos.streak : optNum(p.streak, stageAtmos.streak, 0, 1);
+  const denoise = stageAtmos.denoise !== undefined && Number(p.denoise ?? 0) === 0 ? stageAtmos.denoise : optNum(p.denoise, stageAtmos.denoise, 0, 1);
   const optics = {
     ...(f.optics ?? {}),
     exposure: num(p.exposure, 1, 0.1, 3),
@@ -737,6 +761,10 @@ export function stageParams(
       lights: lights.slice(0, MAX_STAGE_SPOTS),
       ...(areaLights.length > 0 ? { areaLights: areaLights.slice(0, MAX_STAGE_AREAS) } : {}),
       ...(smoke ? { smoke } : {}),
+      ...(fur ? { fur } : {}),
+      ...(painterlySplats ? { painterlySplats } : {}),
+      ...(post ? { post } : {}),
+      ...(ambient ? { ambient } : {}),
       fog,
       optics,
       finish: apparitionFinish(p),

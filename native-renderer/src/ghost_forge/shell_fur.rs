@@ -234,7 +234,10 @@ fn fs_fur(in: VsOut) -> GOut {
     var lit = vec3f(0.0);
     let count = light_count();
     for (var i = 0u; i < count; i++) {
-        let l = normalize(lights[i].pos.xyz - in.world);
+        let l_vec = lights[i].pos.xyz - in.world;
+        let l_len2 = dot(l_vec, l_vec);
+        if (l_len2 < 1e-10) { continue; }
+        let l = l_vec * inverseSqrt(l_len2);
         let rad = spot_radiance(i, in.world, n, 4);
         if (dot(rad, vec3f(1.0)) <= 0.0) { continue; }
         let lobe = marschner_hair(tangent, v, l, albedo, rough, 0.07, vec3f(1.0, 0.95, 0.9));

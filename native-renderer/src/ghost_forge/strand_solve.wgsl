@@ -123,7 +123,7 @@ fn integrate(@builtin(global_invocation_id) gid:vec3u) {
                 let dir=unitOr(p[i]-parent,n);
                 parent=p[i];
                 let omega=(11.+stiffness*23.)*(1.32-.62*s);
-                let restDir=(rest[i]-rest[i-1u])/stepLen;
+                let restDir=(rest[i]-rest[i-1u])/max(stepLen, 1e-4);
                 let targetDir=unitOr(mix(restDir,prevDir,.24)+flow*(.47*s),n);
                 let dv=(targetDir-dir)*(h*omega*omega);
                 let velocity=vel[i]*exp(-h*omega*1.42)+dv;
@@ -150,7 +150,7 @@ fn integrate(@builtin(global_invocation_id) gid:vec3u) {
                 let bend=mix(desired,dir*stepLen,.38);
                 let elastic=unitOr(mix(pred-p[i-1u],bend,1.-exp(-h*(17.+32.*stiffness)*(1.5-s))),n);
                 // Non-penetration against the local scalp tangent plane.
-                let lift=max(0.,.16*s-dot(p[i-1u]-pin,n)/stepLen-dot(elastic,n));
+                let lift=max(0.,.16*s-dot(p[i-1u]-pin,n)/max(stepLen, 1e-4)-dot(elastic,n));
                 dir=unitOr(elastic+n*lift,n);
                 p[i]=p[i-1u]+dir*stepLen;
                 vel[i]=(p[i]-old)/max(h,1e-5);

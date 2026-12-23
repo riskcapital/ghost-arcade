@@ -237,9 +237,9 @@ impl GpuMesh {
         let vertex_bytes = vertex_bytes / VERTEX_BYTES * VERTEX_BYTES;
         let index_bytes = index_count as u64 * 4;
         let mesh = Self {
-            // STORAGE: a deforming model reads its rest vertices (model_deform.rs).
+            // STORAGE: deforming models read rest vertices; strand hair reads both vertices & indices.
             vertices: buffer("Forge Mesh Vertices (copied)", vertex_bytes, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE),
-            indices: buffer("Forge Mesh Indices (copied)", index_bytes, wgpu::BufferUsages::INDEX),
+            indices: buffer("Forge Mesh Indices (copied)", index_bytes, wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE),
             index_count,
             generation: 0,
         };
@@ -317,6 +317,7 @@ pub(crate) struct DrawUniforms {
     finish1: [f32; 4],
     finish2: [f32; 4],
     facade_rect: [f32; 4],
+    facade_params: [f32; 4],
     cloth0: [f32; 4],
     cloth1: [f32; 4],
     cloth2: [f32; 4],
@@ -358,6 +359,7 @@ impl DrawUniforms {
             finish0: [m.finish.iridescence, m.finish.film_thickness_nm, m.finish.film_ior, m.finish.anisotropy],
             finish1: [m.finish.anisotropy_rotation, m.finish.sss, if m.finish.micro_strength > 0.0 { m.finish.micro as u32 as f32 } else { 0.0 }, m.finish.micro_scale],
             facade_rect: [0.; 4],
+            facade_params: [0.; 4],
             finish2: [m.finish.sss_color[0], m.finish.sss_color[1], m.finish.sss_color[2], m.finish.micro_strength],
             cloth0: [m.finish.sheen_color[0], m.finish.sheen_color[1], m.finish.sheen_color[2], m.finish.sheen_roughness],
             cloth1: [m.finish.cloth, m.finish.translucency, m.finish.fuzz, m.finish.wrap],
@@ -386,6 +388,7 @@ struct Draw {
     finish1: vec4f, // anisotropy rotation, sss, micro pattern, micro scale
     finish2: vec4f, // sss colour, micro strength
     facade_rect: vec4f,
+    facade_params: vec4f,
     cloth0: vec4f,  // sheen colour (< 0: from the base), sheen spread
     cloth1: vec4f,  // cloth amount (0 off), translucency, fuzz, wrap
     cloth2: vec4f,  // translucency tint, specular roughness (0: the material's)
@@ -1038,7 +1041,10 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         lmask &= lmask - 1u;
         // A real object takes no rig light (bias < 0): only the effects' own.
         if (draw.look0.z > 0.5 && lights[i].params.w < 0.0) { continue; }
-        let l = normalize(lights[i].pos.xyz - in.world);
+        let l_vec = lights[i].pos.xyz - in.world;
+        let l_len2 = dot(l_vec, l_vec);
+        if (l_len2 < 1e-10) { continue; }
+        let l = l_vec * inverseSqrt(l_len2);
         let raw_n_l = dot(n, l);
         if (cloth_on) {
             color += cloth_light(i, in.world, n, v, l, raw_n_l, f0, albedo, a, tangent, bitangent, n_v, cl);
@@ -1066,7 +1072,8 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         if (lights[i].pos.w >= 0.0 && raw_n_l > 0.02) {
             radiance *= contact_shadow(in.world, n, l);
         }
-        let h = normalize(l + v);
+        let lv = l + v;
+        let h = select(n, normalize(lv), dot(lv, lv) > 1e-8);
         let n_h = max(dot(n, h), 0.0);
         let v_h = max(dot(v, h), 0.0);
         var f = fresnel(f0, v_h);
@@ -1151,11 +1158,12 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     }
     let ao_diffuse = gtao_multibounce(ao, albedo);
     let spec_ao = gtao_specular(n_v, ao, rough);
-    // Bounce: what is on screen lights what it faces (gtao.rs); the flat
-    // estimate then only fills what the occlusion leaves open.
+    // Bounce: what is on screen lights what it faces (gtao.rs / hrc.rs / nrc.rs);
+    // HRC and NRC run independently of GTAO via `gi_at(in.prev)`.
     var ambient_light = (env_diffuse(ambient_n) + emissive_bounce * bounce_dir) * ao_diffuse;
-    if (frame.cinema2.x > 0.0 && gtao.w >= 0.0) {
-        ambient_light = env_diffuse(ambient_n) * ao_diffuse + emissive_bounce * bounce_dir * ao + gtao_gi * frame.cinema2.x;
+    if (frame.cinema2.x > 0.0) {
+        let gi = select(gi_at(in.prev), gtao_gi, gtao.w >= 0.0 && frame.cinema2.y > 0.5);
+        ambient_light = env_diffuse(ambient_n) * ao_diffuse + emissive_bounce * bounce_dir * ao + gi * frame.cinema2.x;
     }
     // A real object (catcher) takes no studio environment and no global glow bounce: only the lights the effects bring.
     let env_on = select(1.0, 0.0, draw.look0.z > 0.5);
@@ -1305,7 +1313,8 @@ fn cloth_light(i: u32, world: vec3f, n: vec3f, v: vec3f, l: vec3f, raw_n_l: f32,
     if (lights[i].pos.w >= 0.0 && raw_n_l > 0.02) {
         radiance *= contact_shadow(world, n, l);
     }
-    let h = normalize(l + v);
+    let lv = l + v;
+    let h = select(n, normalize(lv), dot(lv, lv) > 1e-8);
     let n_h = max(dot(n, h), 0.0);
     let f = fresnel(f0, max(dot(v, h), 0.0));
     var dist = d_ggx(n_h, a);
@@ -2188,8 +2197,7 @@ impl GeometryPasses {
         let mut uniforms = DrawUniforms::new(draw);
         if let Some((_, rect, amount, emission)) = &self.facade {
             uniforms.facade_rect = *rect;
-            uniforms.look0[2] = *amount;
-            uniforms.look0[3] = *emission;
+            uniforms.facade_params = [*amount, *emission, 0.0, 0.0];
         }
         if let Some(pose) = self.poses.iter().find(|p| p.matches(draw)) {
             uniforms.prev_model = pose.model;

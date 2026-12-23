@@ -153,7 +153,7 @@ function choose(g: ApparitionGraph, budget: number): Pick[] {
       add(n, 'roughness', `Roughness${which}`, 'Material', 6);
       add(n, 'metallic', `Metallic${which}`, 'Material', 7);
       add(n, 'glow', `Surface${which} glow`, 'Material', 6);
-      add(n, 'iridescence', `Iridescence${which}`, 'Material', 8);
+      if (n.type !== 'materialLayer') add(n, 'iridescence', `Iridescence${which}`, 'Material', 8);
     } else if (LIGHT_NAMES[n.type]) {
       add(n, 'intensity', LIGHT_NAMES[n.type], 'Lighting', 7);
     } else if (n.type === 'glassCore') {

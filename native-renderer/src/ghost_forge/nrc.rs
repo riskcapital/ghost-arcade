@@ -146,14 +146,18 @@ fn nrc_train(@builtin(global_invocation_id) id: vec3u) {
     let wp = world_pos_at(p, size);
     if (wp.w < 0.5) { return; }
 
-    let lit = min(textureLoad(hdr_in, p, 0).rgb, vec3f(14.0));
-    let n = normalize(textureLoad(norm_in, p, 0).xyz + vec3f(0.0, 0.0, 1e-4));
+    let lit_raw = textureLoad(hdr_in, p, 0).rgb;
+    if (!(all(lit_raw == lit_raw) && all(abs(lit_raw) < vec3f(1e5)))) { return; }
+    let lit = clamp(lit_raw, vec3f(0.0), vec3f(14.0));
+    let n_raw = textureLoad(norm_in, p, 0).xyz;
+    let n = select(vec3f(0.0, 1.0, 0.0), normalize(n_raw), dot(n_raw, n_raw) > 1e-6);
     let lr = clamp(u.params.y, 0.01, 0.5);
     let cs = max(u.params.z, 0.06);
 
     // Self-bootstrapping multi-bounce target: combines direct radiance with previous cached indirect bounce.
-    let prev_bounce = min(nrc_query_point(wp.xyz + n * (cs * 0.4), n), vec3f(6.0));
-    let rad_target = min(lit + prev_bounce * 0.46, vec3f(16.0));
+    let prev_bounce = clamp(nrc_query_point(wp.xyz + n * (cs * 0.4), n), vec3f(0.0), vec3f(6.0));
+    let rad_target = clamp(lit + prev_bounce * 0.46, vec3f(0.0), vec3f(16.0));
+    if (!(all(rad_target == rad_target))) { return; }
     let luma_t = dot(rad_target, vec3f(0.2126, 0.7152, 0.0722));
 
     let cell0 = vec3i(floor(wp.xyz / max(cs * 3.2, 0.12)));

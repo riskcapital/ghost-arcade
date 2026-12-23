@@ -1897,16 +1897,16 @@ fn map_blocks_surface(world: vec3f, n: vec3f, uv: vec2f, color: vec4f) -> Blocks
         s.albedo *= 1.0 - 0.42 * extra_a;
         // Sample the original facade coordinates carried by each vertex.
         // Pigment receives the rig and shadows. Emission preserves video in darkness.
-        if (draw.look0.z > 0.0) {
+        if (draw.facade_params.x > 0.0) {
             let rect = draw.facade_rect;
             let inset = min(0.5 / vec2f(textureDimensions(facade_tex)), rect.zw * 0.5);
             let at = rect.xy + clamp(uv * rect.zw, inset, rect.zw - inset);
             let ink = textureSampleLevel(facade_tex, base_smp, at, 0.0);
-            let coverage = clamp(ink.a * draw.look0.z, 0.0, 1.0);
+            let coverage = clamp(ink.a * draw.facade_params.x, 0.0, 1.0);
             let linear_ink = srgb_to_linear(clamp(ink.rgb, vec3f(0.0), vec3f(1.0)));
-            s.albedo = mix(s.albedo, linear_ink * (1.0 - draw.look0.w), coverage);
-            s.glow = linear_ink * coverage * draw.look0.w;
-            s.matte = coverage * draw.look0.w;
+            s.albedo = mix(s.albedo, linear_ink * (1.0 - draw.facade_params.y), coverage);
+            s.glow = linear_ink * coverage * draw.facade_params.y;
+            s.matte = coverage * draw.facade_params.y;
         }
         // Front face: support true translucent frosted glass transmitting blurred room light.
         let trans = clamp(aux.w, 0.0, 1.0);

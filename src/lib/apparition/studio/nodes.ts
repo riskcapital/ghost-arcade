@@ -14,7 +14,7 @@
 import { POUR_SETTINGS } from '../schema';
 import { ENVIRONMENT_ROOMS } from '$lib/forge/environmentRooms';
 import type { AreaLightDecl, ClothDecl, EnvironmentDecl, GlassDecl, GooDecl, LensDecl, LightDecl, MaterialFinish, MatterDecl, MeshMaterial, ParticlesDecl, StageDecl, SurfaceDecl } from '../schema';
-import { CLOTH_FABRIC_OPTIONS, apparitionControls, clothFinish, type ClothFabric, type ClothWeave } from '../../forge/apparitionLook';
+import { CLOTH_FABRIC_OPTIONS, apparitionControls, apparitionFinish, clothFinish, type ClothFabric, type ClothWeave } from '../../forge/apparitionLook';
 import { THEATRICAL_GELS } from '../../forge/colorScience';
 import { CINEMA_LIGHTING_RIGS, getLightingRig } from '../../forge/lightingRigs';
 import { mercurialControls, SPECIES_OPTIONS } from '../../forge/mercurial';
@@ -35,6 +35,7 @@ import { MATERIAL_FORMS } from './materialForms';
 import { MEDIA_NODES, type MediaKind } from './mediaNodes';
 import { ETERNAL_BLOOM_NODE } from './eternalBloomNode';
 import { LUMEN_FLORA_NODE } from './lumenFloraNode';
+import { FRONTIER_NODES } from './frontierGenerators';
 
 type PicturePass = { kind: 'feedback' | 'warp' | 'custom'; params: Array<number | string>; mix: number | string; code?: string };
 
@@ -1118,6 +1119,7 @@ const looks: NodeDef[] = [
     inputs: [], outputs: [{ key: 'out', label: 'Sky & Optics', type: 'environment' }],
     params: [
       select('kind', 'Environment', [['studio', 'Dark studio'], ['dusk', 'Dusk horizon'], ...ENVIRONMENT_ROOMS.map((r): [string, string] => [r.value, r.label])]),
+      num('intensity', 'Environment intensity', 0, 4, 1, 0.05),
       num('azimuth', 'Sun azimuth', -3.14, 3.14, 0.95), num('elevation', 'Sun elevation', -0.1, 1.4, 0.28),
       num('sunIntensity', 'Sun power', 0, 600, 95, 1), num('strips', 'Softbox strips', 0, 30, 8, 0.5),
       toggle('mirrorRoom', 'Mirror floor and ceiling controls', false),
@@ -1144,6 +1146,7 @@ const looks: NodeDef[] = [
         elevation: Number(c.v('elevation')),
         sunIntensity: Number(c.v('sunIntensity')),
         strips: Number(c.v('strips')),
+        ...(Number(c.v('intensity')) !== 1 ? { intensity: Number(c.v('intensity')) } : {}),
       },
       optics: {
         ...(c.v('mirrorRoom') ? {
@@ -1198,6 +1201,7 @@ const looks: NodeDef[] = [
     inputs: [], outputs: [{ key: 'out', label: 'Light', type: 'light' }],
     params: [
       num('x', 'X (m)', -6, 6, -2), num('y', 'Height (m)', 0, 8, 3.9), num('z', 'Z (m)', -6, 6, 1.4),
+      num('targetX', 'Target X (m)', -6, 6, 0), num('targetY', 'Target Y (m)', -2, 6, 0.85), num('targetZ', 'Target Z (m)', -6, 6, 0),
       color('color', 'Color', [255, 240, 212]), num('intensity', 'Power', 0, 6000, 1100, 10),
       num('angle', 'Cone (rad)', 0.05, 1.4, 0.47),
       num('gobo', 'Gobo pattern', 0, 1, 0), num('goboScale', 'Gobo scale', 0.4, 10, 2.4),
@@ -1206,8 +1210,13 @@ const looks: NodeDef[] = [
     light: (c) => {
       const gobo = Number(c.v('gobo'));
       const softness = Number(c.v('softness'));
+      const tx = Number(c.v('targetX'));
+      const ty = Number(c.v('targetY'));
+      const tz = Number(c.v('targetZ'));
+      const customTarget = Math.abs(tx) > 1e-4 || Math.abs(ty - 0.85) > 1e-4 || Math.abs(tz) > 1e-4;
       return {
         position: [Number(c.v('x')), Number(c.v('y')), Number(c.v('z'))],
+        ...(customTarget ? { target: [tx, ty, tz] as [number, number, number] } : {}),
         color: (c.v('color') as number[]).map((x) => Math.pow(x / 255, 2.2)) as [number, number, number],
         intensity: c.m('intensity'),
         angle: Number(c.v('angle')),
@@ -1926,9 +1935,23 @@ const specterLooks: NodeDef[] = [
       color('growthTint', 'Growth tint', [240, 210, 115]),
       num('pomScale', 'Parallax relief', 0, 0.25, 0, 0.005),
       num('sss', 'Subsurface', 0, 1, 0),
+      num('iridescence', 'Thin-film iridescence', 0, 1, 0),
+      select('finish', 'Surface finish', [
+        ['authored', 'None'], ['velvet', 'Velvet'], ['silk', 'Silk'], ['denim', 'Denim'],
+        ['wool', 'Wool'], ['linen', 'Linen'], ['rawsilk', 'Raw silk'], ['organza', 'Organza'],
+        ['tweed', 'Tweed'], ['iridescent', 'Oil-slick'], ['brushed', 'Brushed'],
+        ['hammertone', 'Hammered'], ['frosted', 'Frosted'], ['porcelain', 'Porcelain'],
+        ['wax', 'Wax'], ['leather', 'Leather'],
+      ], 'authored'),
+      num('finishAmount', 'Finish amount', 0, 1, 0.7),
     ],
     material: (c) => {
       const growthMode = String(c.v('growthMode')) as NonNullable<MaterialFinish['growthMode']>;
+      const finishPreset = String(c.v('finish') ?? 'authored');
+      const presetFields = finishPreset !== 'authored'
+        ? (apparitionFinish({ finish: finishPreset, finishAmount: Number(c.v('finishAmount')) }) ?? {})
+        : {};
+      const irid = Number(c.v('iridescence'));
       return {
         albedo: c.mc('albedo') as never,
         metallic: c.m('metallic'),
@@ -1936,6 +1959,8 @@ const specterLooks: NodeDef[] = [
         clearcoat: c.m('clearcoat'),
         glow: c.m('glow'),
         finish: {
+          ...presetFields,
+          ...(irid > 0 ? { iridescence: irid } : {}),
           sss: Number(c.v('sss')),
           ...(Number(c.v('glitter')) > 0 ? {
             glitter: Number(c.v('glitter')),
@@ -2028,6 +2053,11 @@ const specterLooks: NodeDef[] = [
       num('nrcGi', 'Neural Radiance Cache', 0, 2, 0),
       select('caustics', 'Spectral caustics', [['auto', 'Auto'], ['full', 'Every surface'], ['floor', 'Floor only'], ['off', 'Off']], 'auto'),
       num('causticStrength', 'Caustic strength', 0, 3, 1.25),
+      num('shutter', 'Motion blur', 0, 1, 0),
+      num('maxCoc', 'Bokeh blur (px)', 0, 48, 13, 1),
+      toggle('cinematic', 'Filmic grade', false),
+      num('grain', 'Film grain', 0, 1, 0.14),
+      select('tone', 'Tone curve', [['0', 'Filmic'], ['1', 'Kodak'], ['2', 'Crisp'], ['3', 'Noir']], '0'),
     ],
     opticalLens: (c) => ({
       halation: c.m('halation') as number,
@@ -2042,6 +2072,9 @@ const specterLooks: NodeDef[] = [
       ...(Number(c.v('nrcGi')) > 0 ? { nrc: { enabled: true, strength: c.m('nrcGi'), intensity: c.m('nrcGi') } } : {}),
       caustics: String(c.v('caustics')) as 'auto' | 'full' | 'floor' | 'off',
       causticStrength: Number(c.v('causticStrength')),
+      ...(Number(c.v('shutter')) > 0 ? { shutter: Number(c.v('shutter')) } : {}),
+      ...(Number(c.v('maxCoc')) !== 13 ? { maxCoc: Number(c.v('maxCoc')) } : {}),
+      ...(c.v('cinematic') ? { cinematic: true, grain: Number(c.v('grain')), tone: Number(c.v('tone')) } : {}),
     }),
   },
 ];
@@ -2102,7 +2135,7 @@ const worlds: NodeDef[] = [
     worldSettings('audioDrive', 'impact', 'bassForce', 'spark', 'release')),
 ];
 
-export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ETERNAL_BLOOM_NODE, LUMEN_FLORA_NODE, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, ...FORM_NODES, ...MEDIA_NODES, output, reroute, subBlock];
+export const NODE_DEFS: NodeDef[] = [...forms, ...specterForms, ETERNAL_BLOOM_NODE, LUMEN_FLORA_NODE, ...FRONTIER_NODES, ...worlds, ...INK_NODES, ...PARTICLE_NODES, ...deformers, ...specterDeformers, ...looks, ...specterLooks, ...SOUND_NODES, ...signals, ...FX_NODES, ...FORM_NODES, ...MEDIA_NODES, output, reroute, subBlock];
 export const NODE_BY_TYPE = new Map(NODE_DEFS.map((d) => [d.type, d]));
 // Keep the original Floating Negative available to previously saved compositions.
 NODE_BY_TYPE.set('negativePlate', negativePlate);

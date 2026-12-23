@@ -1034,49 +1034,53 @@ impl PostKit {
 
 /// A 64x64 blue-noise tile (void-and-cluster style: each new rank goes to
 /// the emptiest spot under a toroidal Gaussian), in every RGBA channel.
+/// Computed once per process and reused across preview / layer rebuilds.
 pub(crate) fn blue_noise_rgba() -> Vec<u8> {
-    const N: usize = 64;
-    const R: i32 = 9;
-    let sigma2 = 2.0 * 1.9f32 * 1.9;
-    let kernel: Vec<f32> = (-R..=R)
-        .flat_map(|y| (-R..=R).map(move |x| (-((x * x + y * y) as f32) / sigma2).exp()))
-        .collect();
-    let mut energy = vec![0.0f32; N * N];
-    let mut rank = vec![u32::MAX; N * N];
-    let mut seed = 0x9e37_79b9u32;
-    for order in 0..(N * N) as u32 {
-        // Lowest energy among free texels; tiny hash noise breaks ties.
-        let mut best = 0;
-        let mut best_energy = f32::MAX;
-        for (i, e) in energy.iter().enumerate() {
-            if rank[i] != u32::MAX {
-                continue;
+    static CACHED: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    CACHED.get_or_init(|| {
+        const N: usize = 64;
+        const R: i32 = 9;
+        let sigma2 = 2.0 * 1.9f32 * 1.9;
+        let kernel: Vec<f32> = (-R..=R)
+            .flat_map(|y| (-R..=R).map(move |x| (-((x * x + y * y) as f32) / sigma2).exp()))
+            .collect();
+        let mut energy = vec![0.0f32; N * N];
+        let mut rank = vec![u32::MAX; N * N];
+        let mut seed = 0x9e37_79b9u32;
+        for order in 0..(N * N) as u32 {
+            // Lowest energy among free texels; tiny hash noise breaks ties.
+            let mut best = 0;
+            let mut best_energy = f32::MAX;
+            for (i, e) in energy.iter().enumerate() {
+                if rank[i] != u32::MAX {
+                    continue;
+                }
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                let e = e + (seed as f32 / u32::MAX as f32) * 1e-4;
+                if e < best_energy {
+                    best_energy = e;
+                    best = i;
+                }
             }
-            seed ^= seed << 13;
-            seed ^= seed >> 17;
-            seed ^= seed << 5;
-            let e = e + (seed as f32 / u32::MAX as f32) * 1e-4;
-            if e < best_energy {
-                best_energy = e;
-                best = i;
+            rank[best] = order;
+            let (bx, by) = ((best % N) as i32, (best / N) as i32);
+            for dy in -R..=R {
+                for dx in -R..=R {
+                    let x = (bx + dx).rem_euclid(N as i32) as usize;
+                    let y = (by + dy).rem_euclid(N as i32) as usize;
+                    energy[y * N + x] += kernel[((dy + R) * (2 * R + 1) + dx + R) as usize];
+                }
             }
         }
-        rank[best] = order;
-        let (bx, by) = ((best % N) as i32, (best / N) as i32);
-        for dy in -R..=R {
-            for dx in -R..=R {
-                let x = (bx + dx).rem_euclid(N as i32) as usize;
-                let y = (by + dy).rem_euclid(N as i32) as usize;
-                energy[y * N + x] += kernel[((dy + R) * (2 * R + 1) + dx + R) as usize];
-            }
-        }
-    }
-    rank.iter()
-        .flat_map(|&r| {
-            let v = ((r as f32 + 0.5) / (N * N) as f32 * 255.0) as u8;
-            [v, v, v, 255]
-        })
-        .collect()
+        rank.iter()
+            .flat_map(|&r| {
+                let v = ((r as f32 + 0.5) / (N * N) as f32 * 255.0) as u8;
+                [v, v, v, 255]
+            })
+            .collect()
+    }).clone()
 }
 
 /// Snap an angular frequency `w` (rad/s) to the nearest non-zero integer
@@ -1384,6 +1388,8 @@ impl GhostForge {
     /// Forget temporal history (a camera cut).
     pub(crate) fn reset_history(&mut self) {
         self.frame_index = 0;
+        self.haze_stale = true;
+        self.optics.reset_history();
         self.shadow_priority.reset();
         if let Some(hiz) = self.hiz.as_mut() {
             hiz.valid = false;
@@ -1394,6 +1400,7 @@ impl GhostForge {
         if let Some(hrc) = self.hrc.as_mut() {
             hrc.valid = false;
         }
+        self.nrc = None;
         if let Some(art) = self.art_medium.as_mut() {
             art.reset();
         }
@@ -1434,6 +1441,10 @@ impl GhostForge {
         self.hiz = None;
         self.gtao = None;
         self.hrc = None;
+        self.nrc = None;
+        self.caustics = None;
+        self.sssss_pass = None;
+        self.art_medium = None;
         self.reset_history();
     }
 
@@ -1494,11 +1505,13 @@ impl GhostForge {
         // Perfect Loop: the temporal jitter (TAA, fog, contact shadows, SSR)
         // follows the loop's own frame, so frame N jitters like frame 0 and
         // the history it accumulates closes too. 0 still means "no history".
+        let seek = self.last_time.is_some_and(|last| scene.time < last - 1e-4 || scene.time > last + 0.5);
         let jitter_frame = self.loop_jitter_frame(scene.time).unwrap_or(self.frame_index);
-        uniforms.misc[2] = if self.frame_index == 0 { 0.0 } else { jitter_frame as f32 };
         uniforms.plume = self.plume;
         self.fog.prepare_smoke(device, scene.time, &mut uniforms.plume);
         self.haze_on = scene.fog.density > 0.0 || scene.optics.cinema.mist > 0.0 || uniforms.plume[0][0] > 0.0 || self.fog.field().is_some();
+        let reset_temporal = self.frame_index == 0 || seek || (self.haze_stale && self.haze_on);
+        uniforms.misc[2] = if reset_temporal { 0.0 } else { jitter_frame as f32 };
         // Lens passes with nothing to do this frame (optics.rs `encode`).
         self.optics.focus_on = scene.optics.max_coc > 0.0;
         self.optics.bloom_on = scene.optics.bloom > 0.0;
@@ -1509,13 +1522,17 @@ impl GhostForge {
         self.optics.denoise = scene.optics.denoise;
         self.optics.aa = scene.optics.aa;
         self.last_inv_view_proj = uniforms.inv_view_proj;
-        if self.art_medium_params.active() || self.sssss_params.active() {
-            self.targets.ensure_auxiliary(device);
-        }
         if self.nrc_params.active() {
+            if seek {
+                self.nrc = None;
+            }
             self.nrc.get_or_insert_with(|| nrc::NeuralRadianceCache::new(device, self.targets.width, self.targets.height));
-            if self.hrc_params.is_none() {
-                uniforms.cinema2[0] = self.nrc_params.strength;
+            // NRC query already applies `nrc_params.strength`, so pass unit gain
+            // to `gbuffer.rs` (avoiding strength^2 attenuation) and mark cinema2.y = 0
+            // so GI uses `gi_at()` at `gtao_gi_tex` dimensions independent of GTAO.
+            if self.hrc_params.is_none() && self.nrc_params.strength > 0.0 {
+                uniforms.cinema2[0] = 1.0;
+                uniforms.cinema2[1] = 0.0;
             }
         } else {
             self.nrc = None;
@@ -1538,7 +1555,6 @@ impl GhostForge {
             || !scene.splats.is_empty()
             || !scene.fields.is_empty()
             || !scene.particle_systems.is_empty();
-        let seek = self.last_time.is_some_and(|last| scene.time < last - 1e-4 || scene.time > last + 0.5);
         let history = taa_on || scene.optics.shutter > 0.0;
         let deforming = self.geometry.prepare_motion(&scene.meshes, self.frame_index == 0 || seek || !history);
         self.moving = (self.moving || deforming) && scene.optics.shutter > 0.0 && !seek && self.frame_index != 0;
@@ -1585,8 +1601,10 @@ impl GhostForge {
             if seek || self.frame_index == 0 {
                 hrc.valid = false;
             }
-            if hrc.valid {
-                uniforms.cinema2[0] = hrc_p.intensity;
+            if hrc.valid && hrc_p.intensity > 0.0 {
+                // `hrc_solve` already applies `hrc_p.intensity`; pass unit gain here.
+                uniforms.cinema2[0] = 1.0;
+                uniforms.cinema2[1] = 0.0;
             }
         } else {
             self.hrc = None;
@@ -1599,9 +1617,10 @@ impl GhostForge {
             if gtao.valid {
                 uniforms.cinema[0] = scene.optics.cinema.ambient_occlusion;
             }
-            // The bounce is traced at the frame's end too: on while it is asked for.
-            if self.hrc_params.is_none() {
+            // The bounce is traced at the frame's end too: on only when neither HRC nor NRC owns GI.
+            if self.hrc_params.is_none() && !self.nrc_params.active() {
                 uniforms.cinema2[0] = scene.optics.cinema.bounce;
+                uniforms.cinema2[1] = 1.0;
                 self.bounce_on = scene.optics.cinema.bounce > 0.0;
             } else {
                 self.bounce_on = false;
@@ -1611,6 +1630,7 @@ impl GhostForge {
             uniforms.cinema[3] = steps;
         } else {
             self.gtao = None;
+            self.bounce_on = false;
         }
         let bounce = lighting::emissive_bounce(&scene.meshes);
         uniforms.plume[4][1] = bounce[0];
@@ -1814,6 +1834,8 @@ impl GhostForge {
                 &self.targets.depth.1,
                 self.sssss_params,
             );
+        } else {
+            self.sssss_pass = None;
         }
         if self.art_medium_params.active() {
             let art = self.art_medium.get_or_insert_with(|| art_medium::ArtMediumPass::new(device, &self.kit, self.targets.width, self.targets.height));
@@ -1829,6 +1851,8 @@ impl GhostForge {
                 &self.targets.depth.1,
                 self.art_medium_params,
             );
+        } else {
+            self.art_medium = None;
         }
         // No haze and no depth of field (whose circle of confusion the
         // composite writes): the optics start from the G-buffer itself.

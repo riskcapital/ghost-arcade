@@ -1,6 +1,9 @@
+import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compileGraph } from './compiler';
-import { bundleDef } from './registry';
+import { bundleDef, bundleProducer } from './registry';
 import { apparitionParams } from './scene';
 import { opticalLensDef, opticalLensParams } from '../forge/opticalLens';
 import {
@@ -16,7 +19,7 @@ import {
   lumenFloraDef,
   lumenFloraParams,
 } from '../forge/lumenFlora';
-import { stageParams } from '../forge/apparitionStage';
+import { duplicateInstance, stageParams } from '../forge/apparitionStage';
 import {
   moveStageCameraInCameraSpace,
   rotateStageCamera,
@@ -31,6 +34,7 @@ import {
   CREATOR_RANDOM_STYLES,
   CREATOR_STARTER_PRESETS,
   CREATOR_WORLD_OPTIONS,
+  FRONTIER_FORM_PRESETS,
   clearAllFx,
   compileCreatorToGraph,
   countActiveFx,
@@ -39,6 +43,7 @@ import {
   createFormItem,
   createGooItem,
   createLensItem,
+  defaultWorldConfig,
   createLiquidItem,
   createMediaItem,
   createParticlesItem,
@@ -149,8 +154,8 @@ describe('3D Specter Creator & Random Mode', () => {
     expect(sawLens).toBe(true);
   });
 
-  it('compiles all 8 starter presets cleanly and stores creatorScene for round-trip editing', () => {
-    expect(CREATOR_STARTER_PRESETS).toHaveLength(8);
+  it('compiles all 11 starter presets cleanly and stores creatorScene for round-trip editing', () => {
+    expect(CREATOR_STARTER_PRESETS).toHaveLength(11);
     for (const preset of CREATOR_STARTER_PRESETS) {
       const scene = preset.make();
       const graph = compileCreatorToGraph(scene);
@@ -602,8 +607,12 @@ describe('3D Specter Creator & Random Mode', () => {
     expect(bundleDef(compiled.bundle!).exactLoop).toBe(true);
 
     // 2. Every Random Style rolled in Perfect Loop mode must compile to exactLoop: true
-    for (const style of CREATOR_RANDOM_STYLES) {
-      const rolled = randomizeCreatorScene({ ...createStarterCreatorScene(), perfectLoop: true, loopDuration: 8 }, style.id, 'balanced');
+    for (let i = 0; i < CREATOR_RANDOM_STYLES.length; i++) {
+      const style = CREATOR_RANDOM_STYLES[i];
+      const rolled = randomizeCreatorScene(
+        { ...createStarterCreatorScene(), perfectLoop: true, loopDuration: 8 },
+        { style: style.id, intensity: 'balanced', seed: 1000 + i * 73 },
+      );
       const { scene: safeRolled } = enforcePerfectLoopScene(rolled, 8);
       const c = compileGraph(compileCreatorToGraph(safeRolled));
       expect(c.issues, `style=${style.id}`).toEqual([]);
@@ -611,4 +620,138 @@ describe('3D Specter Creator & Random Mode', () => {
       expect(bundleDef(c.bundle!).exactLoop, `style=${style.id}`).toBe(true);
     }
   });
+
+  it('compiles all 3 Frontier 3D GPU generators across all 15 presets as exactLoop: true', () => {
+    for (const [formType, presets] of Object.entries(FRONTIER_FORM_PRESETS)) {
+      for (const p of presets) {
+        const scene = createStarterCreatorScene();
+        scene.perfectLoop = true;
+        scene.items = [
+          createFormItem(formType as any, {
+            preset: p.value,
+            label: p.label,
+          }),
+        ];
+        const compiled = compileGraph(compileCreatorToGraph(scene));
+        expect(compiled.issues, `${formType}:${p.value}`).toEqual([]);
+        expect(compiled.bundle?.manifest.loop, `${formType}:${p.value}`).toBe('exact');
+        const native = apparitionParams(compiled.bundle!, {}).forge as any;
+        expect(native.producers.some((pr: any) => pr.kind === 'apparition'), `${formType}:${p.value}`).toBe(true);
+      }
+    }
+  });
+
+  it('Visual Director Randomizer v2 unlocks diverse directors, cameras, Art Mediums, Sky, and Fur at balanced intensity', () => {
+    let sawArtMedium = false;
+    let sawPhysicalSky = false;
+    let sawFur = false;
+    let sawFrontier = false;
+    const lenses = new Set<number>();
+    const base = createStarterCreatorScene();
+    for (let seed = 1; seed <= 40; seed++) {
+      const rolled = randomizeCreatorScene(base, { style: 'wild', intensity: 'balanced', seed: seed * 137 });
+      if (rolled.artMedium !== 'none') sawArtMedium = true;
+      if (rolled.environment.mode === 'physical-sky') sawPhysicalSky = true;
+      if (rolled.furEnabled) sawFur = true;
+      if (rolled.items.some((it) => it.kind === 'form' && (it.formType === 'fractal3d' || it.formType === 'terrainOcean' || it.formType === 'organicGrowth'))) {
+        sawFrontier = true;
+      }
+      lenses.add(rolled.camera.lens);
+      const compiled = compileGraph(compileCreatorToGraph(rolled));
+      expect(compiled.issues, `seed=${seed}`).toEqual([]);
+    }
+    expect(sawArtMedium).toBe(true);
+    expect(sawPhysicalSky).toBe(true);
+    expect(sawFur).toBe(true);
+    expect(sawFrontier).toBe(true);
+    expect(lenses.size).toBeGreaterThanOrEqual(8);
+  });
+
+  it('verifies Phase 1 fixes: studio world loop safety, mirrorRoom, multi-part v3/lumenFlora, zeroable lumenFlora optics, and Stage 8-object duplicate cap', () => {
+    // 1. enforcePerfectLoopScene keeps 'studio' and resets non-loop worlds back to 'studio' (never 'none')
+    const s = createStarterCreatorScene();
+    s.world = defaultWorldConfig('studio');
+    const { scene: enforcedStudio, adjusted: adjStudio } = enforcePerfectLoopScene(s, 8);
+    expect(enforcedStudio.world?.mode).toBe('studio');
+    expect(adjStudio.some((m) => m.includes('Background World'))).toBe(false);
+    const { scene: enforcedInk } = enforcePerfectLoopScene({ ...s, world: defaultWorldConfig('ink:forge-signal-pass') }, 8);
+    expect(enforcedInk.world?.mode).toBe('studio');
+
+    // 2. mirrorFloor emits mirrorRoom: true
+    s.optics.mirrorFloor = 'mirror';
+    const compiledMirror = compileGraph(compileCreatorToGraph(s));
+    expect(compiledMirror.issues).toEqual([]);
+    const mirrorOpt = compiledMirror.bundle?.manifest.stage.optics;
+    expect(mirrorOpt?.mirrorRoom).toBe(true);
+    expect(mirrorOpt?.mirrorFloor).toBe('mirror');
+
+    // 3. Multi-part v3:v3-sun-eater & v3:lumenFlora emit multiple meshes cleanly
+    const multi = createStarterCreatorScene();
+    multi.items = [createWorldItem('v3:v3-sun-eater')];
+    const cSun = compileGraph(compileCreatorToGraph(multi));
+    expect(cSun.issues).toEqual([]);
+    expect(cSun.bundle?.manifest.meshes.length).toBeGreaterThan(1);
+
+    const lf = createStarterCreatorScene();
+    lf.items = [createWorldItem('v3:lumenFlora')];
+    const cLf = compileGraph(compileCreatorToGraph(lf));
+    expect(cLf.issues).toEqual([]);
+    expect(cLf.bundle?.manifest.meshes.length).toBeGreaterThanOrEqual(4);
+
+    // 4. Lumen Flora allows explicit 0 for autoOrbit, halation, starburst, denoise
+    const zeroLf = lumenFloraParams({ autoOrbit: 0, sway: 0, halation: 0, starburst: 0, denoise: 0 }).forge;
+    expect(zeroLf.camera.motion).toBeUndefined();
+    expect(zeroLf.optics.halation).toBe(0);
+    expect(zeroLf.optics.starburst).toBe(0);
+    expect(zeroLf.optics.denoise).toBe(0);
+
+    // 5. Stage duplicateInstance supports up to STAGE_MAX_OBJECTS (8)
+    let list = Array.from({ length: 5 }, (_, i) => ({
+      id: `obj-${i}`,
+      system: 'forge-lens',
+      place: { position: [i, 0, 0] as [number, number, number], turn: 0, scale: 1 },
+    }));
+    const dup6 = duplicateInstance(list, 'obj-0');
+    expect(dup6?.length).toBe(6);
+  });
+
+  const metalBin = resolve(process.cwd(), 'native-renderer/target/release/ghost-render-core');
+  it.skipIf(!existsSync(metalBin))('validates all 15 Frontier WGSL presets and 5 Visual Director scenes on native Metal', () => {
+    const cmds: any[] = [];
+    const labels: string[] = [];
+    let rpcId = 1;
+    for (const [formType, presets] of Object.entries(FRONTIER_FORM_PRESETS)) {
+      for (const p of presets) {
+        const s = createStarterCreatorScene();
+        s.perfectLoop = true;
+        s.items = [createFormItem(formType as any, { preset: p.value, label: p.label })];
+        const c = compileGraph(compileCreatorToGraph(s));
+        expect(c.issues, `${formType}:${p.value}`).toEqual([]);
+        cmds.push({ id: rpcId++, method: 'apparition_validate', params: { test: true, ...bundleProducer(c.bundle!) } });
+        labels.push(`${formType}:${p.value}`);
+      }
+    }
+    for (const style of ['fractal', 'landscape', 'botanical', 'illustrative', 'architecture'] as const) {
+      const s = randomizeCreatorScene({ ...createStarterCreatorScene(), perfectLoop: true }, { style, intensity: 'balanced', seed: 4242 });
+      const c = compileGraph(compileCreatorToGraph(s));
+      expect(c.issues, `director:${style}`).toEqual([]);
+      const prod = bundleProducer(c.bundle!) as any;
+      if (prod.kind === 'apparition') {
+        cmds.push({ id: rpcId++, method: 'apparition_validate', params: { test: true, ...prod } });
+        labels.push(`director:${style}`);
+      }
+    }
+    const res = spawnSync(metalBin, ['--stdio'], {
+      input: cmds.map((c) => JSON.stringify(c)).join('\n') + '\n',
+      encoding: 'utf8',
+      maxBuffer: 20 * 1024 * 1024,
+    });
+    const replies = res.stdout.trim().split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)).filter((r) => r.id != null);
+    expect(replies.length).toBe(cmds.length);
+    for (const r of replies) {
+      const idx = Number(r.id) - 1;
+      const body = r.result ?? r;
+      expect(body.ok, `Metal WGSL failed for ${labels[idx]}: ${JSON.stringify(r)}`).toBe(true);
+    }
+  }, 30000);
 });

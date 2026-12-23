@@ -148,6 +148,17 @@ fn run(
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+    // Clear this worker thread's GPU object cache on exit (idle timeout, resize,
+    // or close) so the ManuallyDrop thread-local does not pin the ForgeLayer's
+    // textures and bind groups in VRAM forever.
+    struct CacheGuard;
+    impl Drop for CacheGuard {
+        fn drop(&mut self) {
+            crate::gpu_object_cache::clear_thread_cache();
+        }
+    }
+    let _cache_guard = CacheGuard;
+
     let mut scene = None;
     let start = Instant::now();
     // Reused every frame: the packed RGB and the size the last JPEG needed.
@@ -155,6 +166,7 @@ fn run(
     let mut jpeg_capacity = ((w * h) / 4).max(64 * 1024) as usize;
     let jpeg_quality: u8 = if w >= 960 { 93 } else { 87 };
     while let Ok((revision, update, audio)) = rx.recv_timeout(Duration::from_secs(5)) {
+        crate::gpu_object_cache::begin_frame();
         if let Some(value) = update {
             scene = Some((revision, ForgeSceneDesc::from_params(&value)));
         }

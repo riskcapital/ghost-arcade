@@ -211,11 +211,13 @@ fn hrc_solve(@builtin(global_invocation_id) id: vec3u) {
                 step_len *= 1.38;
             }
 
-            // Cosine-weighted hemisphere coupling when surface normal is available.
+            // Hemisphere coupling: `src_norm` holds world-space normals while `dir`
+            // is in screen space, so apply a gentle isotropic tilt floor rather than
+            // biasing against camera-rotated world axes.
             var w = 1.0;
             if (is_3d && has_norm) {
-                let ray3 = normalize(vec3f(dir.x, -dir.y, 0.35));
-                w = max(dot(surf_n, ray3), 0.12);
+                let ray3 = normalize(vec3f(dir.x, -dir.y, 0.45));
+                w = mix(0.55, 1.0, clamp(abs(dot(surf_n, ray3)), 0.0, 1.0));
             }
             fluence += rad * w;
             weight_sum += w;
@@ -223,7 +225,8 @@ fn hrc_solve(@builtin(global_invocation_id) id: vec3u) {
     }
 
     let gi = (fluence / max(weight_sum, 1.0)) * u.p0.x + vec3f(u.p1.y);
-    textureStore(dst_tex, id.xy, vec4f(max(gi, vec3f(0.0)), 1.0));
+    let safe_gi = select(vec3f(0.0), max(gi, vec3f(0.0)), all(gi == gi));
+    textureStore(dst_tex, id.xy, vec4f(safe_gi, 1.0));
 }
 
 // Edge-preserving bilateral spatial polish so low-cone HRC stays silky smooth

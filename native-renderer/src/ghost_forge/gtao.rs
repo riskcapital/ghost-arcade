@@ -356,12 +356,33 @@ fn gtao_at(prev: vec4f) -> vec4f {
         let w = bilinear * max(0.0, 1.0 - abs(s.w - depth) / tolerance);
         acc += vec4f(gtao_decode(s.xy), s.z) * w;
         weight += w;
-        if (frame.cinema2.x > 0.0) { gi += textureLoad(gtao_gi_tex, q, 0).rgb * w; }
+        if (frame.cinema2.x > 0.0 && frame.cinema2.y > 0.5) { gi += textureLoad(gtao_gi_tex, q, 0).rgb * w; }
     }
     if (weight < 0.02) { return vec4f(0.0, 0.0, 0.0, -1.0); }
     gtao_gi = gi / weight;
     let bent = select(vec3f(0.0, 1.0, 0.0), normalize(acc.xyz), dot(acc.xyz, acc.xyz) > 1e-8);
     return vec4f(bent, clamp(acc.w / weight, 0.0, 1.0));
+}
+
+/// Indirect GI sampled directly from `gtao_gi_tex` using its own dimensions.
+/// Works for HRC and NRC even when GTAO is disabled.
+fn gi_at(prev: vec4f) -> vec3f {
+    if (frame.cinema2.x <= 0.0 || prev.w <= 1e-4) { return vec3f(0.0); }
+    let ndc = prev.xy / prev.w;
+    let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec3f(0.0); }
+    let size = vec2i(textureDimensions(gtao_gi_tex));
+    let p = clamp(uv * vec2f(size) - 0.5, vec2f(0.0), vec2f(max(size - 1, vec2i(0))));
+    let base = vec2i(floor(p));
+    let f = p - floor(p);
+    var gi = vec3f(0.0);
+    for (var k = 0; k < 4; k++) {
+        let o = vec2i(k & 1, k >> 1);
+        let q = clamp(base + o, vec2i(0), max(size - 1, vec2i(0)));
+        let w = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
+        gi += textureLoad(gtao_gi_tex, q, 0).rgb * w;
+    }
+    return gi;
 }
 
 /// Occlusion with interreflection: bright surfaces lose less (multiple

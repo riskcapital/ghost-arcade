@@ -12,6 +12,8 @@ import type { ApparitionGraph } from './graph';
 
 export const LOOP_EXACT_TYPES = new Set([
   'v3-sun-eater', 'v3-glasswing', 'v3-red-crossing', 'v3-soft-signal', 'eternalBloom', 'lumenFlora',
+  // Frontier 3D GPU generators (100% loopSpin-driven).
+  'fractal3d', 'terrainOcean', 'organicGrowth',
   // Forms and looks written on loop-safe time (`loopSpin`, `loopCount`, `loopBeats`).
   'phasePod', 'glowChase', 'phaseCells', 'phaseGeometry', 'phaseCity', 'orbitFold', 'splitLattice', 'emberStream',
   // 3D Creator procedural forms (all upgraded to `loopSpin` / `loopCount` or static geometry).

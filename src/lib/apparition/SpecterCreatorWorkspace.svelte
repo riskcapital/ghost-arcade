@@ -8,7 +8,7 @@
   and Random Mode with per-item Locks.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import Monitor from './studio/Monitor.svelte';
   import { compileGraph } from './compiler';
   import { autoControls } from './studio/autoControls';
@@ -49,6 +49,7 @@
     CREATOR_BACKDROP_WORLD_OPTIONS,
     CREATOR_FORM_OPTIONS,
     CREATOR_HERO_FLAGSHIP_OPTIONS,
+    FRONTIER_FORM_PRESETS,
     CREATOR_INTERACTION_OPTIONS,
     CREATOR_MATERIAL_OPTIONS,
     CREATOR_MOTION_OPTIONS,
@@ -640,6 +641,12 @@
     window.addEventListener('pointercancel', onVpUp, { once: true });
   }
 
+  onDestroy(() => {
+    window.removeEventListener('pointermove', onVpMove);
+    window.removeEventListener('pointerup', onVpUp);
+    window.removeEventListener('pointercancel', onVpUp);
+  });
+
   function axisScreenMetric(axis: 'x' | 'y' | 'z'): { dir: [number, number]; pxPerM: number } {
     if (!gizmoGeo) return { dir: axis === 'y' ? [0, -1] : [1, 0], pxPerM: 120 };
     const tip = axis === 'x' ? gizmoGeo.x : axis === 'y' ? gizmoGeo.y : gizmoGeo.z;
@@ -1011,7 +1018,11 @@
     '#' + rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
   const hexToRgb = (hex: string): [number, number, number] => {
     const h = hex.replace('#', '');
-    return [parseInt(h.slice(0, 2), 16) || 255, parseInt(h.slice(2, 4), 16) || 255, parseInt(h.slice(4, 6), 16) || 255];
+    const ch = (i: number) => {
+      const n = parseInt(h.slice(i, i + 2), 16);
+      return Number.isNaN(n) ? 255 : Math.max(0, Math.min(255, n));
+    };
+    return [ch(0), ch(2), ch(4)];
   };
   const interactionTag = (it: CreatorItem) =>
     it.interaction === 'repel' ? '⇄' : it.interaction === 'surface' ? '⤓' : it.interaction === 'collide' ? '◈' : it.interaction === 'attract' ? '◎' : '';
@@ -1247,7 +1258,7 @@
         <div class="card-head">
           <span class="card-title">
             <svg class="ga-ic" viewBox="0 0 24 24"><polygon points="12 3 21 8.5 21 15.5 12 21 3 15.5 3 8.5 12 3"/><circle cx="12" cy="12" r="2.5"/></svg>
-            PROCEDURAL FORMS (20)
+            PROCEDURAL &amp; FRONTIER FORMS ({CREATOR_FORM_OPTIONS.length})
           </span>
         </div>
         <div class="add-form-row">
@@ -1259,7 +1270,11 @@
           <button class="add-chip accent" onclick={() => addForm(addFormPick)}>+ Add</button>
         </div>
         <div class="chip-grid">
-          {#each CREATOR_FORM_OPTIONS.slice(0, 6) as f (f.value)}
+          <button class="add-chip accent" onclick={() => addForm('fractal3d')}>+ 3D Fractal</button>
+          <button class="add-chip accent" onclick={() => addForm('terrainOcean')}>+ Terrain / Ocean</button>
+          <button class="add-chip accent" onclick={() => addForm('organicGrowth')}>+ Coral / Growth</button>
+          <button class="add-chip" onclick={() => addForm('phaseCity')}>+ Cityscape</button>
+          {#each CREATOR_FORM_OPTIONS.slice(0, 4) as f (f.value)}
             <button class="add-chip" onclick={() => addForm(f.value)}>+ {f.label}</button>
           {/each}
         </div>
@@ -1703,12 +1718,26 @@
               {@const form = selectedItem as CreatorFormItem}
               <label class="f-row">
                 <span>Geometry</span>
-                <select class="c-select" value={form.formType} onchange={(e) => patchItem(form.id, { formType: e.currentTarget.value })}>
+                <select class="c-select" value={form.formType} onchange={(e) => {
+                  const nextType = e.currentTarget.value as CreatorFormType;
+                  const defPreset = FRONTIER_FORM_PRESETS[nextType]?.[0]?.value;
+                  patchItem(form.id, { formType: nextType, ...(defPreset ? { preset: defPreset } : { preset: undefined }) });
+                }}>
                   {#each CREATOR_FORM_OPTIONS as opt (opt.value)}
                     <option value={opt.value}>{opt.label}</option>
                   {/each}
                 </select>
               </label>
+              {#if FRONTIER_FORM_PRESETS[form.formType]}
+                <label class="f-row">
+                  <span>Architecture / Species</span>
+                  <select class="c-select" value={form.preset ?? FRONTIER_FORM_PRESETS[form.formType][0].value} onchange={(e) => patchItem(form.id, { preset: e.currentTarget.value })}>
+                    {#each FRONTIER_FORM_PRESETS[form.formType] as p (p.value)}
+                      <option value={p.value}>{p.label}</option>
+                    {/each}
+                  </select>
+                </label>
+              {/if}
               <label class="f-row">
                 <span>Material &amp; Finish</span>
                 <select class="c-select" value={form.material} onchange={(e) => patchItem(form.id, { material: e.currentTarget.value as CreatorMaterialPreset })}>

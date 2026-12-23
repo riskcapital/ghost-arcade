@@ -93,6 +93,7 @@
     const blink = setTimeout(() => { pastBlink = true; }, SHOW_AFTER_MS);
     let timer: ReturnType<typeof setTimeout>;
     let idle = 0;
+    let lastLiveSent = '';
     const observer = typeof IntersectionObserver === 'function' && frameEl
       ? new IntersectionObserver((entries) => { inView = entries.some((e) => e.isIntersecting); })
       : null;
@@ -103,20 +104,49 @@
       const current = revision;
       const value = scene;
       // Another private render (an agent's preview, a thumbnail) has the core's one preview: wait, then send again.
-      if (previewBusy()) sent = -1;
+      if (previewBusy()) {
+        sent = -1;
+        lastLiveSent = '';
+      }
       if (!paused && !hold && !previewBusy() && value && visible()) {
         try {
           const live = liveScene?.();
           const audio = liveAudio?.();
-          const reply = await request({ revision: current, ...(audio ? { audio } : {}), ...(live || sent !== current ? { scene: live ?? JSON.parse(value) } : {}) });
+          // Only attach the full scene JSON when the revision or live scene changed
+          // (avoids serializing & copying 15–50 KB across Electron IPC at 30 Hz while idle).
+          let scenePayload: unknown | undefined;
+          let pendingLiveKey: string | null = null;
+          if (live !== undefined) {
+            const key = JSON.stringify(live);
+            if (sent !== current || key !== lastLiveSent) {
+              scenePayload = live;
+              pendingLiveKey = key;
+            }
+          } else if (sent !== current) {
+            if (!value.trim().startsWith('{')) {
+              if (!closed) timer = setTimeout(poll, 180);
+              return;
+            }
+            scenePayload = JSON.parse(value);
+          }
+          const reply = await request({
+            revision: current,
+            ...(audio ? { audio } : {}),
+            ...(scenePayload !== undefined ? { scene: scenePayload } : {}),
+          });
           if (!closed && current === revision) {
             if (!reply || reply.restart) {
               sent = -1;
+              lastLiveSent = '';
               message = 'Waiting for the native renderer';
             } else {
-              if (reply.accepted) sent = current;
+              if (reply.accepted) {
+                sent = current;
+                if (pendingLiveKey !== null) lastLiveSent = pendingLiveKey;
+              }
               if (++idle > 65) {
                 sent = -1;
+                lastLiveSent = '';
                 idle = 0;
               }
               if (reply.revision === current) {

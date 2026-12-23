@@ -71,6 +71,17 @@ pub fn begin_frame() {
     });
 }
 
+/// Explicitly release every cached view and bind group on the calling thread.
+/// Safe to call right before a worker thread exits (outside the Windows DLL
+/// loader lock) so short-lived GPU threads do not leak their `ManuallyDrop` cache.
+pub fn clear_thread_cache() {
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.views.clear();
+        cache.bind_groups.clear();
+    });
+}
+
 /// A view of `texture` as `desc` describes it (its label aside).
 pub fn view(texture: &wgpu::Texture, desc: &wgpu::TextureViewDescriptor) -> wgpu::TextureView {
     let key = ViewKey {

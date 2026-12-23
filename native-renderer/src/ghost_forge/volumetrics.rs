@@ -156,7 +156,10 @@ fn inject(@builtin(global_invocation_id) id: vec3u) {
     if (density > 0.0) {
         let od = density * 0.45;
         for (var i = 0u; i < light_count(); i++) {
-            let l = normalize(lights[i].pos.xyz - p);
+            let l_vec = lights[i].pos.xyz - p;
+            let l_len2 = dot(l_vec, l_vec);
+            if (l_len2 < 1e-8) { continue; }
+            let l = l_vec * inverseSqrt(l_len2);
             let cos_t = dot(-l, dir) * -1.0;
             // Dual-lobe Mie multi-scattering: sharp forward beam halo + soft isotropic atmospheric bleed.
             let dual_hg = mix(
