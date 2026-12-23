@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { floraDef, floraParams } from './obsidianFlora';
 it('keeps the heart static under every petal rig', () => {
-  expect(floraDef.looks).toHaveLength(6 + 3) // its own six, plus Celadon, Chalk and Tidal Pool (forgeSurface.ts);
+  expect(floraDef.looks).toHaveLength(6 + 3 + 5) // six classic, three soft finishes, and five Visual v3 looks;
   for (const look of floraDef.looks!) {
     const stage = floraParams(look.params).forge;
     expect(stage.producers[0]).toMatchObject({ kind: 'matter', floraHeart: true, morphSpeed: 0 });

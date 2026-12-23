@@ -38,7 +38,7 @@ const COLOR_MODES = ['solid', 'gradient2', 'gradient3', 'palette4', 'rainbow', '
 const COLOR_MAPS = ['index', 'group', 'radial', 'y-axis', 'speed', 'depth-z', 'noise'] as const;
 
 /** The engine-wide picture controls the field uses. */
-const LENS_KEYS = new Set(['taa', 'renderScale', 'cinematic', 'grain', 'tone']);
+const LENS_KEYS = new Set(['taa', 'renderScale', 'giMode', 'giStrength', 'halation', 'starburst', 'denoise', 'artMedium', 'artStrength', 'cinematic', 'grain', 'tone']);
 
 export const particleFieldControls: ParamControl[] = [
   { kind: 'select', group: 'Mode', key: 'mode', label: 'Behavior', default: 'galaxy', options: [
@@ -212,7 +212,7 @@ export const particleFieldControls: ParamControl[] = [
   slider('Lens', 'streak', 'Lens streak', 0, 0.5, 0.04),
   slider('Lens', 'dispersion', 'Chromatic fringe', 0, 0.02, 0.002, 0.0005),
   slider('Lens', 'exposure', 'Exposure', 0.1, 4, 1),
-  ...apparitionControls.filter((c) => LENS_KEYS.has(c.key)).map((c) => ({ ...c, group: c.key === 'taa' || c.key === 'renderScale' ? 'Render' : 'Lens' })),
+  ...apparitionControls.filter((c) => LENS_KEYS.has(c.key)).map((c) => ({ ...c, group: c.key === 'taa' || c.key === 'renderScale' ? 'Render' : c.key === 'giMode' || c.key === 'giStrength' ? 'Light' : 'Lens' })),
 ];
 
 export const particleFieldDefaults = deriveDefaults(particleFieldControls);
@@ -315,6 +315,15 @@ export const PARTICLE_FIELD_LOOKS: GpuShaderLook[] = [
     materialReflection: 0.8, materialShininess: 140, materialSpecular: 1.2, connectEnabled: false, colorMode: 'gradient2', colorMap: 'radial', colorA: [240, 236, 230], colorB: [200, 170, 160],
     saturation: 0.6, room: 'studio-softbox', mist: 0.45, groundColor: [10, 10, 12], groundGloss: 0.9, haze: 0.15, lightStrength: 1, spotAngle: 26, rotateX: 32,
     cameraZ: 2.8, chase: 0.4, bloom: 0.08 } },
+  { id: 'v3-nrc-galaxy', label: 'Neural GI Galaxy', params: {
+    mode: 'galaxy', particleCount: 240000, baseSize: 0.005, topology: 'glow', galaxyArms: 4, galaxyRotateInner: 1.35, galaxyRotateOuter: 0.3, scatter: 0.06,
+    sparks: 0.12, sparkGlow: 6.5, colorMode: 'palette4', colorMap: 'radial', colorA: [255, 224, 178], colorB: [255, 96, 152], colorC: [90, 178, 255], colorD: [80, 245, 220],
+    room: 'void', haze: 0.22, groundEnabled: false, rotateX: 34, cameraZ: 2.35, bloom: 0.18, streak: 0.1,
+    giMode: 'nrc', giStrength: 1.0, halation: 0.42, starburst: 0.46, cinematic: true, grain: 0.14 } },
+  { id: 'v3-charcoal-swarm', label: 'Charcoal Sketch Swarm', params: {
+    mode: 'swarm', particleCount: 90000, baseSize: 0.008, topology: 'sphere', swarmCohesion: 0.85, swarmAlignment: 1.15, swarmRange: 1.25,
+    connectEnabled: true, linkedShare: 0.16, room: 'studio-softbox', haze: 0.18, cameraZ: 2.8, rotateX: 12,
+    artMedium: 'charcoal', artStrength: 0.88, denoise: 0.22 } },
 ];
 
 /** Gravity Wells' looks. */
@@ -344,6 +353,15 @@ export const GRAVITY_WELLS_LOOKS: GpuShaderLook[] = [
     gravityWells: 7, gravityStrength: 0.16, gravityOrbit: 0.35, gravityCoreSize: 0.07, topology: 'sphere', particleCount: 40000, baseSize: 0.008, materialReflection: 0.7,
     wellCores: 'glass', lensing: 1.7, coreGlow: 2.5, colorA: [120, 200, 255], colorB: [255, 255, 255], colorC: [255, 210, 160], colorD: [180, 140, 255], saturation: 0.8,
     connectEnabled: true, linkedShare: 0.2, partnerCount: 4, room: 'cathedral', haze: 0.3, mist: 0.5, groundGloss: 0.85, chase: 1, cameraZ: 3, rotateX: 16, bloom: 0.12 } },
+  { id: 'v3-halation-horizon', label: 'Halation Horizon · NRC', params: {
+    gravityWells: 2, gravityStrength: 0.24, gravityVortex: 1.25, gravityChaos: 0.42, gravityCoreSize: 0.15, particleCount: 220000, baseSize: 0.006,
+    wellCores: 'glass', lensing: 2.1, coreGlow: 4.5, coreColor: [255, 192, 118], colorMode: 'palette4', colorA: [255, 236, 196], colorB: [255, 118, 62], colorC: [176, 64, 210], colorD: [58, 178, 255],
+    connectEnabled: false, sparks: 0.1, sparkGlow: 6.5, chase: 2.2, haze: 0.24, room: 'void', groundEnabled: false, rotateX: 28, cameraZ: 2.2, bloom: 0.22, streak: 0.14,
+    giMode: 'nrc', giStrength: 1.0, halation: 0.46, starburst: 0.52, cinematic: true, grain: 0.14 } },
+  { id: 'v3-xray-singularity', label: 'X-Ray Singularity', params: {
+    gravityWells: 4, gravityStrength: 0.22, gravityVortex: 0.9, gravityCoreSize: 0.11, particleCount: 160000, baseSize: 0.007, topology: 'sphere',
+    wellCores: 'glass', lensing: 1.95, coreGlow: 3.2, connectEnabled: true, linkedShare: 0.25, room: 'studio-softbox', cameraZ: 2.7, rotateX: 18,
+    artMedium: 'xray', artStrength: 0.88, denoise: 0.22 } },
 ];
 
 const hsl = (h: number, s: number, l: number) => {

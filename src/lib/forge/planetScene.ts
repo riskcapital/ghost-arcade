@@ -17,7 +17,7 @@ export const PLANET_FAMILIES = ['earth', 'mars', 'jupiter', 'saturn', 'ember', '
 export type PlanetFamily = (typeof PLANET_FAMILIES)[number];
 
 /** The engine-wide picture controls a planet uses (no surfaces to finish or reflect). */
-const LENS_KEYS = new Set(['taa', 'renderScale', 'cinematic', 'grain', 'tone']);
+const LENS_KEYS = new Set(['taa', 'renderScale', 'giMode', 'giStrength', 'halation', 'starburst', 'denoise', 'artMedium', 'artStrength', 'cinematic', 'grain', 'tone']);
 
 export const planetControls: ParamControl[] = [
   { kind: 'select', group: 'Planet', key: 'planet', label: 'Planet', default: 'earth', options: [
@@ -120,6 +120,9 @@ export const PLANET_LOOKS: GpuShaderLook[] = [
   { id: 'ringworld', label: 'Ringworld', params: { planet: 'saturn', axialTilt: 26, cameraPitch: 14, cameraYaw: 18, cameraDistance: 6.4, fovDeg: 64, ringOuter: 2.6, moons: 1, moonDistance: 3.2, moonSize: 0.09, sunYaw: -120, sunPitch: 22, cloudCoverage: 0.25, streak: 0.12 } },
   { id: 'ember', label: 'Ember World', params: { planet: 'ember', emission: 0.9, cloudCoverage: 0.4, cloudColor: [90, 80, 78], atmosphereColor: [255, 180, 150], atmosphereGlow: 1.3, sunYaw: 140, sunPitch: 6, sunBrightness: 0.8, storms: 0.8, lightning: 1.4, bloom: 0.14, nebula: 0.7, nebulaColorA: [210, 60, 40], nebulaColorB: [250, 140, 60], cameraDistance: 3.6 } },
   { id: 'glacier', label: 'Ice Moon', params: { planet: 'glacier', cloudCoverage: 0.1, atmosphereHeight: 0.02, auroraStrength: 1.2, auroraColor: [80, 180, 255], rings: 'on', ringOpacity: 0.55, ringInner: 1.5, ringOuter: 2.1, ringColor: [180, 210, 255], sunYaw: -30, sunPitch: 25, axialTilt: 30, cameraPitch: 10, cameraDistance: 5.4, fovDeg: 60, nebulaColorA: [60, 90, 220], nebulaColorB: [120, 230, 255] } },
+  { id: 'v3-anamorphic-eclipse', label: 'Anamorphic Eclipse · Halation', params: { planet: 'earth', sunYaw: 176, sunPitch: 3, sunBrightness: 2.4, atmosphereGlow: 2.4, atmosphereHeight: 0.085, cityLights: 1.8, cameraDistance: 4.5, bloom: 0.16, streak: 0.22, nebula: 0.85, milkyWay: 1.45, halation: 0.48, starburst: 0.52, cinematic: true, grain: 0.16, tone: 'punchy' } },
+  { id: 'v3-woodblock-cosmos', label: 'Woodblock Cosmos', params: { planet: 'saturn', axialTilt: 24, rings: 'on', ringOuter: 2.55, cameraDistance: 6.2, fovDeg: 62, sunYaw: -115, sunPitch: 20, cloudCoverage: 0.28, artMedium: 'woodblock', artStrength: 0.88, denoise: 0.2 } },
+  { id: 'v3-thermal-exoplanet', label: 'Thermal Exoplanet', params: { planet: 'ember', emission: 1.05, storms: 1.1, lightning: 1.6, atmosphereGlow: 1.6, cameraDistance: 3.8, bloom: 0.18, artMedium: 'thermal', artStrength: 0.86, halation: 0.34 } },
 ];
 
 const linear = (rgb: unknown, fallback: number[]): number[] =>

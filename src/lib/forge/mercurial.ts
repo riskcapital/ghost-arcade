@@ -159,6 +159,26 @@ export const mercurialLooks: GpuShaderLook[] = [
     label: 'Paused Flight · Living Tide',
     params: { ...live, world: 'ocean', nodes: 0, hue: 0, electric: 0.45, spectrum: 0.55, turbulence: 0.35, species: 'bloom', travelSpeed: 0, lifeSpeed: 1.2, flightMode: 'recall', recallSlot: '0', wakeStrength: 1.6, filament: 1.55, smokeEnabled: true, smokeDensity: 0.21, thickness: 1.6 },
   },
+  {
+    id: 'mercurial-v3-silk-reef',
+    label: 'Ray-Wave Silk Reef · GI',
+    params: { ...live, world: 'ocean', hue: 24, species: 'bloom', seed: 1103, mirrors: 68, medusae: 36, crystals: 28, nodes: 512, reach: 1.65, fusion: 0.92, water: 1.15, turbulence: 0.64, spectrum: 0.85, electric: 1.45, filament: 1.32, rays: 64, finish: 'cloth-silk', finishAmount: 0.86, caustics: 'full', causticStrength: 1.55, giMode: 'nrc', giStrength: 0.95, halation: 0.34, starburst: 0.28, cinematic: true, grain: 0.12 },
+  },
+  {
+    id: 'mercurial-v3-holo-abyss',
+    label: 'Holographic Abyss · HRC',
+    params: { ...live, world: 'space', hue: 212, species: 'crown', seed: 1742, mirrors: 86, medusae: 24, crystals: 44, nodes: 896, reach: 1.75, fusion: 0.96, turbulence: 0.78, spectrum: 0.92, electric: 1.6, rays: 0, fog: 0.003, finish: 'holographic-foil', finishAmount: 0.9, giMode: 'hrc', giStrength: 1.0, starburst: 0.5, halation: 0.32, cinematic: true, grain: 0.1 },
+  },
+  {
+    id: 'mercurial-v3-kintsugi-leviathan',
+    label: 'Kintsugi Leviathan',
+    params: { ...live, world: 'ocean', hue: 342, species: 'ribbonfish', seed: 808, garden: true, plants: 48, plantGlow: 1.55, mirrors: 96, medusae: 28, crystals: 32, nodes: 320, reach: 1.55, fusion: 0.94, water: 0.9, rays: 48, finish: 'kintsugi-gold', finishAmount: 0.88, caustics: 'auto', causticStrength: 1.45, giMode: 'nrc', giStrength: 0.9, halation: 0.38, starburst: 0.34, cinematic: true, grain: 0.14 },
+  },
+  {
+    id: 'mercurial-v3-ukiyoe-wave',
+    label: 'Ukiyo-e Deep Drift',
+    params: { ...live, world: 'ocean', hue: 196, species: 'ribbonfish', seed: 519, mirrors: 78, medusae: 32, crystals: 22, nodes: 256, reach: 1.48, fusion: 0.9, water: 1.25, rays: 40, filament: 1.25, artMedium: 'woodblock', artStrength: 0.88, denoise: 0.2 },
+  },
 ];
 
 export const mercurialDef: GpuShaderDef = {

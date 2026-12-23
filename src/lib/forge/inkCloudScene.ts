@@ -27,7 +27,7 @@ const color = (group: string, key: string, label: string, value: number[], extra
   ({ kind: 'color', group, key, label, default: value, ...extra }) as ParamControl;
 
 /** The engine-wide picture controls the ink uses. */
-const LENS_KEYS = new Set(['taa', 'renderScale', 'cinematic', 'grain', 'tone']);
+const LENS_KEYS = new Set(['taa', 'renderScale', 'giMode', 'giStrength', 'halation', 'starburst', 'denoise', 'artMedium', 'artStrength', 'cinematic', 'grain', 'tone']);
 
 /** Old keys keep their kind, range and default; only the label and group move to the Specter's panel. */
 const OLD = new Map(inkCloudParamSchema.map((c) => [c.key, c]));
@@ -125,7 +125,7 @@ export const inkCloudControls: ParamControl[] = [
   slider('Lens', 'streak', 'Lens streak', 0, 0.5, 0.03),
   slider('Lens', 'dispersion', 'Chromatic fringe', 0, 0.02, 0.002, 0.0005),
   slider('Lens', 'exposure', 'Exposure', 0.1, 4, 1),
-  ...apparitionControls.filter((c) => LENS_KEYS.has(c.key)).map((c) => ({ ...c, group: c.key === 'taa' || c.key === 'renderScale' ? 'Render' : 'Lens' })),
+  ...apparitionControls.filter((c) => LENS_KEYS.has(c.key)).map((c) => ({ ...c, group: c.key === 'taa' || c.key === 'renderScale' ? 'Render' : c.key === 'giMode' || c.key === 'giStrength' ? 'Light' : 'Lens' })),
 ];
 
 export const inkCloudDefaults = deriveDefaults(inkCloudControls);
@@ -169,6 +169,16 @@ export const INK_CLOUD_LOOKS: GpuShaderLook[] = [
     sizeStart: 0.012, sizeEnd: 0.1, alphaScale: 0.55, buoyancy: -0.3, damping: 0.7, curl1Strength: 0.3, curl1Scale: 2.2, curl2Strength: 0.22, groundHeight: -1,
     colorFadeAmount: 0.6, fadeColor: [10, 60, 30], glow: 1.4, selfShadow: 0.6, haze: 0.12, hazeColor: [170, 255, 190], mist: 0.6, room: 'void',
     lightColor: [210, 255, 200], groundColor: [8, 14, 10], groundGloss: 0.8, rotateX: 12, bloom: 0.2 } },
+  { id: 'v3-sumi-brush-3d', label: 'Sumi-e Brush Wash 3D', params: {
+    emitterCount: 2, spread: 0.26, spawnY: 0.65, emitterColor1: [28, 24, 34], emitterColor2: [186, 46, 42], particleCount: 160000, avgLifetime: 5,
+    sizeStart: 0.01, sizeEnd: 0.085, alphaScale: 0.65, buoyancy: -0.14, damping: 0.78, curl1Strength: 0.42, curl1Scale: 1.6, curl2Strength: 0.24,
+    selfShadow: 0.72, bgColor: [236, 232, 224], bgOpacity: 1, room: 'studio-softbox', groundEnabled: false,
+    artMedium: 'sumi-e', artStrength: 0.9, denoise: 0.2 } },
+  { id: 'v3-nrc-nebula-ink', label: 'Glowing Nebula · NRC', params: {
+    emitterCount: 3, spread: 0.48, spawnY: -0.6, emitterColor1: [64, 178, 255], emitterColor2: [255, 68, 176], emitterColor3: [255, 198, 72],
+    particleCount: 180000, avgLifetime: 4.8, sizeStart: 0.01, sizeEnd: 0.075, alphaScale: 0.48, buoyancy: 0.24, damping: 0.65, curl1Strength: 0.44, curl2Strength: 0.26,
+    glow: 1.85, selfShadow: 0.48, haze: 0.14, hazeColor: [188, 198, 255], room: 'neon-corridor', bgColor: [4, 5, 14], bloom: 0.24, streak: 0.08,
+    giMode: 'nrc', giStrength: 1.05, halation: 0.4, starburst: 0.36, cinematic: true, grain: 0.12 } },
 ];
 
 const hsl = (h: number, s: number, l: number) => {

@@ -28,7 +28,7 @@ const color = (group: string, key: string, label: string, value: number[], extra
   ({ kind: 'color', group, key, label, default: value, ...extra }) as ParamControl;
 
 /** The engine-wide picture controls the tunnel uses. */
-const LENS_KEYS = new Set(['taa', 'renderScale', 'cinematic', 'grain', 'tone']);
+const LENS_KEYS = new Set(['taa', 'renderScale', 'giMode', 'giStrength', 'halation', 'starburst', 'denoise', 'artMedium', 'artStrength', 'cinematic', 'grain', 'tone']);
 
 /** Old keys keep their kind, range and default; only the label, group and visibility move to the Specter's panel. */
 const OLD = new Map(flythroughParamSchema.map((c) => [c.key, c]));
@@ -116,7 +116,7 @@ export const flythroughControls: ParamControl[] = [
   slider('Lens', 'streak', 'Lens streak', 0, 0.5, 0.05),
   slider('Lens', 'dispersion', 'Chromatic fringe', 0, 0.02, 0.002, 0.0005),
   slider('Lens', 'exposure', 'Exposure', 0.1, 4, 1),
-  ...apparitionControls.filter((c) => LENS_KEYS.has(c.key)).map((c) => ({ ...c, group: c.key === 'taa' || c.key === 'renderScale' ? 'Render' : 'Lens' })),
+  ...apparitionControls.filter((c) => LENS_KEYS.has(c.key)).map((c) => ({ ...c, group: c.key === 'taa' || c.key === 'renderScale' ? 'Render' : c.key === 'giMode' || c.key === 'giStrength' ? 'Light' : 'Lens' })),
 ];
 
 export const flythroughDefaults = deriveDefaults(flythroughControls);
@@ -151,6 +151,14 @@ export const FLYTHROUGH_LOOKS: GpuShaderLook[] = [
     topology: 'points', baseSize: 0.008, grainShading: 'lit', lightX: 0.3, lightY: 0.9, lightZ: 0.6, lightIntensity: 1.3, lightAmbient: 0.35,
     grainSpecular: 1, flySpeed: 0.15, tunnelDepth: 2.8, slabCount: 3, flowStrength: 0.1, anchorPull: 2.2, depthStrength: 1, glow: 0.1,
     haze: 0.15, hazeColor: [210, 230, 255], fog: 0.2, aperture: 0.4, focusDistance: 1.6, room: 'studio-softbox', bloom: 0.08, streak: 0 } },
+  { id: 'v3-signal-ink-canyon', label: 'Signal Ink Canyon', params: {
+    topology: 'strokes', strokeLength: 0.18, strokeWidth: 0.005, flySpeed: 1.2, tunnelDepth: 1.8, slabCount: 5, flowStrength: 0.42, flowScale: 2.2,
+    anchorPull: 1.3, glow: 0.9, haze: 0.3, fog: 0.22, bloom: 0.14, artMedium: 'signal-ink', artStrength: 0.9, denoise: 0.2 } },
+  { id: 'v3-nrc-neon-tunnel', label: 'NRC Neon Tunnel', params: {
+    topology: 'strokes', strokeLength: 0.28, strokeWidth: 0.004, flySpeed: 1.8, tunnelDepth: 1.5, slabCount: 6, flowStrength: 0.62, flowScale: 3.4,
+    anchorPull: 1.0, glow: 2.1, haze: 0.42, hazeColor: [255, 96, 212], fog: 0.3, lightColor: [110, 224, 255], rim: 1.6, rimColor: [255, 68, 186],
+    room: 'neon-corridor', bloom: 0.26, streak: 0.18, dispersion: 0.006, bgColor: [4, 2, 10],
+    giMode: 'nrc', giStrength: 1.05, halation: 0.42, starburst: 0.48, cinematic: true, grain: 0.14 } },
 ];
 
 /** A random flight: a look's light and haze with a fresh speed, grain and flow. */

@@ -27,7 +27,7 @@ export const NODE_GEOMETRIES = ['sphere', 'cube', 'rounded', 'octahedron', 'caps
 export const NODE_LAYOUTS = ['cluster', 'orbital', 'column', 'cavern', 'lattice'] as const;
 
 /** The engine-wide picture controls the field uses. */
-const LENS_KEYS = new Set(['taa', 'renderScale', 'cinematic', 'grain', 'tone']);
+const LENS_KEYS = new Set(['taa', 'renderScale', 'giMode', 'giStrength', 'halation', 'starburst', 'denoise', 'artMedium', 'artStrength', 'cinematic', 'grain', 'tone']);
 
 export const volumetricNodesControls: ParamControl[] = [
   { kind: 'select', group: 'Nodes', key: 'geometry', label: 'Shape', default: 'sphere', options: [
@@ -175,7 +175,7 @@ export const volumetricNodesControls: ParamControl[] = [
   slider('Lens', 'bloom', 'Bloom', 0, 0.5, 0.09),
   slider('Lens', 'streak', 'Lens streak', 0, 0.5, 0.04),
   slider('Lens', 'dispersion', 'Chromatic fringe', 0, 0.02, 0.002, 0.0005),
-  ...apparitionControls.filter((c) => LENS_KEYS.has(c.key)).map((c) => ({ ...c, group: c.key === 'taa' || c.key === 'renderScale' ? 'Render' : 'Lens' })),
+  ...apparitionControls.filter((c) => LENS_KEYS.has(c.key)).map((c) => ({ ...c, group: c.key === 'taa' || c.key === 'renderScale' ? 'Render' : c.key === 'giMode' || c.key === 'giStrength' ? 'Light' : 'Lens' })),
 ];
 
 export const volumetricNodesDefaults = deriveDefaults(volumetricNodesControls);
@@ -217,6 +217,18 @@ export const VOLUMETRIC_NODES_LOOKS: GpuShaderLook[] = [
     connectMode: 'cylinder', edgeColorMode: 'own', edgeColor: [255, 250, 240], edgeThickness: 0.004, filamentGlow: 4, chase: 1.6, room: 'studio-softbox',
     mediumDensity: 0.3, mist: 0.5, fogColor: [3, 3, 5], groundColor: [6, 6, 8], groundRoughness: 0.05, reflection: 1.4, lightColor: [255, 250, 245], spotAngle: 30,
     lightStrength: 6, rim: 1.6, rimColor: [255, 255, 255], exposure: 1.15, bloom: 0.1 } },
+  { id: 'v3-nrc-neon-web', label: 'Multi-Bounce Neon · NRC', params: {
+    layout: 'orbital', sphereCount: 420, radiusScale: 0.042, glassShare: 0.35, chromeShare: 0.25, lanternShare: 0.32, lanternGlow: 5.2,
+    colorA: [70, 235, 255], colorB: [255, 65, 175], colorC: [255, 210, 82], colorD: [140, 110, 255], connectMode: 'cylinder', connectDistance: 0.42, maxLinks: 5,
+    filamentGlow: 2.8, chase: 1.8, room: 'neon-corridor', mediumDensity: 0.65, bloom: 0.16, streak: 0.12,
+    giMode: 'nrc', giStrength: 1.1, halation: 0.38, starburst: 0.44, cinematic: true, grain: 0.12 } },
+  { id: 'v3-signal-ink-lattice', label: 'Signal Ink Lattice', params: {
+    layout: 'lattice', geometry: 'rounded', sphereCount: 216, radiusScale: 0.055, glassShare: 0.4, chromeShare: 0.35, connectMode: 'line', connectDistance: 0.44, maxLinks: 6,
+    room: 'studio-softbox', cameraZ: 3.8, rotateX: 18, rotateY: 28, artMedium: 'signal-ink', artStrength: 0.9, denoise: 0.2 } },
+  { id: 'v3-diamond-bokeh', label: 'Diamond Bokeh · HRC', params: {
+    layout: 'cluster', sphereCount: 280, radiusScale: 0.06, glassShare: 0.65, chromeShare: 0.25, lanternShare: 0.12, lanternGlow: 5.5, glassFilm: 0.85,
+    room: 'cathedral', mediumDensity: 0.45, mist: 0.4, focus: 0.62, bloom: 0.14, streak: 0.1,
+    giMode: 'hrc', giStrength: 0.95, starburst: 0.56, halation: 0.32, cinematic: true, grain: 0.12 } },
 ];
 
 /** A fresh random field: a look's light and room, then its own shape, materials and palette. */

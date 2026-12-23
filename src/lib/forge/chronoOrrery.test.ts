@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { orreryDef, orreryParams } from './chronoOrrery';
-it('keeps the optical stage across six finishes', () => {
-  expect(orreryDef.looks).toHaveLength(6);
+it('keeps the optical stage across classic and Visual v3 finishes', () => {
+  expect(orreryDef.looks).toHaveLength(6 + 5);
   for (const look of orreryDef.looks!) {
     const stage = orreryParams(look.params).forge;
     expect(stage.producers[0]).toMatchObject({ kind: 'matter', morphSpeed: 0 });

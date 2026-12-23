@@ -21,7 +21,7 @@ function slider(group: string, key: string, label: string, min: number, max: num
 const color = (group: string, key: string, label: string, value: number[], extra: Partial<ParamControl> = {}): ParamControl =>
   ({ kind: 'color', group, key, label, default: value, ...extra }) as ParamControl;
 
-const LENS_KEYS = new Set(['taa', 'renderScale', 'cinematic', 'grain', 'tone']);
+const LENS_KEYS = new Set(['taa', 'renderScale', 'giMode', 'giStrength', 'halation', 'starburst', 'denoise', 'artMedium', 'artStrength', 'cinematic', 'grain', 'tone']);
 
 const OLD = new Map(smoke3DParamSchema.map((c) => [c.key, c]));
 function old(key: string, group: string, label: string, extra: Partial<ParamControl> = {}): ParamControl {
@@ -109,7 +109,7 @@ export const smoke3dControls: ParamControl[] = [
   slider('Lens', 'streak', 'Lens streak', 0, 0.5, 0.03),
   slider('Lens', 'dispersion', 'Chromatic fringe', 0, 0.02, 0.002, 0.0005),
   slider('Lens', 'exposure', 'Exposure', 0.1, 4, 1),
-  ...apparitionControls.filter((c) => LENS_KEYS.has(c.key)).map((c) => ({ ...c, group: c.key === 'taa' || c.key === 'renderScale' ? 'Render' : 'Lens' })),
+  ...apparitionControls.filter((c) => LENS_KEYS.has(c.key)).map((c) => ({ ...c, group: c.key === 'taa' || c.key === 'renderScale' ? 'Render' : c.key === 'giMode' || c.key === 'giStrength' ? 'Light' : 'Lens' })),
 ];
 
 export const smoke3dDefaults = deriveDefaults(smoke3dControls);
@@ -139,6 +139,15 @@ export const SMOKE_3D_LOOKS: GpuShaderLook[] = [
     emitterCount: 6, spread: 0.65, spawnY: -0.3, emitterColor1: [255, 70, 70], emitterColor2: [255, 200, 60], emitterColor3: [80, 255, 120], emitterColor4: [60, 190, 255],
     emitterColor5: [140, 90, 255], emitterColor6: [255, 90, 220], splatVelocityMag: 0.5, splatRadius: 0.08, turbStrength: 0.7, density: 3, emission: 1.6, scatter: 1,
     rotateX: 24, autoRotateY: 8, haze: 0.12, bloom: 0.22 } },
+  { id: 'v3-halation-plume', label: 'Cinema Halation Plume', params: {
+    emitterCount: 3, spread: 0.42, spawnY: -0.82, emitterColor1: [255, 132, 58], emitterColor2: [255, 62, 132], emitterColor3: [92, 196, 255],
+    splatVelocityMag: 1.25, lift: 1.2, turbStrength: 1.35, turbScale: 3.2, density: 3.2, emission: 4.2, scatter: 1.8, lightColor: [255, 212, 174],
+    rimColor: [110, 210, 255], rim: 1.4, haze: 0.16, fogColor: [5, 4, 10], bloom: 0.26, streak: 0.1,
+    giMode: 'nrc', giStrength: 1.0, halation: 0.48, starburst: 0.34, cinematic: true, grain: 0.16 } },
+  { id: 'v3-thermal-plume', label: 'Thermal Plume Scan', params: {
+    emitterCount: 2, spread: 0.32, spawnY: -0.8, emitterColor1: [255, 180, 70], emitterColor2: [255, 76, 48],
+    splatVelocityMag: 1.3, lift: 1.4, turbStrength: 1.15, density: 3.4, emission: 3.5, scatter: 1.6, fogColor: [4, 4, 8], bloom: 0.18,
+    artMedium: 'thermal', artStrength: 0.88, denoise: 0.2 } },
 ];
 
 const hsl = (h: number, s: number, l: number) => {

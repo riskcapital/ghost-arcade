@@ -48,8 +48,8 @@ import { wildMixGraph } from './studio/wildMix';
 import { prng } from './studio/random';
 
 describe('Optical Lens Specter (forge-lens)', () => {
-  it('builds valid scenes across all 7 optical lens looks and stacks multiple independent lenses in Stage', () => {
-    expect(opticalLensDef.looks?.length).toBe(7);
+  it('builds valid scenes across all optical lens looks and stacks multiple independent lenses in Stage', () => {
+    expect(opticalLensDef.looks?.length).toBe(9);
     expect(opticalLensDef.exactLoop).toBe(true);
     for (const look of opticalLensDef.looks!) {
       const out = opticalLensParams(look.params).forge;

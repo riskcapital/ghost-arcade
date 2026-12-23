@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { tectonicDef, tectonicParams } from './fractureEngine';
-it('loads twelve fracture looks with the glass and shadowed core', () => {
-  expect(tectonicDef.looks).toHaveLength(12 + 4) // its own twelve, plus the four soft finishes (forgeSurface.ts);
+it('loads fracture looks with the glass and shadowed core', () => {
+  expect(tectonicDef.looks).toHaveLength(12 + 4 + 5) // twelve classic, four soft finishes, and five Visual v3 looks;
   for (const look of tectonicDef.looks!) {
     const stage = tectonicParams(look.params).forge;
     expect(stage.producers[0]).toMatchObject({
