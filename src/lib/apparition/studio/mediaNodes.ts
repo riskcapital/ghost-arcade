@@ -115,11 +115,14 @@ export const MEDIA_NODES: NodeDef[] = [
     ],
     media: (c) => {
       const kind = String(c.v('kind')) as MediaKind;
-      const toLin = (raw: unknown): [number, number, number] | undefined => {
-        if (!Array.isArray(raw) || raw.length < 3) return undefined;
-        return raw.slice(0, 3).map((x) => Math.round(Math.pow(Math.max(0, Math.min(255, Number(x) || 0)) / 255, 2.2) * 1e4) / 1e4) as [number, number, number];
+      const optNum = (key: string, def: number) => {
+        const val = c.m(key);
+        return typeof val !== 'number' || val !== def ? { [key]: val } : {};
       };
-      const linCol = toLin(c.v('color'));
+      const optPosNum = (key: string) => {
+        const val = c.m(key);
+        return typeof val !== 'number' || val > 0 ? { [key]: val } : {};
+      };
       const sFx = String(c.v('splatFx') ?? 'none');
       const mDef = String(c.v('modelDeform') ?? 'none');
       const mLook = String(c.v('modelLook') ?? 'source');
@@ -134,58 +137,58 @@ export const MEDIA_NODES: NodeDef[] = [
           ...(String(c.v('material') || 'chrome') !== 'chrome' ? { material: String(c.v('material')) } : {}),
           ...(String(c.v('bevelMaterial') || '') ? { bevelMaterial: String(c.v('bevelMaterial')) } : {}),
           ...(String(c.v('sideMaterial') || '') ? { sideMaterial: String(c.v('sideMaterial')) } : {}),
-          ...(linCol ? { color: linCol } : {}),
-          ...(Number(c.v('glow') ?? 1) !== 1 ? { glow: Number(c.v('glow')) } : {}),
-          ...(Number(c.v('bevel') ?? 0.2) !== 0.2 ? { bevel: Number(c.v('bevel')) } : {}),
-          ...(Number(c.v('music') ?? 0.35) !== 0.35 ? { music: Number(c.v('music')) } : {}),
+          color: c.mc('color'),
+          ...optNum('glow', 1),
+          ...optNum('bevel', 0.2),
+          ...optNum('music', 0.35),
         } : {}),
         ...(kind === 'model' ? {
           ...(mDef && mDef !== 'none' ? {
             modelDeform: mDef,
-            modelDeformIntensity: Number(c.v('modelDeformIntensity') ?? 0.5),
-            modelDeformSpeed: Number(c.v('modelDeformSpeed') ?? 1.0),
-            modelDeformScale: Number(c.v('modelDeformScale') ?? 2.0),
-            modelDeformSpread: Number(c.v('modelDeformSpread') ?? 1.0),
+            modelDeformIntensity: c.m('modelDeformIntensity'),
+            modelDeformSpeed: c.m('modelDeformSpeed'),
+            modelDeformScale: c.m('modelDeformScale'),
+            modelDeformSpread: c.m('modelDeformSpread'),
             modelDeformAxis: String(c.v('modelDeformAxis') || 'all'),
           } : {}),
           ...(mLook && mLook !== 'source' ? { modelLook: mLook } : {}),
           ...(mFinish && mFinish !== 'own' ? { modelFinish: mFinish } : {}),
-          ...(toLin(c.v('modelColor')) ? { modelColor: toLin(c.v('modelColor')) } : {}),
-          ...(toLin(c.v('modelRimColor')) ? { modelRimColor: toLin(c.v('modelRimColor')) } : {}),
-          ...(toLin(c.v('modelAuxColor')) ? { modelAuxColor: toLin(c.v('modelAuxColor')) } : {}),
-          ...(Number(c.v('modelRoughness') ?? 0.45) !== 0.45 ? { modelRoughness: Number(c.v('modelRoughness')) } : {}),
-          ...(Number(c.v('modelMetallic') ?? 0) !== 0 ? { modelMetallic: Number(c.v('modelMetallic')) } : {}),
-          ...(Number(c.v('modelGlow') ?? 0) > 0 ? { modelGlow: Number(c.v('modelGlow')) } : {}),
-          ...(Number(c.v('modelParamA') ?? 1.5) !== 1.5 ? { modelParamA: Number(c.v('modelParamA')) } : {}),
-          ...(Number(c.v('modelParamB') ?? 1.0) !== 1.0 ? { modelParamB: Number(c.v('modelParamB')) } : {}),
-          ...(Number(c.v('modelGlitch') ?? 0) > 0 ? { modelGlitch: Number(c.v('modelGlitch')) } : {}),
-          ...(Number(c.v('pitch') ?? 0) !== 0 ? { pitch: Number(c.v('pitch')) } : {}),
-          ...(Number(c.v('roll') ?? 0) !== 0 ? { roll: Number(c.v('roll')) } : {}),
+          modelColor: c.mc('modelColor'),
+          modelRimColor: c.mc('modelRimColor'),
+          modelAuxColor: c.mc('modelAuxColor'),
+          ...optNum('modelRoughness', 0.45),
+          ...optNum('modelMetallic', 0),
+          ...optPosNum('modelGlow'),
+          ...optNum('modelParamA', 1.5),
+          ...optNum('modelParamB', 1.0),
+          ...optPosNum('modelGlitch'),
+          ...optNum('pitch', 0),
+          ...optNum('roll', 0),
         } : {}),
         ...(kind === 'splat' ? {
           ...(sFx && sFx !== 'none' ? {
             splatFx: sFx,
             splatFxDrive: String(c.v('splatFxDrive') || 'lfo'),
-            splatFxAmount: Number(c.v('splatFxAmount') ?? 0.65),
-            splatFxRate: Number(c.v('splatFxRate') ?? 0.45),
-            splatFxShape: Number(c.v('splatFxShape') ?? 0),
+            splatFxAmount: c.m('splatFxAmount'),
+            splatFxRate: c.m('splatFxRate'),
+            splatFxShape: c.m('splatFxShape'),
           } : {}),
           ...(String(c.v('splatStyle') || 'splats') !== 'splats' ? { splatStyle: String(c.v('splatStyle')) } : {}),
-          ...(Number(c.v('splatPointScale') ?? 1) !== 1 ? { splatPointScale: Number(c.v('splatPointScale')) } : {}),
-          ...(Number(c.v('splatFlow') ?? 0) > 0 ? { splatFlow: Number(c.v('splatFlow')) } : {}),
-          ...(Number(c.v('splatCurl') ?? 0.004) !== 0.004 ? { splatCurl: Number(c.v('splatCurl')) } : {}),
-          ...(Number(c.v('splatCurlScale') ?? 2.5) !== 2.5 ? { splatCurlScale: Number(c.v('splatCurlScale')) } : {}),
-          ...(Number(c.v('splatShardSize') ?? 0.07) !== 0.07 ? { splatShardSize: Number(c.v('splatShardSize')) } : {}),
-          ...(Number(c.v('splatShardSpin') ?? 2.4) !== 2.4 ? { splatShardSpin: Number(c.v('splatShardSpin')) } : {}),
-          ...(Number(c.v('splatRelight') ?? 1) !== 1 ? { splatRelight: Number(c.v('splatRelight')) } : {}),
-          ...(Number(c.v('splatRoughness') ?? 0.45) !== 0.45 ? { splatRoughness: Number(c.v('splatRoughness')) } : {}),
-          ...(Number(c.v('splatSpecular') ?? 0.5) !== 0.5 ? { splatSpecular: Number(c.v('splatSpecular')) } : {}),
-          ...(Number(c.v('splatBakedGain') ?? 1) !== 1 ? { splatBakedGain: Number(c.v('splatBakedGain')) } : {}),
-          ...(Number(c.v('splatSubsurface') ?? 0.25) !== 0.25 ? { splatSubsurface: Number(c.v('splatSubsurface')) } : {}),
-          ...(Number(c.v('splatCoreAlpha') ?? 0.5) !== 0.5 ? { splatCoreAlpha: Number(c.v('splatCoreAlpha')) } : {}),
+          ...optNum('splatPointScale', 1),
+          ...optPosNum('splatFlow'),
+          ...optNum('splatCurl', 0.004),
+          ...optNum('splatCurlScale', 2.5),
+          ...optNum('splatShardSize', 0.07),
+          ...optNum('splatShardSpin', 2.4),
+          ...optNum('splatRelight', 1),
+          ...optNum('splatRoughness', 0.45),
+          ...optNum('splatSpecular', 0.5),
+          ...optNum('splatBakedGain', 1),
+          ...optNum('splatSubsurface', 0.25),
+          ...optNum('splatCoreAlpha', 0.5),
         } : {}),
         position: [c.m('x'), c.m('y'), c.m('z')] as [number | string, number | string, number | string],
-        scale: c.m('scale'), turn: c.m('turn'), spin: c.m('spin'), depth: Number(c.v('depth')),
+        scale: c.m('scale'), turn: c.m('turn'), spin: c.m('spin'), depth: c.m('depth'),
       };
     },
     shape: () => ({ kind: 'blocks', maxStrips: SHAPE_POINTS, steps: 1, lanes: 1 }),

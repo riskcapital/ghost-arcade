@@ -1106,7 +1106,17 @@ function normalizeStage(
         bad(`stage.media[${i}]: kind must be model, splat, svg or text`);
         return [];
       }
-      for (const k of ['scale', 'turn', 'spin', 'depth']) refOk(`stage.media[${i}].${k}`, m[k], isNum);
+      for (const k of [
+        'scale', 'turn', 'spin', 'depth', 'glow', 'bevel', 'music', 'pitch', 'roll',
+        'splatFxAmount', 'splatFxRate', 'splatFxShape', 'splatPointScale', 'splatFlow',
+        'splatCurl', 'splatCurlScale', 'splatShardSize', 'splatShardSpin', 'splatRelight',
+        'splatRoughness', 'splatSpecular', 'splatBakedGain', 'splatSubsurface', 'splatCoreAlpha',
+        'modelDeformIntensity', 'modelDeformSpeed', 'modelDeformScale', 'modelDeformSpread',
+        'modelRoughness', 'modelMetallic', 'modelGlow', 'modelParamA', 'modelParamB', 'modelGlitch',
+      ]) refOk(`stage.media[${i}].${k}`, m[k], isNum);
+      for (const ck of ['color', 'modelColor', 'modelRimColor', 'modelAuxColor']) refOk(`stage.media[${i}].${ck}`, m[ck], isVec3);
+      const isRefNum = (v: unknown) => isNum(v) || (typeof v === 'string' && v.startsWith('$')) || isSigRef(v);
+      const isRefCol = (v: unknown) => isVec3(v) || (typeof v === 'string' && v.startsWith('$')) || isSigRef(v);
       const pos = Array.isArray(m.position) && m.position.length === 3 ? m.position : [0, 0.9, 0];
       pos.forEach((v: unknown, k: number) => refOk(`stage.media[${i}].position[${k}]`, v, isNum));
       return [{
@@ -1117,47 +1127,47 @@ function normalizeStage(
         ...(typeof m.material === 'string' ? { material: m.material.slice(0, 32) } : {}),
         ...(typeof m.bevelMaterial === 'string' ? { bevelMaterial: m.bevelMaterial.slice(0, 32) } : {}),
         ...(typeof m.sideMaterial === 'string' ? { sideMaterial: m.sideMaterial.slice(0, 32) } : {}),
-        ...(isVec3(m.color) ? { color: m.color } : {}),
-        ...(isNum(m.glow) ? { glow: m.glow } : {}),
-        ...(isNum(m.bevel) ? { bevel: m.bevel } : {}),
-        ...(isNum(m.music) ? { music: m.music } : {}),
+        ...(isRefCol(m.color) ? { color: m.color } : {}),
+        ...(isRefNum(m.glow) ? { glow: m.glow } : {}),
+        ...(isRefNum(m.bevel) ? { bevel: m.bevel } : {}),
+        ...(isRefNum(m.music) ? { music: m.music } : {}),
         ...(typeof m.splatFx === 'string' ? { splatFx: m.splatFx.slice(0, 24) } : {}),
         ...(typeof m.splatFxDrive === 'string' ? { splatFxDrive: m.splatFxDrive.slice(0, 16) } : {}),
-        ...(isNum(m.splatFxAmount) ? { splatFxAmount: m.splatFxAmount } : {}),
-        ...(isNum(m.splatFxRate) ? { splatFxRate: m.splatFxRate } : {}),
-        ...(isNum(m.splatFxShape) ? { splatFxShape: m.splatFxShape } : {}),
+        ...(isRefNum(m.splatFxAmount) ? { splatFxAmount: m.splatFxAmount } : {}),
+        ...(isRefNum(m.splatFxRate) ? { splatFxRate: m.splatFxRate } : {}),
+        ...(isRefNum(m.splatFxShape) ? { splatFxShape: m.splatFxShape } : {}),
         ...(typeof m.splatStyle === 'string' ? { splatStyle: m.splatStyle.slice(0, 24) } : {}),
-        ...(isNum(m.splatPointScale) ? { splatPointScale: m.splatPointScale } : {}),
-        ...(isNum(m.splatFlow) ? { splatFlow: m.splatFlow } : {}),
-        ...(isNum(m.splatCurl) ? { splatCurl: m.splatCurl } : {}),
-        ...(isNum(m.splatCurlScale) ? { splatCurlScale: m.splatCurlScale } : {}),
-        ...(isNum(m.splatShardSize) ? { splatShardSize: m.splatShardSize } : {}),
-        ...(isNum(m.splatShardSpin) ? { splatShardSpin: m.splatShardSpin } : {}),
-        ...(isNum(m.splatRelight) ? { splatRelight: m.splatRelight } : {}),
-        ...(isNum(m.splatRoughness) ? { splatRoughness: m.splatRoughness } : {}),
-        ...(isNum(m.splatSpecular) ? { splatSpecular: m.splatSpecular } : {}),
-        ...(isNum(m.splatBakedGain) ? { splatBakedGain: m.splatBakedGain } : {}),
-        ...(isNum(m.splatSubsurface) ? { splatSubsurface: m.splatSubsurface } : {}),
-        ...(isNum(m.splatCoreAlpha) ? { splatCoreAlpha: m.splatCoreAlpha } : {}),
+        ...(isRefNum(m.splatPointScale) ? { splatPointScale: m.splatPointScale } : {}),
+        ...(isRefNum(m.splatFlow) ? { splatFlow: m.splatFlow } : {}),
+        ...(isRefNum(m.splatCurl) ? { splatCurl: m.splatCurl } : {}),
+        ...(isRefNum(m.splatCurlScale) ? { splatCurlScale: m.splatCurlScale } : {}),
+        ...(isRefNum(m.splatShardSize) ? { splatShardSize: m.splatShardSize } : {}),
+        ...(isRefNum(m.splatShardSpin) ? { splatShardSpin: m.splatShardSpin } : {}),
+        ...(isRefNum(m.splatRelight) ? { splatRelight: m.splatRelight } : {}),
+        ...(isRefNum(m.splatRoughness) ? { splatRoughness: m.splatRoughness } : {}),
+        ...(isRefNum(m.splatSpecular) ? { splatSpecular: m.splatSpecular } : {}),
+        ...(isRefNum(m.splatBakedGain) ? { splatBakedGain: m.splatBakedGain } : {}),
+        ...(isRefNum(m.splatSubsurface) ? { splatSubsurface: m.splatSubsurface } : {}),
+        ...(isRefNum(m.splatCoreAlpha) ? { splatCoreAlpha: m.splatCoreAlpha } : {}),
         ...(typeof m.modelDeform === 'string' ? { modelDeform: m.modelDeform.slice(0, 24) } : {}),
-        ...(isNum(m.modelDeformIntensity) ? { modelDeformIntensity: m.modelDeformIntensity } : {}),
-        ...(isNum(m.modelDeformSpeed) ? { modelDeformSpeed: m.modelDeformSpeed } : {}),
-        ...(isNum(m.modelDeformScale) ? { modelDeformScale: m.modelDeformScale } : {}),
-        ...(isNum(m.modelDeformSpread) ? { modelDeformSpread: m.modelDeformSpread } : {}),
+        ...(isRefNum(m.modelDeformIntensity) ? { modelDeformIntensity: m.modelDeformIntensity } : {}),
+        ...(isRefNum(m.modelDeformSpeed) ? { modelDeformSpeed: m.modelDeformSpeed } : {}),
+        ...(isRefNum(m.modelDeformScale) ? { modelDeformScale: m.modelDeformScale } : {}),
+        ...(isRefNum(m.modelDeformSpread) ? { modelDeformSpread: m.modelDeformSpread } : {}),
         ...(typeof m.modelDeformAxis === 'string' ? { modelDeformAxis: m.modelDeformAxis.slice(0, 8) } : {}),
         ...(typeof m.modelLook === 'string' ? { modelLook: m.modelLook.slice(0, 24) } : {}),
         ...(typeof m.modelFinish === 'string' ? { modelFinish: m.modelFinish.slice(0, 32) } : {}),
-        ...(isVec3(m.modelColor) ? { modelColor: m.modelColor } : {}),
-        ...(isVec3(m.modelRimColor) ? { modelRimColor: m.modelRimColor } : {}),
-        ...(isVec3(m.modelAuxColor) ? { modelAuxColor: m.modelAuxColor } : {}),
-        ...(isNum(m.modelRoughness) ? { modelRoughness: m.modelRoughness } : {}),
-        ...(isNum(m.modelMetallic) ? { modelMetallic: m.modelMetallic } : {}),
-        ...(isNum(m.modelGlow) ? { modelGlow: m.modelGlow } : {}),
-        ...(isNum(m.modelParamA) ? { modelParamA: m.modelParamA } : {}),
-        ...(isNum(m.modelParamB) ? { modelParamB: m.modelParamB } : {}),
-        ...(isNum(m.modelGlitch) ? { modelGlitch: m.modelGlitch } : {}),
-        ...(isNum(m.pitch) ? { pitch: m.pitch } : {}),
-        ...(isNum(m.roll) ? { roll: m.roll } : {}),
+        ...(isRefCol(m.modelColor) ? { modelColor: m.modelColor } : {}),
+        ...(isRefCol(m.modelRimColor) ? { modelRimColor: m.modelRimColor } : {}),
+        ...(isRefCol(m.modelAuxColor) ? { modelAuxColor: m.modelAuxColor } : {}),
+        ...(isRefNum(m.modelRoughness) ? { modelRoughness: m.modelRoughness } : {}),
+        ...(isRefNum(m.modelMetallic) ? { modelMetallic: m.modelMetallic } : {}),
+        ...(isRefNum(m.modelGlow) ? { modelGlow: m.modelGlow } : {}),
+        ...(isRefNum(m.modelParamA) ? { modelParamA: m.modelParamA } : {}),
+        ...(isRefNum(m.modelParamB) ? { modelParamB: m.modelParamB } : {}),
+        ...(isRefNum(m.modelGlitch) ? { modelGlitch: m.modelGlitch } : {}),
+        ...(isRefNum(m.pitch) ? { pitch: m.pitch } : {}),
+        ...(isRefNum(m.roll) ? { roll: m.roll } : {}),
         position: pos as MediaDecl['position'], scale: m.scale ?? 1, turn: m.turn ?? 0, spin: m.spin ?? 0, depth: m.depth ?? 0.06,
       }];
     });
@@ -1229,49 +1239,49 @@ export interface MediaDecl {
   material?: string;
   bevelMaterial?: string;
   sideMaterial?: string;
-  color?: [number, number, number];
-  glow?: number;
-  bevel?: number;
-  music?: number;
+  color?: Ref<[number, number, number]>;
+  glow?: Ref<number>;
+  bevel?: Ref<number>;
+  music?: Ref<number>;
   /** Native Gaussian Splat FX & Look options (splat_fx.rs / splat_4d.rs). */
   splatFx?: string;
   splatFxDrive?: string;
-  splatFxAmount?: number;
-  splatFxRate?: number;
-  splatFxShape?: number;
+  splatFxAmount?: Ref<number>;
+  splatFxRate?: Ref<number>;
+  splatFxShape?: Ref<number>;
   splatStyle?: string;
-  splatPointScale?: number;
-  splatFlow?: number;
-  splatCurl?: number;
-  splatCurlScale?: number;
-  splatShardSize?: number;
-  splatShardSpin?: number;
-  splatRelight?: number;
-  splatRoughness?: number;
-  splatSpecular?: number;
-  splatBakedGain?: number;
-  splatSubsurface?: number;
-  splatCoreAlpha?: number;
+  splatPointScale?: Ref<number>;
+  splatFlow?: Ref<number>;
+  splatCurl?: Ref<number>;
+  splatCurlScale?: Ref<number>;
+  splatShardSize?: Ref<number>;
+  splatShardSpin?: Ref<number>;
+  splatRelight?: Ref<number>;
+  splatRoughness?: Ref<number>;
+  splatSpecular?: Ref<number>;
+  splatBakedGain?: Ref<number>;
+  splatSubsurface?: Ref<number>;
+  splatCoreAlpha?: Ref<number>;
   /** Native 3D Model deformations, shader looks & PBR finish (model_deform.rs / layer.rs). */
   modelDeform?: string;
-  modelDeformIntensity?: number;
-  modelDeformSpeed?: number;
-  modelDeformScale?: number;
-  modelDeformSpread?: number;
+  modelDeformIntensity?: Ref<number>;
+  modelDeformSpeed?: Ref<number>;
+  modelDeformScale?: Ref<number>;
+  modelDeformSpread?: Ref<number>;
   modelDeformAxis?: string;
   modelLook?: string;
   modelFinish?: string;
-  modelColor?: [number, number, number];
-  modelRimColor?: [number, number, number];
-  modelAuxColor?: [number, number, number];
-  modelRoughness?: number;
-  modelMetallic?: number;
-  modelGlow?: number;
-  modelParamA?: number;
-  modelParamB?: number;
-  modelGlitch?: number;
-  pitch?: number;
-  roll?: number;
+  modelColor?: Ref<[number, number, number]>;
+  modelRimColor?: Ref<[number, number, number]>;
+  modelAuxColor?: Ref<[number, number, number]>;
+  modelRoughness?: Ref<number>;
+  modelMetallic?: Ref<number>;
+  modelGlow?: Ref<number>;
+  modelParamA?: Ref<number>;
+  modelParamB?: Ref<number>;
+  modelGlitch?: Ref<number>;
+  pitch?: Ref<number>;
+  roll?: Ref<number>;
   position: [Ref<number>, Ref<number>, Ref<number>];
   scale: Ref<number>;
   turn: Ref<number>;

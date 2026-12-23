@@ -707,10 +707,10 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       const deform = deformIdx > 0
         ? [
             deformIdx,
-            Math.max(0, Math.min(4, m.modelDeformIntensity ?? 0.5)),
-            Math.max(0, m.modelDeformSpeed ?? 1.0),
-            Math.max(0.1, m.modelDeformScale ?? 2.0),
-            Math.max(0, Math.min(6, m.modelDeformSpread ?? 1.0)),
+            Math.max(0, Math.min(4, num(m.modelDeformIntensity, 0.5))),
+            Math.max(0, num(m.modelDeformSpeed, 1.0)),
+            Math.max(0.1, num(m.modelDeformScale, 2.0)),
+            Math.max(0, Math.min(6, num(m.modelDeformSpread, 1.0))),
             2 / diag,
             model3dDeformAxisIndex(m.modelDeform as (typeof MODEL3D_DEFORM_ORDER)[number], (m.modelDeformAxis ?? 'all') as 'all' | 'x' | 'y' | 'z'),
           ]
@@ -720,18 +720,22 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
         'neon', 'xray', 'toon', 'matcap', 'fresnel', 'dissolve', 'glitch', 'normal', 'depth',
       ];
       const lookMode = Math.max(0, MODEL_LOOK_ORDER.indexOf(m.modelLook ?? 'source'));
-      const baseCol = m.modelColor ?? [0.78, 0.8, 0.84];
-      const glowAmt = m.modelGlow ?? 0;
+      const baseCol = resolve<[number, number, number]>(m.modelColor, [0.78, 0.8, 0.84]);
+      const rimCol = resolve<[number, number, number]>(m.modelRimColor, [0.1, 0.62, 1.0]);
+      const auxCol = resolve<[number, number, number]>(m.modelAuxColor, [1.0, 0.22, 0.02]);
+      const glowAmt = num(m.modelGlow, 0);
+      const roughVal = m.modelRoughness !== undefined ? num(m.modelRoughness, 0.45) : undefined;
+      const metalVal = m.modelMetallic !== undefined ? num(m.modelMetallic, 0) : undefined;
       const finishPatch =
         m.modelFinish && m.modelFinish !== 'own' && m.modelFinish !== 'polished'
           ? (apparitionFinish({ finish: m.modelFinish, finishAmount: 0.85 }) ?? {})
           : {};
       const modelMat =
-        lookMode > 0 || (m.modelFinish && m.modelFinish !== 'own') || glowAmt > 0 || m.modelMetallic || m.modelRoughness !== undefined
+        lookMode > 0 || (m.modelFinish && m.modelFinish !== 'own') || glowAmt > 0 || (metalVal ?? 0) > 0 || roughVal !== undefined
           ? {
               albedo: baseCol,
-              roughness: m.modelRoughness ?? (m.modelFinish === 'chrome' ? 0.04 : 0.45),
-              metallic: m.modelFinish === 'chrome' || m.modelFinish === 'brushed' ? 1 : (lookMode === 0 && !m.modelFinish ? 0 : (m.modelMetallic ?? 0)),
+              roughness: roughVal ?? (m.modelFinish === 'chrome' ? 0.04 : 0.45),
+              metallic: m.modelFinish === 'chrome' || m.modelFinish === 'brushed' ? 1 : (lookMode === 0 && !m.modelFinish ? 0 : (metalVal ?? 0)),
               ...(glowAmt > 0 ? { emissive: baseCol.map((c) => c * glowAmt) } : {}),
               clearcoat: m.modelFinish === 'porcelain' || m.modelFinish === 'iridescent' ? 0.85 : 0,
               ...finishPatch,
@@ -740,19 +744,21 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       const look = lookMode > 0
         ? {
             mode: lookMode,
-            p: [m.modelParamA ?? 1.5, m.modelParamB ?? 1.0, 0, 0],
-            rim: [...(m.modelRimColor ?? [0.1, 0.62, 1.0]), m.modelGlitch ?? 0],
-            aux: [...(m.modelAuxColor ?? [1.0, 0.22, 0.02]), 0],
+            p: [num(m.modelParamA, 1.5), num(m.modelParamB, 1.0), 0, 0],
+            rim: [...rimCol, num(m.modelGlitch, 0)],
+            aux: [...auxCol, 0],
           }
         : undefined;
+      const pitchVal = num(m.pitch, 0);
+      const rollVal = num(m.roll, 0);
       producers.push({
         kind: 'model',
         sourceId: found.sourceId,
         position,
         scale: [k, k, k],
         rotationY: turn,
-        ...(m.pitch ? { rotationX: m.pitch } : {}),
-        ...(m.roll ? { rotationZ: m.roll } : {}),
+        ...(pitchVal ? { rotationX: pitchVal } : {}),
+        ...(rollVal ? { rotationZ: rollVal } : {}),
         spin: num(m.spin, 0),
         shadow: true,
         ...(deform ? { deform } : {}),
@@ -774,23 +780,23 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
         ...(m.splatFx && m.splatFx !== 'none' ? {
           fx: m.splatFx,
           fxDrive: m.splatFxDrive ?? 'lfo',
-          fxAmount: m.splatFxAmount ?? 0.65,
-          fxRate: m.splatFxRate ?? 0.45,
-          fxShape: m.splatFxShape ?? 0,
+          fxAmount: num(m.splatFxAmount, 0.65),
+          fxRate: num(m.splatFxRate, 0.45),
+          fxShape: num(m.splatFxShape, 0),
         } : {}),
         ...(m.splatStyle ? { style: m.splatStyle } : {}),
-        ...(m.splatPointScale !== undefined ? { pointScale: m.splatPointScale } : {}),
-        ...(m.splatFlow !== undefined ? { flow: m.splatFlow } : {}),
-        ...(m.splatCurl !== undefined ? { curl: m.splatCurl } : {}),
-        ...(m.splatCurlScale !== undefined ? { curlScale: m.splatCurlScale } : {}),
-        ...(m.splatShardSize !== undefined ? { shardSize: m.splatShardSize } : {}),
-        ...(m.splatShardSpin !== undefined ? { shardSpin: m.splatShardSpin } : {}),
-        ...(m.splatRelight !== undefined ? { relight: m.splatRelight } : {}),
-        ...(m.splatRoughness !== undefined ? { roughness: m.splatRoughness } : {}),
-        ...(m.splatSpecular !== undefined ? { specular: m.splatSpecular } : {}),
-        ...(m.splatBakedGain !== undefined ? { bakedGain: m.splatBakedGain } : {}),
-        ...(m.splatSubsurface !== undefined ? { subsurface: m.splatSubsurface } : {}),
-        ...(m.splatCoreAlpha !== undefined ? { coreAlpha: m.splatCoreAlpha } : {}),
+        ...(m.splatPointScale !== undefined ? { pointScale: num(m.splatPointScale, 1) } : {}),
+        ...(m.splatFlow !== undefined ? { flow: num(m.splatFlow, 0) } : {}),
+        ...(m.splatCurl !== undefined ? { curl: num(m.splatCurl, 0.004) } : {}),
+        ...(m.splatCurlScale !== undefined ? { curlScale: num(m.splatCurlScale, 2.5) } : {}),
+        ...(m.splatShardSize !== undefined ? { shardSize: num(m.splatShardSize, 0.07) } : {}),
+        ...(m.splatShardSpin !== undefined ? { shardSpin: num(m.splatShardSpin, 2.4) } : {}),
+        ...(m.splatRelight !== undefined ? { relight: num(m.splatRelight, 1) } : {}),
+        ...(m.splatRoughness !== undefined ? { roughness: num(m.splatRoughness, 0.45) } : {}),
+        ...(m.splatSpecular !== undefined ? { specular: num(m.splatSpecular, 0.5) } : {}),
+        ...(m.splatBakedGain !== undefined ? { bakedGain: num(m.splatBakedGain, 1) } : {}),
+        ...(m.splatSubsurface !== undefined ? { subsurface: num(m.splatSubsurface, 0.25) } : {}),
+        ...(m.splatCoreAlpha !== undefined ? { coreAlpha: num(m.splatCoreAlpha, 0.5) } : {}),
       });
     } else if (m.kind === 'text' || (m.kind === 'svg' && found?.svg)) {
       const mask = m.kind === 'text'
@@ -805,11 +811,11 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
           ...(m.bevelMaterial ? { bevelMaterial: m.bevelMaterial } : {}),
           ...(m.sideMaterial ? { sideMaterial: m.sideMaterial } : {}),
           depth: d,
-          bevel: d * (m.bevel ?? 0.2),
-          color: m.color ?? [1, 0.42, 0.2],
+          bevel: d * num(m.bevel, 0.2),
+          color: resolve<[number, number, number]>(m.color, [1, 0.42, 0.2]),
           tint: true,
-          glow: m.glow ?? 1,
-          music: m.music ?? 0.35,
+          glow: num(m.glow, 1),
+          music: num(m.music, 0.35),
           mask,
         });
       }

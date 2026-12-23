@@ -2527,9 +2527,9 @@
                       <option value="emissive">Emissive Light</option>
                     </select>
                   </label>
-                  <div class="s-row"><span>Extrude Depth <b>{(m.depth ?? 0.08).toFixed(3)}m</b></span><input type="range" min="0.01" max="0.35" step="0.005" value={m.depth ?? 0.08} oninput={(e) => patchItem(m.id, { depth: Number(e.currentTarget.value) })} /></div>
-                  <div class="s-row"><span>Bevel Rounding <b>{Math.round((m.bevel ?? 0.22) * 100)}%</b></span><input type="range" min="0" max="0.6" step="0.02" value={m.bevel ?? 0.22} oninput={(e) => patchItem(m.id, { bevel: Number(e.currentTarget.value) })} /></div>
-                  <div class="s-row"><span>Audio Breath <b>{Math.round((m.audioBreath ?? 0.35) * 100)}%</b></span><input type="range" min="0" max="1" step="0.05" value={m.audioBreath ?? 0.35} oninput={(e) => patchItem(m.id, { audioBreath: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('depth')} Extrude Depth <b>{(m.depth ?? 0.08).toFixed(3)}m</b></span><input type="range" min="0.01" max="0.35" step="0.005" value={m.depth ?? 0.08} oninput={(e) => patchItem(m.id, { depth: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('bevel')} Bevel Rounding <b>{Math.round((m.bevel ?? 0.22) * 100)}%</b></span><input type="range" min="0" max="0.6" step="0.02" value={m.bevel ?? 0.22} oninput={(e) => patchItem(m.id, { bevel: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('audioBreath')} Audio Breath <b>{Math.round((m.audioBreath ?? 0.35) * 100)}%</b></span><input type="range" min="0" max="1" step="0.05" value={m.audioBreath ?? 0.35} oninput={(e) => patchItem(m.id, { audioBreath: Number(e.currentTarget.value) })} /></div>
                 {:else}
                   <label class="f-row">
                     <span>Material &amp; Texture</span>
@@ -2541,10 +2541,11 @@
                   </label>
                 {/if}
                 <div class="color-row">
+                  {@render pubBox('color')}
                   <span>Color / Tint</span>
                   <input type="color" value={rgbToHex(m.color ?? [255, 168, 92])} oninput={(e) => patchItem(m.id, { color: hexToRgb(e.currentTarget.value) })} />
                 </div>
-                <div class="s-row"><span>Glow <b>{(m.glow ?? 1.2).toFixed(2)}</b></span><input type="range" min="0" max="6" step="0.05" value={m.glow ?? 1.2} oninput={(e) => patchItem(m.id, { glow: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>{@render pubBox('glow')} Glow <b>{(m.glow ?? 1.2).toFixed(2)}</b></span><input type="range" min="0" max="6" step="0.05" value={m.glow ?? 1.2} oninput={(e) => patchItem(m.id, { glow: Number(e.currentTarget.value) })} /></div>
                 <label class="f-row">
                   <span>Animation</span>
                   <select class="c-select" value={m.textAnim ?? 'none'} onchange={(e) => patchItem(m.id, { textAnim: e.currentTarget.value as CreatorTextAnim })}>
@@ -2595,15 +2596,15 @@
                   </select>
                 </label>
                 {#if defInfo.value !== 'none'}
-                  <div class="s-row"><span>Intensity <b>{(m.modelDeformIntensity ?? 0.5).toFixed(2)}</b></span><input type="range" min="0" max="4" step="0.02" value={m.modelDeformIntensity ?? 0.5} oninput={(e) => patchItem(m.id, { modelDeformIntensity: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('modelDeformIntensity')} Intensity <b>{(m.modelDeformIntensity ?? 0.5).toFixed(2)}</b></span><input type="range" min="0" max="4" step="0.02" value={m.modelDeformIntensity ?? 0.5} oninput={(e) => patchItem(m.id, { modelDeformIntensity: Number(e.currentTarget.value) })} /></div>
                   {#if defInfo.speed}
-                    <div class="s-row"><span>Anim Speed <b>{(m.modelDeformSpeed ?? 1.0).toFixed(2)}</b></span><input type="range" min="0" max="5" step="0.05" value={m.modelDeformSpeed ?? 1.0} oninput={(e) => patchItem(m.id, { modelDeformSpeed: Number(e.currentTarget.value) })} /></div>
+                    <div class="s-row"><span>{@render pubBox('modelDeformSpeed')} Anim Speed <b>{(m.modelDeformSpeed ?? 1.0).toFixed(2)}</b></span><input type="range" min="0" max="5" step="0.05" value={m.modelDeformSpeed ?? 1.0} oninput={(e) => patchItem(m.id, { modelDeformSpeed: Number(e.currentTarget.value) })} /></div>
                   {/if}
                   {#if defInfo.scale}
-                    <div class="s-row"><span>{defInfo.scaleLabel ?? 'Scale'} <b>{(m.modelDeformScale ?? 2.0).toFixed(2)}</b></span><input type="range" min="0.1" max="12" step="0.1" value={m.modelDeformScale ?? 2.0} oninput={(e) => patchItem(m.id, { modelDeformScale: Number(e.currentTarget.value) })} /></div>
+                    <div class="s-row"><span>{@render pubBox('modelDeformScale')} {defInfo.scaleLabel ?? 'Scale'} <b>{(m.modelDeformScale ?? 2.0).toFixed(2)}</b></span><input type="range" min="0.1" max="12" step="0.1" value={m.modelDeformScale ?? 2.0} oninput={(e) => patchItem(m.id, { modelDeformScale: Number(e.currentTarget.value) })} /></div>
                   {/if}
                   {#if defInfo.spread}
-                    <div class="s-row"><span>{defInfo.spreadLabel ?? 'Spread'} <b>{(m.modelDeformSpread ?? 1.0).toFixed(2)}</b></span><input type="range" min="0" max="6" step="0.05" value={m.modelDeformSpread ?? 1.0} oninput={(e) => patchItem(m.id, { modelDeformSpread: Number(e.currentTarget.value) })} /></div>
+                    <div class="s-row"><span>{@render pubBox('modelDeformSpread')} {defInfo.spreadLabel ?? 'Spread'} <b>{(m.modelDeformSpread ?? 1.0).toFixed(2)}</b></span><input type="range" min="0" max="6" step="0.05" value={m.modelDeformSpread ?? 1.0} oninput={(e) => patchItem(m.id, { modelDeformSpread: Number(e.currentTarget.value) })} /></div>
                   {/if}
                   {#if defInfo.axes.length > 0}
                     <label class="f-row">
@@ -2653,39 +2654,42 @@
                   </select>
                 </label>
                 <div class="color-row">
+                  {@render pubBox('modelColor')}
                   <span>Base</span>
                   <input type="color" value={rgbToHex(m.modelColor ?? [220, 224, 232])} oninput={(e) => patchItem(m.id, { modelColor: hexToRgb(e.currentTarget.value) })} />
                   {#if m.modelLook === 'hologram' || m.modelLook === 'fresnel' || m.modelLook === 'xray' || m.modelLook === 'glitch'}
+                    {@render pubBox('modelRimColor')}
                     <span>Rim</span>
                     <input type="color" value={rgbToHex(m.modelRimColor ?? [80, 200, 255])} oninput={(e) => patchItem(m.id, { modelRimColor: hexToRgb(e.currentTarget.value) })} />
                   {/if}
                   {#if m.modelLook === 'lava' || m.modelLook === 'dissolve'}
+                    {@render pubBox('modelAuxColor')}
                     <span>Edge</span>
                     <input type="color" value={rgbToHex(m.modelAuxColor ?? [255, 120, 24])} oninput={(e) => patchItem(m.id, { modelAuxColor: hexToRgb(e.currentTarget.value) })} />
                   {/if}
                 </div>
                 {#if m.modelLook === 'hologram'}
-                  <div class="s-row"><span>Scan Speed <b>{(m.modelParamA ?? 2).toFixed(1)}</b></span><input type="range" min="0.1" max="15" step="0.1" value={m.modelParamA ?? 2} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
-                  <div class="s-row"><span>Scanlines <b>{Math.round(m.modelParamB ?? 30)}</b></span><input type="range" min="4" max="120" step="1" value={m.modelParamB ?? 30} oninput={(e) => patchItem(m.id, { modelParamB: Number(e.currentTarget.value) })} /></div>
-                  <div class="s-row"><span>Glitch <b>{(m.modelGlitch ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="2" step="0.05" value={m.modelGlitch ?? 0} oninput={(e) => patchItem(m.id, { modelGlitch: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('modelParamA')} Scan Speed <b>{(m.modelParamA ?? 2).toFixed(1)}</b></span><input type="range" min="0.1" max="15" step="0.1" value={m.modelParamA ?? 2} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('modelParamB')} Scanlines <b>{Math.round(m.modelParamB ?? 30)}</b></span><input type="range" min="4" max="120" step="1" value={m.modelParamB ?? 30} oninput={(e) => patchItem(m.id, { modelParamB: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('modelGlitch')} Glitch <b>{(m.modelGlitch ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="2" step="0.05" value={m.modelGlitch ?? 0} oninput={(e) => patchItem(m.id, { modelGlitch: Number(e.currentTarget.value) })} /></div>
                 {:else if m.modelLook === 'dissolve'}
-                  <div class="s-row"><span>Dissolve <b>{Math.round((m.modelParamA ?? 0.45) * 100)}%</b></span><input type="range" min="0" max="1" step="0.01" value={m.modelParamA ?? 0.45} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
-                  <div class="s-row"><span>Burn Edge <b>{(m.modelParamB ?? 0.08).toFixed(2)}</b></span><input type="range" min="0.01" max="0.4" step="0.01" value={m.modelParamB ?? 0.08} oninput={(e) => patchItem(m.id, { modelParamB: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('modelParamA')} Dissolve <b>{Math.round((m.modelParamA ?? 0.45) * 100)}%</b></span><input type="range" min="0" max="1" step="0.01" value={m.modelParamA ?? 0.45} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('modelParamB')} Burn Edge <b>{(m.modelParamB ?? 0.08).toFixed(2)}</b></span><input type="range" min="0.01" max="0.4" step="0.01" value={m.modelParamB ?? 0.08} oninput={(e) => patchItem(m.id, { modelParamB: Number(e.currentTarget.value) })} /></div>
                 {:else if m.modelLook === 'lava'}
-                  <div class="s-row"><span>Lava Flow <b>{(m.modelParamA ?? 1.2).toFixed(1)}</b></span><input type="range" min="0" max="8" step="0.1" value={m.modelParamA ?? 1.2} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
-                  <div class="s-row"><span>Crack Glow <b>{(m.modelParamB ?? 1.2).toFixed(2)}</b></span><input type="range" min="0.1" max="3" step="0.05" value={m.modelParamB ?? 1.2} oninput={(e) => patchItem(m.id, { modelParamB: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('modelParamA')} Lava Flow <b>{(m.modelParamA ?? 1.2).toFixed(1)}</b></span><input type="range" min="0" max="8" step="0.1" value={m.modelParamA ?? 1.2} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('modelParamB')} Crack Glow <b>{(m.modelParamB ?? 1.2).toFixed(2)}</b></span><input type="range" min="0.1" max="3" step="0.05" value={m.modelParamB ?? 1.2} oninput={(e) => patchItem(m.id, { modelParamB: Number(e.currentTarget.value) })} /></div>
                 {:else if m.modelLook === 'fresnel'}
-                  <div class="s-row"><span>Fresnel Power <b>{(m.modelParamA ?? 2.2).toFixed(1)}</b></span><input type="range" min="0.3" max="8" step="0.1" value={m.modelParamA ?? 2.2} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('modelParamA')} Fresnel Power <b>{(m.modelParamA ?? 2.2).toFixed(1)}</b></span><input type="range" min="0.3" max="8" step="0.1" value={m.modelParamA ?? 2.2} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
                 {:else if m.modelLook === 'toon'}
-                  <div class="s-row"><span>Cel Bands <b>{Math.round(m.modelParamA ?? 4)}</b></span><input type="range" min="2" max="12" step="1" value={m.modelParamA ?? 4} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('modelParamA')} Cel Bands <b>{Math.round(m.modelParamA ?? 4)}</b></span><input type="range" min="2" max="12" step="1" value={m.modelParamA ?? 4} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
                 {:else if m.modelLook === 'ice'}
-                  <div class="s-row"><span>Frost Intensity <b>{(m.modelParamA ?? 0.65).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={m.modelParamA ?? 0.65} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('modelParamA')} Frost Intensity <b>{(m.modelParamA ?? 0.65).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={m.modelParamA ?? 0.65} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
                 {:else if m.modelLook === 'glass'}
-                  <div class="s-row"><span>Glass IOR <b>{(m.modelParamA ?? 1.5).toFixed(2)}</b></span><input type="range" min="1.0" max="2.5" step="0.02" value={m.modelParamA ?? 1.5} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('modelParamA')} Glass IOR <b>{(m.modelParamA ?? 1.5).toFixed(2)}</b></span><input type="range" min="1.0" max="2.5" step="0.02" value={m.modelParamA ?? 1.5} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
                 {/if}
-                <div class="s-row"><span>Roughness <b>{(m.modelRoughness ?? 0.45).toFixed(2)}</b></span><input type="range" min="0.02" max="1" step="0.02" value={m.modelRoughness ?? 0.45} oninput={(e) => patchItem(m.id, { modelRoughness: Number(e.currentTarget.value) })} /></div>
-                <div class="s-row"><span>Metallic <b>{(m.modelMetallic ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={m.modelMetallic ?? 0} oninput={(e) => patchItem(m.id, { modelMetallic: Number(e.currentTarget.value) })} /></div>
-                <div class="s-row"><span>Emissive Glow <b>{(m.modelGlow ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="6" step="0.05" value={m.modelGlow ?? 0} oninput={(e) => patchItem(m.id, { modelGlow: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>{@render pubBox('modelRoughness')} Roughness <b>{(m.modelRoughness ?? 0.45).toFixed(2)}</b></span><input type="range" min="0.02" max="1" step="0.02" value={m.modelRoughness ?? 0.45} oninput={(e) => patchItem(m.id, { modelRoughness: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>{@render pubBox('modelMetallic')} Metallic <b>{(m.modelMetallic ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={m.modelMetallic ?? 0} oninput={(e) => patchItem(m.id, { modelMetallic: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>{@render pubBox('modelGlow')} Emissive Glow <b>{(m.modelGlow ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="6" step="0.05" value={m.modelGlow ?? 0} oninput={(e) => patchItem(m.id, { modelGlow: Number(e.currentTarget.value) })} /></div>
               {/if}
               {#if m.mediaKind === 'splat'}
                 <div class="card-sub">SPLAT MOTION &amp; FX (NATIVE 4D)</div>
@@ -2717,8 +2721,8 @@
                       <option value="manual">Manual Amount</option>
                     </select>
                   </label>
-                  <div class="s-row"><span>Effect Amount <b>{(m.splatFxAmount ?? 0.65).toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={m.splatFxAmount ?? 0.65} oninput={(e) => patchItem(m.id, { splatFxAmount: Number(e.currentTarget.value) })} /></div>
-                  <div class="s-row"><span>Effect Speed <b>{(m.splatFxRate ?? 0.45).toFixed(2)} Hz</b></span><input type="range" min="0.05" max="4" step="0.05" value={m.splatFxRate ?? 0.45} oninput={(e) => patchItem(m.id, { splatFxRate: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('splatFxAmount')} Effect Amount <b>{(m.splatFxAmount ?? 0.65).toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={m.splatFxAmount ?? 0.65} oninput={(e) => patchItem(m.id, { splatFxAmount: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>{@render pubBox('splatFxRate')} Effect Speed <b>{(m.splatFxRate ?? 0.45).toFixed(2)} Hz</b></span><input type="range" min="0.05" max="4" step="0.05" value={m.splatFxRate ?? 0.45} oninput={(e) => patchItem(m.id, { splatFxRate: Number(e.currentTarget.value) })} /></div>
                   {#if m.splatFx === 'magnet' || m.splatFx === 'slice'}
                     <label class="f-row">
                       <span>{m.splatFx === 'magnet' ? 'Magnet Shape' : 'Slice Axis'}</span>
@@ -2737,9 +2741,9 @@
                     </label>
                   {/if}
                 {/if}
-                <div class="s-row"><span>3D Flow Speed <b>{(m.splatFlow ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="6" step="0.05" value={m.splatFlow ?? 0} oninput={(e) => patchItem(m.id, { splatFlow: Number(e.currentTarget.value) })} /></div>
-                <div class="s-row"><span>Curl Turbulence <b>{(m.splatCurl ?? 0.004).toFixed(3)}</b></span><input type="range" min="0" max="0.4" step="0.005" value={m.splatCurl ?? 0.004} oninput={(e) => patchItem(m.id, { splatCurl: Number(e.currentTarget.value) })} /></div>
-                <div class="s-row"><span>Curl Scale <b>{(m.splatCurlScale ?? 2.5).toFixed(1)}</b></span><input type="range" min="0.2" max="16" step="0.2" value={m.splatCurlScale ?? 2.5} oninput={(e) => patchItem(m.id, { splatCurlScale: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>{@render pubBox('splatFlow')} 3D Flow Speed <b>{(m.splatFlow ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="6" step="0.05" value={m.splatFlow ?? 0} oninput={(e) => patchItem(m.id, { splatFlow: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>{@render pubBox('splatCurl')} Curl Turbulence <b>{(m.splatCurl ?? 0.004).toFixed(3)}</b></span><input type="range" min="0" max="0.4" step="0.005" value={m.splatCurl ?? 0.004} oninput={(e) => patchItem(m.id, { splatCurl: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>{@render pubBox('splatCurlScale')} Curl Scale <b>{(m.splatCurlScale ?? 2.5).toFixed(1)}</b></span><input type="range" min="0.2" max="16" step="0.2" value={m.splatCurlScale ?? 2.5} oninput={(e) => patchItem(m.id, { splatCurlScale: Number(e.currentTarget.value) })} /></div>
                 <div class="card-sub">SPLAT RENDER STYLE &amp; RELIGHTING</div>
                 <label class="f-row">
                   <span>Render Style</span>
@@ -2751,11 +2755,11 @@
                     <option value="cubes">Voxel Cubes</option>
                   </select>
                 </label>
-                <div class="s-row"><span>Point / Splat Scale <b>{(m.splatPointScale ?? 1).toFixed(2)}×</b></span><input type="range" min="0.1" max="4" step="0.05" value={m.splatPointScale ?? 1} oninput={(e) => patchItem(m.id, { splatPointScale: Number(e.currentTarget.value) })} /></div>
-                <div class="s-row"><span>Scene Relight <b>{Math.round((m.splatRelight ?? 1) * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={m.splatRelight ?? 1} oninput={(e) => patchItem(m.id, { splatRelight: Number(e.currentTarget.value) })} /></div>
-                <div class="s-row"><span>Brightness <b>{(m.splatBakedGain ?? 1).toFixed(2)}×</b></span><input type="range" min="0.1" max="6" step="0.05" value={m.splatBakedGain ?? 1} oninput={(e) => patchItem(m.id, { splatBakedGain: Number(e.currentTarget.value) })} /></div>
-                <div class="s-row"><span>Specular <b>{(m.splatSpecular ?? 0.5).toFixed(2)}</b></span><input type="range" min="0" max="3" step="0.05" value={m.splatSpecular ?? 0.5} oninput={(e) => patchItem(m.id, { splatSpecular: Number(e.currentTarget.value) })} /></div>
-                <div class="s-row"><span>Core Opacity <b>{Math.round((m.splatCoreAlpha ?? 0.5) * 100)}%</b></span><input type="range" min="0.05" max="0.99" step="0.02" value={m.splatCoreAlpha ?? 0.5} oninput={(e) => patchItem(m.id, { splatCoreAlpha: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>{@render pubBox('splatPointScale')} Point / Splat Scale <b>{(m.splatPointScale ?? 1).toFixed(2)}×</b></span><input type="range" min="0.1" max="4" step="0.05" value={m.splatPointScale ?? 1} oninput={(e) => patchItem(m.id, { splatPointScale: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>{@render pubBox('splatRelight')} Scene Relight <b>{Math.round((m.splatRelight ?? 1) * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={m.splatRelight ?? 1} oninput={(e) => patchItem(m.id, { splatRelight: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>{@render pubBox('splatBakedGain')} Brightness <b>{(m.splatBakedGain ?? 1).toFixed(2)}×</b></span><input type="range" min="0.1" max="6" step="0.05" value={m.splatBakedGain ?? 1} oninput={(e) => patchItem(m.id, { splatBakedGain: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>{@render pubBox('splatSpecular')} Specular <b>{(m.splatSpecular ?? 0.5).toFixed(2)}</b></span><input type="range" min="0" max="3" step="0.05" value={m.splatSpecular ?? 0.5} oninput={(e) => patchItem(m.id, { splatSpecular: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>{@render pubBox('splatCoreAlpha')} Core Opacity <b>{Math.round((m.splatCoreAlpha ?? 0.5) * 100)}%</b></span><input type="range" min="0.05" max="0.99" step="0.02" value={m.splatCoreAlpha ?? 0.5} oninput={(e) => patchItem(m.id, { splatCoreAlpha: Number(e.currentTarget.value) })} /></div>
               {/if}
               {#if m.mediaKind === 'text' || m.mediaKind === 'svg'}
                 <label class="chk-row">
