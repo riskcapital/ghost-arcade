@@ -158,12 +158,46 @@ fn inject(@builtin(global_invocation_id) id: vec3u) {
         for (var i = 0u; i < light_count(); i++) {
             let l = normalize(lights[i].pos.xyz - p);
             let cos_t = dot(-l, dir) * -1.0;
+            // Dual-lobe Mie multi-scattering: sharp forward beam halo + soft isotropic atmospheric bleed.
+            let dual_hg = mix(
+                henyey_greenstein(cos_t, clamp(frame.fog.z, -0.8, 0.88)),
+                henyey_greenstein(cos_t, -0.22),
+                0.22,
+            );
             let phase = select(
-                henyey_greenstein(cos_t, frame.fog.z),
+                dual_hg,
                 multi_scatter_phase(cos_t, frame.fog.z, od),
-                smoke > 0.001 || density > 0.04,
+                smoke > 0.001 || density > 0.028,
             );
             light += spot_radiance(i, p, l, 1) * phase;
+        }
+        // Inject LTC Area Lights (Softboxes, Discs, Neon Tubes) directly into volumetric stage haze!
+        let area_n = min(area_lights.count_pad.x, 8u);
+        for (var a = 0u; a < area_n; a++) {
+            let al = area_lights.lights[a];
+            let kind = u32(al.center_kind.w + 0.5);
+            var closest = al.center_kind.xyz;
+            if (kind == 2u) {
+                // Neon tube: nearest point along the 3D cylinder segment.
+                let half_len = al.right_half_w.w;
+                let axis = al.right_half_w.xyz;
+                let proj = clamp(dot(p - closest, axis), -half_len, half_len);
+                closest = closest + axis * proj;
+            } else {
+                // Softbox / Disc: nearest point on the emitter rectangle.
+                let dx = clamp(dot(p - closest, al.right_half_w.xyz), -al.right_half_w.w, al.right_half_w.w);
+                let dy = clamp(dot(p - closest, al.up_half_h.xyz), -al.up_half_h.w, al.up_half_h.w);
+                closest = closest + al.right_half_w.xyz * dx + al.up_half_h.xyz * dy;
+            }
+            let delta = closest - p;
+            let dist2 = max(dot(delta, delta), 0.12);
+            let l_dir = delta * inverseSqrt(dist2);
+            let emitter_n = normalize(cross(al.right_half_w.xyz, al.up_half_h.xyz) + vec3f(0.0, 0.0, 1e-5));
+            let facing = select(max(dot(emitter_n, -l_dir), 0.0), 1.0, al.color_power.w > 0.5 || kind == 2u);
+            let cos_t = dot(l_dir, dir);
+            let a_phase = mix(henyey_greenstein(cos_t, 0.55), 0.25 / PI, 0.45);
+            let area_scale = select(max(al.right_half_w.w * al.up_half_h.w * 2.2, 0.25), max(al.right_half_w.w * 1.4, 0.3), kind == 2u);
+            light += al.color_power.rgb * (facing * area_scale * a_phase / (1.0 + dist2 * (1.2 + al.params.y * 0.8))) * 0.45;
         }
     }
     let ambient = frame.ambient_sky.rgb * frame.fog_albedo.w / (4.0 * PI);
@@ -327,7 +361,7 @@ impl FroxelFog {
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Forge Froxels"),
-            source: wgpu::ShaderSource::Wgsl(format!("{FRAME_PRELUDE}{LIGHT_FNS}{VOLUME_SHADER}{}", include_str!("plume.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{FRAME_PRELUDE}{LIGHT_FNS}{}{VOLUME_SHADER}{}", super::ltc_lights::LTC_WGSL, include_str!("plume.wgsl")).into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,

@@ -2028,7 +2028,7 @@ const specterLooks: NodeDef[] = [
       vignette: Number(c.v('vignette')),
       ...(Number(c.v('sssss')) > 0 ? { sssss: c.m('sssss') as number } : {}),
       ...(Number(c.v('hrcGi')) > 0 ? { hrc: { enabled: true, intensity: c.m('hrcGi') } } : {}),
-      ...(Number(c.v('nrcGi')) > 0 ? { nrc: { enabled: true, intensity: c.m('nrcGi') } } : {}),
+      ...(Number(c.v('nrcGi')) > 0 ? { nrc: { enabled: true, strength: c.m('nrcGi'), intensity: c.m('nrcGi') } } : {}),
       caustics: String(c.v('caustics')) as 'auto' | 'full' | 'floor' | 'off',
       causticStrength: Number(c.v('causticStrength')),
     }),

@@ -60,11 +60,12 @@ fn ssr_scene_depth(uv: vec2f, level: i32) -> f32 {
     return textureLoad(ssr_depth, clamp(vec2i(uv * vec2f(size)), vec2i(0), size - 1), level).r;
 }
 
-/// Last frame's radiance along `r` from `world` and how sure the trace is
-/// (0: use the environment). Geometric steps in world space; each step asks
-/// the Hi-Z level its screen footprint covers whether anything nearer could
-/// have been crossed, and only then refines at full resolution.
-fn ssr_trace(world: vec3f, n: vec3f, r: vec3f) -> vec4f {
+/// Last frame's radiance along `r` from `world` with roughness-aware cone
+/// prefiltering (0: fall back to environment). Adaptive 24-step Hi-Z march
+/// with 6-step binary refinement, followed by a distance- & roughness-scaled
+/// 5-tap rotated Vogel-disk cone filter so contact reflections stay razor sharp
+/// at the base and soften physically with distance & surface roughness.
+fn ssr_trace(world: vec3f, n: vec3f, r: vec3f, rough: f32) -> vec4f {
     let strength = frame.taa.w;
     if (strength <= 0.0) { return vec4f(0.0); }
     // Toward the camera there is nothing on screen to reflect.
@@ -74,50 +75,64 @@ fn ssr_trace(world: vec3f, n: vec3f, r: vec3f) -> vec4f {
     let full = vec2f(textureDimensions(ssr_depth, 0));
     let origin = world + n * 0.01;
     let start = ssr_prev_screen(origin);
-    // A per-pixel, per-frame start offset: fewer steps, and temporal AA
-    // averages the banding away.
+    // Per-pixel, per-frame start offset so temporal AA resolves fine contacts cleanly.
     let jitter = hash3(vec3f(floor(world * 731.0) + vec3f(frame.misc.z * 0.618)));
-    var step_len = 0.05;
-    var t = 0.02 + step_len * jitter;
+    var step_len = 0.042;
+    var t = 0.018 + step_len * jitter;
     var last_t = 0.0;
     var hit = -1.0;
     var prev_s = start;
-    for (var i = 0; i < 18; i++) {
+    for (var i = 0; i < 24; i++) {
         let s = ssr_prev_screen(origin + r * t);
         if (s.z <= 0.0 || s.z >= 1.0 || any(s.xy < vec2f(0.0)) || any(s.xy > vec2f(1.0))) { break; }
         let px = length((s.xy - prev_s.xy) * full);
         let level = clamp(i32(log2(max(px, 1.0))), 0, 5);
         let nearest = ssr_scene_depth(s.xy, level);
         if (s.z > nearest) {
-            // Something may be crossed in this step: bisect at full res.
+            // Something may be crossed in this step: bisect at full res (6 steps).
             var lo = last_t;
             var hi = t;
-            for (var k = 0; k < 5; k++) {
+            for (var k = 0; k < 6; k++) {
                 let mid = 0.5 * (lo + hi);
                 let m = ssr_prev_screen(origin + r * mid);
                 if (m.z > ssr_scene_depth(m.xy, 0)) { hi = mid; } else { lo = mid; }
             }
             let h = ssr_prev_screen(origin + r * hi);
             let gap = linear_depth(h.z) - linear_depth(ssr_scene_depth(h.xy, 0));
-            if (gap < 0.08 + hi * 0.04) { hit = hi; prev_s = h; }
-            // Hit, or passed behind something: either way the march ends.
+            if (gap < 0.09 + hi * 0.045) { hit = hi; prev_s = h; }
             break;
         }
         last_t = t;
         prev_s = s;
-        step_len *= 1.22;
+        step_len *= 1.18;
         t += step_len;
     }
     if (hit < 0.0) { return vec4f(0.0); }
     let uv = prev_s.xy;
-    let edge = 1.0 - smoothstep(0.82, 1.0, max(abs(uv.x * 2.0 - 1.0), abs(uv.y * 2.0 - 1.0)));
-    // Filtered, so a curved mirror that magnifies a few pixels shows them
-    // smooth, not as blocks; and a hot speck (glass sparkle) is capped so
-    // chrome mirrors the room, not every glint behind it.
+    let edge = 1.0 - smoothstep(0.80, 1.0, max(abs(uv.x * 2.0 - 1.0), abs(uv.y * 2.0 - 1.0)));
+    // Roughness-aware cone filter: tight at contact base (`hit ~ 0`),
+    // widening smoothly with both hit distance and `rough^2`.
+    let cone_px = clamp(hit * rough * rough * 28.0, 0.0, 6.5);
     var color = max(textureSampleLevel(ssr_color, base_smp, uv, 0.0).rgb, vec3f(0.0));
+    if (cone_px > 0.35) {
+        let texel = 1.0 / max(full, vec2f(1.0));
+        let ang = jitter * 6.2831853;
+        let ca = cos(ang);
+        let sa = sin(ang);
+        let r1 = vec2f(ca, sa) * (cone_px * 0.65) * texel;
+        let r2 = vec2f(-sa, ca) * (cone_px * 0.65) * texel;
+        let r3 = vec2f(ca - sa, sa + ca) * (cone_px * 0.707) * texel;
+        let r4 = vec2f(-ca - sa, -sa + ca) * (cone_px * 0.707) * texel;
+        let c1 = max(textureSampleLevel(ssr_color, base_smp, clamp(uv + r1, vec2f(0.001), vec2f(0.999)), 0.0).rgb, vec3f(0.0));
+        let c2 = max(textureSampleLevel(ssr_color, base_smp, clamp(uv - r1, vec2f(0.001), vec2f(0.999)), 0.0).rgb, vec3f(0.0));
+        let c3 = max(textureSampleLevel(ssr_color, base_smp, clamp(uv + r2, vec2f(0.001), vec2f(0.999)), 0.0).rgb, vec3f(0.0));
+        let c4 = max(textureSampleLevel(ssr_color, base_smp, clamp(uv + r3, vec2f(0.001), vec2f(0.999)), 0.0).rgb, vec3f(0.0));
+        let c5 = max(textureSampleLevel(ssr_color, base_smp, clamp(uv + r4, vec2f(0.001), vec2f(0.999)), 0.0).rgb, vec3f(0.0));
+        color = (color * 1.4 + c1 + c2 + c3 + c4 + c5) / 6.4;
+    }
     let peak = max(color.r, max(color.g, color.b));
-    color *= min(1.0, 12.0 / max(peak, 1e-4));
-    let far = 1.0 - smoothstep(6.0, 12.0, hit);
+    color *= min(1.0, 14.0 / max(peak, 1e-4));
+    let far = 1.0 - smoothstep(6.5, 13.5, hit);
     return vec4f(max(color, vec3f(0.0)), clamp(strength * facing * edge * far, 0.0, 1.0));
 }
 "#;

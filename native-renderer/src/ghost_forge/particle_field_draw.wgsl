@@ -152,7 +152,7 @@ fn behind(o: vec3f, d: vec3f, skip: u32, trace: i32) -> vec3f {
     if (frame.taa.w > 0.0) {
         // March last frame's depth along the bent ray; where it finds
         // nothing, take the picture a couple of metres on (the room behind).
-        let hit = ssr_trace(o, d, d);
+        let hit = ssr_trace(o, d, d, 0.03);
         if (hit.a > 0.0) {
             return mix(c, hit.rgb, hit.a);
         }
@@ -270,7 +270,7 @@ fn fs_sphere(in: SphereOut) -> GOut {
     }
     // The screen only where no sphere was hit (it is the dearer trace).
     if (!traced && !far && frame.taa.w > 0.0 && rough < 0.5) {
-        let ssr = ssr_trace(hit, n, rr);
+        let ssr = ssr_trace(hit, n, rr, rough);
         refl = mix(refl, ssr.rgb, ssr.a);
     }
     refl *= mix(1.0, vs.shade.z, 0.5);
@@ -381,7 +381,7 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> GOut {
     let rr = reflect(-v, n);
     var refl = env_specular(rr, rough);
     if (frame.taa.w > 0.0 && rough < 0.5) {
-        let ssr = ssr_trace(in.world, n, rr);
+        let ssr = ssr_trace(in.world, n, rr, rough);
         refl = mix(refl, ssr.rgb, ssr.a);
     }
     let kr = fresnel_schlick(f0, n_v);

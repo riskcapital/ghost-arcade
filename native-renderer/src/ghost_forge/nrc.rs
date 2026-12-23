@@ -8,7 +8,7 @@
 
 use bytemuck::{Pod, Zeroable};
 
-pub(crate) const HASH_TABLE_SIZE: u32 = 4096;
+pub(crate) const HASH_TABLE_SIZE: u32 = 16384;
 pub(crate) const FEATURE_DIM: u32 = 4;
 pub(crate) const HIDDEN_DIM: u32 = 32;
 
@@ -76,13 +76,15 @@ struct NrcUniforms {
 @group(0) @binding(1) var hdr_in: texture_2d<f32>;
 @group(0) @binding(2) var depth_in: texture_depth_2d;
 @group(0) @binding(3) var norm_in: texture_2d<f32>;
-// Multi-resolution 3D spatial hash table storing learned 4-channel radiance/basis embeddings (4096 x vec4f).
-@group(0) @binding(4) var<storage, read_write> hash_grid: array<vec4f, 4096>;
+// Multi-resolution 3D spatial hash table storing learned 4-channel radiance embeddings (16384 x vec4f).
+@group(0) @binding(4) var<storage, read_write> hash_grid: array<vec4f, 16384>;
 @group(0) @binding(5) var gi_out: texture_storage_2d<rgba16float, write>;
+// Directional L1 spherical-harmonic irradiance axis per spatial cell (16384 x vec4f).
+@group(0) @binding(6) var<storage, read_write> dir_grid: array<vec4f, 16384>;
 
 fn spatial_hash(cell: vec3i, level: u32) -> u32 {
     let h = u32(cell.x) * 73856093u ^ u32(cell.y) * 19349663u ^ u32(cell.z) * 83492791u ^ (level * 2654435761u);
-    return h & 4095u;
+    return h & 16383u;
 }
 
 fn world_pos_at(p: vec2i, size: vec2f) -> vec4f {
@@ -94,16 +96,44 @@ fn world_pos_at(p: vec2i, size: vec2f) -> vec4f {
     return vec4f(wp.xyz / max(wp.w, 1e-5), 1.0);
 }
 
-// 3-layer compact directional radiance decoder (hash-grid features + normal -> RGB indirect radiance).
-fn nrc_decode(f0: vec4f, f1: vec4f, n: vec3f) -> vec3f {
-    // Hidden layer 1 (ReLU-like softplus activation on multi-scale hash features + normal coupling).
-    let dir_w = clamp(dot(normalize(f1.xyz + vec3f(1e-4)), n) * 0.5 + 0.5, 0.15, 1.0);
-    let coarse = max(f0.rgb, vec3f(0.0));
-    let fine = max(f1.rgb, vec3f(0.0));
-    return mix(coarse, fine, 0.45) * (0.45 + 0.55 * dir_w);
+// Smooth trilinear-approximated cell read across the 2 nearest corners per axis (eliminates blocky voxel edges).
+fn sample_level(pos: vec3f, cell_size: f32, level: u32) -> vec4f {
+    let scaled = pos / max(cell_size, 0.04);
+    let base = vec3i(floor(scaled));
+    let f = fract(scaled);
+    let s = f * f * (3.0 - 2.0 * f);
+    let o0 = hash_grid[spatial_hash(base, level)];
+    let ox = hash_grid[spatial_hash(base + vec3i(1, 0, 0), level)];
+    let oy = hash_grid[spatial_hash(base + vec3i(0, 1, 0), level)];
+    let oz = hash_grid[spatial_hash(base + vec3i(0, 0, 1), level)];
+    let w0 = (1.0 - s.x) * (1.0 - s.y) * (1.0 - s.z);
+    let wx = s.x * (1.0 - s.y) * (1.0 - s.z);
+    let wy = (1.0 - s.x) * s.y * (1.0 - s.z);
+    let wz = (1.0 - s.x) * (1.0 - s.y) * s.z;
+    let norm = max(w0 + wx + wy + wz, 1e-4);
+    return (o0 * w0 + ox * wx + oy * wy + oz * wz) / norm;
 }
 
-// Pass 1: Online training update from ~2-4k stratified screen-space radiance samples.
+// 3-scale directional neural radiance decoder (coarse room + mid object + fine contact + L1 SH directional lobe).
+fn nrc_query_point(pos: vec3f, n: vec3f) -> vec3f {
+    let cs = max(u.params.z, 0.06);
+    let f0 = sample_level(pos, cs * 3.2, 0u);
+    let f1 = sample_level(pos, cs * 1.15, 1u);
+    let f2 = sample_level(pos, cs * 0.45, 2u);
+    let cell_d = vec3i(floor(pos / max(cs * 1.15, 0.06)));
+    let dir_vec = dir_grid[spatial_hash(cell_d, 1u)];
+    let dir_len = length(dir_vec.xyz);
+    let sh_lobe = select(0.75, clamp(0.45 + 0.55 * dot(n, dir_vec.xyz / max(dir_len, 1e-4)), 0.12, 1.35), dir_len > 0.02);
+    let w1 = clamp(f1.a, 0.0, 1.0);
+    let w2 = clamp(f2.a, 0.0, 1.0);
+    let coarse = max(f0.rgb, vec3f(0.0));
+    let mid = max(f1.rgb, vec3f(0.0));
+    let fine = max(f2.rgb, vec3f(0.0));
+    let blended = mix(mix(coarse, mid, 0.52 * w1), fine, 0.34 * w2);
+    return blended * sh_lobe;
+}
+
+// Pass 1: Online multi-bounce self-bootstrapping training update (RTX NRC recurrence: target = direct + 0.46 * prev_nrc).
 @compute @workgroup_size(8, 8)
 fn nrc_train(@builtin(global_invocation_id) id: vec3u) {
     let stride = max(u.dims.z, 4u);
@@ -116,23 +146,37 @@ fn nrc_train(@builtin(global_invocation_id) id: vec3u) {
     let wp = world_pos_at(p, size);
     if (wp.w < 0.5) { return; }
 
-    let lit = min(textureLoad(hdr_in, p, 0).rgb, vec3f(12.0));
+    let lit = min(textureLoad(hdr_in, p, 0).rgb, vec3f(14.0));
     let n = normalize(textureLoad(norm_in, p, 0).xyz + vec3f(0.0, 0.0, 1e-4));
     let lr = clamp(u.params.y, 0.01, 0.5);
-    let cell0 = vec3i(floor(wp.xyz / max(u.params.z * 2.5, 0.1)));
-    let cell1 = vec3i(floor(wp.xyz / max(u.params.z, 0.05)));
+    let cs = max(u.params.z, 0.06);
+
+    // Self-bootstrapping multi-bounce target: combines direct radiance with previous cached indirect bounce.
+    let prev_bounce = min(nrc_query_point(wp.xyz + n * (cs * 0.4), n), vec3f(6.0));
+    let rad_target = min(lit + prev_bounce * 0.46, vec3f(16.0));
+    let luma_t = dot(rad_target, vec3f(0.2126, 0.7152, 0.0722));
+
+    let cell0 = vec3i(floor(wp.xyz / max(cs * 3.2, 0.12)));
+    let cell1 = vec3i(floor(wp.xyz / max(cs * 1.15, 0.06)));
+    let cell2 = vec3i(floor(wp.xyz / max(cs * 0.45, 0.04)));
 
     let idx0 = spatial_hash(cell0, 0u);
     let idx1 = spatial_hash(cell1, 1u);
+    let idx2 = spatial_hash(cell2, 2u);
 
-    // Exponential moving online gradient update into coarse + fine hash levels.
     let cur0 = hash_grid[idx0];
     let cur1 = hash_grid[idx1];
-    hash_grid[idx0] = vec4f(mix(cur0.rgb, lit, lr), mix(cur0.a, 1.0, lr));
-    hash_grid[idx1] = vec4f(mix(cur1.rgb, lit * (0.65 + 0.35 * max(n.y, 0.0)), lr * 1.2), mix(cur1.a, 1.0, lr));
+    let cur2 = hash_grid[idx2];
+    hash_grid[idx0] = vec4f(mix(cur0.rgb, rad_target, lr), mix(cur0.a, 1.0, lr));
+    hash_grid[idx1] = vec4f(mix(cur1.rgb, rad_target, lr * 1.15), mix(cur1.a, 1.0, lr));
+    hash_grid[idx2] = vec4f(mix(cur2.rgb, rad_target, lr * 1.25), mix(cur2.a, 1.0, lr));
+
+    // Train L1 directional irradiance vector (points toward bright emitter normal).
+    let dcur = dir_grid[idx1];
+    dir_grid[idx1] = vec4f(mix(dcur.xyz, n * clamp(luma_t, 0.1, 4.0), lr), mix(dcur.a, luma_t, lr));
 }
 
-// Pass 2: Full-frame query predicting smooth multi-bounce indirect radiance per pixel.
+// Pass 2: Full-frame query predicting smooth multi-bounce directional indirect radiance per pixel.
 @compute @workgroup_size(8, 8)
 fn nrc_query(@builtin(global_invocation_id) id: vec3u) {
     let out_size = textureDimensions(gi_out);
@@ -146,12 +190,8 @@ fn nrc_query(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     let n = normalize(textureLoad(norm_in, p, 0).xyz + vec3f(0.0, 0.0, 1e-4));
-    let query_p = wp.xyz + n * (u.params.z * 0.5);
-    let cell0 = vec3i(floor(query_p / max(u.params.z * 2.5, 0.1)));
-    let cell1 = vec3i(floor(query_p / max(u.params.z, 0.05)));
-    let f0 = hash_grid[spatial_hash(cell0, 0u)];
-    let f1 = hash_grid[spatial_hash(cell1, 1u)];
-    let pred = nrc_decode(f0, f1, n) * u.params.x;
+    let query_p = wp.xyz + n * (max(u.params.z, 0.06) * 0.45);
+    let pred = nrc_query_point(query_p, n) * u.params.x;
     textureStore(gi_out, id.xy, vec4f(max(pred, vec3f(0.0)), 1.0));
 }
 "#;
@@ -162,6 +202,7 @@ pub(crate) struct NeuralRadianceCache {
     query_pipe: wgpu::ComputePipeline,
     uniforms: wgpu::Buffer,
     hash_grid: wgpu::Buffer,
+    dir_grid: wgpu::Buffer,
     gi: (wgpu::Texture, wgpu::TextureView),
     frame_idx: u32,
 }
@@ -223,6 +264,16 @@ impl NeuralRadianceCache {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: cs,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -256,6 +307,12 @@ impl NeuralRadianceCache {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let dir_grid = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Forge NRC Directional SH Grid"),
+            size: u64::from(HASH_TABLE_SIZE) * 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let gw = (width / 2).max(1);
         let gh = (height / 2).max(1);
         let tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -275,6 +332,7 @@ impl NeuralRadianceCache {
             query_pipe: pipe("nrc_query"),
             uniforms,
             hash_grid,
+            dir_grid,
             gi: (tex, view),
             frame_idx: 0,
         }
@@ -317,6 +375,7 @@ impl NeuralRadianceCache {
             wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(norm) },
             wgpu::BindGroupEntry { binding: 4, resource: self.hash_grid.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.gi.1) },
+            wgpu::BindGroupEntry { binding: 6, resource: self.dir_grid.as_entire_binding() },
         ]);
         let timing = crate::pass_timing::slot("forge-nrc");
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {

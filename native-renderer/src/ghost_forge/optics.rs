@@ -1125,9 +1125,10 @@ impl Optics {
         let out_size = self.history[0].0.size();
         let render_size = scene_tex.size();
         let upscaled = self.taa.is_some() && render_size != out_size;
-        if upscaled && self.cas_out.as_ref().is_none_or(|t| t.0.size() != out_size) {
+        let cas_on = self.taa.is_some();
+        if cas_on && self.cas_out.as_ref().is_none_or(|t| t.0.size() != out_size) {
             self.cas_out = Some(target_texture(device, "Forge Sharpened", out_size.width, out_size.height, HDR_FORMAT));
-        } else if !upscaled {
+        } else if !cas_on {
             self.cas_out = None;
         }
         // Temporal antialiasing first, on the fogged HDR scene: everything
@@ -1157,13 +1158,13 @@ impl Optics {
                 scene_view
             }
         };
-        // Upscaled: sharpen what the history settled (the history itself
-        // stays soft, so the sharpening never feeds back), more the
-        // further below native it rendered.
+        // Contrast-Adaptive Micro-Sharpening (RCAS): restores subpixel crispness
+        // after TAA without feeding sharpening back into history (gentle 0.22 at
+        // native 1:1, scaling up to 0.80 under temporal upscaling).
         let resolved = match self.cas_out.as_ref() {
-            Some((_, sharpened)) if upscaled => {
+            Some((_, sharpened)) if cas_on => {
                 let ratio = render_size.width as f32 / out_size.width.max(1) as f32;
-                let amount = ((1.0 - ratio) * 2.0).clamp(0.25, 0.8);
+                let amount = if upscaled { ((1.0 - ratio) * 2.0).clamp(0.25, 0.8) } else { 0.22 };
                 run(encoder, "forge-cas", &self.cas, Some(resolved), None, None, [amount, 0.0, 0.0, 0.0], sharpened);
                 sharpened
             }

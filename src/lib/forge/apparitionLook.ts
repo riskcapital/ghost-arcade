@@ -183,6 +183,41 @@ export const apparitionControls: ParamControl[] = [
   ] },
   { kind: 'slider', group: 'Lighting', key: 'causticStrength', label: 'Caustic strength', min: 0, max: 3, step: 0.01, default: 1,
     showWhen: { caustics: ['auto', 'full', 'floor'] } },
+  { kind: 'select', group: 'Lighting', key: 'giMode', label: 'Global Illumination', default: 'off', options: [
+    { value: 'off', label: 'Off (Ambient + GTAO)' },
+    { value: 'hrc', label: 'HRC 2.5D Radiance Cascades' },
+    { value: 'nrc', label: 'Neural Radiance Cache (Multi-Bounce)' },
+  ] },
+  { kind: 'slider', group: 'Lighting', key: 'giStrength', label: 'GI bounce strength', min: 0, max: 2, step: 0.02, default: 0.85,
+    showWhen: { giMode: ['hrc', 'nrc'] } },
+  { kind: 'slider', group: 'Lens', key: 'halation', label: 'Film halation', min: 0, max: 1, step: 0.02, default: 0 },
+  { kind: 'slider', group: 'Lens', key: 'starburst', label: 'Aperture starburst', min: 0, max: 1, step: 0.02, default: 0 },
+  { kind: 'slider', group: 'Lens', key: 'denoise', label: 'HDR denoise', min: 0, max: 1, step: 0.02, default: 0 },
+  { kind: 'select', group: 'Lens', key: 'artMedium', label: '3D Art / Drawing FX', default: 'none', options: [
+    { value: 'none', label: 'None (Photoreal PBR)' },
+    { value: 'signal-ink', label: 'Signal Pass Ink Print' },
+    { value: 'ink', label: 'Hand-Drawn Ink & Hatch' },
+    { value: 'charcoal', label: 'Charcoal & Chalk Sketch' },
+    { value: 'scratchboard', label: 'Scratchboard / Linocut' },
+    { value: 'manga', label: 'Manga G-Pen & Screentone' },
+    { value: 'sumi-e', label: 'Sumi-e Brush Wash' },
+    { value: 'pastel', label: 'Oil Pastel & Chalk' },
+    { value: 'architect', label: 'Architect Technical Pen' },
+    { value: 'oil', label: 'Oil Impasto' },
+    { value: 'watercolor', label: 'Watercolor Wash' },
+    { value: 'cel', label: 'Cel & Halftone' },
+    { value: 'risograph', label: 'Risograph Print' },
+    { value: 'woodblock', label: 'Woodblock Ukiyo-e' },
+    { value: 'stained-glass', label: 'Stained Glass Lead' },
+    { value: 'claymation', label: 'Stop-Motion Claymation' },
+    { value: 'cyanotype', label: 'Cyanotype Blueprint' },
+    { value: 'holo-scan', label: '3D Depth Topo Scan' },
+    { value: 'xray', label: 'Electron X-Ray Glass' },
+    { value: 'thermal', label: 'Thermal Depth Vision' },
+    { value: 'chrono-smear', label: '3D Velocity Chrono-Smear' },
+  ] },
+  { kind: 'slider', group: 'Lens', key: 'artStrength', label: 'Art FX strength', min: 0, max: 1, step: 0.02, default: 0.9,
+    showWhen: { artMedium: ['signal-ink', 'ink', 'charcoal', 'scratchboard', 'manga', 'sumi-e', 'pastel', 'architect', 'oil', 'watercolor', 'cel', 'risograph', 'woodblock', 'stained-glass', 'claymation', 'cyanotype', 'holo-scan', 'xray', 'thermal', 'chrono-smear'] } },
   // The cinematic finishing chain: one fused pass after bloom (focus, motion
   // blur, bloom, lens, AgX from a baked LUT, film grain, dither), bloom that
   // holds still on tiny bright points, and focus pulls. Off keeps a look's
@@ -221,17 +256,45 @@ const unit = (value: unknown, fallback: number) => {
 /** The optics keys these controls set (merged into a scene's `optics`). */
 const CAUSTICS: CausticsMode[] = ['auto', 'full', 'floor', 'off'];
 
-export function apparitionOptics(p: Record<string, unknown>, defaults: ApparitionDefaults = DEFAULTS): { taa: boolean; ssr: number; caustics: CausticsMode; causticStrength: number; renderScale?: number } & ReturnType<typeof cinematicOptics> {
+export function apparitionOptics(
+  p: Record<string, unknown>,
+  defaults: ApparitionDefaults = DEFAULTS,
+): {
+  taa: boolean;
+  ssr: number;
+  caustics: CausticsMode;
+  causticStrength: number;
+  renderScale?: number;
+  hrc?: { enabled: true; intensity: number };
+  nrc?: { enabled: true; strength: number; intensity: number };
+  halation?: number;
+  starburst?: number;
+  denoise?: number;
+  medium?: { kind: string; strength: number };
+} & ReturnType<typeof cinematicOptics> {
   const caustics = CAUSTICS.includes(p.caustics as CausticsMode) ? p.caustics as CausticsMode : defaults.caustics ?? 'off';
   const s = Number(p.causticStrength ?? 1);
   const rawScale = Number(p.renderScale ?? 1);
   const renderScale = Number.isFinite(rawScale) ? Math.min(1, Math.max(0.5, rawScale)) : 1;
+  const giMode = typeof p.giMode === 'string' ? p.giMode : 'off';
+  const giStrength = Math.min(2, Math.max(0, Number(p.giStrength ?? 0.85) || 0));
+  const halation = unit(p.halation, 0);
+  const starburst = unit(p.starburst, 0);
+  const denoise = unit(p.denoise, 0);
+  const artMedium = typeof p.artMedium === 'string' && p.artMedium !== 'none' ? p.artMedium : '';
+  const artStrength = unit(p.artStrength, 0.9);
   return {
     taa: renderScale < 0.999 ? true : typeof p.taa === 'boolean' ? p.taa : defaults.taa,
     ssr: unit(p.reflections, defaults.reflections),
     caustics,
     causticStrength: Number.isFinite(s) ? Math.min(3, Math.max(0, s)) : 1,
     ...(renderScale < 0.999 ? { renderScale } : {}),
+    ...(giMode === 'hrc' && giStrength > 0.001 ? { hrc: { enabled: true as const, intensity: giStrength } } : {}),
+    ...(giMode === 'nrc' && giStrength > 0.001 ? { nrc: { enabled: true as const, strength: giStrength, intensity: giStrength } } : {}),
+    ...(halation > 0.001 ? { halation } : {}),
+    ...(starburst > 0.001 ? { starburst } : {}),
+    ...(denoise > 0.001 ? { denoise } : {}),
+    ...(artMedium && artStrength > 0.001 ? { medium: { kind: artMedium, strength: artStrength } } : {}),
     ...cinematicOptics(p),
   };
 }

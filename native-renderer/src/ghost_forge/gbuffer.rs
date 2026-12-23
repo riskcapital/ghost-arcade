@@ -1068,8 +1068,22 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
         }
         let h = normalize(l + v);
         let n_h = max(dot(n, h), 0.0);
-        var f = fresnel(f0, max(dot(v, h), 0.0));
-        if (irid > 0.0) { f = mix(f, min(f * thin_film(max(dot(v, h), 0.0), draw.finish0.y, max(draw.finish0.z, 1.0)) * 2.0, vec3f(1.0)), irid); }
+        let v_h = max(dot(v, h), 0.0);
+        var f = fresnel(f0, v_h);
+        // Brewster-angle polarized Fresnel refinement on smooth dielectrics:
+        // separates s-polarized and p-polarized reflectance so glossy porcelain,
+        // lacquer, and obsidian keep richer body color without plastic washout.
+        if (metal < 0.25 && rough < 0.45) {
+            let n_ior = 1.52;
+            let sin2_t = (1.0 - v_h * v_h) / (n_ior * n_ior);
+            let cos_t = sqrt(max(1.0 - sin2_t, 0.0));
+            let rs = (v_h - n_ior * cos_t) / max(v_h + n_ior * cos_t, 1e-4);
+            let rp = (n_ior * v_h - cos_t) / max(n_ior * v_h + cos_t, 1e-4);
+            let pol_f = clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
+            let pol_w = (1.0 - smoothstep(0.0, 0.25, metal)) * (1.0 - smoothstep(0.18, 0.45, rough));
+            f = mix(f, mix(vec3f(pol_f), f, 0.28), pol_w * 0.72);
+        }
+        if (irid > 0.0) { f = mix(f, min(f * thin_film(v_h, draw.finish0.y, max(draw.finish0.z, 1.0)) * 2.0, vec3f(1.0)), irid); }
         var dist = d_ggx(n_h, a);
         if (aniso != 0.0) { dist = d_ggx_aniso(n_h, dot(tangent, h), dot(bitangent, h), at, ab); }
         let spec = f * dist * v_smith(n_v, max(n_l, 1e-4), a) * step(0.0, raw_n_l);
@@ -1146,16 +1160,17 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
     // A real object (catcher) takes no studio environment and no global glow bounce: only the lights the effects bring.
     let env_on = select(1.0, 0.0, draw.look0.z > 0.5);
     color += (vec3f(1.0) - spec_env) * (1.0 - metal) * albedo * ambient_light * env_on * occlusion;
-    // Glossy metal and lacquer reflect what is really around them (last
-    // frame's picture) where the screen-space trace finds it, with a smooth
-    // emissive-tinted horizon fallback when rays leave the frame.
+    // Glossy metal, lacquer, porcelain, and mirror floors reflect what is really
+    // around them via roughness-aware cone-traced SSR, with smooth emissive fallback.
     var traced = vec4f(0.0);
-    if (frame.taa.w > 0.0 && ((rough < 0.45 && metal > 0.3) || cc > 0.1)) {
-        traced = ssr_trace(in.world, n, r);
+    if (frame.taa.w > 0.0 && (rough < 0.46 || cc > 0.1)) {
+        let ssr_rough = select(rough, min(rough, 0.06), cc > 0.35 && rough > 0.22);
+        traced = ssr_trace(in.world, n, r, ssr_rough);
     }
-    let base_gloss = 1.0 - smoothstep(0.22, 0.45, rough);
+    let base_gloss = 1.0 - smoothstep(0.22, 0.46, rough);
     let env_ref = reflection_fallback(r, rough, emissive_bounce) * spec_ao;
-    var reflection = mix(env_ref, traced.rgb, traced.a * select(0.0, base_gloss, metal > 0.3)) * spec_env;
+    let ssr_weight = traced.a * base_gloss * mix(0.72, 1.0, smoothstep(0.15, 0.55, metal));
+    var reflection = mix(env_ref, traced.rgb, ssr_weight) * spec_env;
     if (cc > 0.0) {
         let fc = env_brdf(vec3f(0.04), 0.03, n_v);
         let coat_env = reflection_fallback(r, 0.03, emissive_bounce) * gtao_specular(n_v, ao, 0.03);
@@ -1195,7 +1210,7 @@ fn fs_mesh(in: VsOut, @builtin(front_facing) front: bool) -> GOut {
             var through=interior;
             if frame.taa.w>0. {
                 let bent=refract(-v,n,.71);
-                let hit=ssr_trace(in.world+bent*.38,-n,bent);
+                let hit=ssr_trace(in.world+bent*.38,-n,bent,0.04);
                 through+=min(hit.rgb,vec3f(1.5))*.37*hit.a;
             }
             reflection=through+shine*(.24+.8*pow(fres_raw,3.));
@@ -1300,7 +1315,15 @@ fn cloth_light(i: u32, world: vec3f, n: vec3f, v: vec3f, l: vec3f, raw_n_l: f32,
     let n_l = max(raw_n_l, 0.0);
     let spec = f * dist * v_smith(n_v, max(n_l, 1e-4), a) * step(0.0, raw_n_l);
     let diffuse = (vec3f(1.0) - f) * albedo / PI;
-    return radiance * (cloth_front(c, diffuse, spec, raw_n_l, n_v, n_h) + cloth_back(c, raw_n_l, dot(v, -l)));
+    // Ray-Wave Hybrid cloth fiber interference (phase-coherent grazing sheen across twisted plies).
+    let th = dot(t, h);
+    let bh = dot(b, h);
+    let graze = pow(1.0 - clamp(n_v, 0.0, 1.0), 2.2) * (0.25 + 0.75 * n_l);
+    let opd = (abs(th) * 1.45 + abs(bh) * 0.65 + (1.0 - n_h) * 2.1) * 4.2;
+    let wave_rgb = 0.5 + 0.5 * cos(vec3f(opd * 1.0, opd * 1.18 + 1.05, opd * 1.42 + 2.1));
+    let ray_wave = mix(vec3f(1.0), 0.72 + 0.56 * wave_rgb, clamp(abs(c.aniso) * 0.85 + 0.25, 0.0, 0.9))
+        * c.sheen * graze * (0.14 + 0.18 * (1.0 - c.spread)) * step(0.0, raw_n_l);
+    return radiance * (cloth_front(c, diffuse, spec, raw_n_l, n_v, n_h) + cloth_back(c, raw_n_l, dot(v, -l)) + ray_wave);
 }
 "#;
 
