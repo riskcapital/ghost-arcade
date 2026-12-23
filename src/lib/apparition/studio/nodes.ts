@@ -1958,10 +1958,14 @@ const specterLooks: NodeDef[] = [
     inputs: [], outputs: [{ key: 'out', label: 'Art Medium', type: 'artMedium' }],
     params: [
       select('mode', 'Art medium', [
-        ['oil', 'Oil Impasto (Kuwahara)'], ['signal-ink', 'Signal Pass Ink Print'], ['ink', 'Hand-Drawn Ink & Hatch'], ['watercolor', 'Watercolor Wash'],
-        ['cel', 'Cel & Halftone'], ['risograph', 'Risograph Print'], ['woodblock', 'Woodblock Ukiyo-e'],
-        ['stained-glass', 'Stained Glass Lead'], ['claymation', 'Stop-Motion Claymation'], ['cyanotype', 'Cyanotype Blueprint'],
-        ['none', 'Off (Photoreal)'],
+        ['oil', 'Oil Impasto (Kuwahara)'], ['signal-ink', 'Signal Pass Ink Print'], ['ink', 'Hand-Drawn Ink & Hatch'],
+        ['charcoal', 'Charcoal & Chalk Sketch'], ['scratchboard', 'Scratchboard / Linocut'], ['manga', 'Manga G-Pen & Screentone'],
+        ['sumi-e', 'Sumi-e Brush Wash'], ['pastel', 'Oil Pastel & Chalk'], ['architect', 'Architect Technical Pen'],
+        ['watercolor', 'Watercolor Wash'], ['cel', 'Cel & Halftone'], ['risograph', 'Risograph Print'],
+        ['woodblock', 'Woodblock Ukiyo-e'], ['stained-glass', 'Stained Glass Lead'], ['claymation', 'Stop-Motion Claymation'],
+        ['cyanotype', 'Cyanotype Blueprint'],
+        ['holo-scan', '3D Depth Topo Scan'], ['xray', 'Electron X-Ray Glass'], ['chrono-smear', '3D Velocity Chrono-Smear'],
+        ['thermal', 'Thermal Depth Vision'], ['none', 'Off (Photoreal)'],
       ], 'oil'),
       num('amount', 'Blend amount', 0, 1, 0.85),
       num('strokeSize', 'Stroke scale', 0.25, 4, 1.2, 0.05),

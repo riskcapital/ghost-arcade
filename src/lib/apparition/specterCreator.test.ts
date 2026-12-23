@@ -11,6 +11,7 @@ import {
 } from './stageSelection';
 import { stageCameraBasis, stageWorldCamera } from './stageProjection';
 import {
+  CREATOR_ART_MEDIUMS,
   CREATOR_FORM_OPTIONS,
   CREATOR_MATERIAL_OPTIONS,
   CREATOR_RANDOM_STYLES,
@@ -32,6 +33,8 @@ import {
   createSurfaceItem,
   createWorldItem,
   defaultWorldConfig,
+  enforcePerfectLoopScene,
+  isCreatorItemLoopSafe,
   randomizeCreatorScene,
 } from './specterCreator';
 import { creatorAssets, creatorAssetRef, resolveCreatorAsset } from './creatorAssets';
@@ -381,5 +384,79 @@ describe('3D Specter Creator & Random Mode', () => {
     expect(soloNative.inkPlate).toBeDefined();
     expect(soloNative.producers ?? []).toEqual([]);
     expect(soloNative.post?.passes?.length).toBeGreaterThan(0);
+  });
+
+  it('compiles all 20 Hand-Drawn & Apparition 3D FX + Next-Gen GI + moves Lens/Form/SDF/HairBall/Cloth cleanly', () => {
+    expect(CREATOR_ART_MEDIUMS.length).toBe(21);
+    for (const m of CREATOR_ART_MEDIUMS.filter((x) => x.value !== 'none')) {
+      const s = createStarterCreatorScene();
+      s.artMedium = m.value;
+      const c = compileGraph(compileCreatorToGraph(s));
+      expect(c.issues, `artMedium=${m.value}`).toEqual([]);
+      const native = apparitionParams(c.bundle!, {}).forge as any;
+      expect(native.optics?.medium?.kind).toBe(m.value);
+    }
+
+    // Next-Gen GI + 3D transforms across Lens, Form, SDF, Astra Hair Ball, and draped Cloth
+    const s = createStarterCreatorScene();
+    s.items = [
+      createLensItem('pill', { position: [1.4, 0.35, -0.6] }),
+      createFormItem('mirrorOrbs', { position: [-1.1, 0.2, 0.5] }),
+      createSdfItem({ position: [0.8, 0.1, -0.4] }),
+      createWorldItem('v3:v3-soft-signal', { position: [-0.5, 0.25, 0.3], furCoat: true }),
+      createClothItem({ position: [0.2, 2.4, -0.5], width: 2.8, drop: 2.2, lay: 'hang', finish: 'velvet' }),
+    ];
+    s.optics.hrcGi = 0.85;
+    s.optics.nrcGi = 0.65;
+    s.optics.sssss = 0.45;
+    s.optics.ssr = 0.7;
+    const g = compileCreatorToGraph(s);
+    const c = compileGraph(g);
+    expect(c.issues).toEqual([]);
+    const native = apparitionParams(c.bundle!, {}).forge as any;
+    const lensProd = native.producers.find((p: any) => p.kind === 'matter');
+    expect(lensProd.place.matrix[12]).toBeCloseTo(1.4, 2);
+    expect(lensProd.place.matrix[13]).toBeCloseTo(0.35, 2);
+    expect(lensProd.place.matrix[14]).toBeCloseTo(-0.6, 2);
+    expect(native.optics?.hrc?.intensity).toBeCloseTo(0.85, 2);
+    expect(native.optics?.nrc?.intensity).toBeCloseTo(0.65, 2);
+    expect(native.optics?.sssss).toBeCloseTo(0.45, 2);
+    const clothProd = native.producers.find((p: any) => p.kind === 'cloth');
+    expect(clothProd.position).toEqual([0.2, 2.4, -0.5]);
+    expect(clothProd.size).toEqual([2.8, 2.2]);
+  });
+
+  it('enforces Perfect Loop Video Gen Mode and keeps Random Mode 100% loop-safe', () => {
+    const dirty = createStarterCreatorScene();
+    dirty.items = [
+      createLensItem('biconvex'),
+      createGooItem(),
+      createClothItem(),
+      createLiquidItem(),
+      createParticlesItem({ engine: 'field', forceMode: 'flock' }),
+    ];
+    dirty.optics.postFx = 'feedback';
+    dirty.artMedium = 'chrono-smear';
+    dirty.camera.drift = 0.4;
+
+    const { scene: looped, adjusted } = enforcePerfectLoopScene(dirty, 12);
+    expect(adjusted.length).toBeGreaterThanOrEqual(5);
+    expect(looped.perfectLoop).toBe(true);
+    expect(looped.loopDuration).toBe(12);
+    expect(looped.optics.postFx).toBe('none');
+    expect(looped.artMedium).toBe('none');
+    expect(looped.camera.drift).toBe(0);
+    expect(looped.camera.dollyPeriod).toBe(12);
+    expect(looped.items.filter((i) => i.enabled).every(isCreatorItemLoopSafe)).toBe(true);
+
+    for (const style of CREATOR_RANDOM_STYLES) {
+      const rolled = randomizeCreatorScene(looped, { style: style.id, intensity: 'wild', seed: 9001 + style.id.length });
+      expect(rolled.items.filter((i) => i.enabled).every(isCreatorItemLoopSafe), `style=${style.id}`).toBe(true);
+      expect(rolled.optics.postFx).not.toBe('feedback');
+      expect(rolled.artMedium).not.toBe('chrono-smear');
+      expect(rolled.camera.drift).toBe(0);
+      const c = compileGraph(compileCreatorToGraph(rolled));
+      expect(c.issues, `loop-style=${style.id}`).toEqual([]);
+    }
   });
 });

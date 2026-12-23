@@ -87,6 +87,12 @@ export type CreatorArtMedium =
   | 'none'
   | 'signal-ink'
   | 'ink'
+  | 'charcoal'
+  | 'scratchboard'
+  | 'manga'
+  | 'sumi-e'
+  | 'pastel'
+  | 'architect'
   | 'oil'
   | 'watercolor'
   | 'cel'
@@ -94,7 +100,11 @@ export type CreatorArtMedium =
   | 'woodblock'
   | 'stained-glass'
   | 'claymation'
-  | 'cyanotype';
+  | 'cyanotype'
+  | 'holo-scan'
+  | 'xray'
+  | 'chrono-smear'
+  | 'thermal';
 
 export type CreatorWorldKind =
   | 'ink:forge-signal-pass'
@@ -304,9 +314,16 @@ export interface CreatorGooItem extends CreatorItemBase {
 export interface CreatorClothItem extends CreatorItemBase {
   kind: 'cloth';
   pin: 'top' | 'corners' | 'none';
+  lay?: 'hang' | 'flat';
+  width?: number;
+  drop?: number;
   wind: number;
+  windZ?: number;
   stretch: number;
   bend: number;
+  roughness?: number;
+  metallic?: number;
+  sss?: number;
   color: [number, number, number];
   finish: string;
 }
@@ -362,6 +379,14 @@ export interface CreatorWorldItem extends CreatorItemBase {
   inkColor: [number, number, number];
   paperColor: [number, number, number];
   accentColor: [number, number, number];
+  /** Hero v3 generator controls (Soft Signal Hair Ball, Glasswing, Red Crossing, Sun Eater). */
+  coldColor?: [number, number, number];
+  hotColor?: [number, number, number];
+  trimColor?: [number, number, number];
+  shape?: number;
+  motion?: number;
+  detail?: number;
+  speed?: number;
   material: CreatorMaterialPreset;
   furCoat?: boolean;
 }
@@ -414,6 +439,11 @@ export interface CreatorOptics {
   cinematic?: boolean;
   caustics: 'auto' | 'full' | 'floor' | 'off';
   haze: number;
+  /** Next-Gen Apparition Lighting & GI passes */
+  hrcGi?: number;
+  nrcGi?: number;
+  sssss?: number;
+  ssr?: number;
   mirrorFloor: 'off' | 'mirror' | 'water';
   mirrorCeiling: boolean;
   postFx: 'none' | 'feedback' | 'kaleido' | 'liquid-warp' | 'prism-warp';
@@ -423,6 +453,10 @@ export interface CreatorOptics {
 export interface CreatorScene {
   id: string;
   name: string;
+  /** Perfect Loop Video Gen Mode: restricts choices & random rolls to 100% seamless loopable items/FX. */
+  perfectLoop?: boolean;
+  /** Loop period in seconds when Perfect Loop Mode is enabled (4..32s). */
+  loopDuration?: number;
   items: CreatorItem[];
   /** Single first-class World / Backdrop slot (Studio Sky, 3D Ocean/Space, or 10 Illustrated Ink Worlds). */
   world?: CreatorWorldConfig;
@@ -600,19 +634,97 @@ export const CREATOR_RANDOM_STYLES: ReadonlyArray<{ id: CreatorRandomStyle; labe
   { id: 'editorial', label: 'Minimal Editorial', blurb: 'Gallery-grade sculpture + crown lens + softbox studio' },
 ];
 
-export const CREATOR_ART_MEDIUMS: ReadonlyArray<{ value: CreatorArtMedium; label: string }> = [
-  { value: 'none', label: 'Photoreal (Off)' },
-  { value: 'signal-ink', label: 'Signal Pass Ink Print' },
-  { value: 'ink', label: 'Hand-Drawn Ink & Hatch' },
-  { value: 'oil', label: 'Oil Impasto (Kuwahara)' },
-  { value: 'watercolor', label: 'Watercolor Wash' },
-  { value: 'cel', label: 'Cel & Halftone' },
-  { value: 'risograph', label: 'Risograph Print' },
-  { value: 'woodblock', label: 'Woodblock Ukiyo-e' },
-  { value: 'stained-glass', label: 'Stained Glass' },
-  { value: 'claymation', label: 'Claymation' },
-  { value: 'cyanotype', label: 'Cyanotype' },
+export const CREATOR_ART_MEDIUMS: ReadonlyArray<{
+  value: CreatorArtMedium;
+  label: string;
+  group: 'Photoreal' | 'Hand-Drawn & Print' | 'Apparition 3D FX';
+  loopSafe: boolean;
+}> = [
+  { value: 'none', label: 'Photoreal (Off)', group: 'Photoreal', loopSafe: true },
+  { value: 'signal-ink', label: 'Signal Pass Ink Print', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'ink', label: 'Hand-Drawn Ink & Hatch', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'charcoal', label: 'Charcoal & Chalk Sketch', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'scratchboard', label: 'Scratchboard / Linocut', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'manga', label: 'Manga G-Pen & Screentone', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'sumi-e', label: 'Sumi-e Brush Wash', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'pastel', label: 'Oil Pastel & Chalk', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'architect', label: 'Architect Technical Pen', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'oil', label: 'Oil Impasto (Kuwahara)', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'watercolor', label: 'Watercolor Wash', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'cel', label: 'Cel & Halftone', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'risograph', label: 'Risograph Print', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'woodblock', label: 'Woodblock Ukiyo-e', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'stained-glass', label: 'Stained Glass Lead', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'claymation', label: 'Stop-Motion Claymation', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'cyanotype', label: 'Cyanotype Blueprint', group: 'Hand-Drawn & Print', loopSafe: true },
+  { value: 'holo-scan', label: '3D Depth Topo Scan', group: 'Apparition 3D FX', loopSafe: true },
+  { value: 'xray', label: 'Electron X-Ray Glass', group: 'Apparition 3D FX', loopSafe: true },
+  { value: 'thermal', label: 'Thermal Depth Vision', group: 'Apparition 3D FX', loopSafe: true },
+  { value: 'chrono-smear', label: '3D Velocity Chrono-Smear', group: 'Apparition 3D FX', loopSafe: false },
 ];
+
+export const NON_LOOP_SAFE_ITEM_KINDS = new Set<CreatorItem['kind']>(['goo', 'cloth', 'liquid']);
+export const NON_LOOP_SAFE_PARTICLE_FORCES = new Set(['flock', 'fluid', 'gravity']);
+
+export function isCreatorItemLoopSafe(item: CreatorItem): boolean {
+  if (NON_LOOP_SAFE_ITEM_KINDS.has(item.kind)) return false;
+  if (item.kind === 'particles' && item.engine === 'field' && NON_LOOP_SAFE_PARTICLE_FORCES.has(item.forceMode ?? 'flow')) {
+    return false;
+  }
+  return true;
+}
+
+export function isCreatorArtMediumLoopSafe(mode: CreatorArtMedium): boolean {
+  return CREATOR_ART_MEDIUMS.find((m) => m.value === mode)?.loopSafe ?? true;
+}
+
+export function isCreatorPostFxLoopSafe(fx: CreatorOptics['postFx']): boolean {
+  return fx !== 'feedback';
+}
+
+export function enforcePerfectLoopScene(scene: CreatorScene, loopDuration = scene.loopDuration ?? 8): {
+  scene: CreatorScene;
+  adjusted: string[];
+} {
+  const adjusted: string[] = [];
+  const items: CreatorItem[] = [];
+  for (const it of scene.items) {
+    if (NON_LOOP_SAFE_ITEM_KINDS.has(it.kind)) {
+      if (it.enabled) adjusted.push(`Disabled ${it.label} (stateful sim)`);
+      items.push({ ...it, enabled: false } as CreatorItem);
+    } else if (it.kind === 'particles' && it.engine === 'field' && NON_LOOP_SAFE_PARTICLE_FORCES.has(it.forceMode ?? 'flow')) {
+      adjusted.push(`Switched ${it.label} to Loop-Safe Curl Flow`);
+      items.push({ ...it, forceMode: 'flow' });
+    } else {
+      items.push(it);
+    }
+  }
+  const postFx = scene.optics.postFx === 'feedback' ? 'none' : scene.optics.postFx;
+  if (scene.optics.postFx === 'feedback') adjusted.push('Removed Feedback Trails');
+  const artMedium = isCreatorArtMediumLoopSafe(scene.artMedium) ? scene.artMedium : 'none';
+  if (artMedium !== scene.artMedium) adjusted.push('Removed 3D Chrono-Smear');
+  if ((scene.camera.drift ?? 0) > 0) adjusted.push('Zeroed Handheld Drift');
+
+  return {
+    scene: {
+      ...scene,
+      perfectLoop: true,
+      loopDuration,
+      items,
+      artMedium,
+      camera: {
+        ...scene.camera,
+        drift: 0,
+        dollyPeriod: loopDuration,
+      },
+      optics: {
+        ...scene.optics,
+        postFx,
+      },
+    },
+    adjusted,
+  };
+}
 
 export function defaultFurConfig(): CreatorFurConfig {
   return {
@@ -693,6 +805,10 @@ export function countActiveFx(scene: CreatorScene): number {
   if (scene.optics.caustics !== 'off') n++;
   if (scene.optics.haze > 0.002) n++;
   if (scene.optics.halation > 0.02 || scene.optics.starburst > 0.02) n++;
+  if ((scene.optics.hrcGi ?? 0) > 0.02) n++;
+  if ((scene.optics.nrcGi ?? 0) > 0.02) n++;
+  if ((scene.optics.sssss ?? 0) > 0.02) n++;
+  if ((scene.optics.ssr ?? 0) > 0.02) n++;
   return n;
 }
 
@@ -714,6 +830,10 @@ export function clearAllFx(scene: CreatorScene): CreatorScene {
       halation: 0,
       starburst: 0,
       streak: 0,
+      hrcGi: 0,
+      nrcGi: 0,
+      sssss: 0,
+      ssr: 0,
     },
   };
 }
@@ -886,22 +1006,29 @@ export function createClothItem(overrides: Partial<CreatorClothItem> = {}): Crea
   return {
     id: nextId('cloth'),
     kind: 'cloth',
-    label: 'XPBD Silk Cloth',
+    label: 'XPBD Velvet Drape',
     enabled: true,
     locked: false,
-    position: [0, 1.5, -0.35],
+    position: [0, 2.2, -0.35],
     turn: 0,
     pitch: 0,
     roll: 0,
-    scale: 1.8,
-    published: {},
+    scale: 1.0,
+    published: { wind: true },
     interaction: 'collide',
     pin: 'top',
-    wind: 1.1,
-    stretch: 0.9,
-    bend: 0.35,
-    color: [232, 205, 185],
-    finish: 'cloth-silk',
+    lay: 'hang',
+    width: 2.4,
+    drop: 2.1,
+    wind: 0.45,
+    windZ: 0.85,
+    stretch: 0.06,
+    bend: 0.62,
+    roughness: 0.48,
+    metallic: 0.0,
+    sss: 0.38,
+    color: [185, 38, 56],
+    finish: 'velvet',
     ...overrides,
   };
 }
@@ -1158,27 +1285,59 @@ export const CREATOR_STARTER_PRESETS: readonly CreatorStarterPreset[] = [
   },
   {
     id: 'soft-signal-hair',
-    label: 'Soft Signal · Hair & Velvet',
+    label: 'Astra Hair Ball · Soft Signal',
     make: () => {
       const s = createStarterCreatorScene();
-      const hairWorld = createWorldItem('v3:v3-soft-signal', { label: 'Silk Hair Sphere', material: 'silk', furCoat: true });
-      const velvetOrb = createSurfaceItem('sphere', {
-        label: 'Velvet Companion Orb',
-        position: [1.15, 0.95, 0.25],
-        sizeX: 0.34,
-        sizeY: 0.34,
-        sizeZ: 0.34,
-        color: [164, 34, 72],
-        material: 'velvet',
+      const hairBall = createWorldItem('v3:v3-soft-signal', {
+        label: 'Astra Hair Ball (Soft Signal)',
+        material: 'silk',
+        furCoat: true,
+        coldColor: [34, 42, 255],
+        hotColor: [255, 10, 76],
+        trimColor: [255, 149, 32],
+        shape: 0.54,
+        motion: 0.67,
+        detail: 0.58,
+        speed: 1.0,
       });
-      const pkg = lightingPackage('fashion-softbox-studio');
+      const astraLights: StageLight[] = [
+        { id: 'astra-rim-l', kind: 'spot', label: 'Cyan Rim', enabled: true, position: [-2.3, 1.18, -0.9], target: [0, 1.1, 0], color: [0.015, 0.74, 1], intensity: 108, angle: 1.16, softness: 1.2 },
+        { id: 'astra-rim-r', kind: 'spot', label: 'Amber Rim', enabled: true, position: [2.38, 1.43, -0.82], target: [0, 1.1, 0], color: [1, 0.28, 0.06], intensity: 104, angle: 1.1, softness: 1.2 },
+        { id: 'astra-top', kind: 'spot', label: 'Rose Crown', enabled: true, position: [0.1, 3.56, -0.52], target: [0, 1.1, 0], color: [1, 0.48, 0.94], intensity: 148, angle: 1.2, softness: 1.2 },
+        { id: 'astra-fill', kind: 'rect', label: 'Softbox Fill', enabled: true, position: [-0.48, 2.8, 2.3], target: [0, 1.1, 0], width: 2.7, height: 1.34, kelvin: 4800, intensity: 1.2, visible: 0 },
+      ];
       return {
         ...s,
-        name: 'Soft Signal Studio',
-        items: [hairWorld, velvetOrb],
-        lights: pkg.lights,
-        lightingPackage: pkg.id,
-        environment: pkg.environment,
+        name: 'Astra Hair Ball',
+        perfectLoop: true,
+        loopDuration: 12,
+        items: [hairBall],
+        lights: astraLights,
+        lightingPackage: 'custom',
+        environment: { mode: 'ibl', preset: 'studio-softbox', intensity: 0.65, rotation: 0 },
+        camera: {
+          ...s.camera,
+          orbit: 0,
+          distance: 5.55,
+          height: 0,
+          targetX: 0,
+          targetY: 1.1,
+          targetZ: 0,
+          lens: 39,
+          fStop: 18,
+          focus: 5.55,
+          dolly: 0.06,
+          dollyPeriod: 12,
+        },
+        optics: {
+          ...s.optics,
+          bloom: 0.026,
+          halation: 0.08,
+          starburst: 0,
+          catsEye: 0,
+          haze: 0,
+          caustics: 'off',
+        },
         furEnabled: true,
         furConfig: {
           ...defaultFurConfig(),
@@ -1188,7 +1347,13 @@ export const CREATOR_STARTER_PRESETS: readonly CreatorStarterPreset[] = [
           density: 168,
           thickness: 0.48,
           windStrength: 0.66,
-          rootColor: [24, 12, 48],
+          windFreq: 1.85,
+          curl: 0.43,
+          gravity: 0.28,
+          clump: 0.58,
+          stiffness: 0.34,
+          roughness: 0.41,
+          rootColor: [18, 4, 31],
           tipColor: [255, 197, 172],
         },
       };
@@ -1697,8 +1862,10 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
   for (const sdf of sdfs) {
     let fieldNode = addNode(g, 'sdfShape', {
       shape: sdf.sdfKind,
-      radius: sdf.radius * sdf.scale,
-      centerY: Math.max(-1, Math.min(3, sdf.position[1] + 0.94)),
+      size: Math.max(0.08, Math.min(3, sdf.radius * sdf.scale)),
+      x: Math.max(-3, Math.min(3, sdf.position[0])),
+      y: Math.max(-1, Math.min(4, sdf.position[1] + 0.94)),
+      z: Math.max(-3, Math.min(3, sdf.position[2])),
     });
     if (sdf.warpKind !== 'none' && sdf.warpAmount > 0.001) {
       const warp = addNode(g, 'sdfWarp', { mode: sdf.warpKind, amount: sdf.warpAmount });
@@ -1710,8 +1877,16 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     if (sdf.outputMode === 'scatter') {
       tail = addNode(g, 'sdfScatter', { count: 900, spread: sdf.radius * 1.4 });
       connect(g, { from: { node: fieldNode.id, port: 'out' }, to: { node: tail.id, port: 'field' } });
+      if (sdf.turn !== 0) {
+        const xform = addNode(g, 'transform', { x: 0, y: 0, z: 0, scale: 1, turn: Number(((sdf.turn * Math.PI) / 180).toFixed(4)) });
+        connect(g, { from: { node: tail.id, port: 'out' }, to: { node: xform.id, port: 'in' } });
+        tail = xform;
+      }
     } else {
-      tail = addNode(g, 'sdfSurface', { detail: sdf.detail, extent: Math.max(0.7, sdf.radius * sdf.scale * 1.65) });
+      tail = addNode(g, 'sdfSurface', {
+        detail: sdf.detail,
+        extent: Math.max(0.9, sdf.radius * sdf.scale * 1.85 + Math.max(Math.abs(sdf.position[0]), Math.abs(sdf.position[2]))),
+      });
       connect(g, { from: { node: fieldNode.id, port: 'out' }, to: { node: tail.id, port: 'field' } });
     }
     const matNode = addMaterialNode(g, sdf.material, sdf.color, sdf.glow);
@@ -1848,21 +2023,34 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     connect(g, { from: { node: gNode.id, port: 'out' }, to: { node: out.id, port: 'goo' } });
   }
 
-  // 6. XPBD GPU Cloth Sheets
+  // 6. XPBD GPU Cloth Sheets (draped velvet/silk/fabric curtains or flat cloths with real wind & SSS)
   const cloths = activeItems.filter((it): it is CreatorClothItem => it.kind === 'cloth').slice(0, 3);
   for (const cloth of cloths) {
+    const finishKey = cloth.finish.startsWith('cloth-') ? cloth.finish.slice(6) : cloth.finish;
     const cNode = addNode(g, 'clothSheet', {
       x: cloth.position[0],
-      y: cloth.position[1],
+      y: Math.max(0.5, cloth.position[1]),
       z: cloth.position[2],
-      width: cloth.scale,
-      height: cloth.scale,
+      width: Math.max(0.4, Math.min(6, (cloth.width ?? 2.4) * cloth.scale)),
+      drop: Math.max(0.4, Math.min(5, (cloth.drop ?? 2.1) * cloth.scale)),
       pin: cloth.pin,
+      lay: cloth.lay ?? 'hang',
       windX: cloth.wind,
-      stretch: cloth.stretch,
-      bend: cloth.bend,
+      windZ: cloth.windZ ?? 0.85,
+      stretch: Math.max(0, Math.min(1, cloth.stretch)),
+      bend: Math.max(0, Math.min(1, cloth.bend)),
       albedo: cloth.color,
-      finish: cloth.finish,
+      roughness: cloth.roughness ?? 0.48,
+      metallic: cloth.metallic ?? 0,
+      sss: cloth.sss ?? 0.38,
+      finish: finishKey || 'velvet',
+      finishAmount: 0.72,
+    });
+    applyPublishedPins(cNode, cloth.label, cloth.published, {
+      wind: 'windX',
+      windZ: 'windZ',
+      bend: 'bend',
+      color: 'albedo',
     });
     connect(g, { from: { node: cNode.id, port: 'out' }, to: { node: out.id, port: 'cloth' } });
   }
@@ -1893,7 +2081,24 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
   for (const surf of surfaces) {
     if (surf.furCoat && surf.shape === 'sphere') {
       // Promote a hairy sphere to a smooth indexed scalp mesh so Astra's GPU Strand Hair grows right off it!
-      const scalp = addNode(g, 'v3-soft-signal', { part: 'Coat', size: Math.max(0.45, Math.min(1.8, surf.sizeX * surf.scale * 2.0)) });
+      let scalp: GraphNode = addNode(g, 'v3-soft-signal', {
+        part: 'Coat',
+        size: Math.max(0.45, Math.min(1.8, surf.sizeX * surf.scale * 2.0)),
+        cold: surf.color,
+        hot: surf.color,
+        trim: surf.color,
+      });
+      if (surf.position[0] !== 0 || surf.position[1] !== 0 || surf.position[2] !== 0 || surf.turn !== 0) {
+        const xf = addNode(g, 'transform', {
+          x: surf.position[0],
+          y: surf.position[1] - 0.16,
+          z: surf.position[2],
+          scale: 1,
+          turn: Number(((surf.turn * Math.PI) / 180).toFixed(4)),
+        });
+        connect(g, { from: { node: scalp.id, port: 'out' }, to: { node: xf.id, port: 'in' } });
+        scalp = xf;
+      }
       const mat = addMaterialNode(g, surf.material && surf.material !== 'custom' ? surf.material : 'velvet', surf.color, surf.glow);
       wireMeshAndMaterial(scalp, mat);
       continue;
@@ -1919,13 +2124,36 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     connect(g, { from: { node: sNode.id, port: 'out' }, to: { node: out.id, port: 'surfaces' } });
   }
 
-  // 8b. Visual v3 3D Hero Generators (Soft Signal Hair, Glasswing, Red Crossing, Sun Eater)
+  // 8b. Visual v3 3D Hero Generators (Astra Hair Ball Soft Signal, Glasswing, Red Crossing, Sun Eater)
   const worlds = activeItems.filter((it): it is CreatorWorldItem => it.kind === 'world' && it.worldKind.startsWith('v3:')).slice(0, 2);
   for (const w of worlds) {
     const nodeType = w.worldKind.slice(3);
     if (NODE_BY_TYPE.has(nodeType)) {
-      const inst = addNode(g, nodeType, { size: Math.max(0.45, Math.min(1.8, w.scale)) });
-      const mat = addMaterialNode(g, w.material, w.accentColor, 0.25);
+      const isHairBall = nodeType === 'v3-soft-signal';
+      let inst: GraphNode = addNode(g, nodeType, {
+        size: Math.max(0.45, Math.min(1.8, w.scale)),
+        ...(w.speed !== undefined ? { speed: w.speed } : {}),
+        ...(w.shape !== undefined ? { shape: w.shape } : {}),
+        ...(w.motion !== undefined ? { motion: w.motion } : {}),
+        ...(w.detail !== undefined ? { detail: w.detail } : {}),
+        ...(w.coldColor ? { cold: w.coldColor } : {}),
+        ...(w.hotColor ? { hot: w.hotColor } : {}),
+        ...(w.trimColor ? { trim: w.trimColor } : {}),
+      });
+      if (w.position[0] !== 0 || w.position[1] !== 0 || w.position[2] !== 0 || w.turn !== 0) {
+        const xf = addNode(g, 'transform', {
+          x: w.position[0],
+          y: w.position[1],
+          z: w.position[2],
+          scale: 1,
+          turn: Number(((w.turn * Math.PI) / 180).toFixed(4)),
+        });
+        connect(g, { from: { node: inst.id, port: 'out' }, to: { node: xf.id, port: 'in' } });
+        inst = xf;
+      }
+      const mat = isHairBall
+        ? addNode(g, 'materialLayer', { albedo: [255, 255, 255], metallic: 0, clearcoat: 0, roughness: 0.94, glow: 0 })
+        : addMaterialNode(g, w.material, w.accentColor, 0.25);
       wireMeshAndMaterial(inst, mat);
     }
   }
@@ -2042,13 +2270,14 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     const env = addNode(g, 'environment', {
       kind: scene.environment.preset ?? 'studio-softbox',
       strips: 6,
+      ssr: scene.optics.ssr ?? 0,
       mirrorFloor: scene.optics.mirrorFloor ?? 'off',
       mirrorCeiling: !!scene.optics.mirrorCeiling,
     });
     connect(g, { from: { node: env.id, port: 'out' }, to: { node: out.id, port: 'environment' } });
   }
 
-  // 12. Cinema Optics, Haze, Art Medium, Fur, Post FX
+  // 12. Cinema Optics, Next-Gen GI, Haze, Art Medium, Fur, Post FX
   const lensFx = addNode(g, 'opticalLens', {
     halation: scene.optics.halation,
     starburst: scene.optics.starburst,
@@ -2057,6 +2286,9 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     streak: scene.optics.streak,
     dispersion: scene.optics.dispersion,
     vignette: scene.optics.vignette,
+    sssss: scene.optics.sssss ?? 0,
+    hrcGi: scene.optics.hrcGi ?? 0,
+    nrcGi: scene.optics.nrcGi ?? 0,
     caustics: scene.optics.caustics,
     causticStrength: 1.35,
   });
@@ -2135,6 +2367,8 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
   }
 
   // 13. Cinema Camera Rig
+  const loopOn = !!scene.perfectLoop;
+  const loopDur = Math.max(4, Math.min(64, scene.loopDuration ?? 8));
   const cam = addNode(g, 'camera', {
     orbit: scene.camera.orbit,
     distance: scene.camera.distance,
@@ -2151,8 +2385,8 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     exposure: scene.optics.exposure,
     orbitSpeed: scene.camera.orbitSpeed,
     dolly: scene.camera.dolly ?? 0,
-    dollyPeriod: scene.camera.dollyPeriod ?? 24,
-    drift: scene.camera.drift ?? 0,
+    dollyPeriod: loopOn ? loopDur : (scene.camera.dollyPeriod ?? 24),
+    drift: loopOn ? 0 : (scene.camera.drift ?? 0),
   });
   applyPublishedPins(cam, 'Camera', scene.publishedGlobal, {
     orbitSpeed: 'orbitSpeed',
@@ -2202,6 +2436,8 @@ export function randomizeCreatorScene(
   const range = (lo: number, hi: number) => Number((lo + rand() * (hi - lo)).toFixed(2));
   const palette = pick(PALETTES);
   const wildFactor = options.intensity === 'subtle' ? 0.55 : options.intensity === 'balanced' ? 0.85 : 1.15;
+  const loopOnly = !!current.perfectLoop;
+  const loopDur = current.loopDuration ?? 8;
 
   const kept: CreatorItem[] = current.items.filter((it) => it.locked).map((it) => JSON.parse(JSON.stringify(it)));
   const items: CreatorItem[] = [...kept];
@@ -2274,13 +2510,15 @@ export function randomizeCreatorScene(
         spread: range(2.6, 4.2),
         flow: range(0.3, 0.85),
         emitterShape: pick(['knot', 'ball', 'ring', 'gyroid', 'cloud', 'shell'] as const),
-        forceMode: pick(['flow', 'swirl', 'flock', 'fluid', 'atoms'] as const),
+        forceMode: loopOnly
+          ? pick(['flow', 'swirl', 'atoms'] as const)
+          : pick(['flow', 'swirl', 'flock', 'fluid', 'atoms'] as const),
         renderMode: pick(['grains', 'spheres', 'wires', 'connectors', 'puffs'] as const),
         interaction: 'attract',
         interactionTargetId: lens.id,
       }),
     );
-  } else if (options.style === 'liquid-goo') {
+  } else if (options.style === 'liquid-goo' && !loopOnly) {
     const lens = makeRandLens([range(-0.4, 0.4), 0.1, 0.65]);
     items.push(lens);
     items.push(
@@ -2305,7 +2543,7 @@ export function randomizeCreatorScene(
     });
     const lens = makeRandLens([range(-0.85, 0.85), 0.1, 0.6]);
     items.push(sdf, lens);
-    if (rand() < 0.65) items.push(createClothItem({ color: palette.primary, wind: range(0.6, 1.8), interaction: 'collide' }));
+    if (!loopOnly && rand() < 0.65) items.push(createClothItem({ color: palette.primary, wind: range(0.6, 1.8), interaction: 'collide' }));
     else items.push(makeRandForm([0, 0, -0.2], undefined, sdf.id));
   } else if (options.style === 'editorial') {
     const lens = makeRandLens([0, 0, 0.55], pick(['biconvex', 'concave', 'eye'] as const));
@@ -2327,11 +2565,14 @@ export function randomizeCreatorScene(
       items.push(l);
     }
     items.push(makeRandForm([0, 0, -0.2], undefined, firstLensId));
-    const bonus = pick(['form', 'sdf', 'field', 'goo', 'cloth'] as const);
+    const bonus = loopOnly
+      ? pick(['form', 'sdf', 'field', 'surface'] as const)
+      : pick(['form', 'sdf', 'field', 'goo', 'cloth'] as const);
     if (bonus === 'sdf') items.push(createSdfItem({ sdfKind: pick(['gyroid', 'torus', 'pillars'] as const), material: pick(MATERIALS), color: palette.primary }));
-    else if (bonus === 'field') items.push(createParticlesItem({ engine: 'field', color: palette.particle, interactionTargetId: firstLensId }));
+    else if (bonus === 'field') items.push(createParticlesItem({ engine: 'field', forceMode: loopOnly ? 'flow' : 'flock', color: palette.particle, interactionTargetId: firstLensId }));
     else if (bonus === 'goo') items.push(createGooItem({ colorA: palette.primary, colorB: palette.tint }));
     else if (bonus === 'cloth') items.push(createClothItem({ color: palette.primary }));
+    else if (bonus === 'surface') items.push(createSurfaceItem('sphere', { material: pick(['velvet', 'silk', 'chrome', 'oilslick'] as const), color: palette.primary }));
     else items.push(makeRandForm([range(-0.8, 0.8), 0, range(-0.7, -0.1)], undefined, firstLensId));
   }
 
@@ -2361,7 +2602,8 @@ export function randomizeCreatorScene(
       autoFocus: true,
       orbitSpeed: range(-0.22, 0.28),
       dolly: rand() < 0.35 ? range(0.15, 0.6) : 0,
-      drift: rand() < 0.25 ? range(0.1, 0.35) : 0,
+      dollyPeriod: loopOnly ? loopDur : 24,
+      drift: loopOnly ? 0 : (rand() < 0.25 ? range(0.1, 0.35) : 0),
       roll: 0,
     },
     optics: {
@@ -2374,9 +2616,15 @@ export function randomizeCreatorScene(
       caustics: 'auto',
       haze: range(0.006, 0.022),
       mirrorFloor: rand() < 0.35 ? pick(['mirror', 'water'] as const) : 'off',
-      postFx: options.intensity === 'wild' && rand() < 0.22 ? pick(['feedback', 'kaleido', 'prism-warp'] as const) : 'none',
+      postFx:
+        options.intensity === 'wild' && rand() < 0.22
+          ? (loopOnly ? pick(['kaleido', 'liquid-warp', 'prism-warp'] as const) : pick(['feedback', 'kaleido', 'prism-warp'] as const))
+          : 'none',
     },
-    artMedium: options.intensity === 'wild' && rand() < 0.2 ? pick(['oil', 'ink', 'risograph', 'stained-glass'] as const) : 'none',
+    artMedium:
+      options.intensity === 'wild' && rand() < 0.22
+        ? pick(['signal-ink', 'charcoal', 'scratchboard', 'manga', 'sumi-e', 'architect', 'oil', 'risograph', 'holo-scan'] as const)
+        : 'none',
     furEnabled: options.intensity === 'wild' && options.style !== 'lenses' && rand() < 0.16,
   };
 }

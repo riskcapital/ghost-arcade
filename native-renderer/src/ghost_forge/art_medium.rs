@@ -38,14 +38,34 @@ pub(crate) enum ArtMediumKind {
     Claymation = 8,
     Cyanotype = 9,
     SignalInkPrint = 10,
+    CharcoalSketch = 11,
+    Scratchboard = 12,
+    MangaScreentone = 13,
+    SumiWash = 14,
+    OilPastel = 15,
+    ArchitectPen = 16,
+    HoloDepthScan = 17,
+    ElectronXray = 18,
+    VelocityChrono = 19,
+    ThermalDepth = 20,
 }
 
 impl ArtMediumKind {
     pub(crate) fn parse(name: &str) -> Self {
         match name.trim().to_ascii_lowercase().replace(['_', ' '], "-").as_str() {
             "oil" | "oil-impasto" | "impasto" | "painterly" => Self::OilImpasto,
-            "ink" | "hand-drawn" | "hand-drawn-ink" | "charcoal" | "sketch" => Self::HandDrawnInk,
+            "ink" | "hand-drawn" | "hand-drawn-ink" | "sketch" => Self::HandDrawnInk,
             "signal-ink" | "signal-pass" | "ink-print" | "graphic-print" | "etching" => Self::SignalInkPrint,
+            "charcoal" | "graphite" | "charcoal-sketch" => Self::CharcoalSketch,
+            "scratchboard" | "linocut" | "lino" | "engraving" => Self::Scratchboard,
+            "manga" | "screentone" | "g-pen" => Self::MangaScreentone,
+            "sumi-e" | "sumi" | "sumi-wash" | "brush-wash" => Self::SumiWash,
+            "pastel" | "oil-pastel" | "chalk" => Self::OilPastel,
+            "architect" | "technical-pen" | "drafting" | "blueprint-pen" => Self::ArchitectPen,
+            "holo-scan" | "topo-scan" | "depth-scan" | "hologram" => Self::HoloDepthScan,
+            "xray" | "x-ray" | "electron" | "sem" => Self::ElectronXray,
+            "chrono-smear" | "velocity-smear" | "chrono" | "motion-ink" => Self::VelocityChrono,
+            "thermal" | "infrared" | "heat" | "predator" => Self::ThermalDepth,
             "watercolor" | "gouache" | "wash" => Self::Watercolor,
             "cel" | "cel-halftone" | "halftone" | "comic" | "graphic-novel" => Self::CelHalftone,
             "risograph" | "riso" => Self::Risograph,
@@ -526,6 +546,270 @@ fn fs_art_medium(in: FullOut) -> @location(0) vec4f {
         // Razor ink outlines along depth/normal creases
         let line_mask = smoothstep(0.14, 0.48, edge * (0.85 + 0.9 * ink_weight));
         styled = mix(print_c, sumi, clamp(line_mask * (0.65 + 0.35 * ink_weight), 0.0, 1.0));
+    } else if (kind == 11u) {
+        // ── 11. CHARCOAL & WHITE CHALK SKETCH (toned rag paper + 3D normal hatch) ──
+        let wobble = (vec2f(med_noise2(in.uv * 42.0 + boil * 5.3), med_noise2(in.uv * 42.0 - boil * 7.1)) - 0.5) * (t * 2.0 * stroke_scale);
+        let buv = clamp(in.uv + wobble, vec2f(0.001), vec2f(0.999));
+        let edge = contour_edge(buv, t * (1.1 + 0.5 * stroke_scale));
+        let raw_c = textureSampleLevel(tex_a, lin, buv, 0.0).rgb;
+        let lum = med_luma(raw_c);
+        let l = clamp(lum / (0.62 + lum), 0.0, 1.0);
+        let wp = world_from_depth(buv);
+        let n3 = textureSampleLevel(tex_c, lin, buv, 0.0).xyz;
+        let an = abs(n3);
+        let tri_w = an / max(an.x + an.y + an.z, 1e-4);
+        let p_tri = (wp.xy * tri_w.z + wp.xz * tri_w.y + wp.yz * tri_w.x) * (18.0 / stroke_scale);
+        let fiber = med_noise2(in.pos.xy * (0.18 / stroke_scale) + vec2f(boil * 1.7, 0.0));
+        let stroke1 = smoothstep(0.22, 0.78, sin((p_tri.x + p_tri.y * 0.65) * 4.6 + fiber * 2.4) * 0.5 + 0.5);
+        let stroke2 = smoothstep(0.25, 0.75, sin((p_tri.x * 0.7 - p_tri.y) * 5.8 - fiber * 1.8) * 0.5 + 0.5);
+        let toned_paper = vec3f(0.32, 0.30, 0.27) * (0.86 + 0.28 * tooth * paper_grain);
+        let charcoal = vec3f(0.025, 0.024, 0.026);
+        let chalk = vec3f(0.96, 0.94, 0.89);
+        var c = toned_paper;
+        // Compressed charcoal strokes in mid/dark values
+        let shadow_amt = smoothstep(0.58, 0.08, l) * (0.45 + 0.55 * (1.0 - stroke1 * 0.65 - stroke2 * 0.35));
+        c = mix(c, charcoal, clamp(shadow_amt * (0.75 + 0.45 * relief), 0.0, 0.96));
+        // White chalk rim & highlight accents
+        let chalk_amt = smoothstep(0.62, 0.95, l) * (0.55 + 0.45 * tooth);
+        c = mix(c, chalk, clamp(chalk_amt * (0.75 + 0.35 * pigment), 0.0, 0.95));
+        // Subtle warm tint bleed if pigment > 1.0
+        c = mix(c, raw_c * 0.85, clamp((pigment - 1.0) * 0.45, 0.0, 0.38));
+        // Soft smudged charcoal contour outline
+        styled = mix(c, charcoal, clamp(edge * (0.65 + 0.85 * ink_weight) * (0.75 + 0.25 * fiber), 0.0, 1.0));
+    } else if (kind == 12u) {
+        // ── 12. SCRATCHBOARD / LINOCUT (white gouge lines carved on obsidian ink) ──
+        let wobble = (vec2f(med_noise2(in.uv * 34.0 + boil * 4.1), med_noise2(in.uv * 34.0 - boil * 6.3)) - 0.5) * (t * 1.3 * stroke_scale);
+        let buv = clamp(in.uv + wobble, vec2f(0.001), vec2f(0.999));
+        let edge = contour_edge(buv, t * (0.85 + 0.45 * stroke_scale));
+        let raw_c = textureSampleLevel(tex_a, lin, buv, 0.0).rgb;
+        let lum = med_luma(raw_c);
+        let l = clamp(lum / (0.55 + lum), 0.0, 1.0);
+        let wp = world_from_depth(buv);
+        let an = abs(textureSampleLevel(tex_c, lin, buv, 0.0).xyz);
+        let tri_w = an / max(an.x + an.y + an.z, 1e-4);
+        let p_tri = (wp.xy * tri_w.z + wp.xz * tri_w.y + wp.yz * tri_w.x) * (20.0 / stroke_scale);
+        let gouge_wave = abs(sin((p_tri.x * 1.6 + sin(p_tri.y * 1.8) * 0.45) * 3.14159));
+        let cross_gouge = abs(sin((p_tri.y * 1.9 - p_tri.x * 0.5) * 3.14159));
+        let threshold = clamp(1.08 - l * (1.15 + 0.35 * relief), 0.08, 0.96);
+        let carved = smoothstep(threshold - 0.09, threshold + 0.09, gouge_wave);
+        let bright_carve = smoothstep(0.62, 0.92, l) * smoothstep(0.35, 0.72, cross_gouge);
+        let ink_black = vec3f(0.014, 0.015, 0.018);
+        let ivory = vec3f(0.96, 0.95, 0.91) * (0.94 + 0.12 * tooth * paper_grain);
+        let gold_leaf = vec3f(0.98, 0.76, 0.24);
+        let white_mask = clamp(max(carved, bright_carve) + smoothstep(0.28, 0.65, edge) * 0.85 * ink_weight, 0.0, 1.0);
+        var c = mix(ink_black, ivory, white_mask);
+        // Optional metallic gold / crimson gouge accent on intense speculars
+        let hot = smoothstep(0.88, 1.45, lum) * clamp(pigment - 0.5, 0.0, 1.0);
+        c = mix(c, gold_leaf * 1.15, hot * 0.75);
+        styled = c;
+    } else if (kind == 13u) {
+        // ── 13. MANGA G-PEN & SCREENTONE + 3D VELOCITY SPEED LINES ──
+        let wobble = (vec2f(med_noise2(in.uv * 48.0 + boil * 5.7), med_noise2(in.uv * 48.0 - boil * 3.9)) - 0.5) * (t * 1.1 * stroke_scale);
+        let buv = clamp(in.uv + wobble, vec2f(0.001), vec2f(0.999));
+        let depth_c = linear_depth(textureLoad(depth_tex, clamp(vec2i(buv * vec2f(textureDimensions(depth_tex))), vec2i(0), vec2i(textureDimensions(depth_tex)) - 1), 0));
+        // Foreground silhouettes get bolder G-pen strokes than background details
+        let pen_w = mix(1.45, 0.72, clamp(depth_c / 14.0, 0.0, 1.0)) * stroke_scale;
+        let edge = contour_edge(buv, t * pen_w);
+        let raw_c = textureSampleLevel(tex_a, lin, buv, 0.0).rgb;
+        let lum = med_luma(raw_c);
+        let l = clamp(lum / (0.6 + lum), 0.0, 1.0);
+        // 45-degree rotated Ben-Day screentone dots
+        let rot_px = vec2f(in.pos.x * 0.7071 - in.pos.y * 0.7071, in.pos.x * 0.7071 + in.pos.y * 0.7071);
+        let dot_p = fract(rot_px / max(4.4 * stroke_scale, 2.2)) - 0.5;
+        let dot_r = clamp((0.72 - l) * 0.78, 0.0, 0.52);
+        let screen_dot = smoothstep(dot_r + 0.04, dot_r - 0.04, length(dot_p));
+        let manga_paper = vec3f(0.96, 0.96, 0.94) * (0.96 + 0.08 * tooth * paper_grain);
+        let sumi = vec3f(0.015, 0.016, 0.02);
+        var c = manga_paper;
+        if (l < 0.14) {
+            c = sumi;
+        } else if (l < 0.70) {
+            c = mix(manga_paper, sumi, screen_dot * 0.88);
+        }
+        // Real 3D velocity speed-lines along moving objects!
+        let vel = textureSampleLevel(tex_d, lin, buv, 0.0).xy;
+        let spd = length(vel) * 95.0;
+        if (spd > 0.08) {
+            let vdir = vel / max(length(vel), 1e-5);
+            let perp = vec2f(-vdir.y, vdir.x);
+            let streak = smoothstep(0.68, 0.94, abs(sin(dot(in.pos.xy, perp) * (0.55 / stroke_scale) + boil * 2.3)));
+            c = mix(c, sumi, clamp(streak * min(spd, 1.0) * 0.82 * relief, 0.0, 0.85));
+        }
+        // Optional vibrant manga cover accent color when pigment > 1.1
+        c = mix(c, raw_c * 1.15, clamp((pigment - 1.15) * 0.65, 0.0, 0.45) * smoothstep(0.2, 0.8, l));
+        let gpen = smoothstep(0.16, 0.46, edge * (0.9 + 0.95 * ink_weight));
+        styled = mix(c, sumi, clamp(gpen, 0.0, 1.0));
+    } else if (kind == 14u) {
+        // ── 14. SUMI-E INK WASH ON WASHI PAPER (kasure dry-brush + wet bleed) ──
+        let wobble = (vec2f(med_noise2(in.uv * 28.0 + boil * 3.7), med_noise2(in.uv * 28.0 - boil * 4.3)) - 0.5) * (t * 2.6 * stroke_scale);
+        let buv = clamp(in.uv + wobble, vec2f(0.001), vec2f(0.999));
+        let edge = contour_edge(buv, t * (1.2 + 0.65 * stroke_scale));
+        let c0 = textureSampleLevel(tex_a, lin, buv, 0.0).rgb;
+        let c_blur = (
+            textureSampleLevel(tex_a, lin, clamp(buv + vec2f(t.x, 0.0) * 3.0 * stroke_scale, vec2f(0.001), vec2f(0.999)), 0.0).rgb +
+            textureSampleLevel(tex_a, lin, clamp(buv - vec2f(t.x, 0.0) * 3.0 * stroke_scale, vec2f(0.001), vec2f(0.999)), 0.0).rgb +
+            textureSampleLevel(tex_a, lin, clamp(buv + vec2f(0.0, t.y) * 3.0 * stroke_scale, vec2f(0.001), vec2f(0.999)), 0.0).rgb +
+            textureSampleLevel(tex_a, lin, clamp(buv - vec2f(0.0, t.y) * 3.0 * stroke_scale, vec2f(0.001), vec2f(0.999)), 0.0).rgb
+        ) * 0.25;
+        let bleed_l = med_luma(mix(c0, c_blur, 0.55));
+        let wash = clamp(1.0 - bleed_l / (0.55 + bleed_l), 0.0, 1.0);
+        // Raw mulberry washi fiber & dry-brush kasure drag
+        let washi_fiber = med_noise2(in.pos.xy * vec2f(0.04, 0.26) / stroke_scale) * 0.6 + tooth * 0.4;
+        let washi = vec3f(0.95, 0.92, 0.85) * (0.91 + 0.16 * washi_fiber * paper_grain);
+        let sumi_dark = vec3f(0.032, 0.034, 0.038);
+        let sumi_grey = vec3f(0.38, 0.40, 0.42);
+        let wet_ring = clamp(abs(med_luma(c0) - med_luma(c_blur)) * 3.5 * relief, 0.0, 0.65);
+        var ink_v = clamp(wash * 0.85 + wet_ring * 0.45, 0.0, 1.0);
+        // Dry-brush break-up on mid washes
+        let kasure = smoothstep(0.28, 0.72, washi_fiber);
+        ink_v = clamp(ink_v * mix(0.65, 1.18, kasure), 0.0, 1.0);
+        var c = mix(washi, mix(sumi_grey, sumi_dark, smoothstep(0.32, 0.85, ink_v)), smoothstep(0.08, 0.92, ink_v));
+        // Warm vermilion hanko seal glow on hottest highlights
+        let seal = smoothstep(0.95, 1.6, med_luma(c0)) * clamp(pigment - 0.6, 0.0, 1.0);
+        c = mix(c, vec3f(0.92, 0.16, 0.08), seal * 0.72);
+        styled = mix(c, sumi_dark, clamp(edge * (0.55 + 0.75 * ink_weight) * (0.7 + 0.3 * kasure), 0.0, 0.95));
+    } else if (kind == 15u) {
+        // ── 15. OIL PASTEL & DRY CHALK SCUMBLING ──
+        let n_sc = med_noise2(in.pos.xy * (0.14 / stroke_scale) + vec2f(boil * 2.9, -boil * 1.7));
+        let n_drag = med_noise2(in.pos.xy * vec2f(0.05, 0.24) / stroke_scale);
+        let off = (vec2f(n_sc, n_drag) - 0.5) * (t * 6.5 * stroke_scale);
+        let c1 = textureSampleLevel(tex_a, lin, clamp(in.uv + off, vec2f(0.001), vec2f(0.999)), 0.0).rgb;
+        let c2 = textureSampleLevel(tex_a, lin, clamp(in.uv - off * 0.8, vec2f(0.001), vec2f(0.999)), 0.0).rgb;
+        let pastel_c = mixbox_lerp(c1, c2, 0.5) * (0.9 + 0.35 * pigment);
+        let l = med_luma(pastel_c);
+        // Lift shadow underpainting toward rich indigo-plum; chalky matte highlight lift
+        let under = vec3f(0.14, 0.12, 0.20) * (0.85 + 0.3 * tooth * paper_grain);
+        let chalk_lift = mix(pastel_c, pastel_c + vec3f(0.12, 0.11, 0.10), 0.32);
+        let tooth_break = smoothstep(0.18, 0.78, tooth * 0.7 + n_drag * 0.35);
+        var c = mix(under, chalk_lift, clamp(tooth_break * (0.65 + 0.35 * smoothstep(0.05, 0.65, l)), 0.0, 1.0));
+        let edge = contour_edge(in.uv, t * (1.2 * stroke_scale));
+        c = mix(c, chalk_lift * 1.35 + vec3f(0.18), clamp(edge * 0.45 * ink_weight * tooth_break, 0.0, 0.65));
+        styled = c;
+    } else if (kind == 16u) {
+        // ── 16. ARCHITECTURAL TECHNICAL PEN (Rotring elevation + drafting grid) ──
+        let edge = contour_edge(in.uv, t * (0.85 + 0.35 * stroke_scale));
+        let raw_c = textureSampleLevel(tex_a, lin, in.uv, 0.0).rgb;
+        let lum = med_luma(raw_c);
+        let l = clamp(lum / (0.7 + lum), 0.0, 1.0);
+        let wp = world_from_depth(in.uv);
+        let n3 = textureSampleLevel(tex_c, lin, in.uv, 0.0).xyz;
+        let an = abs(n3);
+        let tri_w = an / max(an.x + an.y + an.z, 1e-4);
+        let p_tri = (wp.xy * tri_w.z + wp.xz * tri_w.y + wp.yz * tri_w.x) * (12.0 / stroke_scale);
+        // Parallel architectural elevation hatching + subtle drafting vellum grid
+        let hatch = smoothstep(0.76, 0.94, abs(sin((p_tri.x + p_tri.y) * 3.14159)));
+        let grid_px = abs(fract(in.pos.xy / max(28.0 * stroke_scale, 12.0)) - 0.5);
+        let grid_line = 1.0 - smoothstep(0.0, 0.035, min(grid_px.x, grid_px.y));
+        let vellum = vec3f(0.95, 0.94, 0.90) * (0.95 + 0.08 * tooth * paper_grain);
+        let tech_ink = vec3f(0.05, 0.11, 0.24);
+        let cyan_accent = vec3f(0.08, 0.46, 0.88);
+        var c = mix(vellum, vellum * vec3f(0.86, 0.91, 0.98), grid_line * 0.45 * paper_grain);
+        // Fine technical hatch in shadowed planes
+        c = mix(c, tech_ink, hatch * smoothstep(0.55, 0.12, l) * 0.55 * relief);
+        // Subtle color wash on bright areas
+        c = mix(c, mix(vellum, raw_c * 1.05, 0.42), clamp((pigment - 0.7) * 0.55, 0.0, 0.5) * smoothstep(0.2, 0.85, l));
+        // Razor technical pen edges + cyan elevation contour on depth jumps
+        let pen = smoothstep(0.12, 0.42, edge * (1.0 + 0.95 * ink_weight));
+        let cyan_edge = smoothstep(0.45, 0.85, edge) * 0.45;
+        c = mix(c, tech_ink, clamp(pen, 0.0, 1.0));
+        c = mix(c, cyan_accent, clamp(cyan_edge * relief, 0.0, 0.65));
+        styled = c;
+    } else if (kind == 17u) {
+        // ── 17. 3D DEPTH TOPOGRAPHIC HOLOGRAM SCAN (Apparition-exclusive 3D FX) ──
+        let ds = vec2i(textureDimensions(depth_tex));
+        let d_raw = textureLoad(depth_tex, clamp(vec2i(in.uv * vec2f(ds)), vec2i(0), ds - 1), 0);
+        let has_geo = d_raw < 0.9999;
+        let wp = world_from_depth(in.uv);
+        let n3 = textureSampleLevel(tex_c, lin, in.uv, 0.0).xyz;
+        let edge = contour_edge(in.uv, t * (0.95 * stroke_scale));
+        let time_s = frame.cam_params.w;
+        // Sweeping 3D world-space elevation rings + radial scan wave!
+        let freq = 10.0 / stroke_scale;
+        let contour_y = abs(fract(wp.y * freq - time_s * 0.45) - 0.5);
+        let ring_line = 1.0 - smoothstep(0.03, 0.11, contour_y);
+        let sweep_d = abs(fract(length(wp) * (0.7 / stroke_scale) - time_s * 0.38) - 0.5);
+        let pulse_wave = exp(-sweep_d * 18.0);
+        // Iridescent depth-encoded spectrum
+        let hue = wp.y * 0.55 + length(wp) * 0.28 - time_s * 0.4;
+        let holo_col = vec3f(
+            0.52 + 0.48 * cos(hue + 0.0),
+            0.55 + 0.45 * cos(hue + 2.094),
+            0.62 + 0.38 * cos(hue + 4.188),
+        );
+        // View-space Fresnel rim
+        let vn = normalize((frame.view * vec4f(normalize(n3 + vec3f(0.0, 1e-4, 0.0)), 0.0)).xyz);
+        let fresnel = pow(1.0 - clamp(abs(vn.z), 0.0, 1.0), 2.4);
+        var c = orig.rgb * 0.22 + vec3f(0.008, 0.016, 0.032);
+        if (has_geo) {
+            let holo_glow = holo_col * (ring_line * (0.95 + 0.65 * relief) + pulse_wave * 1.4 + fresnel * 1.25 + edge * 1.6 * ink_weight);
+            c = mix(orig.rgb * 0.42, holo_glow * pigment, clamp(0.65 + 0.35 * relief, 0.0, 1.0));
+        }
+        styled = c;
+    } else if (kind == 18u) {
+        // ── 18. ELECTRON MICROSCOPE / X-RAY GLASS (3D normal-incidence radiance) ──
+        let ds = vec2i(textureDimensions(depth_tex));
+        let d_raw = textureLoad(depth_tex, clamp(vec2i(in.uv * vec2f(ds)), vec2i(0), ds - 1), 0);
+        let has_geo = d_raw < 0.9999;
+        let n3 = textureSampleLevel(tex_c, lin, in.uv, 0.0).xyz;
+        let edge = contour_edge(in.uv, t * (1.0 * stroke_scale));
+        let vn = normalize((frame.view * vec4f(normalize(n3 + vec3f(0.0, 1e-4, 0.0)), 0.0)).xyz);
+        let rim = pow(1.0 - clamp(abs(vn.z), 0.0, 1.0), 1.65 + 0.7 * relief);
+        let core = (1.0 - rim) * 0.14;
+        let xray_tint = mix(vec3f(0.16, 0.72, 1.0), vec3f(0.92, 0.98, 1.0), rim);
+        let bg = vec3f(0.008, 0.014, 0.024) + orig.rgb * 0.08;
+        var c = bg;
+        if (has_geo) {
+            let density = (rim * 1.45 + core + edge * 1.15 * ink_weight) * pigment;
+            c = mix(bg, xray_tint * density + orig.rgb * 0.18, 0.94);
+        }
+        styled = c;
+    } else if (kind == 19u) {
+        // ── 19. 3D VELOCITY CHRONO-SMEAR (per-pixel 3D motion trails + ink echo) ──
+        let vel = textureSampleLevel(tex_d, lin, in.uv, 0.0).xy;
+        let spd = length(vel);
+        let prev_uv = clamp(in.uv - vel * (1.2 + 1.4 * relief), vec2f(0.001), vec2f(0.999));
+        let prev_c = textureSampleLevel(tex_e, lin, prev_uv, 0.0).rgb;
+        // Directional 5-tap motion smear ONLY where 3D geometry is actively moving!
+        var smear = orig.rgb;
+        if (spd > 0.0005) {
+            let step_uv = vel * (0.45 * stroke_scale);
+            var acc = orig.rgb;
+            var wsum = 1.0;
+            for (var k = 1; k <= 4; k++) {
+                let fk = f32(k);
+                let su = clamp(in.uv - step_uv * fk, vec2f(0.001), vec2f(0.999));
+                let w = 1.0 - fk * 0.18;
+                acc += textureSampleLevel(tex_a, lin, su, 0.0).rgb * w;
+                wsum += w;
+            }
+            smear = acc / wsum;
+        }
+        let motion_mask = smoothstep(0.0008, 0.012, spd);
+        let edge = contour_edge(in.uv, t * stroke_scale);
+        let trail = max(smear, prev_c * (0.76 + 0.18 * clamp(relief, 0.0, 1.0)));
+        var c = mix(orig.rgb, trail * mix(vec3f(1.0), vec3f(1.12, 0.92, 1.25), motion_mask * 0.45 * pigment), clamp(0.45 + 0.55 * motion_mask, 0.0, 1.0));
+        // Crisp contour anchor on leading moving edges
+        c += vec3f(0.85, 0.92, 1.0) * edge * motion_mask * 0.45 * ink_weight;
+        styled = c;
+    } else if (kind == 20u) {
+        // ── 20. THERMAL DEPTH VISION (blackbody false-color + isothermal 3D contours) ──
+        let ds = vec2i(textureDimensions(depth_tex));
+        let d_raw = textureLoad(depth_tex, clamp(vec2i(in.uv * vec2f(ds)), vec2i(0), ds - 1), 0);
+        let lin_d = linear_depth(d_raw);
+        let n3 = textureSampleLevel(tex_c, lin, in.uv, 0.0).xyz;
+        let vn = normalize((frame.view * vec4f(normalize(n3 + vec3f(0.0, 1e-4, 0.0)), 0.0)).xyz);
+        let lum = med_luma(orig.rgb);
+        let prox = clamp(1.0 - lin_d / 12.0, 0.0, 1.0);
+        let heat = clamp((lum / (0.55 + lum)) * 0.62 + prox * 0.34 + abs(vn.z) * 0.16 * relief, 0.0, 1.0);
+        // Scientific FLIR ironbow palette: indigo -> violet -> crimson -> orange -> white-hot
+        var thermal = mix(vec3f(0.02, 0.02, 0.14), vec3f(0.38, 0.04, 0.58), smoothstep(0.0, 0.28, heat));
+        thermal = mix(thermal, vec3f(0.92, 0.12, 0.22), smoothstep(0.25, 0.56, heat));
+        thermal = mix(thermal, vec3f(1.0, 0.72, 0.08), smoothstep(0.54, 0.82, heat));
+        thermal = mix(thermal, vec3f(1.0, 0.99, 0.92), smoothstep(0.80, 1.0, heat));
+        // Isothermal depth contour lines
+        let iso = 1.0 - smoothstep(0.04, 0.12, abs(fract(heat * (8.0 / stroke_scale)) - 0.5));
+        let edge = contour_edge(in.uv, t * stroke_scale);
+        styled = thermal * pigment + vec3f(0.95, 0.95, 1.0) * (iso * 0.28 + edge * 0.55 * ink_weight);
     }
 
     return vec4f(mix(orig.rgb, max(styled, vec3f(0.0)), strength), orig.a);
@@ -665,6 +949,16 @@ mod tests {
             ("claymation", ArtMediumKind::Claymation),
             ("cyanotype", ArtMediumKind::Cyanotype),
             ("signal-ink", ArtMediumKind::SignalInkPrint),
+            ("charcoal", ArtMediumKind::CharcoalSketch),
+            ("scratchboard", ArtMediumKind::Scratchboard),
+            ("manga", ArtMediumKind::MangaScreentone),
+            ("sumi-e", ArtMediumKind::SumiWash),
+            ("pastel", ArtMediumKind::OilPastel),
+            ("architect", ArtMediumKind::ArchitectPen),
+            ("holo-scan", ArtMediumKind::HoloDepthScan),
+            ("xray", ArtMediumKind::ElectronXray),
+            ("chrono-smear", ArtMediumKind::VelocityChrono),
+            ("thermal", ArtMediumKind::ThermalDepth),
         ];
         for (name, expected) in cases {
             let p = ArtMediumParams::parse(&serde_json::json!({ "medium": name }));

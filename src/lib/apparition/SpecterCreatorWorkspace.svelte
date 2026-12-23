@@ -73,6 +73,10 @@
     defaultArtConfig,
     defaultFurConfig,
     defaultWorldConfig,
+    enforcePerfectLoopScene,
+    isCreatorArtMediumLoopSafe,
+    isCreatorItemLoopSafe,
+    isCreatorPostFxLoopSafe,
     randomizeCreatorScene,
     type CreatorArtConfig,
     type CreatorArtMedium,
@@ -172,8 +176,14 @@
       mirrorCeiling: scene.optics.mirrorCeiling,
       caustics: scene.optics.caustics,
       haze: scene.optics.haze,
+      hrcGi: scene.optics.hrcGi,
+      nrcGi: scene.optics.nrcGi,
+      sssss: scene.optics.sssss,
+      ssr: scene.optics.ssr,
       postFx: scene.optics.postFx,
       postFxMix: scene.optics.postFxMix,
+      perfectLoop: scene.perfectLoop,
+      loopDuration: scene.loopDuration,
       publishedGlobal: scene.publishedGlobal,
     }),
   );
@@ -252,13 +262,21 @@
     rollDeg: scene.camera.roll,
   });
   const camBasis = $derived(stageCameraBasis(camView));
-  const projector = $derived(createStageProjector(camView, Math.max(1, vpWidth), Math.max(1, vpHeight)));
+  // Lock 3D SVG grid, handles & gizmo to the EXACT fitted 16:9 preview frame of <Monitor />!
+  const vpFrameW = $derived(Math.max(1, Math.floor(Math.min(vpWidth, (vpHeight * 16) / 9))));
+  const vpFrameH = $derived(Math.max(1, Math.floor((vpFrameW * 9) / 16)));
+  const projector = $derived(createStageProjector(camView, vpFrameW, vpFrameH));
   const gridSegs = floorGridSegments(4, 1);
+
+  const itemWorldAnchor = (it: CreatorItem): [number, number, number] => {
+    if (it.kind === 'cloth' || it.kind === 'surface') return [it.position[0], it.position[1], it.position[2]];
+    return [it.position[0], it.position[1] + 0.94, it.position[2]];
+  };
 
   // Active 3D gizmo anchor in world space & screen space
   const gizmoWorldPos = $derived.by<[number, number, number] | null>(() => {
     if (selectedTarget === 'item' && selectedItem && selectedItem.enabled) {
-      return [selectedItem.position[0], selectedItem.position[1] + 0.94, selectedItem.position[2]];
+      return itemWorldAnchor(selectedItem);
     }
     if (selectedTarget === 'light' && selectedLight) {
       return selectedLight.position;
@@ -295,6 +313,7 @@
     };
     return {
       o,
+      armLen,
       x: px,
       y: py,
       z: pz,
@@ -404,10 +423,58 @@
   }
 
   function addHeroFlagship(worldKind: CreatorWorldKind) {
+    if (worldKind === 'v3:v3-soft-signal') {
+      const item = createWorldItem('v3:v3-soft-signal', {
+        label: 'Astra Hair Ball',
+        material: 'silk',
+        furCoat: true,
+        coldColor: [34, 42, 255],
+        hotColor: [255, 10, 76],
+        trimColor: [255, 149, 32],
+        shape: 0.54,
+        motion: 0.67,
+        detail: 0.58,
+        speed: 1.0,
+      });
+      selectCreated(item);
+      scene = {
+        ...scene,
+        furEnabled: true,
+        furConfig: {
+          ...defaultFurConfig(),
+          mode: 'strands',
+          plume: true,
+          length: 0.58,
+          density: 168,
+          thickness: 0.48,
+          windStrength: 0.66,
+          windFreq: 1.85,
+          curl: 0.43,
+          gravity: 0.28,
+          clump: 0.58,
+          stiffness: 0.34,
+          roughness: 0.41,
+          rootColor: [18, 4, 31],
+          tipColor: [255, 197, 172],
+        },
+      };
+      statusMsg = 'Added Astra Hair Ball (Soft Signal)';
+      return;
+    }
     const item = createWorldItem(worldKind);
     selectCreated(item);
-    if (worldKind === 'v3:v3-soft-signal') {
-      scene = { ...scene, furEnabled: true, furConfig: { ...defaultFurConfig(), ...(scene.furConfig ?? {}), mode: 'strands', plume: true } };
+  }
+
+  function togglePerfectLoop() {
+    if (scene.perfectLoop) {
+      scene = { ...scene, perfectLoop: false };
+      statusMsg = 'Perfect Loop Mode off — all sims unlocked';
+    } else {
+      const { scene: next, adjusted } = enforcePerfectLoopScene(scene, scene.loopDuration ?? 8);
+      scene = next;
+      statusMsg = adjusted.length
+        ? `Perfect Loop (${next.loopDuration}s): ${adjusted.join(', ')}`
+        : `Perfect Loop Mode ON (${next.loopDuration}s seamless video gen)`;
     }
   }
 
@@ -556,10 +623,10 @@
   let dragState:
     | { mode: 'orbit'; pointerId: number; x: number; y: number; orbit: number; height: number }
     | { mode: 'pan'; pointerId: number; x: number; y: number; target: [number, number, number]; basis: ReturnType<typeof stageCameraBasis> }
-    | { mode: 'moveItem'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startPos: [number, number, number]; axisDir2D?: [number, number] }
+    | { mode: 'moveItem'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startPos: [number, number, number]; axisDir2D?: [number, number]; pxPerM?: number }
     | { mode: 'rotateItem'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startTurn: number; startPitch: number; startRoll: number }
     | { mode: 'scaleItem'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startScale: number }
-    | { mode: 'moveLight'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startLight: StageLight; axisDir2D?: [number, number] }
+    | { mode: 'moveLight'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startLight: StageLight; axisDir2D?: [number, number]; pxPerM?: number }
     | { mode: 'rotateLight'; axis: GizmoAxis; pointerId: number; x: number; y: number; id: string; startLight: StageLight; basis: ReturnType<typeof stageCameraBasis> }
     | { mode: 'scaleLight'; pointerId: number; x: number; y: number; id: string; startLight: StageLight }
     | { mode: 'moveCam'; axis: GizmoAxis; pointerId: number; x: number; y: number; startCam: typeof scene.camera; basis: ReturnType<typeof stageCameraBasis> }
@@ -573,14 +640,17 @@
     window.addEventListener('pointercancel', onVpUp, { once: true });
   }
 
-  function axisScreenDir(axis: 'x' | 'y' | 'z'): [number, number] {
-    if (!gizmoGeo) return axis === 'y' ? [0, -1] : [1, 0];
+  function axisScreenMetric(axis: 'x' | 'y' | 'z'): { dir: [number, number]; pxPerM: number } {
+    if (!gizmoGeo) return { dir: axis === 'y' ? [0, -1] : [1, 0], pxPerM: 120 };
     const tip = axis === 'x' ? gizmoGeo.x : axis === 'y' ? gizmoGeo.y : gizmoGeo.z;
     const dx = tip.x - gizmoGeo.o.x;
     const dy = tip.y - gizmoGeo.o.y;
     const len = Math.hypot(dx, dy);
-    return len > 1e-3 ? [dx / len, dy / len] : (axis === 'y' ? [0, -1] : [1, 0]);
+    const pxPerM = Math.max(25, len / Math.max(0.1, gizmoGeo.armLen));
+    return len > 1e-3 ? { dir: [dx / len, dy / len], pxPerM } : { dir: axis === 'y' ? [0, -1] : [1, 0], pxPerM: 120 };
   }
+
+  let activeDragHud = $state('');
 
   function onVpDown(e: PointerEvent) {
     if (e.button !== 0 && e.button !== 1) return;
@@ -610,10 +680,10 @@
   function startGizmoDrag(axis: GizmoAxis, e: PointerEvent) {
     e.stopPropagation();
     e.preventDefault();
-    const axisDir2D = axis === 'free' ? undefined : axisScreenDir(axis);
+    const metric = axis === 'free' ? undefined : axisScreenMetric(axis);
     if (selectedTarget === 'item' && selectedItem) {
       if (gizmoMode === 'move') {
-        dragState = { mode: 'moveItem', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: selectedItem.id, startPos: [...selectedItem.position], axisDir2D };
+        dragState = { mode: 'moveItem', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: selectedItem.id, startPos: [...selectedItem.position], axisDir2D: metric?.dir, pxPerM: metric?.pxPerM };
       } else if (gizmoMode === 'rotate') {
         dragState = { mode: 'rotateItem', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: selectedItem.id, startTurn: selectedItem.turn, startPitch: selectedItem.pitch, startRoll: selectedItem.roll };
       } else {
@@ -623,7 +693,7 @@
     } else if (selectedTarget === 'light' && selectedLight) {
       const snap: StageLight = JSON.parse(JSON.stringify(selectedLight));
       if (gizmoMode === 'move') {
-        dragState = { mode: 'moveLight', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: selectedLight.id, startLight: snap, axisDir2D };
+        dragState = { mode: 'moveLight', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: selectedLight.id, startLight: snap, axisDir2D: metric?.dir, pxPerM: metric?.pxPerM };
       } else if (gizmoMode === 'rotate') {
         dragState = { mode: 'rotateLight', axis, pointerId: e.pointerId, x: e.clientX, y: e.clientY, id: selectedLight.id, startLight: snap, basis: camBasis };
       } else {
@@ -709,11 +779,11 @@
   }
 
   function onVpMove(e: PointerEvent) {
-    if (!dragState || e.pointerId !== dragState.pointerId) return;
+    if (!dragState) return;
     e.preventDefault();
     const dx = e.clientX - dragState.x;
     const dy = e.clientY - dragState.y;
-    const worldScale = Math.max(0.004, scene.camera.distance / Math.max(300, vpHeight));
+    const worldScale = Math.max(0.004, scene.camera.distance / Math.max(240, vpFrameH));
     const wrap180 = (deg: number) => Math.round((((deg + 180) % 360) + 360) % 360 - 180);
 
     if (dragState.mode === 'orbit') {
@@ -743,37 +813,44 @@
         nz += (dx * b.right[2] - dy * b.up[2]) * worldScale;
       } else {
         const dir = dragState.axisDir2D ?? [1, 0];
-        const proj = (dx * dir[0] + dy * dir[1]) * worldScale;
+        const proj = (dx * dir[0] + dy * dir[1]) / Math.max(25, dragState.pxPerM ?? (1 / worldScale));
         if (dragState.axis === 'x') nx += proj;
         else if (dragState.axis === 'y') ny += proj;
         else nz += proj;
       }
-      patchItem(dragState.id, {
-        position: [
-          Number(Math.max(-5, Math.min(5, nx)).toFixed(2)),
-          Number(Math.max(-2, Math.min(4, ny)).toFixed(2)),
-          Number(Math.max(-5, Math.min(5, nz)).toFixed(2)),
-        ],
-      });
+      const pos: [number, number, number] = [
+        Number(Math.max(-5, Math.min(5, nx)).toFixed(2)),
+        Number(Math.max(-2, Math.min(4, ny)).toFixed(2)),
+        Number(Math.max(-5, Math.min(5, nz)).toFixed(2)),
+      ];
+      patchItem(dragState.id, { position: pos });
+      activeDragHud = `Move (${dragState.axis.toUpperCase()}) · X ${pos[0].toFixed(2)}m · Y ${pos[1].toFixed(2)}m · Z ${pos[2].toFixed(2)}m`;
     } else if (dragState.mode === 'rotateItem') {
       const dDeg = dx * 0.65;
       const dVert = -dy * 0.65;
       if (dragState.axis === 'x') {
-        patchItem(dragState.id, { pitch: Math.max(-90, Math.min(90, Math.round(dragState.startPitch + dVert))) });
+        const p = Math.max(-90, Math.min(90, Math.round(dragState.startPitch + dVert)));
+        patchItem(dragState.id, { pitch: p });
+        activeDragHud = `Rotate Pitch · ${p}°`;
       } else if (dragState.axis === 'y') {
-        patchItem(dragState.id, { turn: wrap180(dragState.startTurn + dDeg) });
+        const t = wrap180(dragState.startTurn + dDeg);
+        patchItem(dragState.id, { turn: t });
+        activeDragHud = `Rotate Turn · ${t}°`;
       } else if (dragState.axis === 'z') {
-        patchItem(dragState.id, { roll: wrap180(dragState.startRoll + dDeg) });
+        const r = wrap180(dragState.startRoll + dDeg);
+        patchItem(dragState.id, { roll: r });
+        activeDragHud = `Rotate Roll · ${r}°`;
       } else {
-        patchItem(dragState.id, {
-          turn: wrap180(dragState.startTurn + dDeg),
-          pitch: Math.max(-90, Math.min(90, Math.round(dragState.startPitch + dVert))),
-        });
+        const t = wrap180(dragState.startTurn + dDeg);
+        const p = Math.max(-90, Math.min(90, Math.round(dragState.startPitch + dVert)));
+        patchItem(dragState.id, { turn: t, pitch: p });
+        activeDragHud = `Rotate · Turn ${t}° · Pitch ${p}°`;
       }
     } else if (dragState.mode === 'scaleItem') {
       const delta = (dx - dy) * 0.005;
-      const next = Math.max(0.15, Math.min(4, dragState.startScale * Math.exp(delta)));
-      patchItem(dragState.id, { scale: Number(next.toFixed(2)) });
+      const next = Number(Math.max(0.15, Math.min(4, dragState.startScale * Math.exp(delta))).toFixed(2));
+      patchItem(dragState.id, { scale: next });
+      activeDragHud = `Scale · ${next.toFixed(2)}×`;
     } else if (dragState.mode === 'moveLight') {
       let [nx, ny, nz] = dragState.startLight.position;
       if (dragState.axis === 'free') {
@@ -783,7 +860,7 @@
         nz += (dx * b.right[2] - dy * b.up[2]) * worldScale * 1.15;
       } else {
         const dir = dragState.axisDir2D ?? [1, 0];
-        const proj = (dx * dir[0] + dy * dir[1]) * worldScale * 1.15;
+        const proj = (dx * dir[0] + dy * dir[1]) / Math.max(25, dragState.pxPerM ?? (1 / worldScale));
         if (dragState.axis === 'x') nx += proj;
         else if (dragState.axis === 'y') ny += proj;
         else nz += proj;
@@ -854,9 +931,9 @@
     }
   }
 
-  function onVpUp(e: PointerEvent) {
-    if (dragState && e.pointerId !== dragState.pointerId) return;
+  function onVpUp() {
     dragState = null;
+    activeDragHud = '';
     window.removeEventListener('pointermove', onVpMove);
     window.removeEventListener('pointerup', onVpUp);
     window.removeEventListener('pointercancel', onVpUp);
@@ -990,6 +1067,31 @@
     <div class="bar-seg" role="group" aria-label="Preview resolution">
       <button class:on={previewHd} onclick={() => (previewHd = true)} title="Crisp 1280×720 HD preview">HD</button>
       <button class:on={!previewHd} onclick={() => (previewHd = false)} title="Fast 640×360 preview">360p</button>
+    </div>
+    <div class="bar-seg" role="group" aria-label="Perfect Loop video gen mode">
+      <button
+        class:on={!!scene.perfectLoop}
+        onclick={togglePerfectLoop}
+        title="Perfect Loop Video Gen Mode: restricts items, forces & FX to 100% seamless loopable options"
+      >
+        <svg class="ga-ic" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+        Loop
+      </button>
+      {#if scene.perfectLoop}
+        <select
+          class="loop-sel"
+          aria-label="Loop duration"
+          value={scene.loopDuration ?? 8}
+          onchange={(e) => {
+            const dur = Number(e.currentTarget.value);
+            scene = { ...scene, loopDuration: dur, camera: { ...scene.camera, dollyPeriod: dur } };
+          }}
+        >
+          {#each [4, 8, 12, 16, 24, 32] as secs}
+            <option value={secs}>{secs}s</option>
+          {/each}
+        </select>
+      {/if}
     </div>
     <span
       class="pub-pill"
@@ -1173,9 +1275,9 @@
           <button class="add-chip" onclick={() => addParticles('field')}>+ 4M Particle Field</button>
           <button class="add-chip" onclick={() => addParticles('swarm')}>+ Dust Swarm</button>
           <button class="add-chip" onclick={addSdf}>+ Boolean SDF</button>
-          <button class="add-chip" onclick={addGoo}>+ Zero-G Goo</button>
-          <button class="add-chip" onclick={addCloth}>+ XPBD Cloth</button>
-          <button class="add-chip" onclick={addLiquid}>+ Liquid Pour</button>
+          <button class="add-chip" disabled={!!scene.perfectLoop} title={scene.perfectLoop ? 'Disabled in Perfect Loop Mode (stateful sim)' : 'Add Zero-G Goo'} onclick={addGoo}>+ Zero-G Goo</button>
+          <button class="add-chip" disabled={!!scene.perfectLoop} title={scene.perfectLoop ? 'Disabled in Perfect Loop Mode (stateful sim)' : 'Add draped XPBD Velvet/Silk Cloth'} onclick={addCloth}>+ XPBD Cloth</button>
+          <button class="add-chip" disabled={!!scene.perfectLoop} title={scene.perfectLoop ? 'Disabled in Perfect Loop Mode (stateful sim)' : 'Add MLS-MPM Liquid Pour'} onclick={addLiquid}>+ Liquid Pour</button>
           <button class="add-chip" onclick={() => addSurface('plane')}>+ Mirror Floor</button>
           <button class="add-chip" onclick={() => addSurface('cube')}>+ Plinth</button>
           <button class="add-chip" onclick={() => addSurface('sphere')}>+ Mirror Orb</button>
@@ -1190,8 +1292,11 @@
           </span>
         </div>
         <div class="chip-grid">
-          {#each CREATOR_HERO_FLAGSHIP_OPTIONS as h (h.value)}
-            <button class="add-chip" class:accent={h.value === 'v3:v3-soft-signal'} onclick={() => addHeroFlagship(h.value)}>
+          <button class="add-chip accent" onclick={() => addHeroFlagship('v3:v3-soft-signal')} title="Add Astra's Soft Signal GPU Strand Hair Ball">
+            + Astra Hair Ball
+          </button>
+          {#each CREATOR_HERO_FLAGSHIP_OPTIONS.filter((h) => h.value !== 'v3:v3-soft-signal') as h (h.value)}
+            <button class="add-chip" onclick={() => addHeroFlagship(h.value)}>
               + {h.label.split(' (')[0]}
             </button>
           {/each}
@@ -1293,16 +1398,162 @@
         onpointerdown={onVpDown}
         onwheel={onVpWheel}
       >
-        <div class="monitor-wrap">
-          <Monitor
-            chromeless
-            width={previewHd ? 1280 : 640}
-            height={previewHd ? 720 : 360}
-            scene={baseNativeScene ? 'creator-live' : ''}
-            liveScene={() => liveSceneObj}
-            label={scene.name || '3D Specter'}
-            onframe={(jpeg) => { latestThumb = jpeg; }}
-          />
+        <!-- Exact 16:9 locked frame so the 3D Metal render, grid & gizmo match pixel-for-pixel -->
+        <div class="vp-frame" style="width:{vpFrameW}px; height:{vpFrameH}px;">
+          <div class="monitor-wrap">
+            <Monitor
+              chromeless
+              width={previewHd ? 1280 : 640}
+              height={previewHd ? 720 : 360}
+              scene={baseNativeScene ? 'creator-live' : ''}
+              liveScene={() => liveSceneObj}
+              label={scene.name || '3D Specter'}
+              onframe={(jpeg) => { latestThumb = jpeg; }}
+            />
+          </div>
+
+          <svg class="vp-overlay" viewBox="0 0 {vpFrameW} {vpFrameH}" width={vpFrameW} height={vpFrameH}>
+            {#if showGrid}
+              <g class="grid" pointer-events="none">
+                {#each gridSegs as seg}
+                  {@const a = projector.project(seg.a)}
+                  {@const b = projector.project(seg.b)}
+                  {#if a.visible && b.visible}
+                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} class:ax={seg.axis === 'x'} class:az={seg.axis === 'z'} />
+                  {/if}
+                {/each}
+              </g>
+            {/if}
+
+            {#if showHandles}
+              {#each scene.lights as light (light.id)}
+                {@const p = projector.project(light.position)}
+                {#if p.visible}
+                  <g
+                    class="handle light-h"
+                    class:sel={selectedTarget === 'light' && selectedLight?.id === light.id}
+                    style="--col: {stageLightSwatch(light)};"
+                    onpointerdown={(e) => startDragLight(light, e)}
+                  >
+                    <circle cx={p.x} cy={p.y} r="8" class="ring" />
+                    <circle cx={p.x} cy={p.y} r="3.5" class="core" />
+                    <text x={p.x + 11} y={p.y + 4}>{light.label}</text>
+                  </g>
+                {/if}
+              {/each}
+
+              {#each scene.items as item (item.id)}
+                {#if item.enabled}
+                  {@const anc = itemWorldAnchor(item)}
+                  {@const p = projector.project(anc)}
+                  {@const foot = projector.project([anc[0], 0, anc[2]])}
+                  {#if p.visible}
+                    <g
+                      class="handle item-h {item.kind}"
+                      class:sel={selectedTarget === 'item' && selectedItem?.id === item.id}
+                      onpointerdown={(e) => startDragItem(item, e)}
+                    >
+                      {#if foot.visible}
+                        <line class="drop" x1={p.x} y1={p.y} x2={foot.x} y2={foot.y} />
+                      {/if}
+                      <circle cx={p.x} cy={p.y} r={item.kind === 'lens' ? 12 : 10} class="ring" />
+                      <circle cx={p.x} cy={p.y} r="3.5" class="core" />
+                      <text x={p.x + 14} y={p.y + 4}>{item.label}{item.locked ? ' · locked' : ''}</text>
+                    </g>
+                  {/if}
+                {/if}
+              {/each}
+
+              {#if gizmoGeo}
+                <g class="gizmo-3d">
+                  {#if gizmoMode === 'move'}
+                    {#if gizmoGeo.x.visible}
+                      <g class="gz-axis ax-x" onpointerdown={(e) => startGizmoDrag('x', e)}>
+                        <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.x.x} y2={gizmoGeo.x.y} />
+                        <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.x.x} y2={gizmoGeo.x.y} />
+                        <circle cx={gizmoGeo.x.x} cy={gizmoGeo.x.y} r="6.5" />
+                        <text x={gizmoGeo.x.x + 9} y={gizmoGeo.x.y + 3}>X</text>
+                      </g>
+                    {/if}
+                    {#if gizmoGeo.y.visible}
+                      <g class="gz-axis ax-y" onpointerdown={(e) => startGizmoDrag('y', e)}>
+                        <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.y.x} y2={gizmoGeo.y.y} />
+                        <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.y.x} y2={gizmoGeo.y.y} />
+                        <circle cx={gizmoGeo.y.x} cy={gizmoGeo.y.y} r="6.5" />
+                        <text x={gizmoGeo.y.x + 9} y={gizmoGeo.y.y + 3}>Y</text>
+                      </g>
+                    {/if}
+                    {#if gizmoGeo.z.visible}
+                      <g class="gz-axis ax-z" onpointerdown={(e) => startGizmoDrag('z', e)}>
+                        <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.z.x} y2={gizmoGeo.z.y} />
+                        <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.z.x} y2={gizmoGeo.z.y} />
+                        <circle cx={gizmoGeo.z.x} cy={gizmoGeo.z.y} r="6.5" />
+                        <text x={gizmoGeo.z.x + 9} y={gizmoGeo.z.y + 3}>Z</text>
+                      </g>
+                    {/if}
+                    <rect
+                      class="gz-center"
+                      x={gizmoGeo.o.x - 8}
+                      y={gizmoGeo.o.y - 8}
+                      width="16"
+                      height="16"
+                      rx="2.5"
+                      onpointerdown={(e) => startGizmoDrag('free', e)}
+                    />
+                  {:else if gizmoMode === 'rotate'}
+                    <g class="gz-ring ax-x" onpointerdown={(e) => startGizmoDrag('x', e)}>
+                      <polyline class="hit" points={gizmoGeo.ringX} />
+                      <polyline class="vis" points={gizmoGeo.ringX} />
+                    </g>
+                    <g class="gz-ring ax-y" onpointerdown={(e) => startGizmoDrag('y', e)}>
+                      <polyline class="hit" points={gizmoGeo.ringY} />
+                      <polyline class="vis" points={gizmoGeo.ringY} />
+                    </g>
+                    <g class="gz-ring ax-z" onpointerdown={(e) => startGizmoDrag('z', e)}>
+                      <polyline class="hit" points={gizmoGeo.ringZ} />
+                      <polyline class="vis" points={gizmoGeo.ringZ} />
+                    </g>
+                    <circle
+                      class="gz-free-ring"
+                      cx={gizmoGeo.o.x}
+                      cy={gizmoGeo.o.y}
+                      r="16"
+                      onpointerdown={(e) => startGizmoDrag('free', e)}
+                    />
+                  {:else}
+                    {#if gizmoGeo.x.visible}
+                      <g class="gz-axis ax-x" onpointerdown={(e) => startGizmoDrag('x', e)}>
+                        <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.x.x} y2={gizmoGeo.x.y} />
+                        <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.x.x} y2={gizmoGeo.x.y} />
+                        <rect x={gizmoGeo.x.x - 5.5} y={gizmoGeo.x.y - 5.5} width="11" height="11" rx="1.5" />
+                      </g>
+                    {/if}
+                    {#if gizmoGeo.y.visible}
+                      <g class="gz-axis ax-y" onpointerdown={(e) => startGizmoDrag('y', e)}>
+                        <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.y.x} y2={gizmoGeo.y.y} />
+                        <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.y.x} y2={gizmoGeo.y.y} />
+                        <rect x={gizmoGeo.y.x - 5.5} y={gizmoGeo.y.y - 5.5} width="11" height="11" rx="1.5" />
+                      </g>
+                    {/if}
+                    {#if gizmoGeo.z.visible}
+                      <g class="gz-axis ax-z" onpointerdown={(e) => startGizmoDrag('z', e)}>
+                        <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.z.x} y2={gizmoGeo.z.y} />
+                        <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.z.x} y2={gizmoGeo.z.y} />
+                        <rect x={gizmoGeo.z.x - 5.5} y={gizmoGeo.z.y - 5.5} width="11" height="11" rx="1.5" />
+                      </g>
+                    {/if}
+                    <circle
+                      class="gz-free-ring"
+                      cx={gizmoGeo.o.x}
+                      cy={gizmoGeo.o.y}
+                      r="26"
+                      onpointerdown={(e) => startGizmoDrag('free', e)}
+                    />
+                  {/if}
+                </g>
+              {/if}
+            {/if}
+          </svg>
         </div>
 
         <!-- Floating 3D Gizmo Toolbar (Target selectors + Move W / Rotate E / Scale S / Reset F) -->
@@ -1366,147 +1617,9 @@
           </button>
         </div>
 
-        <svg class="vp-overlay" viewBox="0 0 {vpWidth} {vpHeight}" width={vpWidth} height={vpHeight}>
-          {#if showGrid}
-            <g class="grid" pointer-events="none">
-              {#each gridSegs as seg}
-                {@const a = projector.project(seg.a)}
-                {@const b = projector.project(seg.b)}
-                {#if a.visible && b.visible}
-                  <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} class:ax={seg.axis === 'x'} class:az={seg.axis === 'z'} />
-                {/if}
-              {/each}
-            </g>
-          {/if}
-
-          {#if showHandles}
-            {#each scene.lights as light (light.id)}
-              {@const p = projector.project(light.position)}
-              {#if p.visible}
-                <g
-                  class="handle light-h"
-                  class:sel={selectedTarget === 'light' && selectedLight?.id === light.id}
-                  style="--col: {stageLightSwatch(light)};"
-                  onpointerdown={(e) => startDragLight(light, e)}
-                >
-                  <circle cx={p.x} cy={p.y} r="8" class="ring" />
-                  <circle cx={p.x} cy={p.y} r="3.5" class="core" />
-                  <text x={p.x + 11} y={p.y + 4}>{light.label}</text>
-                </g>
-              {/if}
-            {/each}
-
-            {#each scene.items as item (item.id)}
-              {#if item.enabled}
-                {@const p = projector.project([item.position[0], item.position[1] + 0.94, item.position[2]])}
-                {@const foot = projector.project([item.position[0], 0, item.position[2]])}
-                {#if p.visible}
-                  <g
-                    class="handle item-h {item.kind}"
-                    class:sel={selectedTarget === 'item' && selectedItem?.id === item.id}
-                    onpointerdown={(e) => startDragItem(item, e)}
-                  >
-                    {#if foot.visible}
-                      <line class="drop" x1={p.x} y1={p.y} x2={foot.x} y2={foot.y} />
-                    {/if}
-                    <circle cx={p.x} cy={p.y} r={item.kind === 'lens' ? 12 : 10} class="ring" />
-                    <circle cx={p.x} cy={p.y} r="3.5" class="core" />
-                    <text x={p.x + 14} y={p.y + 4}>{item.label}{item.locked ? ' · locked' : ''}</text>
-                  </g>
-                {/if}
-              {/if}
-            {/each}
-
-            {#if gizmoGeo}
-              <g class="gizmo-3d">
-                {#if gizmoMode === 'move'}
-                  {#if gizmoGeo.x.visible}
-                    <g class="gz-axis ax-x" onpointerdown={(e) => startGizmoDrag('x', e)}>
-                      <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.x.x} y2={gizmoGeo.x.y} />
-                      <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.x.x} y2={gizmoGeo.x.y} />
-                      <circle cx={gizmoGeo.x.x} cy={gizmoGeo.x.y} r="5.5" />
-                      <text x={gizmoGeo.x.x + 8} y={gizmoGeo.x.y + 3}>X</text>
-                    </g>
-                  {/if}
-                  {#if gizmoGeo.y.visible}
-                    <g class="gz-axis ax-y" onpointerdown={(e) => startGizmoDrag('y', e)}>
-                      <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.y.x} y2={gizmoGeo.y.y} />
-                      <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.y.x} y2={gizmoGeo.y.y} />
-                      <circle cx={gizmoGeo.y.x} cy={gizmoGeo.y.y} r="5.5" />
-                      <text x={gizmoGeo.y.x + 8} y={gizmoGeo.y.y + 3}>Y</text>
-                    </g>
-                  {/if}
-                  {#if gizmoGeo.z.visible}
-                    <g class="gz-axis ax-z" onpointerdown={(e) => startGizmoDrag('z', e)}>
-                      <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.z.x} y2={gizmoGeo.z.y} />
-                      <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.z.x} y2={gizmoGeo.z.y} />
-                      <circle cx={gizmoGeo.z.x} cy={gizmoGeo.z.y} r="5.5" />
-                      <text x={gizmoGeo.z.x + 8} y={gizmoGeo.z.y + 3}>Z</text>
-                    </g>
-                  {/if}
-                  <rect
-                    class="gz-center"
-                    x={gizmoGeo.o.x - 7}
-                    y={gizmoGeo.o.y - 7}
-                    width="14"
-                    height="14"
-                    rx="2"
-                    onpointerdown={(e) => startGizmoDrag('free', e)}
-                  />
-                {:else if gizmoMode === 'rotate'}
-                  <g class="gz-ring ax-x" onpointerdown={(e) => startGizmoDrag('x', e)}>
-                    <polyline class="hit" points={gizmoGeo.ringX} />
-                    <polyline class="vis" points={gizmoGeo.ringX} />
-                  </g>
-                  <g class="gz-ring ax-y" onpointerdown={(e) => startGizmoDrag('y', e)}>
-                    <polyline class="hit" points={gizmoGeo.ringY} />
-                    <polyline class="vis" points={gizmoGeo.ringY} />
-                  </g>
-                  <g class="gz-ring ax-z" onpointerdown={(e) => startGizmoDrag('z', e)}>
-                    <polyline class="hit" points={gizmoGeo.ringZ} />
-                    <polyline class="vis" points={gizmoGeo.ringZ} />
-                  </g>
-                  <circle
-                    class="gz-free-ring"
-                    cx={gizmoGeo.o.x}
-                    cy={gizmoGeo.o.y}
-                    r="16"
-                    onpointerdown={(e) => startGizmoDrag('free', e)}
-                  />
-                {:else}
-                  {#if gizmoGeo.x.visible}
-                    <g class="gz-axis ax-x" onpointerdown={(e) => startGizmoDrag('x', e)}>
-                      <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.x.x} y2={gizmoGeo.x.y} />
-                      <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.x.x} y2={gizmoGeo.x.y} />
-                      <rect x={gizmoGeo.x.x - 5} y={gizmoGeo.x.y - 5} width="10" height="10" rx="1.5" />
-                    </g>
-                  {/if}
-                  {#if gizmoGeo.y.visible}
-                    <g class="gz-axis ax-y" onpointerdown={(e) => startGizmoDrag('y', e)}>
-                      <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.y.x} y2={gizmoGeo.y.y} />
-                      <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.y.x} y2={gizmoGeo.y.y} />
-                      <rect x={gizmoGeo.y.x - 5} y={gizmoGeo.y.y - 5} width="10" height="10" rx="1.5" />
-                    </g>
-                  {/if}
-                  {#if gizmoGeo.z.visible}
-                    <g class="gz-axis ax-z" onpointerdown={(e) => startGizmoDrag('z', e)}>
-                      <line class="hit" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.z.x} y2={gizmoGeo.z.y} />
-                      <line class="vis" x1={gizmoGeo.o.x} y1={gizmoGeo.o.y} x2={gizmoGeo.z.x} y2={gizmoGeo.z.y} />
-                      <rect x={gizmoGeo.z.x - 5} y={gizmoGeo.z.y - 5} width="10" height="10" rx="1.5" />
-                    </g>
-                  {/if}
-                  <circle
-                    class="gz-free-ring"
-                    cx={gizmoGeo.o.x}
-                    cy={gizmoGeo.o.y}
-                    r="26"
-                    onpointerdown={(e) => startGizmoDrag('free', e)}
-                  />
-                {/if}
-              </g>
-            {/if}
-          {/if}
-        </svg>
+        {#if activeDragHud}
+          <div class="drag-hud">{activeDragHud}</div>
+        {/if}
 
         {#if compiledResult.issues.length > 0}
           <div class="compile-warn">{compiledResult.issues[0].message}</div>
@@ -1775,16 +1888,44 @@
             {:else if selectedItem.kind === 'cloth'}
               {@const cl = selectedItem as CreatorClothItem}
               <label class="f-row">
+                <span>Fabric Material</span>
+                <select class="c-select" value={cl.finish} onchange={(e) => patchItem(cl.id, { finish: e.currentTarget.value })}>
+                  <option value="velvet">Velvet</option>
+                  <option value="silk">Silk</option>
+                  <option value="satin">Satin</option>
+                  <option value="wool">Wool</option>
+                  <option value="felt">Felt</option>
+                  <option value="denim">Denim Twill</option>
+                  <option value="cotton">Cotton</option>
+                  <option value="linen">Linen</option>
+                  <option value="iridescent">Iridescent Foil</option>
+                  <option value="chrome">Liquid Chrome</option>
+                </select>
+              </label>
+              <label class="f-row">
                 <span>Pinning</span>
                 <select class="c-select" value={cl.pin} onchange={(e) => patchItem(cl.id, { pin: e.currentTarget.value })}>
-                  <option value="top">Top Edge</option>
-                  <option value="corners">Top Corners</option>
+                  <option value="top">Top Edge Curtain</option>
+                  <option value="corners">Top Corners Swag</option>
                   <option value="none">Free Falling</option>
                 </select>
               </label>
-              <div class="s-row"><span>Wind Force <b>{cl.wind.toFixed(2)}</b></span><input type="range" min="-3" max="3" step="0.05" value={cl.wind} oninput={(e) => patchItem(cl.id, { wind: Number(e.currentTarget.value) })} /></div>
-              <div class="s-row"><span>Bend Stiffness <b>{cl.bend.toFixed(2)}</b></span><input type="range" min="0.05" max="1" step="0.02" value={cl.bend} oninput={(e) => patchItem(cl.id, { bend: Number(e.currentTarget.value) })} /></div>
-              <div class="color-row"><span>Fabric Color</span><input type="color" value={rgbToHex(cl.color)} oninput={(e) => patchItem(cl.id, { color: hexToRgb(e.currentTarget.value) })} /></div>
+              <label class="f-row">
+                <span>Start Drape</span>
+                <select class="c-select" value={cl.lay ?? 'hang'} onchange={(e) => patchItem(cl.id, { lay: e.currentTarget.value })}>
+                  <option value="hang">Hanging Curtain</option>
+                  <option value="flat">Lying Flat (Drape Over Object)</option>
+                </select>
+              </label>
+              <div class="s-row"><span>Width <b>{(cl.width ?? 2.4).toFixed(2)}m</b></span><input type="range" min="0.5" max="5" step="0.1" value={cl.width ?? 2.4} oninput={(e) => patchItem(cl.id, { width: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Drop Length <b>{(cl.drop ?? 2.1).toFixed(2)}m</b></span><input type="range" min="0.5" max="4.5" step="0.1" value={cl.drop ?? 2.1} oninput={(e) => patchItem(cl.id, { drop: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>{@render pubBox('wind')} Wind Side (X) <b>{cl.wind.toFixed(2)}</b></span><input type="range" min="-4" max="4" step="0.05" value={cl.wind} oninput={(e) => patchItem(cl.id, { wind: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>{@render pubBox('windZ')} Wind Depth (Z) <b>{(cl.windZ ?? 0.85).toFixed(2)}</b></span><input type="range" min="-4" max="4" step="0.05" value={cl.windZ ?? 0.85} oninput={(e) => patchItem(cl.id, { windZ: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>{@render pubBox('bend')} Softness / Drape <b>{cl.bend.toFixed(2)}</b></span><input type="range" min="0.05" max="1" step="0.02" value={cl.bend} oninput={(e) => patchItem(cl.id, { bend: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Stretch <b>{cl.stretch.toFixed(2)}</b></span><input type="range" min="0" max="0.5" step="0.01" value={cl.stretch} oninput={(e) => patchItem(cl.id, { stretch: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Roughness <b>{(cl.roughness ?? 0.48).toFixed(2)}</b></span><input type="range" min="0.04" max="1" step="0.02" value={cl.roughness ?? 0.48} oninput={(e) => patchItem(cl.id, { roughness: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Backlight SSS <b>{(cl.sss ?? 0.38).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={cl.sss ?? 0.38} oninput={(e) => patchItem(cl.id, { sss: Number(e.currentTarget.value) })} /></div>
+              <div class="color-row">{@render pubBox('color')}<span>Fabric Color</span><input type="color" value={rgbToHex(cl.color)} oninput={(e) => patchItem(cl.id, { color: hexToRgb(e.currentTarget.value) })} /></div>
             {:else if selectedItem.kind === 'liquid'}
               {@const liq = selectedItem as CreatorLiquidItem}
               <label class="f-row">
@@ -1865,11 +2006,19 @@
                   </select>
                 </label>
                 {#if w.worldKind.startsWith('v3:')}
+                  <div class="s-row"><span>Fullness / Shape <b>{(w.shape ?? 0.54).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={w.shape ?? 0.54} oninput={(e) => patchItem(w.id, { shape: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Breathing / Motion <b>{(w.motion ?? 0.67).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={w.motion ?? 0.67} oninput={(e) => patchItem(w.id, { motion: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Pigment Swirl <b>{(w.detail ?? 0.58).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={w.detail ?? 0.58} oninput={(e) => patchItem(w.id, { detail: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Speed <b>{(w.speed ?? 1).toFixed(2)}</b></span><input type="range" min="-2" max="2" step="0.05" value={w.speed ?? 1} oninput={(e) => patchItem(w.id, { speed: Number(e.currentTarget.value) })} /></div>
+                  <div class="color-row">
+                    <span>Coat A</span><input type="color" value={rgbToHex(w.coldColor ?? [34, 42, 255])} oninput={(e) => patchItem(w.id, { coldColor: hexToRgb(e.currentTarget.value) })} />
+                    <span>B</span><input type="color" value={rgbToHex(w.hotColor ?? [255, 10, 76])} oninput={(e) => patchItem(w.id, { hotColor: hexToRgb(e.currentTarget.value) })} />
+                    <span>C</span><input type="color" value={rgbToHex(w.trimColor ?? [255, 149, 32])} oninput={(e) => patchItem(w.id, { trimColor: hexToRgb(e.currentTarget.value) })} />
+                  </div>
                   <label class="chk-row">
                     <input type="checkbox" checked={!!w.furCoat} onchange={(e) => patchItem(w.id, { furCoat: e.currentTarget.checked })} />
-                    <span>Grow GPU Strand Hair / Fur</span>
+                    <span>Grow GPU Strand Hair / Fur (edit strands in FX tab)</span>
                   </label>
-                  <div class="color-row"><span>Accent Tint</span><input type="color" value={rgbToHex(w.accentColor)} oninput={(e) => patchItem(w.id, { accentColor: hexToRgb(e.currentTarget.value) })} /></div>
                 {:else}
                   <div class="s-row"><span>Flight Speed <b>{w.travel.toFixed(2)}</b></span><input type="range" min="0.1" max="2" step="0.05" value={w.travel} oninput={(e) => patchItem(w.id, { travel: Number(e.currentTarget.value) })} /></div>
                 {/if}
@@ -2353,18 +2502,28 @@
                 </button>
               {/if}
             </div>
+            <div class="card-sub">HAND-DRAWN &amp; PRINT (3D-AWARE)</div>
             <div class="chip-grid">
-              <button class="add-chip" class:on={scene.optics.postFx === 'kaleido'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: scene.optics.postFx === 'kaleido' ? 'none' : 'kaleido', postFxMix: scene.optics.postFxMix || 0.65 } })}>+ Kaleidoscope</button>
-              <button class="add-chip" class:on={scene.optics.postFx === 'feedback'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: scene.optics.postFx === 'feedback' ? 'none' : 'feedback', postFxMix: scene.optics.postFxMix || 0.6 } })}>+ Feedback Trails</button>
-              <button class="add-chip" class:on={scene.optics.postFx === 'liquid-warp'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: scene.optics.postFx === 'liquid-warp' ? 'none' : 'liquid-warp', postFxMix: scene.optics.postFxMix || 0.55 } })}>+ Liquid Warp</button>
-              <button class="add-chip" class:on={scene.optics.postFx === 'prism-warp'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: scene.optics.postFx === 'prism-warp' ? 'none' : 'prism-warp', postFxMix: scene.optics.postFxMix || 0.55 } })}>+ Prism Warp</button>
-              <button class="add-chip accent" class:on={scene.artMedium === 'signal-ink'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'signal-ink' ? 'none' : 'signal-ink', artMediumStrength: scene.artMediumStrength || 0.92 })}>+ Signal Ink Print</button>
-              <button class="add-chip" class:on={scene.artMedium === 'ink'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'ink' ? 'none' : 'ink', artMediumStrength: scene.artMediumStrength || 0.9 })}>+ Hand-Drawn Ink</button>
-              <button class="add-chip" class:on={scene.artMedium === 'oil'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'oil' ? 'none' : 'oil', artMediumStrength: scene.artMediumStrength || 0.9 })}>+ Oil Impasto</button>
-              <button class="add-chip" class:on={scene.artMedium === 'watercolor'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'watercolor' ? 'none' : 'watercolor', artMediumStrength: scene.artMediumStrength || 0.88 })}>+ Watercolor</button>
-              <button class="add-chip" class:on={scene.artMedium === 'woodblock'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'woodblock' ? 'none' : 'woodblock', artMediumStrength: scene.artMediumStrength || 0.92 })}>+ Woodblock</button>
-              <button class="add-chip" class:on={scene.artMedium === 'risograph'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'risograph' ? 'none' : 'risograph', artMediumStrength: scene.artMediumStrength || 0.9 })}>+ Risograph</button>
-              <button class="add-chip" class:on={scene.artMedium === 'stained-glass'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'stained-glass' ? 'none' : 'stained-glass', artMediumStrength: scene.artMediumStrength || 0.92 })}>+ Stained Glass</button>
+              {#each CREATOR_ART_MEDIUMS.filter((m) => m.group === 'Hand-Drawn & Print') as m (m.value)}
+                <button
+                  class="add-chip"
+                  class:accent={m.value === 'signal-ink' || m.value === 'scratchboard' || m.value === 'charcoal' || m.value === 'manga' || m.value === 'sumi-e'}
+                  class:on={scene.artMedium === m.value}
+                  onclick={() => (scene = { ...scene, artMedium: scene.artMedium === m.value ? 'none' : m.value, artMediumStrength: scene.artMediumStrength || 0.92 })}
+                >+ {m.label.split(' (')[0]}</button>
+              {/each}
+            </div>
+            <div class="card-sub">APPARITION 3D-EXCLUSIVE FX (DEPTH · NORMALS · VELOCITY)</div>
+            <div class="chip-grid">
+              {#each CREATOR_ART_MEDIUMS.filter((m) => m.group === 'Apparition 3D FX') as m (m.value)}
+                <button
+                  class="add-chip accent"
+                  class:on={scene.artMedium === m.value}
+                  disabled={!!scene.perfectLoop && !m.loopSafe}
+                  title={scene.perfectLoop && !m.loopSafe ? 'Disabled in Perfect Loop Mode (temporal trail)' : m.label}
+                  onclick={() => (scene = { ...scene, artMedium: scene.artMedium === m.value ? 'none' : m.value, artMediumStrength: scene.artMediumStrength || 0.92 })}
+                >+ {m.label}</button>
+              {/each}
               <button class="add-chip accent" class:on={furActive} onclick={() => {
                 if (furActive) {
                   scene = { ...scene, furEnabled: false, items: scene.items.map((it) => ('furCoat' in it ? ({ ...it, furCoat: false } as CreatorItem) : it)) };
@@ -2372,13 +2531,24 @@
                   patchFur({ mode: 'strands', plume: true });
                 }
               }}>+ GPU Strand Hair</button>
-              <button class="add-chip" class:on={artCfg.painterlySplats} onclick={() => patchArt({ painterlySplats: !artCfg.painterlySplats })}>+ Painterly Splats</button>
+              <button class="add-chip" class:on={artCfg.painterlySplats} onclick={() => patchArt({ painterlySplats: !artCfg.painterlySplats })}>+ 3D Brush Splats</button>
+            </div>
+            <div class="card-sub">NEXT-GEN GI, WARP &amp; MIRROR FX</div>
+            <div class="chip-grid">
+              <button class="add-chip accent" class:on={(scene.optics.hrcGi ?? 0) > 0.02} onclick={() => (scene = { ...scene, optics: { ...scene.optics, hrcGi: (scene.optics.hrcGi ?? 0) > 0.02 ? 0 : 0.75 } })}>+ HRC 2.5D GI</button>
+              <button class="add-chip accent" class:on={(scene.optics.nrcGi ?? 0) > 0.02} onclick={() => (scene = { ...scene, optics: { ...scene.optics, nrcGi: (scene.optics.nrcGi ?? 0) > 0.02 ? 0 : 0.7 } })}>+ Neural GI</button>
+              <button class="add-chip" class:on={(scene.optics.sssss ?? 0) > 0.02} onclick={() => (scene = { ...scene, optics: { ...scene.optics, sssss: (scene.optics.sssss ?? 0) > 0.02 ? 0 : 0.55 } })}>+ Subsurface SSS</button>
+              <button class="add-chip" class:on={(scene.optics.ssr ?? 0) > 0.02} onclick={() => (scene = { ...scene, optics: { ...scene.optics, ssr: (scene.optics.ssr ?? 0) > 0.02 ? 0 : 0.65 } })}>+ SSR Reflections</button>
+              <button class="add-chip" class:on={scene.optics.postFx === 'kaleido'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: scene.optics.postFx === 'kaleido' ? 'none' : 'kaleido', postFxMix: scene.optics.postFxMix || 0.65 } })}>+ Kaleidoscope</button>
+              <button class="add-chip" class:on={scene.optics.postFx === 'feedback'} disabled={!!scene.perfectLoop} title={scene.perfectLoop ? 'Disabled in Perfect Loop Mode (feedback trail)' : 'Feedback Trails'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: scene.optics.postFx === 'feedback' ? 'none' : 'feedback', postFxMix: scene.optics.postFxMix || 0.6 } })}>+ Feedback Trails</button>
+              <button class="add-chip" class:on={scene.optics.postFx === 'liquid-warp'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: scene.optics.postFx === 'liquid-warp' ? 'none' : 'liquid-warp', postFxMix: scene.optics.postFxMix || 0.55 } })}>+ Liquid Warp</button>
+              <button class="add-chip" class:on={scene.optics.postFx === 'prism-warp'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: scene.optics.postFx === 'prism-warp' ? 'none' : 'prism-warp', postFxMix: scene.optics.postFxMix || 0.55 } })}>+ Prism Warp</button>
               <button class="add-chip" class:on={mirrorActive} onclick={() => (scene = { ...scene, optics: { ...scene.optics, mirrorFloor: mirrorActive ? 'off' : 'mirror', mirrorCeiling: false } })}>+ Mirror Room</button>
               <button class="add-chip" class:on={scene.optics.caustics !== 'off'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, caustics: scene.optics.caustics === 'off' ? 'auto' : 'off' } })}>+ Caustics</button>
               <button class="add-chip" class:on={scene.optics.haze > 0.002} onclick={() => (scene = { ...scene, optics: { ...scene.optics, haze: scene.optics.haze > 0.002 ? 0 : 0.022 } })}>+ Volumetric Haze</button>
               <button class="add-chip" class:on={scene.optics.halation > 0.02} onclick={() => (scene = { ...scene, optics: { ...scene.optics, halation: scene.optics.halation > 0.02 ? 0 : 0.45 } })}>+ Film Halation</button>
             </div>
-            <p class="hint">Every active effect (including Kaleidoscope or stylization added by Random Mode) appears below with a 1-click remove button.</p>
+            <p class="hint">Every active effect appears below with a 1-click remove button. 3D-Aware FX read real Depth, Normals &amp; Velocity from Ghost Forge.</p>
           </section>
 
           {#if postFxActive}
@@ -2535,6 +2705,10 @@
               </select>
             </label>
             <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.denoise} onchange={() => togglePublishGlobal('denoise')} /> HDR Denoise <b>{Math.round((scene.optics.denoise ?? 0.42) * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={scene.optics.denoise ?? 0.42} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, denoise: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>HRC 2.5D Global Illumination <b>{(scene.optics.hrcGi ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="2" step="0.05" value={scene.optics.hrcGi ?? 0} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, hrcGi: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Neural Radiance Cache GI <b>{(scene.optics.nrcGi ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="2" step="0.05" value={scene.optics.nrcGi ?? 0} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, nrcGi: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Subsurface Scattering (SSS) <b>{(scene.optics.sssss ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={scene.optics.sssss ?? 0} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, sssss: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Screen-Space Reflections <b>{(scene.optics.ssr ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={scene.optics.ssr ?? 0} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, ssr: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span>Volumetric Haze <b>{scene.optics.haze.toFixed(3)}</b></span><input type="range" min="0" max="0.08" step="0.002" value={scene.optics.haze} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, haze: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.halation} onchange={() => togglePublishGlobal('halation')} /> Film Halation <b>{scene.optics.halation.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={scene.optics.halation} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, halation: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.starburst} onchange={() => togglePublishGlobal('starburst')} /> Aperture Starburst <b>{scene.optics.starburst.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={scene.optics.starburst} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, starburst: Number(e.currentTarget.value) } })} /></div>
@@ -3112,9 +3286,48 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     cursor: grab;
   }
   .vp-stage:active { cursor: grabbing; }
+  .vp-frame {
+    position: relative;
+    flex: none;
+    overflow: hidden;
+    border: 1px solid var(--ga-line-1, rgba(255, 255, 255, 0.08));
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.65);
+  }
+  .drag-hud {
+    position: absolute;
+    left: 50%;
+    bottom: 12px;
+    transform: translateX(-50%);
+    z-index: 9;
+    padding: 4px 10px;
+    border-radius: 99px;
+    background: rgba(14, 18, 30, 0.92);
+    border: 1px solid var(--ga-selection-line, #5278ff);
+    color: var(--ga-selection-ink, #e0e8ff);
+    font: 600 11px/1.2 var(--ga-font-mono, ui-monospace, monospace);
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  .loop-sel {
+    height: 20px;
+    border: 0;
+    border-radius: 4px;
+    background: var(--ga-sub, #14171f);
+    color: var(--ga-selection-ink, #e0e8ff);
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 0 4px;
+  }
+  .add-chip:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
   .monitor-wrap {
     position: absolute;
     inset: 0;
@@ -3135,7 +3348,7 @@
   }
   .grid line.ax { stroke: rgba(255, 114, 95, 0.38); }
   .grid line.az { stroke: rgba(82, 120, 255, 0.45); }
-  .handle { cursor: move; }
+  .handle { cursor: move; pointer-events: all; }
   .handle text {
     fill: var(--ga-ink-0, #e8ecf5);
     font-size: 10.5px;
@@ -3144,6 +3357,7 @@
     stroke: rgba(5, 7, 11, 0.85);
     stroke-width: 3px;
     user-select: none;
+    pointer-events: none;
   }
   .item-h .ring {
     fill: rgba(82, 120, 255, 0.12);
@@ -3277,23 +3491,26 @@
     opacity: 0.7;
     padding: 0 2px;
   }
-  .gz-axis { cursor: pointer; }
+  .gz-axis { cursor: pointer; pointer-events: all; }
   .gz-axis .hit {
     stroke: transparent;
-    stroke-width: 14;
+    stroke-width: 22;
     stroke-linecap: round;
+    pointer-events: stroke;
   }
   .gz-axis .vis {
-    stroke-width: 2.2;
+    stroke-width: 2.5;
     stroke-linecap: round;
+    pointer-events: none;
   }
   .gz-axis text {
-    font-size: 10px;
+    font-size: 10.5px;
     font-weight: 700;
     user-select: none;
     paint-order: stroke;
     stroke: rgba(5, 7, 11, 0.9);
     stroke-width: 2.5px;
+    pointer-events: none;
   }
   .gz-axis.ax-x .vis { stroke: #ff5c5c; }
   .gz-axis.ax-x circle, .gz-axis.ax-x rect, .gz-axis.ax-x text { fill: #ff5c5c; }
@@ -3309,11 +3526,12 @@
     cursor: move;
   }
   .gz-center:hover { fill: #5278ff; }
-  .gz-ring { cursor: grab; }
+  .gz-ring { cursor: grab; pointer-events: all; }
   .gz-ring .hit {
     fill: none;
     stroke: transparent;
-    stroke-width: 12;
+    stroke-width: 18;
+    pointer-events: stroke;
   }
   .gz-ring .vis {
     fill: none;
