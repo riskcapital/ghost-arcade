@@ -2237,8 +2237,8 @@
                   }}
                 >
                   <option value="physical-sky">Physical Atmospheric Sky</option>
-                  {#each ENVIRONMENT_ROOMS as r (r.id)}
-                    <option value={r.id}>{r.label}</option>
+                  {#each ENVIRONMENT_ROOMS as r (r.value)}
+                    <option value={r.value}>{r.label}</option>
                   {/each}
                 </select>
               </label>
@@ -2388,8 +2388,8 @@
                 }}
               >
                 <option value="physical-sky">Physical Atmospheric Sky</option>
-                {#each ENVIRONMENT_ROOMS as r (r.id)}
-                  <option value={r.id}>{r.label}</option>
+                {#each ENVIRONMENT_ROOMS as r (r.value)}
+                  <option value={r.value}>{r.label}</option>
                 {/each}
               </select>
             </label>
