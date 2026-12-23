@@ -191,9 +191,9 @@ export const ETERNAL_BLOOM_PARTS: ReadonlyArray<{
       let archAngle = pitch + t * t * reflex - 0.26 * sin(t * PI) * (1.0 - bloom * 0.5);
 
       // Transverse cupping (concave facing the flower heart!) & ruffled botanical margins
-      let cupDepth = select(0.09, 0.13, isDahlia) * (1.0 - 0.32 * bloom) * sin(t * PI);
-      let ruffle = select(0.012, 0.045, isPeony || isOrchid) * sin(w * 6.0 + t * 5.0 + idx) * t * t * bloom;
-      let midVein = 0.014 * exp(-w * w * 14.0) * sin(t * PI);
+      let cupDepth = select(0.09, 0.13, isDahlia) * (1.0 - 0.32 * bloom) * sin(t * PI) * bloomEnv;
+      let ruffle = select(0.012, 0.045, isPeony || isOrchid) * sin(w * 6.0 + t * 5.0 + idx) * t * t * bloom * bloomEnv;
+      let midVein = 0.014 * exp(-w * w * 14.0) * sin(t * PI) * bloomEnv;
       let alienTwist = select(0.0, 0.55 * t * (0.5 + 0.5 * sin(idx + gSeed)), isAlien);
 
       // Construct local petal coordinates (r along flower radius, z forward along growth axis, s transverse)
