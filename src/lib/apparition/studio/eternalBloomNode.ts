@@ -61,15 +61,20 @@ function sharedVinePrelude(c: {
     let vFreqC = select(0.94, TAU / loopGens, loopOn());
     let vFreqD = select(1.61, (2.0 * TAU) / loopGens, loopOn());
 
-    // Camera glides smoothly along the infinite vine spine at sCam = tau - 0.16
-    let sCam = tau - 0.16;
+    // Camera tracks smoothly along the forward-growing (+Z) vine spine so the hero
+    // blooming flower stays centered at z ≈ 0 while mature blooms recede behind in -Z
+    // and each new vine shoots forward (+Z) out of the open flower's glowing heart!
+    let sCam = tau - 0.36;
     let camSpine = vec3f(
-      (sin(sCam * vFreqA + seed * 0.7) * 0.46 + cos(sCam * vFreqB - seed * 0.4) * 0.24) * vineCurve,
-      (sin(sCam * vFreqC + 1.2 + seed * 0.5) * 0.30 + cos(sCam * vFreqD) * 0.14) * vineCurve,
-      -sCam * 2.45
+      (sin(sCam * vFreqA + seed * 0.7) * 0.42 + cos(sCam * vFreqB - seed * 0.4) * 0.22) * vineCurve,
+      (sin(sCam * vFreqC + 1.2 + seed * 0.5) * 0.26 + cos(sCam * vFreqD) * 0.12) * vineCurve,
+      sCam * 2.35
     );
 
-    // 3 simultaneous live generations: slot 0 (parent opening past camera), slot 1 (hero blooming), slot 2 (emerging bud ahead)
+    // 3 simultaneous live generations:
+    // slot 0: mature open parent flower receding gracefully behind (-Z)
+    // slot 1: hero flower blooming forward (+Z) right at focal plane
+    // slot 2: emerging vine + bud shooting forward (+Z) out of hero flower's glowing heart
     let slot = strip % 3u;
     let g = baseGen + f32(slot) - 1.0;
     let age = tau - g;
@@ -86,24 +91,24 @@ function sharedVinePrelude(c: {
     let autoSp = floor(fract(h0 + gSeed * 0.381966) * 5.0);
     let sp = select(floor(clamp(speciesMode, 0.0, 4.0) + 0.5), autoSp, speciesMode > 4.5);
 
-    // Generation center in camera-following world space
+    // Generation center in camera-following world space (growing forward along +Z)
     let gPos = vec3f(
-      (sin(g * vFreqA + seed * 0.7) * 0.46 + cos(g * vFreqB - seed * 0.4) * 0.24) * vineCurve,
-      (sin(g * vFreqC + 1.2 + seed * 0.5) * 0.30 + cos(g * vFreqD) * 0.14) * vineCurve,
-      -g * 2.45
+      (sin(g * vFreqA + seed * 0.7) * 0.42 + cos(g * vFreqB - seed * 0.4) * 0.22) * vineCurve,
+      (sin(g * vFreqC + 1.2 + seed * 0.5) * 0.26 + cos(g * vFreqD) * 0.12) * vineCurve,
+      g * 2.35
     ) - camSpine + vec3f(0.0, 1.08, 0.0);
 
-    // Parent flower center (g - 1) for continuous vine growth from parent's heart -> this flower's calyx
+    // Parent flower center (g - 1) behind in -Z: vine grows forward from gpPos -> gPos
     let gp = g - 1.0;
     let gpPos = vec3f(
-      (sin(gp * vFreqA + seed * 0.7) * 0.46 + cos(gp * vFreqB - seed * 0.4) * 0.24) * vineCurve,
-      (sin(gp * vFreqC + 1.2 + seed * 0.5) * 0.30 + cos(gp * vFreqD) * 0.14) * vineCurve,
-      -gp * 2.45
+      (sin(gp * vFreqA + seed * 0.7) * 0.42 + cos(gp * vFreqB - seed * 0.4) * 0.22) * vineCurve,
+      (sin(gp * vFreqC + 1.2 + seed * 0.5) * 0.26 + cos(gp * vFreqD) * 0.12) * vineCurve,
+      gp * 2.35
     ) - camSpine + vec3f(0.0, 1.08, 0.0);
 
-    // Local tangent basis oriented toward the approaching camera (+Z with organic tilt)
-    let toParent = gpPos - gPos;
-    let fwd = normalize(toParent + vec3f(0.0, 0.0, 0.001));
+    // Local tangent basis oriented FORWARD along growth direction (from parent stem -> blooming crown, +Z toward camera!)
+    let growDir = gPos - gpPos;
+    let fwd = normalize(growDir + vec3f(0.0, 0.0, 0.001));
     let upRef = vec3f(0.0, 1.0, 0.0);
     let sideX = normalize(cross(upRef, fwd) + vec3f(1e-4, 0.0, 0.0));
     let sideY = normalize(cross(fwd, sideX));
@@ -115,9 +120,9 @@ function sharedVinePrelude(c: {
     let mutA = clamp(mix(colA, vec3f(colA.r * (0.7 + 0.3 * shCos) + colA.b * max(0.0, shSin) * 0.35, colA.g * (0.75 + 0.25 * shCos) + colA.r * max(0.0, -shSin) * 0.3, colA.b * (0.7 + 0.3 * shCos) + colA.g * abs(shSin) * 0.35), mutAmt * 0.65), vec3f(0.02), vec3f(1.8));
     let mutB = clamp(mix(colB, vec3f(colB.r * (0.72 + 0.28 * shCos) + colAcc.r * max(0.0, shSin) * 0.35, colB.g * (0.72 + 0.28 * shCos) + colA.g * max(0.0, -shSin) * 0.35, colB.b * (0.72 + 0.28 * shCos) + colA.b * abs(shSin) * 0.35), mutAmt * 0.65), vec3f(0.02), vec3f(1.8));
 
-    // Life-cycle envelopes: bud swells at tip of arriving vine -> blooms -> widens gracefully past camera
-    let budGrow = smoothstep(-0.24, 0.14, age);
-    let passFade = 1.0 - smoothstep(1.52, 1.88, age);
+    // Forward time-lapse life-cycle: bud swells at arriving vine tip -> blooms wide -> recedes softly behind
+    let budGrow = smoothstep(-0.16, 0.16, age);
+    let passFade = 1.0 - smoothstep(1.48, 1.88, age);
     let bloomEnv = budGrow * passFade;
     let v = panelV;
     let w = v * 2.0 - 1.0;
@@ -185,17 +190,17 @@ export const ETERNAL_BLOOM_PARTS: ReadonlyArray<{
       let reflex = (0.35 + 0.65 * bloom) * (0.28 + 0.42 * frac + select(0.0, 0.35, isOrchid) + select(0.0, 0.45, isAlien));
       let archAngle = pitch + t * t * reflex - 0.26 * sin(t * PI) * (1.0 - bloom * 0.5);
 
-      // Transverse cupping & ruffled botanical margins
-      let cupDepth = select(0.09, 0.13, isDahlia) * (1.0 - 0.35 * bloom) * sin(t * PI);
+      // Transverse cupping (concave facing the flower heart!) & ruffled botanical margins
+      let cupDepth = select(0.09, 0.13, isDahlia) * (1.0 - 0.32 * bloom) * sin(t * PI);
       let ruffle = select(0.012, 0.045, isPeony || isOrchid) * sin(w * 6.0 + t * 5.0 + idx) * t * t * bloom;
-      let midVein = -0.016 * exp(-w * w * 14.0) * sin(t * PI);
+      let midVein = 0.014 * exp(-w * w * 14.0) * sin(t * PI);
       let alienTwist = select(0.0, 0.55 * t * (0.5 + 0.5 * sin(idx + gSeed)), isAlien);
 
-      // Construct local petal coordinates (r along flower radius, z along flower axis, s transverse)
-      let baseR = 0.045 + 0.095 * frac * bloomEnv;
+      // Construct local petal coordinates (r along flower radius, z forward along growth axis, s transverse)
+      let baseR = (0.045 + 0.095 * frac) * bloomEnv;
       let rAlong = baseR + t * petalLen * sin(archAngle);
-      let zAlong = t * petalLen * cos(archAngle) - 0.12 * frac * bloom;
-      let cupZ = (1.0 - w * w) * (-cupDepth) + ruffle + midVein;
+      let zAlong = t * petalLen * cos(archAngle) - 0.10 * frac * bloom;
+      let cupZ = (1.0 - w * w) * cupDepth + ruffle + midVein;
 
       let a = az + alienTwist;
       let radDir = sideX * cos(a) + sideY * sin(a);
@@ -232,28 +237,28 @@ export const ETERNAL_BLOOM_PARTS: ReadonlyArray<{
       let isMainVine = sub < 3u;
       let isTendril = sub >= 3u && sub < 6u;
 
-      // Vine erupts out of parent flower's center (gpPos) once parent blooms
-      let vineGrow = smoothstep(-0.56, 0.06, age);
-      let vineFade = 1.0 - smoothstep(1.58, 1.92, age);
+      // Vine erupts FORWARD (+Z) out of parent flower's center (gpPos) once parent opens
+      let vineGrow = smoothstep(-0.54, 0.04, age);
+      let vineFade = 1.0 - smoothstep(1.52, 1.90, age);
       let vineAlive = vineGrow * vineFade;
 
-      // Parametric travel s along the continuous 3D vine spine from parent (gp) to this flower (g)
+      // Parametric travel s along the continuous 3D vine spine from parent (gp) forward to this flower (g)
       let segT = t * vineGrow;
       let sAt = mix(gp, g, segT);
       let spineP = vec3f(
-        (sin(sAt * vFreqA + seed * 0.7) * 0.46 + cos(sAt * vFreqB - seed * 0.4) * 0.24) * vineCurve,
-        (sin(sAt * vFreqC + 1.2 + seed * 0.5) * 0.30 + cos(sAt * vFreqD) * 0.14) * vineCurve,
-        -sAt * 2.45
+        (sin(sAt * vFreqA + seed * 0.7) * 0.42 + cos(sAt * vFreqB - seed * 0.4) * 0.22) * vineCurve,
+        (sin(sAt * vFreqC + 1.2 + seed * 0.5) * 0.26 + cos(sAt * vFreqD) * 0.12) * vineCurve,
+        sAt * 2.35
       ) - camSpine + vec3f(0.0, 1.08, 0.0);
 
-      // Tangent along vine spine for clean tubular cross-section
+      // Tangent along forward-growing vine spine (+Z) for clean tubular cross-section
       let sNext = sAt + 0.02;
       let spineNext = vec3f(
-        (sin(sNext * vFreqA + seed * 0.7) * 0.46 + cos(sNext * vFreqB - seed * 0.4) * 0.24) * vineCurve,
-        (sin(sNext * vFreqC + 1.2 + seed * 0.5) * 0.30 + cos(sNext * vFreqD) * 0.14) * vineCurve,
-        -sNext * 2.45
+        (sin(sNext * vFreqA + seed * 0.7) * 0.42 + cos(sNext * vFreqB - seed * 0.4) * 0.22) * vineCurve,
+        (sin(sNext * vFreqC + 1.2 + seed * 0.5) * 0.26 + cos(sNext * vFreqD) * 0.12) * vineCurve,
+        sNext * 2.35
       ) - camSpine + vec3f(0.0, 1.08, 0.0);
-      let vTan = normalize(spineNext - spineP + vec3f(0.0, 0.0, -1e-4));
+      let vTan = normalize(spineNext - spineP + vec3f(0.0, 0.0, 1e-4));
       let vRight = normalize(cross(vec3f(0.0, 1.0, 0.0), vTan) + vec3f(1e-4, 0.0, 0.0));
       let vUp = normalize(cross(vTan, vRight));
 
@@ -278,9 +283,9 @@ export const ETERNAL_BLOOM_PARTS: ReadonlyArray<{
         let tUnfurl = smoothstep(anchorT, anchorT + 0.32, vineGrow);
         let sAnc = mix(gp, g, anchorT);
         let ancP = vec3f(
-          (sin(sAnc * vFreqA + seed * 0.7) * 0.46 + cos(sAnc * vFreqB - seed * 0.4) * 0.24) * vineCurve,
-          (sin(sAnc * vFreqC + 1.2 + seed * 0.5) * 0.30 + cos(sAnc * vFreqD) * 0.14) * vineCurve,
-          -sAnc * 2.45
+          (sin(sAnc * vFreqA + seed * 0.7) * 0.42 + cos(sAnc * vFreqB - seed * 0.4) * 0.22) * vineCurve,
+          (sin(sAnc * vFreqC + 1.2 + seed * 0.5) * 0.26 + cos(sAnc * vFreqD) * 0.12) * vineCurve,
+          sAnc * 2.35
         ) - camSpine + vec3f(0.0, 1.08, 0.0);
         let dirA = tid * 2.25 + gSeed * 2.4;
         let outDir = vRight * cos(dirA) + vUp * sin(dirA);
@@ -300,9 +305,9 @@ export const ETERNAL_BLOOM_PARTS: ReadonlyArray<{
         let lUnfurl = smoothstep(anchorT, anchorT + 0.28, vineGrow);
         let sAnc = mix(gp, g, anchorT);
         let ancP = vec3f(
-          (sin(sAnc * vFreqA + seed * 0.7) * 0.46 + cos(sAnc * vFreqB - seed * 0.4) * 0.24) * vineCurve,
-          (sin(sAnc * vFreqC + 1.2 + seed * 0.5) * 0.30 + cos(sAnc * vFreqD) * 0.14) * vineCurve,
-          -sAnc * 2.45
+          (sin(sAnc * vFreqA + seed * 0.7) * 0.42 + cos(sAnc * vFreqB - seed * 0.4) * 0.22) * vineCurve,
+          (sin(sAnc * vFreqC + 1.2 + seed * 0.5) * 0.26 + cos(sAnc * vFreqD) * 0.12) * vineCurve,
+          sAnc * 2.35
         ) - camSpine + vec3f(0.0, 1.08, 0.0);
         let leafA = lid * 2.39996 + gSeed * 1.9;
         let outDir = vRight * cos(leafA) + vUp * sin(leafA);
@@ -341,7 +346,7 @@ export const ETERNAL_BLOOM_PARTS: ReadonlyArray<{
       let tipBulb = smoothstep(0.76, 0.92, t) * (1.0 - smoothstep(0.95, 1.0, t) * 0.55);
       let tubeR = (0.0065 + 0.022 * tipBulb) * openS * bloomEnv;
       let phi = v * TAU;
-      let center = gPos + radDir * (0.03 + t * len * sin(spread) + sway * t * t) + fwd * (t * len * cos(spread) + 0.06 * openS);
+      let center = gPos + radDir * (0.03 * openS * bloomEnv + t * len * sin(spread) + sway * t * t * openS * bloomEnv) + fwd * (t * len * cos(spread) + 0.06 * openS * bloomEnv);
       s.root = gPos;
       s.p = center + (radDir * cos(phi) + tanDir * sin(phi)) * tubeR;
       s.dir = fwd;
@@ -359,12 +364,12 @@ export const ETERNAL_BLOOM_PARTS: ReadonlyArray<{
       let peel = smoothstep(-0.04, 0.52, age);
       let sepLen = 0.62 * fullness * (0.35 + 0.65 * budGrow) * bloomEnv;
       let sepW = 0.16 * pow(sin(clamp(t, 0.001, 0.999) * PI), 0.7) * (1.0 - 0.35 * t) * bloomEnv;
-      // Start clasped tightly around the bud (0.14 rad), peel way back behind the bloom (1.88 rad)
-      let pitch = mix(0.14, 1.88, peel * peel * (3.0 - 2.0 * peel));
+      // Start clasped tightly forward around the bud (0.14 rad), peel gracefully back behind the bloom (2.05 rad)
+      let pitch = mix(0.14, 2.05, peel * peel * (3.0 - 2.0 * peel));
       let arch = pitch + t * t * (0.55 * peel);
       let radDir = sideX * cos(a) + sideY * sin(a);
       let tanDir = -sideX * sin(a) + sideY * cos(a);
-      let localP = radDir * (0.04 + t * sepLen * sin(arch)) + fwd * (-0.05 + t * sepLen * cos(arch)) + tanDir * (w * sepW);
+      let localP = radDir * (0.04 * bloomEnv + t * sepLen * sin(arch)) + fwd * (-0.05 * bloomEnv + t * sepLen * cos(arch)) + tanDir * (w * sepW);
       s.root = gPos;
       s.p = gPos + localP;
       s.dir = normalize(localP + vec3f(0.0, 0.0, -1e-4));
