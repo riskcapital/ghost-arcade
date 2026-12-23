@@ -17,6 +17,7 @@ import { GOO_GROUP_ORDER, gooSettings, gooStageControls } from './gooControls';
 import { DANCER_BARS_OPTIONS, DANCER_OPTIONS, DANCER_TEMPO_OPTIONS } from '../dancer/dancerField';
 import { SIGNAL_SLOTS, bindSignals, restSignals, type SigRef } from './signals';
 import { svgCreative3dMask, textCreative3dMask } from '../forge/creative3d';
+import { MODEL3D_DEFORM_ORDER, model3dDeformAxisIndex } from '../model3d/model3dDeforms';
 import { BODY_OPTIONS } from '../dancer/bodies';
 import { GOO_NUMBERS, PARAM_SLOTS, POUR_SETTINGS, pourGroup, type PourKey, type ApparitionBundle, type ApparitionManifest, type LightDecl, type MeshMaterial, type Ref } from './schema';
 
@@ -698,8 +699,66 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     const turn = num(m.turn, 0);
     const position = m.position.map((v) => num(v, 0));
     if (m.kind === 'model' && found?.sourceId) {
-      const k = (2 / Math.max(1e-3, found.diagonal ?? 4 * Math.sqrt(3))) * scale;
-      producers.push({ kind: 'model', sourceId: found.sourceId, position, scale: [k, k, k], rotationY: turn, spin: num(m.spin, 0), shadow: true });
+      const diag = Math.max(1e-3, found.diagonal ?? 4 * Math.sqrt(3));
+      const k = (2 / diag) * scale;
+      const deformIdx = m.modelDeform && m.modelDeform !== 'none'
+        ? Math.max(0, MODEL3D_DEFORM_ORDER.indexOf(m.modelDeform as (typeof MODEL3D_DEFORM_ORDER)[number]))
+        : 0;
+      const deform = deformIdx > 0
+        ? [
+            deformIdx,
+            Math.max(0, Math.min(4, m.modelDeformIntensity ?? 0.5)),
+            Math.max(0, m.modelDeformSpeed ?? 1.0),
+            Math.max(0.1, m.modelDeformScale ?? 2.0),
+            Math.max(0, Math.min(6, m.modelDeformSpread ?? 1.0)),
+            2 / diag,
+            model3dDeformAxisIndex(m.modelDeform as (typeof MODEL3D_DEFORM_ORDER)[number], (m.modelDeformAxis ?? 'all') as 'all' | 'x' | 'y' | 'z'),
+          ]
+        : undefined;
+      const MODEL_LOOK_ORDER = [
+        'source', 'standard', 'wireframe', 'glass', 'chrome', 'hologram', 'lava', 'ice',
+        'neon', 'xray', 'toon', 'matcap', 'fresnel', 'dissolve', 'glitch', 'normal', 'depth',
+      ];
+      const lookMode = Math.max(0, MODEL_LOOK_ORDER.indexOf(m.modelLook ?? 'source'));
+      const baseCol = m.modelColor ?? [0.78, 0.8, 0.84];
+      const glowAmt = m.modelGlow ?? 0;
+      const finishPatch =
+        m.modelFinish && m.modelFinish !== 'own' && m.modelFinish !== 'polished'
+          ? (apparitionFinish({ finish: m.modelFinish, finishAmount: 0.85 }) ?? {})
+          : {};
+      const modelMat =
+        lookMode > 0 || (m.modelFinish && m.modelFinish !== 'own') || glowAmt > 0 || m.modelMetallic || m.modelRoughness !== undefined
+          ? {
+              albedo: baseCol,
+              roughness: m.modelRoughness ?? (m.modelFinish === 'chrome' ? 0.04 : 0.45),
+              metallic: m.modelFinish === 'chrome' || m.modelFinish === 'brushed' ? 1 : (lookMode === 0 && !m.modelFinish ? 0 : (m.modelMetallic ?? 0)),
+              ...(glowAmt > 0 ? { emissive: baseCol.map((c) => c * glowAmt) } : {}),
+              clearcoat: m.modelFinish === 'porcelain' || m.modelFinish === 'iridescent' ? 0.85 : 0,
+              ...finishPatch,
+            }
+          : undefined;
+      const look = lookMode > 0
+        ? {
+            mode: lookMode,
+            p: [m.modelParamA ?? 1.5, m.modelParamB ?? 1.0, 0, 0],
+            rim: [...(m.modelRimColor ?? [0.1, 0.62, 1.0]), m.modelGlitch ?? 0],
+            aux: [...(m.modelAuxColor ?? [1.0, 0.22, 0.02]), 0],
+          }
+        : undefined;
+      producers.push({
+        kind: 'model',
+        sourceId: found.sourceId,
+        position,
+        scale: [k, k, k],
+        rotationY: turn,
+        ...(m.pitch ? { rotationX: m.pitch } : {}),
+        ...(m.roll ? { rotationZ: m.roll } : {}),
+        spin: num(m.spin, 0),
+        shadow: true,
+        ...(deform ? { deform } : {}),
+        ...(look ? { look } : {}),
+        ...(modelMat ? { material: modelMat } : {}),
+      });
     } else if (m.kind === 'splat' && found?.path) {
       // Within budget: a system's splat shows at most 600,000 points.
       producers.push({

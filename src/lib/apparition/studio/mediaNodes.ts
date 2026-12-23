@@ -93,14 +93,37 @@ export const MEDIA_NODES: NodeDef[] = [
       num('splatBakedGain', 'Baked brightness', 0, 8, 1.0, 0.05),
       num('splatSubsurface', 'Subsurface', 0, 4, 0.25, 0.05),
       num('splatCoreAlpha', 'Core alpha', 0.05, 0.99, 0.5, 0.02),
+      { key: 'modelDeform', label: 'Model deform', kind: 'text', default: 'none' },
+      num('modelDeformIntensity', 'Deform intensity', 0, 4, 0.5, 0.02),
+      num('modelDeformSpeed', 'Deform speed', 0, 6, 1.0, 0.05),
+      num('modelDeformScale', 'Deform scale', 0.1, 16, 2.0, 0.1),
+      num('modelDeformSpread', 'Deform spread', 0, 6, 1.0, 0.05),
+      { key: 'modelDeformAxis', label: 'Deform axis', kind: 'text', default: 'all' },
+      { key: 'modelLook', label: 'Model look', kind: 'text', default: 'source' },
+      { key: 'modelFinish', label: 'Model finish', kind: 'text', default: 'own' },
+      { key: 'modelColor', label: 'Model color', kind: 'color', default: [220, 224, 232] },
+      { key: 'modelRimColor', label: 'Rim / Holo color', kind: 'color', default: [80, 200, 255] },
+      { key: 'modelAuxColor', label: 'Lava / Edge color', kind: 'color', default: [255, 120, 24] },
+      num('modelRoughness', 'Model roughness', 0.02, 1, 0.45, 0.02),
+      num('modelMetallic', 'Model metallic', 0, 1, 0, 0.02),
+      num('modelGlow', 'Model glow', 0, 8, 0, 0.05),
+      num('modelParamA', 'Look param A', 0, 20, 1.5, 0.05),
+      num('modelParamB', 'Look param B', 0, 120, 1.0, 0.05),
+      num('modelGlitch', 'Holo glitch', 0, 2, 0, 0.02),
+      num('pitch', 'Pitch (rad)', -3.14, 3.14, 0, 0.02),
+      num('roll', 'Roll (rad)', -3.14, 3.14, 0, 0.02),
     ],
     media: (c) => {
       const kind = String(c.v('kind')) as MediaKind;
-      const col = c.v('color') as [number, number, number] | undefined;
-      const linCol = Array.isArray(col) && col.length >= 3
-        ? (col.slice(0, 3).map((x) => Math.round(Math.pow(Math.max(0, Math.min(255, Number(x) || 0)) / 255, 2.2) * 1e4) / 1e4) as [number, number, number])
-        : undefined;
+      const toLin = (raw: unknown): [number, number, number] | undefined => {
+        if (!Array.isArray(raw) || raw.length < 3) return undefined;
+        return raw.slice(0, 3).map((x) => Math.round(Math.pow(Math.max(0, Math.min(255, Number(x) || 0)) / 255, 2.2) * 1e4) / 1e4) as [number, number, number];
+      };
+      const linCol = toLin(c.v('color'));
       const sFx = String(c.v('splatFx') ?? 'none');
+      const mDef = String(c.v('modelDeform') ?? 'none');
+      const mLook = String(c.v('modelLook') ?? 'source');
+      const mFinish = String(c.v('modelFinish') ?? 'own');
       return {
         kind,
         source: String(c.v('source')).trim().slice(0, 512),
@@ -115,6 +138,29 @@ export const MEDIA_NODES: NodeDef[] = [
           ...(Number(c.v('glow') ?? 1) !== 1 ? { glow: Number(c.v('glow')) } : {}),
           ...(Number(c.v('bevel') ?? 0.2) !== 0.2 ? { bevel: Number(c.v('bevel')) } : {}),
           ...(Number(c.v('music') ?? 0.35) !== 0.35 ? { music: Number(c.v('music')) } : {}),
+        } : {}),
+        ...(kind === 'model' ? {
+          ...(mDef && mDef !== 'none' ? {
+            modelDeform: mDef,
+            modelDeformIntensity: Number(c.v('modelDeformIntensity') ?? 0.5),
+            modelDeformSpeed: Number(c.v('modelDeformSpeed') ?? 1.0),
+            modelDeformScale: Number(c.v('modelDeformScale') ?? 2.0),
+            modelDeformSpread: Number(c.v('modelDeformSpread') ?? 1.0),
+            modelDeformAxis: String(c.v('modelDeformAxis') || 'all'),
+          } : {}),
+          ...(mLook && mLook !== 'source' ? { modelLook: mLook } : {}),
+          ...(mFinish && mFinish !== 'own' ? { modelFinish: mFinish } : {}),
+          ...(toLin(c.v('modelColor')) ? { modelColor: toLin(c.v('modelColor')) } : {}),
+          ...(toLin(c.v('modelRimColor')) ? { modelRimColor: toLin(c.v('modelRimColor')) } : {}),
+          ...(toLin(c.v('modelAuxColor')) ? { modelAuxColor: toLin(c.v('modelAuxColor')) } : {}),
+          ...(Number(c.v('modelRoughness') ?? 0.45) !== 0.45 ? { modelRoughness: Number(c.v('modelRoughness')) } : {}),
+          ...(Number(c.v('modelMetallic') ?? 0) !== 0 ? { modelMetallic: Number(c.v('modelMetallic')) } : {}),
+          ...(Number(c.v('modelGlow') ?? 0) > 0 ? { modelGlow: Number(c.v('modelGlow')) } : {}),
+          ...(Number(c.v('modelParamA') ?? 1.5) !== 1.5 ? { modelParamA: Number(c.v('modelParamA')) } : {}),
+          ...(Number(c.v('modelParamB') ?? 1.0) !== 1.0 ? { modelParamB: Number(c.v('modelParamB')) } : {}),
+          ...(Number(c.v('modelGlitch') ?? 0) > 0 ? { modelGlitch: Number(c.v('modelGlitch')) } : {}),
+          ...(Number(c.v('pitch') ?? 0) !== 0 ? { pitch: Number(c.v('pitch')) } : {}),
+          ...(Number(c.v('roll') ?? 0) !== 0 ? { roll: Number(c.v('roll')) } : {}),
         } : {}),
         ...(kind === 'splat' ? {
           ...(sFx && sFx !== 'none' ? {

@@ -394,6 +394,45 @@ export type CreatorSplatFxDrive = 'manual' | 'lfo' | 'loop' | 'beat' | 'audio';
 export type CreatorSplatStyle = 'splats' | 'points' | 'spheres' | 'billboards' | 'cubes';
 export type CreatorTextAnim = 'none' | 'turntable' | 'wave' | 'twist' | 'curl' | 'vortex' | 'shatter' | 'kickBurst';
 
+export type CreatorModelLook =
+  | 'source'
+  | 'standard'
+  | 'wireframe'
+  | 'glass'
+  | 'chrome'
+  | 'hologram'
+  | 'lava'
+  | 'ice'
+  | 'neon'
+  | 'xray'
+  | 'toon'
+  | 'matcap'
+  | 'fresnel'
+  | 'dissolve'
+  | 'glitch'
+  | 'normal'
+  | 'depth';
+
+export const CREATOR_MODEL_LOOK_OPTIONS: ReadonlyArray<{ value: CreatorModelLook; label: string }> = [
+  { value: 'source', label: 'Original Model Textures' },
+  { value: 'standard', label: 'Custom PBR Material' },
+  { value: 'wireframe', label: 'Wireframe Mesh' },
+  { value: 'chrome', label: 'Mirror Chrome' },
+  { value: 'glass', label: 'Refractive Glass' },
+  { value: 'hologram', label: 'Hologram Scanlines' },
+  { value: 'lava', label: 'Molten Lava Cracks' },
+  { value: 'ice', label: 'Frozen Ice Frost' },
+  { value: 'neon', label: 'Neon Glow' },
+  { value: 'xray', label: 'X-Ray Ghost' },
+  { value: 'toon', label: 'Toon Cel Shader' },
+  { value: 'matcap', label: 'Studio MatCap' },
+  { value: 'fresnel', label: 'Fresnel Rim Energy' },
+  { value: 'dissolve', label: 'Burning Dissolve' },
+  { value: 'glitch', label: 'Digital Glitch' },
+  { value: 'normal', label: 'Rainbow Normals' },
+  { value: 'depth', label: 'Depth Map' },
+];
+
 export interface CreatorMediaItem extends CreatorItemBase {
   kind: 'media';
   mediaKind: 'model' | 'splat' | 'svg' | 'text';
@@ -436,6 +475,24 @@ export interface CreatorMediaItem extends CreatorItemBase {
   splatBakedGain?: number;
   splatSubsurface?: number;
   splatCoreAlpha?: number;
+  // ── 3D Model Deformations, Shader Looks & Material overrides (model_deform.rs / layer.rs) ──
+  modelDeform?: string;
+  modelDeformIntensity?: number;
+  modelDeformSpeed?: number;
+  modelDeformScale?: number;
+  modelDeformSpread?: number;
+  modelDeformAxis?: 'all' | 'x' | 'y' | 'z';
+  modelLook?: CreatorModelLook;
+  modelFinish?: string;
+  modelColor?: [number, number, number];
+  modelRimColor?: [number, number, number];
+  modelAuxColor?: [number, number, number];
+  modelRoughness?: number;
+  modelMetallic?: number;
+  modelGlow?: number;
+  modelParamA?: number;
+  modelParamB?: number;
+  modelGlitch?: number;
 }
 
 export interface CreatorWorldItem extends CreatorItemBase {
@@ -2804,6 +2861,25 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       splatBakedGain: m.splatBakedGain ?? 1.0,
       splatSubsurface: m.splatSubsurface ?? 0.25,
       splatCoreAlpha: m.splatCoreAlpha ?? 0.5,
+      modelDeform: m.modelDeform ?? 'none',
+      modelDeformIntensity: m.modelDeformIntensity ?? 0.5,
+      modelDeformSpeed: m.modelDeformSpeed ?? 1.0,
+      modelDeformScale: m.modelDeformScale ?? 2.0,
+      modelDeformSpread: m.modelDeformSpread ?? 1.0,
+      modelDeformAxis: m.modelDeformAxis ?? 'all',
+      modelLook: m.modelLook ?? 'source',
+      modelFinish: m.modelFinish ?? 'own',
+      modelColor: m.modelColor ?? [220, 224, 232],
+      modelRimColor: m.modelRimColor ?? [80, 200, 255],
+      modelAuxColor: m.modelAuxColor ?? [255, 120, 24],
+      modelRoughness: m.modelRoughness ?? 0.45,
+      modelMetallic: m.modelMetallic ?? 0,
+      modelGlow: m.modelGlow ?? 0,
+      modelParamA: m.modelParamA ?? (m.modelLook === 'hologram' ? 2.0 : m.modelLook === 'toon' ? 4.0 : m.modelLook === 'dissolve' ? 0.45 : m.modelLook === 'fresnel' ? 2.2 : 1.5),
+      modelParamB: m.modelParamB ?? (m.modelLook === 'hologram' ? 30.0 : m.modelLook === 'dissolve' ? 0.08 : 1.0),
+      modelGlitch: m.modelGlitch ?? 0,
+      pitch: Number(((m.pitch * Math.PI) / 180).toFixed(4)),
+      roll: Number(((m.roll * Math.PI) / 180).toFixed(4)),
     });
     applyPublishedPins(mNode, m.label, m.published, {
       posX: 'x',

@@ -17,6 +17,7 @@
   import { freeId } from './generator';
   import { availableMedia } from './studio/mediaSources';
   import { MEDIA_FONTS } from './studio/mediaNodes';
+  import { MODEL3D_DEFORMATIONS, model3dDeformInfo } from '../model3d/model3dDeforms';
   import type { ApparitionGraph } from './studio/graph';
   import {
     creatorAssetRef,
@@ -70,6 +71,7 @@
     FRONTIER_FORM_PRESETS,
     CREATOR_INTERACTION_OPTIONS,
     CREATOR_MATERIAL_OPTIONS,
+    CREATOR_MODEL_LOOK_OPTIONS,
     CREATOR_MOTION_OPTIONS,
     CREATOR_RANDOM_STYLES,
     CREATOR_SKYDOME_OPTIONS,
@@ -114,6 +116,7 @@
     type CreatorLiquidItem,
     type CreatorMaterialPreset,
     type CreatorMediaItem,
+    type CreatorModelLook,
     type CreatorMotionType,
     type CreatorParticlesItem,
     type CreatorRandomIntensity,
@@ -2580,6 +2583,110 @@
                 </label>
               {/if}
               <div class="s-row"><span>{@render pubBox('spin')} Spin <b>{m.spin.toFixed(2)}</b></span><input type="range" min="-2" max="2" step="0.05" value={m.spin} oninput={(e) => patchItem(m.id, { spin: Number(e.currentTarget.value) })} /></div>
+              {#if m.mediaKind === 'model'}
+                {@const defInfo = model3dDeformInfo((m.modelDeform ?? 'none') as any)}
+                <div class="card-sub">3D MODEL DEFORMATION &amp; ANIMATION</div>
+                <label class="f-row">
+                  <span>Deformation</span>
+                  <select class="c-select" value={m.modelDeform ?? 'none'} onchange={(e) => patchItem(m.id, { modelDeform: e.currentTarget.value })}>
+                    {#each MODEL3D_DEFORMATIONS as d (d.value)}
+                      <option value={d.value}>{d.label} — {d.description}</option>
+                    {/each}
+                  </select>
+                </label>
+                {#if defInfo.value !== 'none'}
+                  <div class="s-row"><span>Intensity <b>{(m.modelDeformIntensity ?? 0.5).toFixed(2)}</b></span><input type="range" min="0" max="4" step="0.02" value={m.modelDeformIntensity ?? 0.5} oninput={(e) => patchItem(m.id, { modelDeformIntensity: Number(e.currentTarget.value) })} /></div>
+                  {#if defInfo.speed}
+                    <div class="s-row"><span>Anim Speed <b>{(m.modelDeformSpeed ?? 1.0).toFixed(2)}</b></span><input type="range" min="0" max="5" step="0.05" value={m.modelDeformSpeed ?? 1.0} oninput={(e) => patchItem(m.id, { modelDeformSpeed: Number(e.currentTarget.value) })} /></div>
+                  {/if}
+                  {#if defInfo.scale}
+                    <div class="s-row"><span>{defInfo.scaleLabel ?? 'Scale'} <b>{(m.modelDeformScale ?? 2.0).toFixed(2)}</b></span><input type="range" min="0.1" max="12" step="0.1" value={m.modelDeformScale ?? 2.0} oninput={(e) => patchItem(m.id, { modelDeformScale: Number(e.currentTarget.value) })} /></div>
+                  {/if}
+                  {#if defInfo.spread}
+                    <div class="s-row"><span>{defInfo.spreadLabel ?? 'Spread'} <b>{(m.modelDeformSpread ?? 1.0).toFixed(2)}</b></span><input type="range" min="0" max="6" step="0.05" value={m.modelDeformSpread ?? 1.0} oninput={(e) => patchItem(m.id, { modelDeformSpread: Number(e.currentTarget.value) })} /></div>
+                  {/if}
+                  {#if defInfo.axes.length > 0}
+                    <label class="f-row">
+                      <span>Axis</span>
+                      <select class="c-select" value={m.modelDeformAxis ?? 'all'} onchange={(e) => patchItem(m.id, { modelDeformAxis: e.currentTarget.value as 'all' | 'x' | 'y' | 'z' })}>
+                        <option value="all">All Axes</option>
+                        {#each defInfo.axes as ax (ax)}
+                          <option value={ax}>{ax.toUpperCase()} Axis</option>
+                        {/each}
+                      </select>
+                    </label>
+                  {/if}
+                {/if}
+                <div class="card-sub">3D MODEL SHADER LOOK &amp; FINISH</div>
+                <label class="f-row">
+                  <span>Shader Look</span>
+                  <select class="c-select" value={m.modelLook ?? 'source'} onchange={(e) => {
+                    const lk = e.currentTarget.value as CreatorModelLook;
+                    const pA = lk === 'hologram' ? 2.0 : lk === 'toon' ? 4.0 : lk === 'dissolve' ? 0.45 : lk === 'fresnel' ? 2.2 : lk === 'ice' ? 0.65 : lk === 'lava' ? 1.2 : 1.5;
+                    const pB = lk === 'hologram' ? 30.0 : lk === 'dissolve' ? 0.08 : 1.0;
+                    patchItem(m.id, { modelLook: lk, modelParamA: pA, modelParamB: pB });
+                  }}>
+                    {#each CREATOR_MODEL_LOOK_OPTIONS as opt (opt.value)}
+                      <option value={opt.value}>{opt.label}</option>
+                    {/each}
+                  </select>
+                </label>
+                <label class="f-row">
+                  <span>Surface Finish</span>
+                  <select class="c-select" value={m.modelFinish ?? 'own'} onchange={(e) => patchItem(m.id, { modelFinish: e.currentTarget.value })}>
+                    <option value="own">Own / Shader Default</option>
+                    <option value="chrome">Mirror Chrome</option>
+                    <option value="brushed">Brushed Metal</option>
+                    <option value="turned">Turned Brass</option>
+                    <option value="hammered">Hammered Copper</option>
+                    <option value="porcelain">Porcelain / Wax</option>
+                    <option value="iridescent">Iridescent Oil</option>
+                    <option value="opal">Opal Pearl</option>
+                    <option value="mercury">Liquid Mercury</option>
+                    <option value="cloth-velvet">Fabric · Velvet</option>
+                    <option value="cloth-silk">Fabric · Silk</option>
+                    <option value="crushed-diamond">Crushed Diamond Glitter</option>
+                    <option value="holographic-foil">Holographic Diffraction</option>
+                    <option value="kintsugi-gold">Kintsugi Gold Seams</option>
+                    <option value="frosted-crystal">Frosted Crystal</option>
+                    <option value="verdigris-patina">Verdigris Patina</option>
+                  </select>
+                </label>
+                <div class="color-row">
+                  <span>Base</span>
+                  <input type="color" value={rgbToHex(m.modelColor ?? [220, 224, 232])} oninput={(e) => patchItem(m.id, { modelColor: hexToRgb(e.currentTarget.value) })} />
+                  {#if m.modelLook === 'hologram' || m.modelLook === 'fresnel' || m.modelLook === 'xray' || m.modelLook === 'glitch'}
+                    <span>Rim</span>
+                    <input type="color" value={rgbToHex(m.modelRimColor ?? [80, 200, 255])} oninput={(e) => patchItem(m.id, { modelRimColor: hexToRgb(e.currentTarget.value) })} />
+                  {/if}
+                  {#if m.modelLook === 'lava' || m.modelLook === 'dissolve'}
+                    <span>Edge</span>
+                    <input type="color" value={rgbToHex(m.modelAuxColor ?? [255, 120, 24])} oninput={(e) => patchItem(m.id, { modelAuxColor: hexToRgb(e.currentTarget.value) })} />
+                  {/if}
+                </div>
+                {#if m.modelLook === 'hologram'}
+                  <div class="s-row"><span>Scan Speed <b>{(m.modelParamA ?? 2).toFixed(1)}</b></span><input type="range" min="0.1" max="15" step="0.1" value={m.modelParamA ?? 2} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Scanlines <b>{Math.round(m.modelParamB ?? 30)}</b></span><input type="range" min="4" max="120" step="1" value={m.modelParamB ?? 30} oninput={(e) => patchItem(m.id, { modelParamB: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Glitch <b>{(m.modelGlitch ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="2" step="0.05" value={m.modelGlitch ?? 0} oninput={(e) => patchItem(m.id, { modelGlitch: Number(e.currentTarget.value) })} /></div>
+                {:else if m.modelLook === 'dissolve'}
+                  <div class="s-row"><span>Dissolve <b>{Math.round((m.modelParamA ?? 0.45) * 100)}%</b></span><input type="range" min="0" max="1" step="0.01" value={m.modelParamA ?? 0.45} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Burn Edge <b>{(m.modelParamB ?? 0.08).toFixed(2)}</b></span><input type="range" min="0.01" max="0.4" step="0.01" value={m.modelParamB ?? 0.08} oninput={(e) => patchItem(m.id, { modelParamB: Number(e.currentTarget.value) })} /></div>
+                {:else if m.modelLook === 'lava'}
+                  <div class="s-row"><span>Lava Flow <b>{(m.modelParamA ?? 1.2).toFixed(1)}</b></span><input type="range" min="0" max="8" step="0.1" value={m.modelParamA ?? 1.2} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Crack Glow <b>{(m.modelParamB ?? 1.2).toFixed(2)}</b></span><input type="range" min="0.1" max="3" step="0.05" value={m.modelParamB ?? 1.2} oninput={(e) => patchItem(m.id, { modelParamB: Number(e.currentTarget.value) })} /></div>
+                {:else if m.modelLook === 'fresnel'}
+                  <div class="s-row"><span>Fresnel Power <b>{(m.modelParamA ?? 2.2).toFixed(1)}</b></span><input type="range" min="0.3" max="8" step="0.1" value={m.modelParamA ?? 2.2} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                {:else if m.modelLook === 'toon'}
+                  <div class="s-row"><span>Cel Bands <b>{Math.round(m.modelParamA ?? 4)}</b></span><input type="range" min="2" max="12" step="1" value={m.modelParamA ?? 4} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                {:else if m.modelLook === 'ice'}
+                  <div class="s-row"><span>Frost Intensity <b>{(m.modelParamA ?? 0.65).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={m.modelParamA ?? 0.65} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                {:else if m.modelLook === 'glass'}
+                  <div class="s-row"><span>Glass IOR <b>{(m.modelParamA ?? 1.5).toFixed(2)}</b></span><input type="range" min="1.0" max="2.5" step="0.02" value={m.modelParamA ?? 1.5} oninput={(e) => patchItem(m.id, { modelParamA: Number(e.currentTarget.value) })} /></div>
+                {/if}
+                <div class="s-row"><span>Roughness <b>{(m.modelRoughness ?? 0.45).toFixed(2)}</b></span><input type="range" min="0.02" max="1" step="0.02" value={m.modelRoughness ?? 0.45} oninput={(e) => patchItem(m.id, { modelRoughness: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Metallic <b>{(m.modelMetallic ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={m.modelMetallic ?? 0} oninput={(e) => patchItem(m.id, { modelMetallic: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Emissive Glow <b>{(m.modelGlow ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="6" step="0.05" value={m.modelGlow ?? 0} oninput={(e) => patchItem(m.id, { modelGlow: Number(e.currentTarget.value) })} /></div>
+              {/if}
               {#if m.mediaKind === 'splat'}
                 <div class="card-sub">SPLAT MOTION &amp; FX (NATIVE 4D)</div>
                 <label class="f-row">

@@ -1139,6 +1139,25 @@ function normalizeStage(
         ...(isNum(m.splatBakedGain) ? { splatBakedGain: m.splatBakedGain } : {}),
         ...(isNum(m.splatSubsurface) ? { splatSubsurface: m.splatSubsurface } : {}),
         ...(isNum(m.splatCoreAlpha) ? { splatCoreAlpha: m.splatCoreAlpha } : {}),
+        ...(typeof m.modelDeform === 'string' ? { modelDeform: m.modelDeform.slice(0, 24) } : {}),
+        ...(isNum(m.modelDeformIntensity) ? { modelDeformIntensity: m.modelDeformIntensity } : {}),
+        ...(isNum(m.modelDeformSpeed) ? { modelDeformSpeed: m.modelDeformSpeed } : {}),
+        ...(isNum(m.modelDeformScale) ? { modelDeformScale: m.modelDeformScale } : {}),
+        ...(isNum(m.modelDeformSpread) ? { modelDeformSpread: m.modelDeformSpread } : {}),
+        ...(typeof m.modelDeformAxis === 'string' ? { modelDeformAxis: m.modelDeformAxis.slice(0, 8) } : {}),
+        ...(typeof m.modelLook === 'string' ? { modelLook: m.modelLook.slice(0, 24) } : {}),
+        ...(typeof m.modelFinish === 'string' ? { modelFinish: m.modelFinish.slice(0, 32) } : {}),
+        ...(isVec3(m.modelColor) ? { modelColor: m.modelColor } : {}),
+        ...(isVec3(m.modelRimColor) ? { modelRimColor: m.modelRimColor } : {}),
+        ...(isVec3(m.modelAuxColor) ? { modelAuxColor: m.modelAuxColor } : {}),
+        ...(isNum(m.modelRoughness) ? { modelRoughness: m.modelRoughness } : {}),
+        ...(isNum(m.modelMetallic) ? { modelMetallic: m.modelMetallic } : {}),
+        ...(isNum(m.modelGlow) ? { modelGlow: m.modelGlow } : {}),
+        ...(isNum(m.modelParamA) ? { modelParamA: m.modelParamA } : {}),
+        ...(isNum(m.modelParamB) ? { modelParamB: m.modelParamB } : {}),
+        ...(isNum(m.modelGlitch) ? { modelGlitch: m.modelGlitch } : {}),
+        ...(isNum(m.pitch) ? { pitch: m.pitch } : {}),
+        ...(isNum(m.roll) ? { roll: m.roll } : {}),
         position: pos as MediaDecl['position'], scale: m.scale ?? 1, turn: m.turn ?? 0, spin: m.spin ?? 0, depth: m.depth ?? 0.06,
       }];
     });
@@ -1233,6 +1252,26 @@ export interface MediaDecl {
   splatBakedGain?: number;
   splatSubsurface?: number;
   splatCoreAlpha?: number;
+  /** Native 3D Model deformations, shader looks & PBR finish (model_deform.rs / layer.rs). */
+  modelDeform?: string;
+  modelDeformIntensity?: number;
+  modelDeformSpeed?: number;
+  modelDeformScale?: number;
+  modelDeformSpread?: number;
+  modelDeformAxis?: string;
+  modelLook?: string;
+  modelFinish?: string;
+  modelColor?: [number, number, number];
+  modelRimColor?: [number, number, number];
+  modelAuxColor?: [number, number, number];
+  modelRoughness?: number;
+  modelMetallic?: number;
+  modelGlow?: number;
+  modelParamA?: number;
+  modelParamB?: number;
+  modelGlitch?: number;
+  pitch?: number;
+  roll?: number;
   position: [Ref<number>, Ref<number>, Ref<number>];
   scale: Ref<number>;
   turn: Ref<number>;
