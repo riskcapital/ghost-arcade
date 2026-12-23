@@ -12,8 +12,8 @@
  */
 import type { EmitContext, NodeDef, ParamDef } from './nodes';
 import {
-  brushSubStrands,
   buildLightPaintHelpers,
+  buildLightPaintParticlesWgsl,
   buildLightPaintStrandWgsl,
   LIGHT_PAINT_BRUSH_OPTIONS,
   makeLightPaintPreset,
@@ -857,21 +857,63 @@ export const FRONTIER_NODES: NodeDef[] = [
     shape: (c) => {
       const strokes = parseLightPaintStrokes(c.v('strokesData'));
       const sym = Math.max(1, Math.min(8, Math.round(Number(c.v('symmetry') ?? 1))));
-      const style = String(c.v('brushStyle') || 'neon-plasma') as LightPaintBrushStyle;
-      const subs = brushSubStrands(style);
       return {
         kind: 'strip',
-        maxStrips: Math.max(1, Math.min(256, strokes.length * sym * subs)),
+        maxStrips: Math.max(1, Math.min(256, strokes.length * sym * 2)),
         steps: 64,
         lanes: 7,
         castsShadow: false,
       };
     },
-    helpers: (c) => buildLightPaintHelpers(parseLightPaintStrokes(c.v('strokesData'))),
+    helpers: (c) =>
+      buildLightPaintHelpers(
+        parseLightPaintStrokes(c.v('strokesData')),
+        String(c.v('brushStyle') || 'neon-plasma') as LightPaintBrushStyle,
+        String(c.v('animMode') || 'pulse-chase') as LightPaintAnimMode,
+        'LP',
+      ),
     strand: (c) =>
       buildLightPaintStrandWgsl({
         brushStyle: String(c.v('brushStyle') || 'neon-plasma') as LightPaintBrushStyle,
         animMode: String(c.v('animMode') || 'pulse-chase') as LightPaintAnimMode,
+        symmetry: Number(c.v('symmetry') ?? 1),
+        widthScaleExpr: c.n('widthScale'),
+        glowExpr: c.n('glow'),
+        speedExpr: c.n('speed'),
+        audioDriveExpr: c.n('audioDrive'),
+      }),
+  },
+  {
+    type: 'lightPaintParticles',
+    label: '3D Light Paint Particles',
+    family: 'form',
+    description: 'Real disconnected 3D GPU micro-particles, rising embers, aurora motes, and zero-G droplets emitted along 3D painted strokes.',
+    inputs: [],
+    outputs: [{ key: 'out', label: 'Blocks', type: 'blocks' }],
+    params: [
+      select('brushStyle', 'Default brush', LIGHT_PAINT_BRUSH_OPTIONS.map((b): [string, string] => [b.value, b.label]), 'particle-sparks'),
+      int('count', 'Particle count', 256, 3600, 1800),
+      int('symmetry', 'Radial symmetry', 1, 8, 1),
+      num('widthScale', 'Particle size', 0.2, 3.0, 1.0, 0.05),
+      num('glow', 'Glow', 0.1, 6.0, 2.0, 0.05),
+      num('speed', 'Cycle speed', -4, 4, 1.0, 0.05),
+      num('audioDrive', 'Audio pulse', 0, 2, 0.7, 0.05),
+      { key: 'strokesData', label: '3D Strokes JSON', kind: 'text', default: serializeLightPaintStrokes(makeLightPaintPreset('spiral-halo')) },
+    ],
+    shape: (c) => ({
+      kind: 'blocks',
+      maxBlocks: Math.max(256, Math.min(3600, Math.round(Number(c.v('count') ?? 1800)))),
+      castsShadow: false,
+    }),
+    helpers: (c) =>
+      buildLightPaintHelpers(
+        parseLightPaintStrokes(c.v('strokesData')),
+        String(c.v('brushStyle') || 'particle-sparks') as LightPaintBrushStyle,
+        'pulse-chase',
+        'LPP',
+      ),
+    block: (c) =>
+      buildLightPaintParticlesWgsl({
         symmetry: Number(c.v('symmetry') ?? 1),
         widthScaleExpr: c.n('widthScale'),
         glowExpr: c.n('glow'),

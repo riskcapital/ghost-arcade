@@ -166,6 +166,48 @@
   let paintFreezeScene = $state(true);
   let paintWireframeRef = $state(false);
   let liveStrokePts = $state<[number, number, number][]>([]);
+  let selectedStrokeId = $state<string | null>(null);
+
+  function brushStyleLabel(style?: LightPaintBrushStyle): string {
+    const found = LIGHT_PAINT_BRUSH_OPTIONS.find((b) => b.value === style);
+    return found ? found.label : 'Neon Ribbon';
+  }
+
+  function patchStroke(item: CreatorLightPaintItem, strokeId: string, patch: Partial<LightPaintStroke3D>) {
+    const nextStrokes = item.strokes.map((s) => (s.id === strokeId ? { ...s, ...patch } : s));
+    patchItem(item.id, { strokes: nextStrokes });
+  }
+
+  function deleteStroke(item: CreatorLightPaintItem, strokeId: string) {
+    const nextStrokes = item.strokes.filter((s) => s.id !== strokeId);
+    if (selectedStrokeId === strokeId) {
+      selectedStrokeId = nextStrokes[nextStrokes.length - 1]?.id ?? null;
+    }
+    patchItem(item.id, { strokes: nextStrokes });
+    statusMsg = `Deleted stroke (${nextStrokes.length} left)`;
+  }
+
+  function applyStrokeToAll(item: CreatorLightPaintItem, src: LightPaintStroke3D) {
+    const style = src.brushStyle ?? item.brushStyle;
+    const anim = src.animMode ?? item.animMode;
+    const glow = src.glow ?? 1.0;
+    const nextStrokes = item.strokes.map((s) => ({
+      ...s,
+      color: [...src.color] as [number, number, number],
+      width: src.width,
+      brushStyle: style,
+      glow,
+      animMode: anim,
+    }));
+    patchItem(item.id, {
+      brushColor: [...src.color] as [number, number, number],
+      brushWidth: src.width,
+      brushStyle: style,
+      animMode: anim,
+      strokes: nextStrokes,
+    });
+    statusMsg = `Applied stroke style to all ${nextStrokes.length} strokes`;
+  }
   let showGrid = $state(true);
   let showHandles = $state(true);
   let previewHd = $state(true);
@@ -1239,9 +1281,13 @@
             id: `lp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
             color: [...cur.brushColor] as [number, number, number],
             width: cur.brushWidth,
+            brushStyle: cur.brushStyle,
+            glow: 1.0,
+            animMode: cur.animMode,
             points: resampleStroke3D(pts),
           };
           const nextStrokes = [...cur.strokes.slice(-15), newStroke];
+          selectedStrokeId = newStroke.id;
           patchItem(cur.id, { strokes: nextStrokes });
           statusMsg = `Painted 3D stroke #${nextStrokes.length} (${cur.symmetry}× symmetry)`;
         }
@@ -2559,6 +2605,19 @@
                 </select>
               </label>
               <label class="f-row">
+                <span>Specter Material Look</span>
+                <select class="c-select" value={lp.material ?? ''} onchange={(e) => patchItem(lp.id, { material: (e.currentTarget.value || undefined) as CreatorMaterialPreset | undefined })}>
+                  <option value="">Auto (Per Brush)</option>
+                  {#each CREATOR_MATERIAL_OPTIONS as opt (opt.value)}
+                    <option value={opt.value}>{opt.label}</option>
+                  {/each}
+                </select>
+              </label>
+              <label class="chk-row">
+                <input type="checkbox" checked={!!lp.furCoat} onchange={(e) => patchItem(lp.id, { furCoat: e.currentTarget.checked })} />
+                <span>Coat Strokes with GPU Strand Hair</span>
+              </label>
+              <label class="f-row">
                 <span>Radial Symmetry</span>
                 <select class="c-select" value={lp.symmetry} onchange={(e) => patchItem(lp.id, { symmetry: Number(e.currentTarget.value) })}>
                   {#each LIGHT_PAINT_SYMMETRY_OPTIONS as sy (sy.value)}
@@ -2576,6 +2635,52 @@
               <div class="s-row"><span>{@render pubBox('glow')} Light Intensity <b>{lp.glow.toFixed(2)}</b></span><input type="range" min="0.2" max="5.5" step="0.1" value={lp.glow} oninput={(e) => patchItem(lp.id, { glow: Number(e.currentTarget.value) })} /></div>
               <div class="s-row"><span>{@render pubBox('speed')} Anim Speed <b>{lp.speed.toFixed(2)}</b></span><input type="range" min="-3" max="3" step="0.05" value={lp.speed} oninput={(e) => patchItem(lp.id, { speed: Number(e.currentTarget.value) })} /></div>
               <div class="s-row"><span>{@render pubBox('audioDrive')} Audio Pulse <b>{lp.audioDrive.toFixed(2)}</b></span><input type="range" min="0" max="2" step="0.05" value={lp.audioDrive} oninput={(e) => patchItem(lp.id, { audioDrive: Number(e.currentTarget.value) })} /></div>
+              {#if lp.strokes.length > 0}
+                {@const activeStroke = lp.strokes.find((s) => s.id === selectedStrokeId) ?? lp.strokes[lp.strokes.length - 1]}
+                <div class="card-sub">PAINTED STROKES ({lp.strokes.length}) — CLICK TO EDIT</div>
+                <div class="lp-stroke-list">
+                  {#each lp.strokes as st, idx (st.id)}
+                    <div class="lp-stroke-row" class:sel={activeStroke.id === st.id}>
+                      <button
+                        class="lp-stroke-btn"
+                        onclick={() => { selectedStrokeId = st.id; }}
+                      >
+                        <span class="lp-swatch" style="background:{rgbToHex(st.color)}"></span>
+                        <span class="lp-stroke-lbl">#{idx + 1} · {brushStyleLabel(st.brushStyle ?? lp.brushStyle)}</span>
+                      </button>
+                      <button class="lp-stroke-del" title="Delete stroke" onclick={() => deleteStroke(lp, st.id)}>×</button>
+                    </div>
+                  {/each}
+                </div>
+                <div class="lp-stroke-card">
+                  <div class="lp-stroke-hdr">
+                    <span>STROKE #{lp.strokes.findIndex((s) => s.id === activeStroke.id) + 1}</span>
+                    <button class="add-chip" onclick={() => applyStrokeToAll(lp, activeStroke)}>Apply to All Strokes</button>
+                  </div>
+                  <div class="color-row">
+                    <span>Stroke Color</span>
+                    <input type="color" value={rgbToHex(activeStroke.color)} oninput={(e) => patchStroke(lp, activeStroke.id, { color: hexToRgb(e.currentTarget.value) })} />
+                  </div>
+                  <label class="f-row">
+                    <span>Stroke Brush</span>
+                    <select class="c-select" value={activeStroke.brushStyle ?? lp.brushStyle} onchange={(e) => patchStroke(lp, activeStroke.id, { brushStyle: e.currentTarget.value as LightPaintBrushStyle })}>
+                      {#each LIGHT_PAINT_BRUSH_OPTIONS as b (b.value)}
+                        <option value={b.value}>{b.label}</option>
+                      {/each}
+                    </select>
+                  </label>
+                  <label class="f-row">
+                    <span>Stroke Anim</span>
+                    <select class="c-select" value={activeStroke.animMode ?? lp.animMode} onchange={(e) => patchStroke(lp, activeStroke.id, { animMode: e.currentTarget.value as LightPaintAnimMode })}>
+                      {#each LIGHT_PAINT_ANIM_OPTIONS as a (a.value)}
+                        <option value={a.value}>{a.label}</option>
+                      {/each}
+                    </select>
+                  </label>
+                  <div class="s-row"><span>Stroke Width <b>{(activeStroke.width * 1000).toFixed(0)}mm</b></span><input type="range" min="0.008" max="0.09" step="0.002" value={activeStroke.width} oninput={(e) => patchStroke(lp, activeStroke.id, { width: Number(e.currentTarget.value) })} /></div>
+                  <div class="s-row"><span>Stroke Glow <b>{(activeStroke.glow ?? 1.0).toFixed(2)}×</b></span><input type="range" min="0.2" max="3.0" step="0.05" value={activeStroke.glow ?? 1.0} oninput={(e) => patchStroke(lp, activeStroke.id, { glow: Number(e.currentTarget.value) })} /></div>
+                </div>
+              {/if}
               <div class="card-sub">QUICK 3D SCULPT PRESETS</div>
               <div class="chip-grid">
                 {#each LIGHT_PAINT_PRESET_OPTIONS as pr (pr.value)}
@@ -4445,5 +4550,81 @@
   .gz-free-ring:hover {
     fill: rgba(82, 120, 255, 0.22);
     stroke: #c6d6ff;
+  }
+  .lp-stroke-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-height: 132px;
+    overflow-y: auto;
+    margin-bottom: 6px;
+  }
+  .lp-stroke-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid var(--ga-line-1, rgba(255, 255, 255, 0.08));
+    border-radius: 5px;
+    background: var(--ga-slot, #07090e);
+    padding: 2px 4px;
+  }
+  .lp-stroke-row.sel {
+    border-color: var(--ga-selection-line, #5278ff);
+    background: rgba(28, 42, 92, 0.55);
+  }
+  .lp-stroke-btn {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: transparent;
+    border: none;
+    color: var(--ga-ink-1, #d8d4cc);
+    font-size: 11px;
+    text-align: left;
+    cursor: pointer;
+    padding: 2px 0;
+    overflow: hidden;
+  }
+  .lp-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+  }
+  .lp-stroke-lbl {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .lp-stroke-del {
+    background: transparent;
+    border: none;
+    color: var(--ga-ink-2, #8e8a82);
+    font-size: 13px;
+    cursor: pointer;
+    padding: 0 4px;
+    line-height: 1;
+  }
+  .lp-stroke-del:hover { color: #ff6b6b; }
+  .lp-stroke-card {
+    border: 1px solid rgba(82, 120, 255, 0.35);
+    border-radius: 6px;
+    background: rgba(14, 20, 38, 0.65);
+    padding: 7px 8px;
+    margin-bottom: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .lp-stroke-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: #9eb4ff;
   }
 </style>

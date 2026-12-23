@@ -26,6 +26,7 @@ import { prng } from './studio/random';
 import {
   makeLightPaintPreset,
   serializeLightPaintStrokes,
+  strokeNeedsParticles,
   type LightPaintAnimMode,
   type LightPaintBrushStyle,
   type LightPaintPresetId,
@@ -538,6 +539,10 @@ export interface CreatorLightPaintItem extends CreatorItemBase {
   brushColor: [number, number, number];
   brushWidth: number;
   paintDepth: number;
+  /** Optional GhostForge Specter PBR material (Liquid Mercury/Oil Slick, Chrome, Gold, Glitter, Diffraction, Velvet, Silk, Hair, etc.). */
+  material?: CreatorMaterialPreset;
+  /** Grow GPU Strand Hair directly off painted 3D strokes! */
+  furCoat?: boolean;
 }
 
 export type CreatorItem =
@@ -2972,6 +2977,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
   // 9b. 3D Light Painting in Space (VR-style sculptural light ribbons)
   const lightPaints = activeItems.filter((it): it is CreatorLightPaintItem => it.kind === 'lightpaint').slice(0, 3);
   for (const lp of lightPaints) {
+    const strokesJson = serializeLightPaintStrokes(lp.strokes);
     let lpNode: GraphNode = addNode(g, 'lightPaint3d', {
       brushStyle: lp.brushStyle,
       animMode: lp.animMode,
@@ -2980,7 +2986,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       glow: Math.max(0.1, Math.min(6.0, lp.glow || 1.8)),
       speed: Math.max(-4, Math.min(4, lp.speed ?? 1)),
       audioDrive: Math.max(0, Math.min(2, lp.audioDrive ?? 0.65)),
-      strokesData: serializeLightPaintStrokes(lp.strokes),
+      strokesData: strokesJson,
     });
     applyPublishedPins(lpNode, lp.label, lp.published, {
       glow: 'glow',
@@ -3006,13 +3012,44 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       lpNode = xf;
     }
     const lpMatPreset: CreatorMaterialPreset =
-      lp.brushStyle === 'chrome-tube' || lp.brushStyle === 'braided-helix' ? 'chrome'
-        : lp.brushStyle === 'iridescent-silk' || lp.brushStyle === 'goo-metaballs' ? 'oilslick'
-        : lp.brushStyle === 'prism-crystal' ? 'diffraction'
-        : lp.brushStyle === 'bio-tentacle' ? 'pearl'
-        : 'neon';
-    const lpMat = addMaterialNode(g, lpMatPreset, lp.brushColor ?? [54, 232, 255], Math.max(0.8, lp.glow));
+      lp.material
+        ?? (lp.brushStyle === 'chrome-tube' || lp.brushStyle === 'braided-helix' ? 'chrome'
+          : lp.brushStyle === 'iridescent-silk' || lp.brushStyle === 'goo-metaballs' ? 'oilslick'
+          : lp.brushStyle === 'prism-crystal' ? 'diffraction'
+          : lp.brushStyle === 'bio-tentacle' ? 'pearl'
+          : 'neon');
+    const lpMat = addMaterialNode(g, lpMatPreset, lp.brushColor ?? [54, 232, 255], Math.max(0.4, lp.glow));
     wireMeshAndMaterial(lpNode, lpMat);
+
+    // Emit REAL disconnected 3D GPU particles whenever any stroke uses Particle, Fire, Aurora, Lightning, or Goo!
+    const hasParticleStrokes =
+      strokeNeedsParticles(lp.brushStyle) ||
+      lp.strokes.some((st) => strokeNeedsParticles(st.brushStyle ?? lp.brushStyle));
+    if (hasParticleStrokes && meshIndex < 8) {
+      let ptNode: GraphNode = addNode(g, 'lightPaintParticles', {
+        brushStyle: lp.brushStyle,
+        count: 1800,
+        symmetry: Math.max(1, Math.min(8, Math.round(lp.symmetry || 1))),
+        widthScale: Math.max(0.2, Math.min(3.0, lp.widthScale || 1)),
+        glow: Math.max(0.2, Math.min(6.0, lp.glow || 1.8)),
+        speed: Math.max(-4, Math.min(4, lp.speed ?? 1)),
+        audioDrive: Math.max(0, Math.min(2, lp.audioDrive ?? 0.65)),
+        strokesData: strokesJson,
+      });
+      if (needsLpXf) {
+        const xfP = addNode(g, 'transform', {
+          x: lp.position[0],
+          y: lp.position[1],
+          z: lp.position[2],
+          scale: Math.max(0.2, Math.min(3, lp.scale)),
+          turn: Number(((lp.turn * Math.PI) / 180).toFixed(4)),
+        });
+        connect(g, { from: { node: ptNode.id, port: 'out' }, to: { node: xfP.id, port: 'in' } });
+        ptNode = xfP;
+      }
+      const ptMat = addMaterialNode(g, lp.material ?? (lp.brushStyle === 'goo-metaballs' ? 'oilslick' : 'glitter'), lp.brushColor ?? [54, 232, 255], Math.max(1.2, lp.glow));
+      wireMeshAndMaterial(ptNode, ptMat);
+    }
   }
 
   // Fallback if all items hidden/deleted and no Passage/Ink World is active:
