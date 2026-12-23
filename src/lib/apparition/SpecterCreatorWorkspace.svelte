@@ -48,15 +48,18 @@
   import {
     LIGHT_PAINT_ANIM_OPTIONS,
     LIGHT_PAINT_BRUSH_OPTIONS,
+    LIGHT_PAINT_PLANE_OPTIONS,
     LIGHT_PAINT_PRESET_OPTIONS,
     LIGHT_PAINT_SYMMETRY_OPTIONS,
     buildPaintCameraBasis,
+    buildPaintCanvasGrid,
     makeLightPaintPreset,
     projectPoint3D,
     resampleStroke3D,
     unprojectToPaintPlane,
     type LightPaintAnimMode,
     type LightPaintBrushStyle,
+    type LightPaintPlaneMode,
     type LightPaintPresetId,
     type LightPaintStroke3D,
   } from './lightPaint3d';
@@ -158,6 +161,9 @@
   let inspectorTab = $state<'item' | 'world' | 'lighting' | 'camera' | 'fx'>('item');
   let gizmoMode = $state<'move' | 'rotate' | 'scale'>('move');
   let paintMode = $state(false);
+  let paintPlaneMode = $state<LightPaintPlaneMode>('view');
+  let paintFreezeScene = $state(true);
+  let paintWireframeRef = $state(false);
   let liveStrokePts = $state<[number, number, number][]>([]);
   let showGrid = $state(true);
   let showHandles = $state(true);
@@ -323,10 +329,30 @@
             ...(scene.skydome.colorC ? { colorC: srgbToLin(scene.skydome.colorC) } : {}),
           }
         : undefined;
+    const freezeNow = paintMode && paintFreezeScene;
+    const wireRefNow = paintMode && paintWireframeRef;
+    const baseProducers = Array.isArray(baseNativeScene.forge.producers) ? baseNativeScene.forge.producers : [];
+    const liveProducers = (freezeNow || wireRefNow)
+      ? baseProducers.map((prod: Record<string, any>) => {
+          let next = prod;
+          if (freezeNow) {
+            if (next.kind === 'apparition' && next.motion) {
+              next = { ...next, motion: { ...next.motion, speed: 0 } };
+            } else if (next.kind === 'model' || next.kind === 'splat') {
+              next = { ...next, spin: 0, ...(Array.isArray(next.deform) ? { deform: [next.deform[0], next.deform[1], 0, ...next.deform.slice(3)] } : {}) };
+            }
+          }
+          if (wireRefNow && next.kind === 'model') {
+            next = { ...next, look: { mode: 2, p: [1, 1, 0, 0], rim: [0.22, 0.72, 1.0, 0], aux: [0, 0, 0, 0] } };
+          }
+          return next;
+        })
+      : baseProducers;
     return {
       ...baseNativeScene,
       forge: {
         ...baseNativeScene.forge,
+        producers: liveProducers,
         ...(liveSkydome ? { skydome: liveSkydome } : { skydome: undefined }),
         camera: {
           ...prevCam,
@@ -337,7 +363,7 @@
           sensorWidth: cam.sensorWidth ?? 36,
           fStop: cam.fStop ?? 3.2,
           focusDistance: cam.autoFocus ? dist : (cam.focus ?? dist),
-          ...(hasMotion
+          ...(hasMotion && !freezeNow
             ? { motion: { orbit: cam.orbitSpeed ?? 0, dolly: cam.dolly ?? 0, period: cam.dollyPeriod ?? 24, drift: cam.drift ?? 0 } }
             : { motion: undefined }),
         },
@@ -852,12 +878,25 @@
     const rect = (vpFrameEl ?? vpEl)?.getBoundingClientRect();
     const u = rect && rect.width > 0 ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) : 0.5;
     const v = rect && rect.height > 0 ? Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)) : 0.5;
-    return unprojectToPaintPlane(u, v, basis, depth);
+    return unprojectToPaintPlane(u, v, basis, depth, paintPlaneMode, [scene.camera.targetX ?? 0, scene.camera.targetY ?? 1.0, scene.camera.targetZ ?? 0]);
   }
 
   function onVpDown(e: PointerEvent) {
-    if (e.button !== 0 && e.button !== 1) return;
+    if (e.button !== 0 && e.button !== 1 && !(paintMode && e.button === 2)) return;
     e.preventDefault();
+    if (paintMode && (e.button === 2 || e.altKey)) {
+      // Right-drag or Alt+drag orbits the 3D camera seamlessly without exiting Paint mode!
+      dragState = {
+        mode: 'orbit',
+        pointerId: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        orbit: scene.camera.orbit,
+        height: scene.camera.height,
+      };
+      beginWindowDrag();
+      return;
+    }
     if (paintMode && e.button === 0 && !e.shiftKey && !e.altKey) {
       const lp = ensureLightPaintItem();
       const aspect = Math.max(0.2, vpFrameW / Math.max(1, vpFrameH));
@@ -1701,6 +1740,7 @@
         class:paint-cursor={paintMode}
         bind:this={vpEl}
         onpointerdown={onVpDown}
+        oncontextmenu={(e) => { if (paintMode) e.preventDefault(); }}
         onwheel={onVpWheel}
       >
         <!-- Exact 16:9 locked frame so the 3D Metal render, grid & gizmo match pixel-for-pixel -->
@@ -1858,6 +1898,29 @@
                 </g>
               {/if}
             {/if}
+            {#if paintMode}
+              {@const paintLpGrid = activeLightPaint()}
+              {@const pBasisGrid = buildPaintCameraBasis(scene.camera, Math.max(0.2, vpFrameW / Math.max(1, vpFrameH)))}
+              {@const pDepthGrid = Math.max(1.2, Math.min(10, paintLpGrid?.paintDepth || scene.camera.distance * 0.88))}
+              {@const pGridSegs = buildPaintCanvasGrid(pBasisGrid, pDepthGrid, paintPlaneMode, [scene.camera.targetX ?? 0, scene.camera.targetY ?? 1.0, scene.camera.targetZ ?? 0])}
+              <g class="paint-canvas-grid" pointer-events="none">
+                {#each pGridSegs as seg}
+                  {@const pa = projectPoint3D(seg.a, pBasisGrid, vpFrameW, vpFrameH)}
+                  {@const pb = projectPoint3D(seg.b, pBasisGrid, vpFrameW, vpFrameH)}
+                  {#if pa && pb}
+                    <line
+                      x1={pa.x}
+                      y1={pa.y}
+                      x2={pb.x}
+                      y2={pb.y}
+                      stroke={seg.major ? 'rgba(66, 232, 255, 0.42)' : 'rgba(82, 168, 255, 0.18)'}
+                      stroke-width={seg.major ? '1.3' : '0.9'}
+                      stroke-dasharray={seg.major ? undefined : '3 4'}
+                    />
+                  {/if}
+                {/each}
+              </g>
+            {/if}
             {#if liveStrokePts.length >= 2}
               {@const paintLp = activeLightPaint()}
               {@const paintBasis = buildPaintCameraBasis(scene.camera, Math.max(0.2, vpFrameW / Math.max(1, vpFrameH)))}
@@ -1967,6 +2030,37 @@
           </button>
         </div>
 
+        {#if paintMode}
+          {@const barLp = activeLightPaint()}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="paint-studio-bar" onpointerdown={(e) => e.stopPropagation()}>
+            <select
+              class="gz-select"
+              aria-label="3D paint plane orientation"
+              value={paintPlaneMode}
+              onchange={(e) => (paintPlaneMode = e.currentTarget.value as LightPaintPlaneMode)}
+            >
+              {#each LIGHT_PAINT_PLANE_OPTIONS as pl (pl.value)}
+                <option value={pl.value}>{pl.label}</option>
+              {/each}
+            </select>
+            <button class="gz-btn" class:on={paintFreezeScene} onclick={() => (paintFreezeScene = !paintFreezeScene)} title="Freeze scene motion while painting in 3D">
+              {paintFreezeScene ? '❄ Frozen' : '▶ Live'}
+            </button>
+            <button class="gz-btn" class:on={paintWireframeRef} onclick={() => (paintWireframeRef = !paintWireframeRef)} title="Show 3D models as wireframe reference while painting">
+              Wireframe Ref
+            </button>
+            {#if barLp}
+              <button class="gz-btn" disabled={barLp.strokes.length === 0} onclick={() => undoLightPaintStroke(barLp)} title="Undo last 3D stroke">
+                Undo Stroke
+              </button>
+              <button class="gz-btn" disabled={barLp.strokes.length === 0} onclick={() => clearLightPaintStrokes(barLp)} title="Clear painted strokes">
+                Clear ({barLp.strokes.length})
+              </button>
+            {/if}
+          </div>
+        {/if}
+
         {#if activeDragHud}
           <div class="drag-hud">{activeDragHud}</div>
         {/if}
@@ -1979,7 +2073,7 @@
       <footer class="c-hud">
         <span>
           {#if paintMode}
-            Paint 3D Active: Drag to paint in space · Scroll: Paint depth · Shift+Drag: Pan · B: Exit Paint
+            Paint 3D: Left-Drag to paint · Right-Drag / Alt-Drag: Orbit 3D · Scroll: Plane Depth · B: Exit
           {:else}
             Drag: Orbit · Shift+Drag: Pan · Scroll: Zoom · W Move · E Rotate · S Scale · B Paint 3D · F Reset
           {/if}
@@ -2486,14 +2580,14 @@
               </label>
               {#if m.mediaKind === 'text'}
                 <label class="f-row"><span>Text</span><input class="c-input" value={m.text} oninput={(e) => patchItem(m.id, { text: e.currentTarget.value })} /></label>
-                <label class="f-row">
-                  <span>Font</span>
-                  <select class="c-select" value={m.font ?? 'Inter'} onchange={(e) => patchItem(m.id, { font: e.currentTarget.value })}>
-                    {#each MEDIA_FONTS as [val, lbl] (val)}
-                      <option value={val}>{lbl}</option>
-                    {/each}
-                  </select>
-                </label>
+              <label class="f-row">
+                <span>Font</span>
+                <select class="c-select" value={m.font ?? 'Helvetica Neue, sans-serif'} onchange={(e) => patchItem(m.id, { font: e.currentTarget.value })}>
+                  {#each MEDIA_FONTS as [val, lbl] (val)}
+                    <option value={val}>{lbl}</option>
+                  {/each}
+                </select>
+              </label>
                 <label class="f-row">
                   <span>Weight</span>
                   <select class="c-select" value={m.fontWeight ?? 700} onchange={(e) => patchItem(m.id, { fontWeight: Number(e.currentTarget.value) })}>
@@ -4199,6 +4293,24 @@
     padding: 4px 6px;
     background: rgba(14, 16, 22, 0.9);
     border: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.14));
+    border-radius: var(--ga-r-soft, 8px);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    max-width: calc(100% - 20px);
+    overflow-x: auto;
+  }
+  .paint-studio-bar {
+    position: absolute;
+    top: 48px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 8;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 6px;
+    background: rgba(10, 18, 28, 0.92);
+    border: 1px solid rgba(66, 200, 255, 0.32);
     border-radius: var(--ga-r-soft, 8px);
     backdrop-filter: blur(8px);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);

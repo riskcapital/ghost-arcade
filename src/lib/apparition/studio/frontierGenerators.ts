@@ -12,8 +12,10 @@
  */
 import type { EmitContext, NodeDef, ParamDef } from './nodes';
 import {
+  brushSubStrands,
   buildLightPaintHelpers,
   buildLightPaintStrandWgsl,
+  LIGHT_PAINT_BRUSH_OPTIONS,
   makeLightPaintPreset,
   parseLightPaintStrokes,
   serializeLightPaintStrokes,
@@ -826,15 +828,7 @@ export const FRONTIER_NODES: NodeDef[] = [
       select(
         'brushStyle',
         'Brush style',
-        [
-          ['neon-plasma', 'Neon Plasma Ribbon'],
-          ['calligraphy', 'Calligraphy Light Blade'],
-          ['starlight', 'Starlight Beads'],
-          ['chrome-tube', 'Liquid Chrome Tube'],
-          ['iridescent-silk', 'Iridescent Silk Trail'],
-          ['prism-crystal', 'Prism Crystal Facet'],
-          ['fire-embers', 'Solar Fire Embers'],
-        ],
+        LIGHT_PAINT_BRUSH_OPTIONS.map((b): [string, string] => [b.value, b.label]),
         'neon-plasma',
       ),
       select(
@@ -863,9 +857,11 @@ export const FRONTIER_NODES: NodeDef[] = [
     shape: (c) => {
       const strokes = parseLightPaintStrokes(c.v('strokesData'));
       const sym = Math.max(1, Math.min(8, Math.round(Number(c.v('symmetry') ?? 1))));
+      const style = String(c.v('brushStyle') || 'neon-plasma') as LightPaintBrushStyle;
+      const subs = brushSubStrands(style);
       return {
         kind: 'strip',
-        maxStrips: Math.max(1, Math.min(128, strokes.length * sym)),
+        maxStrips: Math.max(1, Math.min(256, strokes.length * sym * subs)),
         steps: 64,
         lanes: 7,
         castsShadow: false,

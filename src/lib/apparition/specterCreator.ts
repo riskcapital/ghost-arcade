@@ -2827,7 +2827,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       kind: m.mediaKind,
       source: m.source,
       text: m.text || 'GHOST',
-      font: m.font || 'Inter',
+      font: m.font || 'Helvetica Neue, sans-serif',
       weight: m.fontWeight ?? 700,
       x: m.position[0],
       y: m.position[1],
@@ -2994,9 +2994,10 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       lpNode = xf;
     }
     const lpMatPreset: CreatorMaterialPreset =
-      lp.brushStyle === 'chrome-tube' ? 'chrome'
-        : lp.brushStyle === 'iridescent-silk' ? 'oilslick'
+      lp.brushStyle === 'chrome-tube' || lp.brushStyle === 'braided-helix' ? 'chrome'
+        : lp.brushStyle === 'iridescent-silk' || lp.brushStyle === 'goo-metaballs' ? 'oilslick'
         : lp.brushStyle === 'prism-crystal' ? 'diffraction'
+        : lp.brushStyle === 'bio-tentacle' ? 'pearl'
         : 'neon';
     const lpMat = addMaterialNode(g, lpMatPreset, lp.brushColor ?? [54, 232, 255], Math.max(0.8, lp.glow));
     wireMeshAndMaterial(lpNode, lpMat);

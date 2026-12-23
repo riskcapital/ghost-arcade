@@ -498,7 +498,11 @@ export function textCreative3dMask(content: TextContent): Creative3dMask | null 
   if (ref && (content.text ?? '').trim()) {
     const { ctx, w, h, scale } = ref;
     const size = clamp(content.fontSize, 4, 1000, 120) * scale;
-    ctx.font = `${content.fontStyle === 'italic' ? 'italic ' : ''}${clamp(content.fontWeight, 100, 900, 700)} ${size}px ${JSON.stringify(content.fontFamily || 'Arial')}`;
+    const famRaw = String(content.fontFamily || 'Helvetica Neue').trim();
+    const famCss = famRaw.includes(',') || /^['"]/.test(famRaw) ? famRaw : `${JSON.stringify(famRaw)}, sans-serif`;
+    const isDisplay = /Impact|Copperplate|Phosphate|Chalkduster|Marker Felt|Brush Script|Snell Roundhand/i.test(famRaw);
+    const weightStr = isDisplay ? '' : `${clamp(content.fontWeight, 100, 900, 700)} `;
+    ctx.font = `${content.fontStyle === 'italic' ? 'italic ' : ''}${weightStr}${size}px ${famCss}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#fff';

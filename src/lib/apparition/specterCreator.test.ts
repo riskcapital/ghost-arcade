@@ -60,6 +60,7 @@ import {
   randomizeCreatorScene,
 } from './specterCreator';
 import {
+  LIGHT_PAINT_BRUSH_OPTIONS,
   buildPaintCameraBasis,
   makeLightPaintPreset,
   projectPoint3D,
@@ -751,6 +752,16 @@ describe('3D Specter Creator & Random Mode', () => {
         cmds.push({ id: rpcId++, method: 'apparition_validate', params: { test: true, ...prod } });
         labels.push(`director:${style}`);
       }
+    }
+    for (const brush of LIGHT_PAINT_BRUSH_OPTIONS) {
+      const s = createStarterCreatorScene();
+      s.perfectLoop = true;
+      s.items = [createLightPaintItem('spiral-halo', { animMode: 'pulse-chase', symmetry: 2, brushStyle: brush.value })];
+      const c = compileGraph(compileCreatorToGraph(s));
+      expect(c.issues, `lightPaint3d:${brush.value}`).toEqual([]);
+      expect(c.bundle?.manifest.loop).toBe('exact');
+      cmds.push({ id: rpcId++, method: 'apparition_validate', params: { test: true, ...bundleProducer(c.bundle!) } });
+      labels.push(`lightPaint3d:${brush.value}`);
     }
     for (const animMode of ['static', 'draw-loop', 'pulse-chase', 'float-curl'] as const satisfies readonly LightPaintAnimMode[]) {
       const s = createStarterCreatorScene();

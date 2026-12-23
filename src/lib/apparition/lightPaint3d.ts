@@ -1,21 +1,43 @@
 /**
- * 3D Light Painting in Space: VR-style sculptural light ribbons authored directly
- * in the 3D viewport and compiled into portable, loop-exact `.apparition` GPU strip
- * geometry (stored inside the graph/manifest so it round-trips through Node Studio,
- * `.gha` projects, `.zip` export packages, Stage mode, and VJ decks).
+ * 3D Spatial Light Painting & Sculpting Engine (v2):
+ * VR-ready 3D brush engine inspired by OpenBrush (Tilt Brush), Meta Quill,
+ * Blender Grease Pencil 3D, and Gravity Sketch — powered natively by GhostForge
+ * on Apple Metal.
+ *
+ * Features:
+ * - 12 Cutting-Edge 3D Brushes across 4 GPU families:
+ *   - Volumetric Tubes & Foils: Neon Plasma, Calligraphy Foil, Liquid Chrome,
+ *     Double Helix Braid, Prism Crystal Facet
+ *   - 3D Particle & Energy Emitters: Starlight Particle Trail (multi-strand GPU sparks),
+ *     Rising Fire & Embers, Aurora Mist Veil, Lichtenberg Lightning Arc, Audio Spectrum Ribbon
+ *   - Organic / Goo / Living: Liquid Goo Metaballs, Bioluminescent Tentacle
+ * - 4 Desktop 3D Plane Placement Modes: View-Aligned, Front XY, Side YZ, Floor XZ
+ * - Visible 3D Floating Paint Canvas Grid & Radial Symmetry Cage projection helpers
+ * - VR-Ready Spatial Stroke Schema (`[x, y, z]` + optional per-point pressure/speed)
+ * - 100% `loopSpin` loop-exact WGSL generation for Perfect Loop video export
  */
 import type { Vec3 } from '../forge/stageLighting';
 
 export type LightPaintBrushStyle =
   | 'neon-plasma'
   | 'calligraphy'
-  | 'starlight'
   | 'chrome-tube'
-  | 'iridescent-silk'
+  | 'braided-helix'
   | 'prism-crystal'
-  | 'fire-embers';
+  | 'particle-sparks'
+  | 'fire-embers'
+  | 'aurora-veil'
+  | 'lightning-arc'
+  | 'audio-ribbon'
+  | 'goo-metaballs'
+  | 'bio-tentacle'
+  // Legacy aliases kept for backwards compatibility with saved projects
+  | 'starlight'
+  | 'iridescent-silk';
 
 export type LightPaintAnimMode = 'static' | 'draw-loop' | 'pulse-chase' | 'float-curl';
+
+export type LightPaintPlaneMode = 'view' | 'front' | 'side' | 'floor';
 
 export type LightPaintPresetId = 'spiral-halo' | 'dna-ribbons' | 'neon-crown' | 'calligraphy-wave';
 
@@ -27,26 +49,44 @@ export interface LightPaintStroke3D {
   width: number;
   /** Resampled 3D world-space control points. */
   points: Vec3[];
+  /** Optional per-point stylus/VR trigger pressure (0.2..2.0). */
+  pressures?: number[];
 }
 
 export const LIGHT_PAINT_MAX_STROKES = 16;
 export const LIGHT_PAINT_POINTS_PER_STROKE = 16;
 
-export const LIGHT_PAINT_BRUSH_OPTIONS: ReadonlyArray<{ value: LightPaintBrushStyle; label: string }> = [
-  { value: 'neon-plasma', label: 'Neon Plasma Ribbon' },
-  { value: 'calligraphy', label: 'Calligraphy Light Blade' },
-  { value: 'starlight', label: 'Starlight Beads' },
-  { value: 'chrome-tube', label: 'Liquid Chrome Tube' },
-  { value: 'iridescent-silk', label: 'Iridescent Silk Trail' },
-  { value: 'prism-crystal', label: 'Prism Crystal Facet' },
-  { value: 'fire-embers', label: 'Solar Fire Embers' },
+export const LIGHT_PAINT_BRUSH_OPTIONS: ReadonlyArray<{
+  value: LightPaintBrushStyle;
+  label: string;
+  group: 'Volumetric' | 'Particle & Energy' | 'Goo & Organic';
+}> = [
+  { value: 'neon-plasma', label: 'Neon Plasma Glass', group: 'Volumetric' },
+  { value: 'calligraphy', label: 'Calligraphy Light Foil', group: 'Volumetric' },
+  { value: 'chrome-tube', label: 'Liquid Chrome Tube', group: 'Volumetric' },
+  { value: 'braided-helix', label: 'Double Helix Energy Braid', group: 'Volumetric' },
+  { value: 'prism-crystal', label: 'Prism Crystal Facet', group: 'Volumetric' },
+  { value: 'particle-sparks', label: 'Starlight Particle Swarm', group: 'Particle & Energy' },
+  { value: 'fire-embers', label: 'Rising Fire & Embers', group: 'Particle & Energy' },
+  { value: 'aurora-veil', label: 'Aurora Mist Curtain', group: 'Particle & Energy' },
+  { value: 'lightning-arc', label: 'Lichtenberg Lightning Arc', group: 'Particle & Energy' },
+  { value: 'audio-ribbon', label: 'Audio Spectrum Ribbon', group: 'Particle & Energy' },
+  { value: 'goo-metaballs', label: 'Zero-G Liquid Goo Beads', group: 'Goo & Organic' },
+  { value: 'bio-tentacle', label: 'Bioluminescent Tentacle', group: 'Goo & Organic' },
+];
+
+export const LIGHT_PAINT_PLANE_OPTIONS: ReadonlyArray<{ value: LightPaintPlaneMode; label: string }> = [
+  { value: 'view', label: 'View Plane (Faces Camera)' },
+  { value: 'front', label: 'Front Wall (XY Plane)' },
+  { value: 'side', label: 'Side Wall (YZ Plane)' },
+  { value: 'floor', label: 'Floor / Table (XZ Plane)' },
 ];
 
 export const LIGHT_PAINT_ANIM_OPTIONS: ReadonlyArray<{ value: LightPaintAnimMode; label: string; hint: string }> = [
-  { value: 'static', label: 'Static Sculpture', hint: 'Frozen in 3D space (gentle audio breath)' },
-  { value: 'draw-loop', label: 'Draw-On Loop', hint: 'Progressively draws each stroke through 3D space & loops cleanly' },
   { value: 'pulse-chase', label: 'Pulse Chase', hint: 'Traveling waves of bioluminescent light race along your strokes' },
+  { value: 'draw-loop', label: 'Draw-On Loop', hint: 'Progressively draws each stroke through 3D space & loops cleanly' },
   { value: 'float-curl', label: 'Zero-G Float', hint: 'Strokes breathe & undulate smoothly in 3D space' },
+  { value: 'static', label: 'Static Sculpture', hint: 'Frozen in 3D space (gentle audio breath)' },
 ];
 
 export const LIGHT_PAINT_SYMMETRY_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
@@ -63,6 +103,14 @@ export const LIGHT_PAINT_PRESET_OPTIONS: ReadonlyArray<{ value: LightPaintPreset
   { value: 'neon-crown', label: 'Neon Crown' },
   { value: 'calligraphy-wave', label: 'Calligraphy Wave' },
 ];
+
+/** How many GPU sub-strands each stroke spawns for multi-filament / particle / braid brushes. */
+export function brushSubStrands(style: LightPaintBrushStyle): number {
+  if (style === 'particle-sparks' || style === 'starlight') return 4;
+  if (style === 'fire-embers' || style === 'lightning-arc') return 3;
+  if (style === 'braided-helix' || style === 'aurora-veil') return 2;
+  return 1;
+}
 
 export interface PaintCameraBasis {
   eye: Vec3;
@@ -125,29 +173,116 @@ export function buildPaintCameraBasis(
   return { eye, right, up, forward, tanHalfY, aspect };
 }
 
+/** Construct a world-space ray from normalized viewport coordinates (`u`, `v` in 0..1). */
+export function viewportRay(u: number, v: number, basis: PaintCameraBasis): { origin: Vec3; dir: Vec3 } {
+  const ndcX = u * 2 - 1;
+  const ndcY = 1 - v * 2;
+  const halfH = basis.tanHalfY;
+  const halfW = halfH * basis.aspect;
+  const dir = norm3([
+    basis.forward[0] + basis.right[0] * (ndcX * halfW) + basis.up[0] * (ndcY * halfH),
+    basis.forward[1] + basis.right[1] * (ndcX * halfW) + basis.up[1] * (ndcY * halfH),
+    basis.forward[2] + basis.right[2] * (ndcX * halfW) + basis.up[2] * (ndcY * halfH),
+  ]);
+  return { origin: basis.eye, dir };
+}
+
 /**
- * Unproject normalized viewport coordinates (`u`, `v` in 0..1, top-left origin)
- * onto a 3D painting plane perpendicular to the camera at `depthDist` meters.
+ * Unproject normalized viewport coordinates (`u`, `v` in 0..1) onto the active
+ * 3D painting plane (`view`, `front` XY, `side` YZ, or `floor` XZ).
  */
 export function unprojectToPaintPlane(
   u: number,
   v: number,
   basis: PaintCameraBasis,
   depthDist: number,
+  planeMode: LightPaintPlaneMode = 'view',
+  anchor: Vec3 = [0, 1.0, 0],
 ): Vec3 {
-  const ndcX = u * 2 - 1;
-  const ndcY = 1 - v * 2;
   const d = Math.max(0.6, Math.min(18, depthDist));
-  const halfH = d * basis.tanHalfY;
-  const halfW = halfH * basis.aspect;
-  const px = basis.eye[0] + basis.forward[0] * d + basis.right[0] * (ndcX * halfW) + basis.up[0] * (ndcY * halfH);
-  const py = basis.eye[1] + basis.forward[1] * d + basis.right[1] * (ndcX * halfW) + basis.up[1] * (ndcY * halfH);
-  const pz = basis.eye[2] + basis.forward[2] * d + basis.right[2] * (ndcX * halfW) + basis.up[2] * (ndcY * halfH);
-  return [
-    Math.round(px * 1000) / 1000,
-    Math.round(py * 1000) / 1000,
-    Math.round(pz * 1000) / 1000,
+  if (planeMode === 'view') {
+    const ndcX = u * 2 - 1;
+    const ndcY = 1 - v * 2;
+    const halfH = d * basis.tanHalfY;
+    const halfW = halfH * basis.aspect;
+    const px = basis.eye[0] + basis.forward[0] * d + basis.right[0] * (ndcX * halfW) + basis.up[0] * (ndcY * halfH);
+    const py = basis.eye[1] + basis.forward[1] * d + basis.right[1] * (ndcX * halfW) + basis.up[1] * (ndcY * halfH);
+    const pz = basis.eye[2] + basis.forward[2] * d + basis.right[2] * (ndcX * halfW) + basis.up[2] * (ndcY * halfH);
+    return [Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000, Math.round(pz * 1000) / 1000];
+  }
+  const ray = viewportRay(u, v, basis);
+  const offset = d - 3.6;
+  const planePoint: Vec3 =
+    planeMode === 'front' ? [anchor[0], anchor[1], anchor[2] + offset * 0.5]
+      : planeMode === 'side' ? [anchor[0] + offset * 0.5, anchor[1], anchor[2]]
+      : [anchor[0], Math.max(0.05, anchor[1] + offset * 0.4), anchor[2]];
+  const planeNormal: Vec3 =
+    planeMode === 'front' ? [0, 0, 1]
+      : planeMode === 'side' ? [1, 0, 0]
+      : [0, 1, 0];
+  const denom = dot3(ray.dir, planeNormal);
+  if (Math.abs(denom) < 0.08) {
+    // Camera is nearly edge-on to the locked axis plane — gracefully fall back to view plane.
+    return unprojectToPaintPlane(u, v, basis, d, 'view', anchor);
+  }
+  const tHit = Math.max(0.4, Math.min(16, dot3(sub3(planePoint, ray.origin), planeNormal) / denom));
+  const hit: Vec3 = [
+    Math.max(-6, Math.min(6, ray.origin[0] + ray.dir[0] * tHit)),
+    Math.max(-2, Math.min(6, ray.origin[1] + ray.dir[1] * tHit)),
+    Math.max(-6, Math.min(6, ray.origin[2] + ray.dir[2] * tHit)),
   ];
+  return [Math.round(hit[0] * 1000) / 1000, Math.round(hit[1] * 1000) / 1000, Math.round(hit[2] * 1000) / 1000];
+}
+
+/** Generate 3D line segments for the visible floating Paint Canvas Grid (Blender Grease Pencil / Gravity Sketch UX). */
+export function buildPaintCanvasGrid(
+  basis: PaintCameraBasis,
+  depthDist: number,
+  planeMode: LightPaintPlaneMode = 'view',
+  anchor: Vec3 = [0, 1.0, 0],
+): Array<{ a: Vec3; b: Vec3; major?: boolean }> {
+  const d = Math.max(0.6, Math.min(18, depthDist));
+  const offset = d - 3.6;
+  let center: Vec3;
+  let axisU: Vec3;
+  let axisV: Vec3;
+  if (planeMode === 'front') {
+    center = [anchor[0], anchor[1], anchor[2] + offset * 0.5];
+    axisU = [1, 0, 0];
+    axisV = [0, 1, 0];
+  } else if (planeMode === 'side') {
+    center = [anchor[0] + offset * 0.5, anchor[1], anchor[2]];
+    axisU = [0, 0, 1];
+    axisV = [0, 1, 0];
+  } else if (planeMode === 'floor') {
+    center = [anchor[0], Math.max(0.05, anchor[1] + offset * 0.4), anchor[2]];
+    axisU = [1, 0, 0];
+    axisV = [0, 0, 1];
+  } else {
+    center = [
+      basis.eye[0] + basis.forward[0] * d,
+      basis.eye[1] + basis.forward[1] * d,
+      basis.eye[2] + basis.forward[2] * d,
+    ];
+    axisU = basis.right;
+    axisV = basis.up;
+  }
+  const extent = 1.8;
+  const steps = 6;
+  const step = (extent * 2) / steps;
+  const segs: Array<{ a: Vec3; b: Vec3; major?: boolean }> = [];
+  const pt = (u: number, v: number): Vec3 => [
+    center[0] + axisU[0] * u + axisV[0] * v,
+    center[1] + axisU[1] * u + axisV[1] * v,
+    center[2] + axisU[2] * u + axisV[2] * v,
+  ];
+  for (let i = 0; i <= steps; i++) {
+    const c = -extent + i * step;
+    const major = i === steps / 2;
+    segs.push({ a: pt(c, -extent), b: pt(c, extent), major });
+    segs.push({ a: pt(-extent, c), b: pt(extent, c), major });
+  }
+  return segs;
 }
 
 /** Project a 3D world point to 2D viewport pixel coordinates (returns null if behind camera). */
@@ -482,14 +617,14 @@ export function buildLightPaintStrandWgsl(opts: {
   audioDriveExpr: string;
 }): string {
   const sym = Math.max(1, Math.min(8, Math.round(opts.symmetry)));
-  const isCallig = opts.brushStyle === 'calligraphy' || opts.brushStyle === 'iridescent-silk';
-  const isStarlight = opts.brushStyle === 'starlight' || opts.brushStyle === 'fire-embers';
-  const isChrome = opts.brushStyle === 'chrome-tube' || opts.brushStyle === 'prism-crystal';
+  const subs = brushSubStrands(opts.brushStyle);
+  const style = opts.brushStyle === 'starlight' ? 'particle-sparks'
+    : opts.brushStyle === 'iridescent-silk' ? 'aurora-veil'
+    : opts.brushStyle;
 
   const animBlock =
     opts.animMode === 'draw-loop'
       ? `
-    // Progressive draw-on & smooth fade-out loop (100% loopSpin exact).
     let stagger = f32(st_idx) / max(f32(LP_STROKE_COUNT), 1.0);
     let cyc = fract(ph * 0.15915494 + stagger * 0.35);
     let head = smoothstep(0.0, 0.72, cyc);
@@ -506,41 +641,164 @@ export function buildLightPaintStrandWgsl(opts: {
   const floatBlock =
     opts.animMode === 'float-curl'
       ? `
-    let drift = vec3f(
+    pos += vec3f(
         sin(ph + t_eval * 4.2 + f32(st_idx) * 1.7),
         cos(ph * 2.0 + t_eval * 3.1 + f32(sym_idx) * 1.1) * 0.65,
         cos(ph + t_eval * 3.8 - f32(st_idx) * 2.1)
-    ) * (0.065 + 0.045 * beat);
-    pos += drift;`
+    ) * (0.065 + 0.045 * beat);`
       : `
-    pos += vec3f(0.0, sin(ph + t_eval * 3.0 + f32(st_idx)) * 0.012 * (0.4 + beat), 0.0);`;
+    pos += vec3f(0.0, sin(ph + t_eval * 3.0 + f32(st_idx)) * 0.01 * (0.35 + beat), 0.0);`;
+
+  // Per-brush cutting-edge 3D geometry + shading displacement (OpenBrush / GhostForge hybrid!)
+  let brushBody = '';
+  if (style === 'particle-sparks') {
+    brushBody = `
+    // Multi-strand 3D Starlight Particle Swarm orbiting & bursting off the stroke path!
+    let seed_p = f32(sub_idx) * 1.91 + f32(st_idx) * 3.7;
+    let orb_r = base_w * (1.6 + 2.6 * f32(sub_idx) * 0.45) * (1.0 + 0.55 * beat);
+    let orb_a = t_eval * 16.0 - ph * 2.0 + seed_p;
+    let drift_p = vec3f(
+      cos(orb_a) * orb_r + sin(t_eval * 9.0 + ph + seed_p) * 0.04,
+      sin(orb_a * 1.3 + seed_p) * orb_r + 0.03 * sin(ph * 2.0 + t_eval * 11.0),
+      sin(orb_a) * orb_r + cos(t_eval * 8.0 - ph + seed_p) * 0.04
+    );
+    pos += drift_p;
+    let spark_cell = pow(0.5 + 0.5 * sin(t_eval * 46.0 - ph * 3.0 + seed_p * 4.0), 6.0);
+    s.radius = base_w * (0.08 + 1.35 * spark_cell) * vis;
+    s.flat = 0.08;
+    let brush_col = mix(col, vec3f(1.0, 0.96, 0.88), spark_cell * 0.65);
+    let brush_gain = 0.55 + 2.6 * spark_cell + 1.1 * hi;`;
+  } else if (style === 'fire-embers') {
+    brushBody = `
+    // Buoyant Rising Fire & Embers: flickering flame tongues + rising glowing sparks!
+    let sub_f = f32(sub_idx);
+    let flick = sin(t_eval * 18.0 - ph * 4.0 + sub_f * 2.3 + f32(st_idx));
+    let lift_y = (0.04 + 0.14 * sub_f) * (0.5 + 0.5 * sin(t_eval * 9.0 - ph * 2.0 + sub_f * 1.7)) * (1.0 + 0.6 * beat);
+    pos += vec3f(flick * base_w * (0.6 + sub_f * 0.5), lift_y, cos(t_eval * 14.0 - ph * 3.0 + sub_f * 2.1) * base_w * 0.7);
+    let ember = pow(0.5 + 0.5 * sin(t_eval * 34.0 - ph * 4.0 + sub_f * 3.1), 4.0);
+    let taper_f = pow(max(0.0, sin(clamp(t, 0.0, 1.0) * PI)), 0.35);
+    s.radius = base_w * select(0.22 + 1.1 * ember, 0.35 + 1.15 * taper_f, sub_idx == 0u) * vis;
+    s.flat = select(0.15, 0.55, sub_idx == 0u);
+    let fire_grad = mix(vec3f(1.0, 0.18, 0.02), vec3f(1.0, 0.82, 0.25), clamp(ember * 0.75 + 0.35 * beat, 0.0, 1.0));
+    let brush_col = mix(col, fire_grad, 0.72);
+    let brush_gain = 1.25 + 1.9 * ember + 0.9 * beat;`;
+  } else if (style === 'aurora-veil') {
+    brushBody = `
+    // Tall undulating Aurora Borealis curtain ribbons shimmering upward in 3D space!
+    let sub_f = f32(sub_idx);
+    let ripple = sin(t_eval * 10.0 - ph * 2.0 + sub_f * 2.4 + f32(st_idx) * 1.3);
+    let curtain_h = (0.14 + 0.22 * sub_f) * (0.7 + 0.3 * sin(t_eval * 5.0 + ph));
+    pos += vec3f(ripple * 0.06, curtain_h + 0.05 * cos(t_eval * 7.0 - ph), cos(t_eval * 8.0 + ph + sub_f) * 0.06);
+    let shimmer = 0.5 + 0.5 * sin(t_eval * 22.0 - ph * 2.0 + sub_f * 1.9);
+    let end_taper = pow(max(0.0, sin(clamp(t, 0.0, 1.0) * PI)), 0.45);
+    s.radius = base_w * (1.8 + 1.6 * end_taper) * vis;
+    s.flat = 0.92;
+    let prism_a = 0.5 + 0.5 * cos(vec3f(0.0, 2.094, 4.188) + t_eval * 4.5 - ph + sub_f * 1.4);
+    let brush_col = mix(col, prism_a, 0.52);
+    let brush_gain = 0.95 + 1.35 * shimmer + 0.65 * hi;`;
+  } else if (style === 'lightning-arc') {
+    brushBody = `
+    // High-voltage Lichtenberg Plasma Lightning crackling & branching along the 3D stroke!
+    let sub_f = f32(sub_idx);
+    let seg_q = floor(t_eval * 20.0);
+    let amp_j = base_w * (1.4 + 1.8 * sub_f) * (0.75 + 0.95 * beat + 0.5 * hi);
+    let jag = vec3f(
+      sin(seg_q * 11.7 + ph * 4.0 + sub_f * 5.3 + f32(st_idx) * 2.1),
+      cos(seg_q * 13.3 - ph * 4.0 + sub_f * 3.7 + f32(st_idx) * 1.9),
+      sin(seg_q * 17.1 + ph * 3.0 + sub_f * 4.1)
+    ) * amp_j * sin(clamp(t, 0.0, 1.0) * PI);
+    pos += jag;
+    let flash = 0.45 + 0.55 * pow(0.5 + 0.5 * sin(ph * 6.0 + sub_f * 2.7 + t_eval * 12.0), 2.0);
+    s.radius = base_w * select(0.32, 0.68, sub_idx == 0u) * (0.55 + 0.75 * flash) * vis;
+    s.flat = 0.12;
+    let brush_col = mix(col, vec3f(0.72, 0.92, 1.0), 0.58 * flash);
+    let brush_gain = 1.65 + 2.4 * flash + 1.6 * beat;`;
+  } else if (style === 'braided-helix') {
+    brushBody = `
+    // Sculptural Double-Helix Energy Braid spiraling around the painted 3D spine!
+    let helix_a = t_eval * 24.0 - ph * 2.0 + f32(sub_idx) * PI;
+    let r_hx = base_w * (1.55 + 0.55 * beat) * sin(clamp(t, 0.0, 1.0) * PI);
+    let tangent = normalize(nxt - pos + vec3f(0.0, 0.001, 0.0));
+    let up_ref = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(tangent.y) > 0.92);
+    let b_u = normalize(cross(tangent, up_ref));
+    let b_v = normalize(cross(tangent, b_u));
+    pos += (b_u * cos(helix_a) + b_v * sin(helix_a)) * r_hx;
+    let end_taper = pow(max(0.0, sin(clamp(t, 0.0, 1.0) * PI)), 0.32);
+    s.radius = base_w * (0.25 + 0.72 * end_taper) * vis;
+    s.flat = 0.22;
+    let brush_col = select(col, col.gbr * 1.15, sub_idx == 1u);
+    let brush_gain = 1.25 + 0.75 * pow(0.5 + 0.5 * sin(t_eval * 12.0 - ph * 2.0), 3.0);`;
+  } else if (style === 'goo-metaballs') {
+    brushBody = `
+    // Organic Zero-G Liquid Goo Beads swelling, pinching & merging along the 3D spline!
+    let blob = pow(0.5 + 0.5 * sin(t_eval * 20.0 - ph * 2.0 + f32(st_idx) * 2.1), 1.8);
+    let end_taper = pow(max(0.0, sin(clamp(t, 0.0, 1.0) * PI)), 0.4);
+    let wobble = vec3f(sin(t_eval * 14.0 + ph), cos(t_eval * 12.0 - ph * 2.0), sin(t_eval * 16.0 - ph)) * base_w * 0.45 * (0.4 + beat);
+    pos += wobble;
+    s.radius = base_w * (0.28 + 1.85 * blob) * (0.35 + 0.75 * end_taper) * vis;
+    s.flat = 0.02;
+    let brush_col = col;
+    let brush_gain = 0.55 + 0.95 * blob + 0.5 * beat;`;
+  } else if (style === 'bio-tentacle') {
+    brushBody = `
+    // Living Bioluminescent Sea Tentacle undulating with traveling glow waves!
+    let wave_s = sin(t_eval * 10.0 - ph * 2.0 + f32(st_idx) * 1.7);
+    let whip = pow(t_eval, 1.35) * 0.14 * (0.65 + 0.55 * beat);
+    pos += vec3f(wave_s * whip, cos(t_eval * 8.0 - ph) * whip * 0.65, sin(t_eval * 9.0 + ph) * whip);
+    let bio_pulse = pow(0.5 + 0.5 * sin(t_eval * 16.0 - ph * 3.0 + f32(st_idx)), 4.0);
+    s.radius = base_w * (1.25 - 0.88 * pow(t_eval, 0.75)) * (0.85 + 0.35 * bio_pulse) * vis;
+    s.flat = 0.14;
+    let brush_col = mix(col, vec3f(0.16, 0.96, 1.0), bio_pulse * 0.65);
+    let brush_gain = 0.45 + 2.2 * bio_pulse + 0.8 * hi;`;
+  } else if (style === 'audio-ribbon') {
+    brushBody = `
+    // Audio Spectrum Kinetic Ribbon: width & waveform dance directly to Bass, Mids & Highs!
+    let eq = (0.35 + 1.45 * beat) * sin(t_eval * 26.0 - ph * 3.0) + (0.25 + 1.2 * hi) * cos(t_eval * 44.0 + ph * 2.0);
+    pos += vec3f(0.0, eq * base_w * 1.15, 0.0);
+    let end_taper = pow(max(0.0, sin(clamp(t, 0.0, 1.0) * PI)), 0.3);
+    s.radius = base_w * (0.3 + 1.45 * abs(eq) * 0.45 + 0.65 * end_taper) * vis;
+    s.flat = 0.85;
+    let brush_col = mix(col, vec3f(1.0, 0.42, 0.88), clamp(abs(eq) * 0.45, 0.0, 1.0));
+    let brush_gain = 1.05 + 1.4 * beat + 0.9 * hi;`;
+  } else if (style === 'calligraphy') {
+    brushBody = `
+    let end_taper = pow(max(0.0, sin(clamp(t, 0.0, 1.0) * PI)), 0.38);
+    s.radius = base_w * (0.18 + 1.25 * end_taper) * vis;
+    s.flat = 0.88;
+    let brush_col = col;
+    let brush_gain = 1.15;`;
+  } else if (style === 'chrome-tube' || style === 'prism-crystal') {
+    brushBody = `
+    let end_taper = pow(max(0.0, sin(clamp(t, 0.0, 1.0) * PI)), 0.32);
+    let rib = 1.0 + 0.22 * sin(t_eval * 28.0 - ph * 2.0);
+    s.radius = base_w * (0.2 + 0.98 * end_taper) * rib * vis;
+    s.flat = ${style === 'prism-crystal' ? '0.42' : '0.05'};
+    let brush_col = col;
+    let brush_gain = ${style === 'prism-crystal' ? '0.78' : '0.35'};`;
+  } else {
+    // 'neon-plasma'
+    brushBody = `
+    let end_taper = pow(max(0.0, sin(clamp(t, 0.0, 1.0) * PI)), 0.32);
+    s.radius = base_w * (0.18 + 0.98 * end_taper) * vis;
+    s.flat = 0.28;
+    let brush_col = col;
+    let brush_gain = 1.38;`;
+  }
 
   const pulseExpr =
     opts.animMode === 'pulse-chase'
       ? `let wave = pow(0.5 + 0.5 * sin(t_eval * 14.0 - ph * 3.0 + f32(st_idx) * 1.9), 4.0);
-    let glow_mult = 0.38 + wave * (1.85 + 1.35 * beat) + 0.45 * hi;`
+    let glow_mult = 0.42 + wave * (1.85 + 1.35 * beat) + 0.45 * hi;`
       : opts.animMode === 'draw-loop'
-        ? `let glow_mult = (0.75 + 0.45 * beat + 2.4 * lead_spark) * vis;`
-        : `let glow_mult = 0.85 + 0.48 * beat + 0.35 * hi * pow(0.5 + 0.5 * sin(t_eval * 10.0 - ph * 2.0), 3.0);`;
-
-  const shapeExpr = isStarlight
-    ? `let bead = 0.25 + 0.95 * pow(0.5 + 0.5 * sin(t_eval * 38.0 - ph * 2.0 + f32(st_idx) * 2.1), 3.0);
-    let end_taper = sin(clamp(t, 0.0, 1.0) * PI);
-    s.radius = base_w * (0.2 + 0.95 * pow(end_taper, 0.45)) * bead * vis;
-    s.flat = 0.15;`
-    : isCallig
-      ? `let end_taper = pow(max(0.0, sin(clamp(t, 0.0, 1.0) * PI)), 0.38);
-    s.radius = base_w * (0.18 + 1.15 * end_taper) * vis;
-    s.flat = 0.82;`
-      : `let end_taper = pow(max(0.0, sin(clamp(t, 0.0, 1.0) * PI)), 0.32);
-    s.radius = base_w * (0.15 + 0.95 * end_taper) * vis;
-    s.flat = ${isChrome ? '0.08' : '0.32'};`;
-
-  const glowBase = isChrome ? '0.38' : '1.35';
+        ? `let glow_mult = (0.78 + 0.45 * beat + 2.4 * lead_spark) * vis;`
+        : `let glow_mult = 0.88 + 0.48 * beat + 0.35 * hi * pow(0.5 + 0.5 * sin(t_eval * 10.0 - ph * 2.0), 3.0);`;
 
   return `
-    let st_idx = strip % LP_STROKE_COUNT;
-    let sym_idx = strip / LP_STROKE_COUNT;
+    let sub_count = ${subs}u;
+    let sub_idx = strip % sub_count;
+    let stroke_and_sym = strip / sub_count;
+    let st_idx = stroke_and_sym % LP_STROKE_COUNT;
+    let sym_idx = stroke_and_sym / LP_STROKE_COUNT;
     let sym_a = (f32(sym_idx) / ${f32(sym)}) * TAU;
     let spd = ${opts.speedExpr};
     let ph = loopSpin(spd);
@@ -554,10 +812,10 @@ export function buildLightPaintStrandWgsl(opts: {
     ${floatBlock}
     let col = LP_COLORS[st_idx];
     let base_w = LP_WIDTHS[st_idx] * ${opts.widthScaleExpr} * (1.0 + 0.18 * beat);
+    ${brushBody}
     s.root = lp_rot_y(lp_pt(st_idx, 0), sym_a);
     s.p = pos;
     s.dir = normalize(nxt - pos + vec3f(0.0, 0.001, 0.0));
-    ${shapeExpr}
     ${pulseExpr}
-    s.glow = col * (${opts.glowExpr} * ${glowBase} * glow_mult);`;
+    s.glow = brush_col * (${opts.glowExpr} * brush_gain * glow_mult);`;
 }

@@ -19,20 +19,20 @@ const select = (key: string, label: string, options: Array<[string, string]>, de
 export type MediaKind = 'model' | 'splat' | 'svg' | 'text';
 export const MEDIA_KINDS: Array<[MediaKind, string]> = [['model', '3D model'], ['splat', 'Splat or point cloud'], ['svg', 'SVG or logo'], ['text', 'Text']];
 export const MEDIA_FONTS: Array<[string, string]> = [
-  ['Inter', 'Inter'],
-  ['Helvetica Neue', 'Helvetica Neue'],
-  ['Futura', 'Futura'],
-  ['Didot', 'Didot'],
-  ['Georgia', 'Georgia'],
-  ['Impact', 'Impact'],
-  ['Baskerville', 'Baskerville'],
-  ['Copperplate', 'Copperplate'],
-  ['Avenir Next', 'Avenir Next'],
-  ['Optima', 'Optima'],
-  ['Rockwell', 'Rockwell'],
-  ['Menlo', 'Menlo'],
-  ['Courier New', 'Courier New'],
-  ['Brush Script MT', 'Brush Script'],
+  ['Helvetica Neue, sans-serif', 'Helvetica Neue (Swiss Sans)'],
+  ['Futura, sans-serif', 'Futura (Geometric)'],
+  ['Impact, Arial Black, sans-serif', 'Impact (Poster Bold)'],
+  ['Didot, Bodoni 72, serif', 'Didot (Editorial Serif)'],
+  ['Georgia, serif', 'Georgia (Classic Serif)'],
+  ['Baskerville, serif', 'Baskerville (Book Serif)'],
+  ['Copperplate, serif', 'Copperplate (Engraved)'],
+  ['Avenir Next, sans-serif', 'Avenir Next (Modern)'],
+  ['Optima, sans-serif', 'Optima (Humanist)'],
+  ['American Typewriter, Courier New, serif', 'American Typewriter (Slab)'],
+  ['Menlo, Monaco, monospace', 'Menlo (Tech Mono)'],
+  ['Snell Roundhand, Brush Script MT, cursive', 'Snell Roundhand (Script)'],
+  ['Marker Felt, Chalkduster, fantasy', 'Marker Felt (Hand Drawn)'],
+  ['Phosphate, Impact, sans-serif', 'Phosphate (Display)'],
 ];
 
 /** Silhouette points (x, y in -1..1, aspect kept) of a text or SVG, or null when there is no canvas yet. */
