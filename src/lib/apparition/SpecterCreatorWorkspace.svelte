@@ -426,7 +426,7 @@
   function addHeroFlagship(worldKind: CreatorWorldKind) {
     if (worldKind === 'v3:v3-soft-signal') {
       const item = createWorldItem('v3:v3-soft-signal', {
-        label: 'Astra Hair Ball',
+        label: 'Hair Ball',
         material: 'silk',
         furCoat: true,
         coldColor: [34, 42, 255],
@@ -459,7 +459,7 @@
           tipColor: [255, 197, 172],
         },
       };
-      statusMsg = 'Added Astra Hair Ball (Soft Signal)';
+      statusMsg = 'Added Hair Ball';
       return;
     }
     const item = createWorldItem(worldKind);
@@ -1228,11 +1228,11 @@
           </span>
         </div>
         <div class="chip-grid">
-          <button class="add-chip accent" disabled={loadingAsset} onclick={() => modelInputEl?.click()}>
+          <button class="add-chip" disabled={loadingAsset} onclick={() => modelInputEl?.click()}>
             <svg class="ga-ic" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
             {loadingAsset ? 'Loading…' : 'Load 3D Model…'}
           </button>
-          <button class="add-chip accent" onclick={() => splatInputEl?.click()}>
+          <button class="add-chip" onclick={() => splatInputEl?.click()}>
             <svg class="ga-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><circle cx="7" cy="8" r="1.2"/><circle cx="17" cy="9" r="1.4"/><circle cx="8" cy="16" r="1.4"/><circle cx="16.5" cy="16" r="1.1"/></svg>
             Load Splat…
           </button>
@@ -1258,7 +1258,7 @@
         <div class="card-head">
           <span class="card-title">
             <svg class="ga-ic" viewBox="0 0 24 24"><polygon points="12 3 21 8.5 21 15.5 12 21 3 15.5 3 8.5 12 3"/><circle cx="12" cy="12" r="2.5"/></svg>
-            PROCEDURAL &amp; FRONTIER FORMS ({CREATOR_FORM_OPTIONS.length})
+            3D &amp; FRONTIER FORMS ({CREATOR_FORM_OPTIONS.length})
           </span>
         </div>
         <div class="add-form-row">
@@ -1267,12 +1267,12 @@
               <option value={f.value}>{f.label} ({f.category})</option>
             {/each}
           </select>
-          <button class="add-chip accent" onclick={() => addForm(addFormPick)}>+ Add</button>
+          <button class="add-chip add-btn" onclick={() => addForm(addFormPick)}>+ Add</button>
         </div>
         <div class="chip-grid">
-          <button class="add-chip accent" onclick={() => addForm('fractal3d')}>+ 3D Fractal</button>
-          <button class="add-chip accent" onclick={() => addForm('terrainOcean')}>+ Terrain / Ocean</button>
-          <button class="add-chip accent" onclick={() => addForm('organicGrowth')}>+ Coral / Growth</button>
+          <button class="add-chip" onclick={() => addForm('fractal3d')}>+ 3D Fractal</button>
+          <button class="add-chip" onclick={() => addForm('terrainOcean')}>+ Terrain / Ocean</button>
+          <button class="add-chip" onclick={() => addForm('organicGrowth')}>+ Coral / Growth</button>
           <button class="add-chip" onclick={() => addForm('phaseCity')}>+ Cityscape</button>
           {#each CREATOR_FORM_OPTIONS.slice(0, 4) as f (f.value)}
             <button class="add-chip" onclick={() => addForm(f.value)}>+ {f.label}</button>
@@ -1308,8 +1308,8 @@
           </span>
         </div>
         <div class="chip-grid">
-          <button class="add-chip accent" onclick={() => addHeroFlagship('v3:v3-soft-signal')} title="Add Astra's Soft Signal GPU Strand Hair Ball">
-            + Astra Hair Ball
+          <button class="add-chip" onclick={() => addHeroFlagship('v3:v3-soft-signal')} title="Add Soft Signal GPU Strand Hair Ball">
+            + Hair Ball
           </button>
           {#each CREATOR_HERO_FLAGSHIP_OPTIONS.filter((h) => h.value !== 'v3:v3-soft-signal') as h (h.value)}
             <button class="add-chip" onclick={() => addHeroFlagship(h.value)}>
@@ -3067,8 +3067,21 @@
   }
   .add-form-row {
     display: flex;
+    align-items: center;
     gap: 5px;
     min-width: 0;
+    width: 100%;
+  }
+  .add-form-row .c-select {
+    flex: 1 1 0;
+    min-width: 0;
+    width: 0;
+  }
+  .add-form-row .add-btn {
+    flex: 0 0 auto;
+    height: 26px;
+    padding: 0 7px;
+    font-size: 10px;
   }
   .c-select, .c-input {
     width: 100%;

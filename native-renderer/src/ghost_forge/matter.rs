@@ -73,9 +73,16 @@ impl Matter {
         for field in &frame.fields {
             forge.field_pass.encode_simulate(encoder, &frame.lit_group, field);
         }
+        let hair = forge.strand_fur.as_ref().zip(frame.strands.as_ref());
+        if let Some((pass, groom)) = hair {
+            pass.integrate(encoder, groom);
+        }
         for (layer, group) in &frame.shadow_groups {
             let view = &forge.shadow.layers[*layer];
             forge.geometry.encode_shadows(encoder, view, group, &frame.draws);
+            if let Some((pass, groom)) = hair {
+                pass.shadow(encoder, groom, view, group);
+            }
             forge.particle_pass.encode_shadows(encoder, view, group, &frame.particle_systems);
             forge.splat_pass.encode_shadow(encoder, *layer, view, group, &frame.splats);
             for field in &frame.fields {
@@ -110,6 +117,18 @@ impl Matter {
             let mut pass = targets.begin_pass_timed(encoder, true, "matter-opaque (meshes + SDF)");
             self.backdrop.draw(&mut pass);
             forge.geometry.draw_meshes(&mut pass, &frame.lit_group, &frame.draws, frame.mirror_instances, false);
+            if let Some((strands, groom)) = hair {
+                strands.render(&mut pass, groom, &frame.lit_group);
+            }
+            if let Some(fur_pass) = forge.shell_fur.as_ref() {
+                for (mesh, bg, shells) in &frame.fur_draws {
+                    fur_pass.draw(&mut pass, &frame.lit_group, mesh, bg, *shells);
+                }
+            }
+            forge.ltc.draw_cards(&mut pass, &frame.lit_group, frame.area_light_count);
+            if let (Some(ps_pass), Some((ps_group, ps_count))) = (forge.painterly_splats.as_ref(), frame.painterly_draw.as_ref()) {
+                ps_pass.draw(&mut pass, &frame.lit_group, ps_group, *ps_count);
+            }
             for field in &frame.fields {
                 forge.field_pass.draw_surfaces(&mut pass, &frame.lit_group, field);
             }

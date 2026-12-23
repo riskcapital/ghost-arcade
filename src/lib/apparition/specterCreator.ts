@@ -683,7 +683,7 @@ export const CREATOR_RANDOM_STYLES: ReadonlyArray<{ id: CreatorRandomStyle; labe
   { id: 'illustrative', label: 'Ink, Oil & Risograph Print', blurb: '3D-aware hand-drawn ink, woodblock, charcoal, impasto oil & blueprint worlds' },
   { id: 'architecture', label: 'Monumental Architecture', blurb: 'Skyscraper cityscapes, monolith fields, endless corridors & dramatic low angles' },
   { id: 'lenses', label: 'Optical Lenses & Glass', blurb: '2–4 independent warping crown, meniscus, prism & halo lenses' },
-  { id: 'sculpture', label: 'Kinetic Sculpture & Hair', blurb: 'Hero kinetic forms, Astra GPU Strand Hair & floating optical accents' },
+  { id: 'sculpture', label: 'Kinetic Sculpture & Hair', blurb: 'Hero kinetic forms, GPU Strand Hair & floating optical accents' },
   { id: 'prism-lab', label: 'Refractive Prism Lab', blurb: 'Twisted prisms, compound eyes, rainbow diffraction & anamorphic streaks' },
   { id: 'swarm', label: '4M Particle & Lens Swarm', blurb: 'GPU particle fields (Flow/Swirl/Atoms/Flock) + gravity lenses' },
   { id: 'liquid-goo', label: 'Zero-G Goo & Liquid Lab', blurb: 'Chrome/iridescent metaball goo + optical lenses + mirror floor' },
@@ -1383,11 +1383,11 @@ export const CREATOR_STARTER_PRESETS: readonly CreatorStarterPreset[] = [
   },
   {
     id: 'soft-signal-hair',
-    label: 'Astra Hair Ball · Soft Signal',
+    label: 'Hair Ball · Soft Signal',
     make: () => {
       const s = createStarterCreatorScene();
       const hairBall = createWorldItem('v3:v3-soft-signal', {
-        label: 'Astra Hair Ball (Soft Signal)',
+        label: 'Hair Ball',
         material: 'silk',
         furCoat: true,
         coldColor: [34, 42, 255],
@@ -1398,7 +1398,7 @@ export const CREATOR_STARTER_PRESETS: readonly CreatorStarterPreset[] = [
         detail: 0.58,
         speed: 1.0,
       });
-      const astraLights: StageLight[] = [
+      const hairLights: StageLight[] = [
         { id: 'astra-rim-l', kind: 'spot', label: 'Cyan Rim', enabled: true, position: [-2.3, 1.18, -0.9], target: [0, 1.1, 0], color: [0.015, 0.74, 1], intensity: 108, angle: 1.16, softness: 1.2 },
         { id: 'astra-rim-r', kind: 'spot', label: 'Amber Rim', enabled: true, position: [2.38, 1.43, -0.82], target: [0, 1.1, 0], color: [1, 0.28, 0.06], intensity: 104, angle: 1.1, softness: 1.2 },
         { id: 'astra-top', kind: 'spot', label: 'Rose Crown', enabled: true, position: [0.1, 3.56, -0.52], target: [0, 1.1, 0], color: [1, 0.48, 0.94], intensity: 148, angle: 1.2, softness: 1.2 },
@@ -1406,11 +1406,11 @@ export const CREATOR_STARTER_PRESETS: readonly CreatorStarterPreset[] = [
       ];
       return {
         ...s,
-        name: 'Astra Hair Ball',
+        name: 'Hair Ball',
         perfectLoop: true,
         loopDuration: 12,
         items: [hairBall],
-        lights: astraLights,
+        lights: hairLights,
         lightingPackage: 'custom',
         environment: { mode: 'ibl', preset: 'studio-softbox', intensity: 0.65, rotation: 0 },
         camera: {
@@ -2000,7 +2000,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     connect(g, { from: { node: n.id, port: 'out' }, to: { node: out.id, port: 'lenses' } });
   }
 
-  // 1b. Visual v3 3D Hero Generators FIRST (Astra Hair Ball Soft Signal, Eternal Bloom, Glasswing,
+  // 1b. Visual v3 3D Hero Generators FIRST (Hair Ball Soft Signal, Eternal Bloom, Glasswing,
   // Red Crossing, Sun Eater) — emitting hair-bearing hero meshes first guarantees GPU Strand Hair
   // locks onto the Hair Ball even when Forms, SDFs, Mirror Floor, or Particles are also in the scene.
   const v3Worlds = activeItems
@@ -3106,7 +3106,7 @@ export function randomizeCreatorScene(
   } else if (director === 'kinetic-hair') {
     if (rand() < 0.52) {
       items.push(createWorldItem('v3:v3-soft-signal', {
-        label: 'Astra Hair Ball',
+        label: 'Hair Ball',
         material: 'silk',
         furCoat: true,
         coldColor: palette.secondary,

@@ -416,7 +416,7 @@ describe('3D Specter Creator & Random Mode', () => {
       expect(native.optics?.medium?.kind).toBe(m.value);
     }
 
-    // Next-Gen GI + 3D transforms across Lens, Form, SDF, Astra Hair Ball, and draped Cloth
+    // Next-Gen GI + 3D transforms across Lens, Form, SDF, Hair Ball, and draped Cloth
     const s = createStarterCreatorScene();
     s.items = [
       createLensItem('pill', { position: [1.4, 0.35, -0.6] }),
@@ -521,7 +521,7 @@ describe('3D Specter Creator & Random Mode', () => {
     expect(compiled.bundle?.manifest.loop).toBe('exact');
   });
 
-  it('keeps Astra Hair Ball as primary scalp mesh 0 with active GPU Strand Hair when Mirror Floor, Particles, Forms, SDF, or Lenses are added', () => {
+  it('keeps Hair Ball as primary scalp mesh 0 with active GPU Strand Hair when Mirror Floor, Particles, Forms, SDF, or Lenses are added', () => {
     const base = CREATOR_STARTER_PRESETS.find((p) => p.id === 'soft-signal-hair')!.make();
     base.items.push(
       createSurfaceItem('plane'),
