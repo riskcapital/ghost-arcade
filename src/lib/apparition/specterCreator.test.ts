@@ -8,6 +8,13 @@ import {
   eternalBloomDef,
   eternalBloomParams,
 } from '../forge/eternalBloom';
+import {
+  LUMEN_FLORA_CAMERA_MODES,
+  LUMEN_FLORA_SPECIES_OPTIONS,
+  LUMEN_FLORA_TEXTURE_OPTIONS,
+  lumenFloraDef,
+  lumenFloraParams,
+} from '../forge/lumenFlora';
 import { stageParams } from '../forge/apparitionStage';
 import {
   moveStageCameraInCameraSpace,
@@ -531,5 +538,43 @@ describe('3D Specter Creator & Random Mode', () => {
     expect(app.meshes[0].lanes).toBe(33);
     expect(native.producers.some((p: any) => p.kind === 'primitive')).toBe(true);
     expect(native.producers.some((p: any) => p.kind === 'particleField')).toBe(true);
+  });
+
+  it('compiles Lumen Flora (forge-lumen-flora) across all 8 looks, 5 species, 7 textures, 5 camera modes, and Stage Mode', () => {
+    expect(lumenFloraDef.exactLoop).toBe(true);
+    expect(lumenFloraDef.looks?.length).toBe(8);
+
+    for (const look of lumenFloraDef.looks!) {
+      const out = lumenFloraParams(look.params).forge;
+      const app = out.producers.find((p: any) => p.kind === 'apparition');
+      expect(app, `look=${look.id}`).toBeDefined();
+      expect(app.meshes.length).toBe(6);
+      if (look.params.texture === 'hair') {
+        expect(out.fur?.mode).toBe('strands');
+      }
+      if (look.params.texture === 'ink') {
+        expect(out.optics?.medium?.kind).toBe('signal-ink');
+      }
+    }
+
+    for (const sp of LUMEN_FLORA_SPECIES_OPTIONS) {
+      for (const tex of LUMEN_FLORA_TEXTURE_OPTIONS) {
+        const out = lumenFloraParams({ species: sp.value, texture: tex.value, mutation: 0.7 }).forge;
+        expect(out.producers.some((p: any) => p.kind === 'apparition')).toBe(true);
+      }
+    }
+
+    for (const cm of LUMEN_FLORA_CAMERA_MODES) {
+      const out = lumenFloraParams({ cameraMode: cm.value, elevation: 15, cameraRoll: 12, autoOrbit: 0.4, sway: 0.3 }).forge;
+      expect(out.camera.roll).toBe(12);
+      expect(out.camera.motion?.orbit).toBeGreaterThan(0);
+    }
+
+    const stageOut = stageParams({
+      systems: [
+        { id: 'lf1', system: 'forge-lumen-flora', params: { species: 'cyan-crown', texture: 'uv-gelatin' }, place: { position: [0, 0, 0], turn: 0, scale: 1 } },
+      ],
+    }).forge;
+    expect(stageOut.producers.some((p: any) => p.kind === 'apparition')).toBe(true);
   });
 });

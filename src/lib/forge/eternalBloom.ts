@@ -77,10 +77,17 @@ const controls: ParamControl[] = [
   slider('Hair & Fur', 'hairDensity', 'Hair Density', 32, 220, 148, 4),
   slider('Hair & Fur', 'hairCurl', 'Hair Curl', 0, 1, 0.42, 0.02),
   slider('Camera', 'orbit', 'Camera Orbit', -3.14, 3.14, 0.16, 0.01),
-  slider('Camera', 'distance', 'Follow Distance', 2.2, 7.5, 4.1, 0.05),
-  slider('Camera', 'height', 'Camera Height', -1.2, 2.4, 0.28, 0.02),
-  slider('Camera', 'lens', 'Lens (mm)', 22, 110, 38, 1),
-  slider('Camera', 'aperture', 'Aperture (f-stop)', 1.2, 16, 3.4, 0.1),
+  slider('Camera', 'cameraPitch', 'Camera Elevation (°)', -65, 65, 0, 0.5),
+  slider('Camera', 'distance', 'Follow Distance', 1.8, 7.5, 4.1, 0.05),
+  slider('Camera', 'height', 'Camera Height', -1.8, 2.4, 0.28, 0.02),
+  slider('Camera', 'cameraX', 'Camera Pan X', -2.5, 2.5, 0, 0.02),
+  slider('Camera', 'cameraY', 'Camera Pan Y', -1.8, 1.8, 0, 0.02),
+  slider('Camera', 'cameraRoll', 'Camera Roll (°)', -180, 180, 0, 0.5),
+  slider('Camera', 'autoOrbit', 'Auto-Orbit Speed', -1.5, 1.5, 0, 0.02),
+  slider('Camera', 'sway', 'Camera Drift', 0, 1.0, 0, 0.02),
+  slider('Camera', 'lens', 'Lens (mm)', 22, 135, 38, 1),
+  slider('Camera', 'focusOffset', 'Focus Shift (m)', -2.5, 2.5, 0, 0.05),
+  slider('Camera', 'aperture', 'Aperture (f-stop)', 1.0, 16, 3.4, 0.1),
   slider('Camera', 'bloom', 'Bloom', 0, 0.4, 0.065, 0.005),
   slider('Camera', 'exposure', 'Exposure', 0.2, 2.4, 1.02, 0.02),
 ];
@@ -304,17 +311,17 @@ export function buildEternalBloomGraph(texture: EternalBloomTexture = 'velvet'):
   };
   const out = addNode(g, 'output');
 
-  const kSpecies = addNode(g, 'expose', { name: 'speciesIdx', group: 'Botany', min: 0, max: 5, default: 5 });
-  const kSpeed = addNode(g, 'expose', { name: 'speed', group: 'Botany', min: 0.05, max: 3, default: 0.85 });
-  const kMutation = addNode(g, 'expose', { name: 'mutation', group: 'Botany', min: 0, max: 1, default: 0.78 });
-  const kFullness = addNode(g, 'expose', { name: 'fullness', group: 'Botany', min: 0.4, max: 1.6, default: 1.0 });
-  const kVine = addNode(g, 'expose', { name: 'vineCurve', group: 'Botany', min: 0, max: 1.8, default: 0.9 });
-  const kSeed = addNode(g, 'expose', { name: 'seed', group: 'Botany', min: 0, max: 50, default: 7 });
-  const kDrive = addNode(g, 'expose', { name: 'drive', group: 'Botany', min: 0, max: 2, default: 0.85 });
-  const kPetalA = addNode(g, 'colorControl', { name: 'petalA', group: 'Color', default: [92, 18, 86] });
-  const kPetalB = addNode(g, 'colorControl', { name: 'petalB', group: 'Color', default: [255, 62, 128] });
-  const kAccent = addNode(g, 'colorControl', { name: 'accent', group: 'Color', default: [255, 206, 86] });
-  const kVineCol = addNode(g, 'colorControl', { name: 'vineColor', group: 'Color', default: [32, 128, 84] });
+  const kSpecies = addNode(g, 'expose', { name: 'Species Idx', group: 'Botany', min: 0, max: 5, default: 5 });
+  const kSpeed = addNode(g, 'expose', { name: 'Speed', group: 'Botany', min: 0.05, max: 3, default: 0.85 });
+  const kMutation = addNode(g, 'expose', { name: 'Mutation', group: 'Botany', min: 0, max: 1, default: 0.78 });
+  const kFullness = addNode(g, 'expose', { name: 'Fullness', group: 'Botany', min: 0.4, max: 1.6, default: 1.0 });
+  const kVine = addNode(g, 'expose', { name: 'Vine Curve', group: 'Botany', min: 0, max: 1.8, default: 0.9 });
+  const kSeed = addNode(g, 'expose', { name: 'Seed', group: 'Botany', min: 0, max: 50, default: 7 });
+  const kDrive = addNode(g, 'expose', { name: 'Drive', group: 'Botany', min: 0, max: 2, default: 0.85 });
+  const kPetalA = addNode(g, 'colorControl', { name: 'Petal A', group: 'Color', default: [92, 18, 86] });
+  const kPetalB = addNode(g, 'colorControl', { name: 'Petal B', group: 'Color', default: [255, 62, 128] });
+  const kAccent = addNode(g, 'colorControl', { name: 'Accent', group: 'Color', default: [255, 206, 86] });
+  const kVineCol = addNode(g, 'colorControl', { name: 'Vine Color', group: 'Color', default: [32, 128, 84] });
 
   const sharedLinks: Array<[string, string]> = [
     [kSpecies.id, 'speciesIdx'],
@@ -364,9 +371,9 @@ export function buildEternalBloomGraph(texture: EternalBloomTexture = 'velvet'):
   connect(g, { from: { node: lensFx.id, port: 'out' }, to: { node: out.id, port: 'opticalLens' } });
 
   if (texture === 'hair') {
-    const kHLen = addNode(g, 'expose', { name: 'hairLength', group: 'Hair', min: 0.05, max: 0.75, default: 0.28 });
-    const kHDen = addNode(g, 'expose', { name: 'hairDensity', group: 'Hair', min: 32, max: 220, default: 148 });
-    const kHCurl = addNode(g, 'expose', { name: 'hairCurl', group: 'Hair', min: 0, max: 1, default: 0.42 });
+    const kHLen = addNode(g, 'expose', { name: 'Hair Length', group: 'Hair', min: 0.05, max: 0.75, default: 0.28 });
+    const kHDen = addNode(g, 'expose', { name: 'Hair Density', group: 'Hair', min: 32, max: 220, default: 148 });
+    const kHCurl = addNode(g, 'expose', { name: 'Hair Curl', group: 'Hair', min: 0, max: 1, default: 0.42 });
     const fur = addNode(g, 'hairFur', {
       enabled: true,
       mode: 'strands',
@@ -450,15 +457,31 @@ export function eternalBloomParams(
   const dist = typeof v.distance === 'number' && Number.isFinite(v.distance) ? v.distance : 4.1;
   const height = typeof v.height === 'number' && Number.isFinite(v.height) ? v.height : 0.28;
   const orbit = typeof v.orbit === 'number' && Number.isFinite(v.orbit) ? v.orbit : 0.16;
-  const target: [number, number, number] = [0, 1.08, 0];
+  const pitchDeg = typeof v.cameraPitch === 'number' && Number.isFinite(v.cameraPitch) ? v.cameraPitch : 0;
+  const pitchRad = (Math.max(-65, Math.min(65, pitchDeg)) * Math.PI) / 180;
+  const panX = typeof v.cameraX === 'number' && Number.isFinite(v.cameraX) ? v.cameraX : 0;
+  const panY = typeof v.cameraY === 'number' && Number.isFinite(v.cameraY) ? v.cameraY : 0;
+  const roll = typeof v.cameraRoll === 'number' && Number.isFinite(v.cameraRoll) ? v.cameraRoll : 0;
+  const focusOffset = typeof v.focusOffset === 'number' && Number.isFinite(v.focusOffset) ? v.focusOffset : 0;
+  const autoOrbit = typeof v.autoOrbit === 'number' && Number.isFinite(v.autoOrbit) ? v.autoOrbit : 0;
+  const sway = typeof v.sway === 'number' && Number.isFinite(v.sway) ? v.sway : 0;
+  const target: [number, number, number] = [panX, 1.08 + panY, 0];
+  const horiz = dist * Math.cos(pitchRad);
   if (out.forge?.camera) {
     out.forge.camera.position = [
-      target[0] + dist * Math.sin(orbit),
-      target[1] + height,
-      target[2] + dist * Math.cos(orbit),
+      target[0] + horiz * Math.sin(orbit),
+      target[1] + height + dist * Math.sin(pitchRad),
+      target[2] + horiz * Math.cos(orbit),
     ];
     out.forge.camera.target = target;
-    out.forge.camera.focusDistance = dist;
+    out.forge.camera.roll = roll;
+    out.forge.camera.focusDistance = Math.max(0.4, dist + focusOffset);
+    if (Math.abs(autoOrbit) > 0.001 || sway > 0.001) {
+      out.forge.camera.motion = {
+        ...(Math.abs(autoOrbit) > 0.001 ? { orbit: autoOrbit * 0.35 } : {}),
+        ...(sway > 0.001 ? { drift: sway * 0.28 } : {}),
+      };
+    }
   }
   return out;
 }

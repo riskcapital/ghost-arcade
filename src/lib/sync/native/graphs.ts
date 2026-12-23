@@ -9,6 +9,7 @@ import { stageParams } from '$lib/forge/apparitionStage';
 import { orreryParams } from '$lib/forge/chronoOrrery';
 import { opticalLensParams } from '$lib/forge/opticalLens';
 import { eternalBloomParams } from '$lib/forge/eternalBloom';
+import { lumenFloraParams } from '$lib/forge/lumenFlora';
 import { planetSceneParams } from '$lib/forge/planetScene';
 import { volumetricNodesSceneParams } from '$lib/forge/volumetricNodesScene';
 import { particleFieldSceneParams } from '$lib/forge/particleFieldScene';
@@ -926,6 +927,7 @@ function forgeShaderLayerParams(
   }
   if (forgeShader === 'forge-bloom') return withQualityTier(withAudioMotion(floraParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
   if (forgeShader === 'forge-eternal-bloom') return withQualityTier(withAudioMotion(eternalBloomParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
+  if (forgeShader === 'forge-lumen-flora') return withQualityTier(withAudioMotion(lumenFloraParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
   if (forgeShader === 'forge-tectonic') return withQualityTier(withAudioMotion(tectonicParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
   if (forgeShader === 'forge-loom') return withQualityTier(withAudioMotion(loomParams(layer.gpuLayerContent?.params, liveEmittersFor(layer.id)), motion), quality);
   if (forgeShader === 'forge-mill') return withQualityTier(withAudioMotion(millParams(layer.gpuLayerContent?.params), motion), quality);

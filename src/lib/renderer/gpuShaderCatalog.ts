@@ -7,6 +7,7 @@ import { CHOREO_IDS } from '../forge/choreographIds';
 import { orreryDef } from '$lib/forge/chronoOrrery';
 import { opticalLensDef } from '$lib/forge/opticalLens';
 import { eternalBloomDef } from '$lib/forge/eternalBloom';
+import { lumenFloraDef } from '$lib/forge/lumenFlora';
 import { floraDef } from '$lib/forge/obsidianFlora';
 import { tectonicDef } from '$lib/forge/fractureEngine';
 import { loomDef } from '$lib/forge/cathedralLoom';
@@ -913,6 +914,7 @@ export const GPU_SHADER_CATALOG: GpuShaderDef[] = [
   orreryDef,
   opticalLensDef,
   eternalBloomDef,
+  lumenFloraDef,
   floraDef,
   tectonicDef,
   loomDef,
@@ -935,6 +937,7 @@ export const NATIVE_READY_GPU_SHADER_IDS = new Set<string>([
   'forge-orrery',
   'forge-lens',
   'forge-eternal-bloom',
+  'forge-lumen-flora',
   'forge-bloom',
   'forge-tectonic',
   'forge-loom',

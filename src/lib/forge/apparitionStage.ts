@@ -29,6 +29,7 @@ import { loomParams } from './cathedralLoom';
 import { orreryParams } from './chronoOrrery';
 import { opticalLensParams } from './opticalLens';
 import { eternalBloomParams } from './eternalBloom';
+import { lumenFloraParams } from './lumenFlora';
 import { floraParams } from './obsidianFlora';
 import { tectonicParams } from './fractureEngine';
 import {
@@ -60,6 +61,7 @@ export const BUILT_INS: Record<
   'forge-orrery': { label: 'Chrono Orrery', scene: (v, l) => orreryParams(v, l) as Scene },
   'forge-lens': { label: 'Optical Lens', scene: (v, l) => opticalLensParams(v, l, undefined, { inStage: true }) as Scene },
   'forge-eternal-bloom': { label: 'Eternal Bloom', scene: (v, l) => eternalBloomParams(v, l) as Scene },
+  'forge-lumen-flora': { label: 'Lumen Flora', scene: (v, l) => lumenFloraParams(v, l) as Scene },
   'forge-bloom': { label: 'Obsidian Flora', scene: (v, l) => floraParams(v, l) as Scene },
   'forge-tectonic': { label: 'Fracture Engine', scene: (v, l) => tectonicParams(v, l) as Scene },
 };
