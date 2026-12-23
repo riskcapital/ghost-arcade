@@ -390,15 +390,33 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     } : undefined;
   }
   const plate = manifest.stage.inkPlate;
+  let inkBackdropPlate: Record<string, unknown> | undefined;
   if (plate && typeof plate.sceneId === 'string' && isInk(plate.sceneId)) {
     const settings = Object.fromEntries(Object.entries(plate).map(([key, v]) => {
       const x = resolve<unknown>(v, 0);
       return [key, Array.isArray(x) ? linearToSrgb255(x) : x];
     }));
     const ink = inkParams(plate.sceneId, settings, plate.music ? motion ?? null : null);
-    // Picture effects ride over the illustration too.
-    const post = postOf();
-    return post ? { forge: { ...ink.forge, post } } : ink;
+    const has3dBranches = Boolean(
+      manifest.meshes.length > 0 ||
+      manifest.glass ||
+      manifest.stage.lenses?.length ||
+      manifest.stage.matter ||
+      manifest.stage.field ||
+      manifest.stage.particles ||
+      manifest.stage.goo ||
+      manifest.stage.pelagic ||
+      manifest.stage.school ||
+      manifest.stage.cloth?.length ||
+      manifest.stage.surfaces?.length ||
+      manifest.stage.media?.length,
+    );
+    if (!has3dBranches) {
+      // Standalone Ink World: keep exact existing fast path + 2D Post FX.
+      const post = postOf();
+      return post ? { forge: { ...ink.forge, post } } : ink;
+    }
+    inkBackdropPlate = ink.forge.inkPlate as Record<string, unknown>;
   }
   // The finish object passes through; a preset name (older bundles) is converted here.
   const finishOf = (mat?: MeshMaterial): Record<string, unknown> => {
@@ -795,10 +813,65 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     }
   }
 
+  const opt = manifest.stage.optics;
+  const post = postOf();
+  const areaLightsOut = manifest.stage.areaLights?.length
+    ? manifest.stage.areaLights.map((al) => ({
+        ...al,
+        ...(al.width !== undefined ? { width: num(al.width, 2) } : {}),
+        ...(al.height !== undefined ? { height: num(al.height, 1.4) } : {}),
+        ...(al.radius !== undefined ? { radius: num(al.radius, 0.5) } : {}),
+        ...(al.kelvin !== undefined ? { kelvin: num(al.kelvin, 5600) } : {}),
+        ...(al.intensity !== undefined ? { intensity: num(al.intensity, 18) } : {}),
+        ...(al.visible !== undefined ? { visible: num(al.visible, 0) } : {}),
+        ...(al.roll !== undefined ? { roll: num(al.roll, 0) } : {}),
+      }))
+    : undefined;
+  const sharedOpticsOverrides: Record<string, unknown> = {
+    ...(hasMirrorRoom(manifest) ? Object.fromEntries(ROOM_KEYS.map(k => [k, value(k)])) : {}),
+    ...(opt?.taa !== undefined ? { taa: opt.taa } : {}),
+    ...(opt?.ssr !== undefined ? { ssr: Math.min(1, Math.max(0, num(opt.ssr, 0))) } : {}),
+    ...(opt?.shutter !== undefined ? { shutter: opt.shutter } : {}),
+    ...(opt?.maxCoc !== undefined ? { maxCoc: opt.maxCoc } : {}),
+    ...(opt?.cinematic !== undefined ? { cinematic: opt.cinematic } : {}),
+    ...(opt?.grain !== undefined ? { grain: opt.grain } : {}),
+    ...(opt?.tone !== undefined ? { tone: opt.tone } : {}),
+    ...(opt?.caustics !== undefined ? { caustics: opt.caustics } : {}),
+    ...(opt?.causticStrength !== undefined ? { causticStrength: opt.causticStrength } : {}),
+    ...(opt?.halation !== undefined ? { halation: num(opt.halation, 0) } : {}),
+    ...(opt?.starburst !== undefined ? { starburst: num(opt.starburst, 0) } : {}),
+    ...(opt?.catsEye !== undefined ? { catsEye: num(opt.catsEye, 0) } : {}),
+    ...(opt?.denoise !== undefined ? { denoise: Math.min(1, Math.max(0, num(opt.denoise, 0))) } : {}),
+    ...(opt?.sssss !== undefined ? { sssss: typeof opt.sssss === 'object' && opt.sssss && !('$sig' in opt.sssss) ? opt.sssss : num(opt.sssss as Ref<number>, 0) } : {}),
+    ...(opt?.hrc ? { hrc: opt.hrc } : {}),
+    ...(opt?.nrc ? { nrc: opt.nrc } : {}),
+    ...(opt?.medium ? { medium: opt.medium } : {}),
+  };
+
   if (worldScene) {
     const mist = manifest.stage.fog?.mist;
     const fog = mist ? { ...(worldScene.fog as Record<string, unknown> | undefined), mist } : worldScene.fog;
-    return { forge: { ...worldScene, ...(fog !== undefined ? { fog } : {}), ...(fluid ? { smoke: fluid } : {}), producers } };
+    const mergedOptics = {
+      ...((worldScene.optics as Record<string, unknown> | undefined) ?? {}),
+      ...(opt?.streak !== undefined ? { streak: opt.streak } : {}),
+      ...(opt?.dispersion !== undefined ? { dispersion: opt.dispersion } : {}),
+      ...(opt?.vignette !== undefined ? { vignette: opt.vignette } : {}),
+      ...sharedOpticsOverrides,
+    };
+    return {
+      forge: {
+        ...worldScene,
+        ...(inkBackdropPlate ? { inkPlate: inkBackdropPlate } : {}),
+        ...(post ? { post } : {}),
+        ...(areaLightsOut ? { areaLights: areaLightsOut } : {}),
+        ...(fur ? { fur } : {}),
+        ...(manifest.stage.painterlySplats ? { painterlySplats: manifest.stage.painterlySplats } : {}),
+        ...(fog !== undefined ? { fog } : {}),
+        ...(fluid ? { smoke: fluid } : {}),
+        optics: mergedOptics,
+        producers,
+      },
+    };
   }
   // The empty background: the scene's own, a flat colour (in HDR, so it
   // reads as picked after exposure), or cut out so the layers below show.
@@ -811,13 +884,12 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
     return { background: (value('backgroundColor') as number[]).map((c) => c / exposure) };
   };
   const env = manifest.stage.environment;
-  const opt = manifest.stage.optics;
   // A particle field with no Sky & Optics node plays on a black stage:
   // the particles are the only bright thing in frame.
   const darkStage = !!manifest.stage.field && !env;
   const hasAmbient = darkStage || !!(env?.ambientSky || env?.ambientGround || env?.ambientStrips !== undefined);
-  const post = postOf();
   return { forge: {
+    ...(inkBackdropPlate ? { inkPlate: inkBackdropPlate } : {}),
     ...(post ? { post } : {}),
     camera,
     environment: env
@@ -845,18 +917,7 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       },
     } : {}),
     lights,
-    ...(manifest.stage.areaLights?.length ? {
-      areaLights: manifest.stage.areaLights.map((al) => ({
-        ...al,
-        ...(al.width !== undefined ? { width: num(al.width, 2) } : {}),
-        ...(al.height !== undefined ? { height: num(al.height, 1.4) } : {}),
-        ...(al.radius !== undefined ? { radius: num(al.radius, 0.5) } : {}),
-        ...(al.kelvin !== undefined ? { kelvin: num(al.kelvin, 5600) } : {}),
-        ...(al.intensity !== undefined ? { intensity: num(al.intensity, 18) } : {}),
-        ...(al.visible !== undefined ? { visible: num(al.visible, 0) } : {}),
-        ...(al.roll !== undefined ? { roll: num(al.roll, 0) } : {}),
-      })),
-    } : {}),
+    ...(areaLightsOut ? { areaLights: areaLightsOut } : {}),
     ...(fur ? { fur } : {}),
     ...(manifest.stage.painterlySplats ? { painterlySplats: manifest.stage.painterlySplats } : {}),
     ...(fluid ? { smoke: fluid } : {}),
@@ -881,25 +942,8 @@ export function apparitionParams(bundle: ApparitionBundle, values?: Record<strin
       streak: opt?.streak ?? 0.002,
       dispersion: opt?.dispersion ?? 0.001,
       vignette: opt?.vignette ?? 0.32,
-      ...(hasMirrorRoom(manifest) ? Object.fromEntries(ROOM_KEYS.map(k => [k, value(k)])) : {}),
       ...backgroundOptics(),
-      ...(opt?.taa !== undefined ? { taa: opt.taa } : {}),
-      ...(opt?.ssr !== undefined ? { ssr: Math.min(1, Math.max(0, num(opt.ssr, 0))) } : {}),
-      ...(opt?.shutter !== undefined ? { shutter: opt.shutter } : {}),
-      ...(opt?.maxCoc !== undefined ? { maxCoc: opt.maxCoc } : {}),
-      ...(opt?.cinematic !== undefined ? { cinematic: opt.cinematic } : {}),
-      ...(opt?.grain !== undefined ? { grain: opt.grain } : {}),
-      ...(opt?.tone !== undefined ? { tone: opt.tone } : {}),
-      ...(opt?.caustics !== undefined ? { caustics: opt.caustics } : {}),
-      ...(opt?.causticStrength !== undefined ? { causticStrength: opt.causticStrength } : {}),
-      ...(opt?.halation !== undefined ? { halation: num(opt.halation, 0) } : {}),
-      ...(opt?.starburst !== undefined ? { starburst: num(opt.starburst, 0) } : {}),
-      ...(opt?.catsEye !== undefined ? { catsEye: num(opt.catsEye, 0) } : {}),
-      ...(opt?.denoise !== undefined ? { denoise: Math.min(1, Math.max(0, num(opt.denoise, 0))) } : {}),
-      ...(opt?.sssss !== undefined ? { sssss: typeof opt.sssss === 'object' && opt.sssss && !('$sig' in opt.sssss) ? opt.sssss : num(opt.sssss as Ref<number>, 0) } : {}),
-      ...(opt?.hrc ? { hrc: opt.hrc } : {}),
-      ...(opt?.nrc ? { nrc: opt.nrc } : {}),
-      ...(opt?.medium ? { medium: opt.medium } : {}),
+      ...sharedOpticsOverrides,
       ...(goo?.background === 'transparent' ? { cutout: true } : {}),
     },
     producers,

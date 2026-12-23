@@ -46,7 +46,9 @@
   import { createStageProjector, floorGridSegments, stageCameraBasis, type StageCameraView } from './stageProjection';
   import {
     CREATOR_ART_MEDIUMS,
+    CREATOR_BACKDROP_WORLD_OPTIONS,
     CREATOR_FORM_OPTIONS,
+    CREATOR_HERO_FLAGSHIP_OPTIONS,
     CREATOR_INTERACTION_OPTIONS,
     CREATOR_MATERIAL_OPTIONS,
     CREATOR_MOTION_OPTIONS,
@@ -70,6 +72,7 @@
     createWorldItem,
     defaultArtConfig,
     defaultFurConfig,
+    defaultWorldConfig,
     randomizeCreatorScene,
     type CreatorArtConfig,
     type CreatorArtMedium,
@@ -91,6 +94,8 @@
     type CreatorScene,
     type CreatorSdfItem,
     type CreatorSurfaceItem,
+    type CreatorWorldBackdropMode,
+    type CreatorWorldConfig,
     type CreatorWorldItem,
     type CreatorWorldKind,
   } from './specterCreator';
@@ -116,13 +121,12 @@
   let selectedTarget = $state<'item' | 'light' | 'camera'>('item');
   let selectedItemId = $state<string | null>(untrack(() => scene.items[0]?.id ?? null));
   let selectedLightId = $state<string | null>(untrack(() => scene.lights[0]?.id ?? null));
-  let inspectorTab = $state<'item' | 'lighting' | 'camera' | 'fx'>('item');
+  let inspectorTab = $state<'item' | 'world' | 'lighting' | 'camera' | 'fx'>('item');
   let gizmoMode = $state<'move' | 'rotate' | 'scale'>('move');
   let showGrid = $state(true);
   let showHandles = $state(true);
   let previewHd = $state(true);
   let addFormPick = $state<CreatorFormType>('attractor');
-  let addWorldPick = $state<CreatorWorldKind>('ink:forge-signal-pass');
 
   let saving = $state(false);
   let loadingAsset = $state(false);
@@ -143,6 +147,10 @@
   );
   const publishedCount = $derived(countPublishedControls(scene));
   const activeFxCount = $derived(countActiveFx(scene));
+  const activeWorld = $derived<CreatorWorldConfig>({
+    ...defaultWorldConfig(scene.world?.mode ?? 'studio'),
+    ...(scene.world ?? {}),
+  });
   const otherItems = $derived(scene.items.filter((it) => it.enabled && it.id !== selectedItem?.id));
 
   // Structural fingerprint excludes continuous camera/optics scrubbing so orbiting
@@ -150,6 +158,7 @@
   const structuralKey = $derived(
     JSON.stringify({
       items: scene.items,
+      world: scene.world,
       lights: scene.lights,
       environment: scene.environment,
       artMedium: scene.artMedium,
@@ -371,7 +380,30 @@
     selectCreated(createSurfaceItem(shape));
   }
 
-  function addWorld(worldKind: CreatorWorldKind) {
+  function setWorldMode(mode: CreatorWorldBackdropMode) {
+    const nextWorld: CreatorWorldConfig = {
+      ...defaultWorldConfig(mode),
+      ...(scene.world ?? {}),
+      mode,
+    };
+    // Strip any legacy ink/mercurial world items so worlds never duplicate or conflict.
+    const cleanedItems = scene.items.filter(
+      (it) => !(it.kind === 'world' && (it.worldKind.startsWith('ink:') || it.worldKind.startsWith('mercurial:'))),
+    );
+    scene = { ...scene, world: nextWorld, items: cleanedItems };
+    inspectorTab = 'world';
+    const label = CREATOR_BACKDROP_WORLD_OPTIONS.find((w) => w.value === mode)?.label ?? mode;
+    statusMsg = `World: ${label}`;
+  }
+
+  function patchWorld(patch: Partial<CreatorWorldConfig>) {
+    scene = {
+      ...scene,
+      world: { ...activeWorld, ...patch },
+    };
+  }
+
+  function addHeroFlagship(worldKind: CreatorWorldKind) {
     const item = createWorldItem(worldKind);
     selectCreated(item);
     if (worldKind === 'v3:v3-soft-signal') {
@@ -1035,6 +1067,33 @@
       <section class="card">
         <div class="card-head">
           <span class="card-title">
+            <svg class="ga-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>
+            WORLD &amp; BACKDROP
+          </span>
+          <button class="mini-btn" onclick={() => (inspectorTab = 'world')}>Edit →</button>
+        </div>
+        <select
+          class="c-select"
+          aria-label="Active world backdrop"
+          value={activeWorld.mode}
+          onchange={(e) => setWorldMode(e.currentTarget.value as CreatorWorldBackdropMode)}
+        >
+          {#each CREATOR_BACKDROP_WORLD_OPTIONS as w (w.value)}
+            <option value={w.value}>{w.label}</option>
+          {/each}
+        </select>
+        <div class="chip-grid">
+          <button class="add-chip" class:on={activeWorld.mode === 'studio'} onclick={() => setWorldMode('studio')}>Studio Sky</button>
+          <button class="add-chip" class:on={activeWorld.mode === 'mercurial:ocean'} onclick={() => setWorldMode('mercurial:ocean')}>Ocean</button>
+          <button class="add-chip" class:on={activeWorld.mode === 'mercurial:space'} onclick={() => setWorldMode('mercurial:space')}>Deep Space</button>
+          <button class="add-chip" class:on={activeWorld.mode === 'ink:forge-signal-pass'} onclick={() => setWorldMode('ink:forge-signal-pass')}>Signal Pass</button>
+          <button class="add-chip" class:on={activeWorld.mode === 'ink:forge-black-rain'} onclick={() => setWorldMode('ink:forge-black-rain')}>Black Rain</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <span class="card-title">
             <svg class="ga-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="3.5" ry="8"/></svg>
             OPTICAL LENSES
           </span>
@@ -1126,25 +1185,16 @@
       <section class="card">
         <div class="card-head">
           <span class="card-title">
-            <svg class="ga-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>
-            WORLDS &amp; FLAGSHIPS
+            <svg class="ga-ic" viewBox="0 0 24 24"><path d="M12 2l3 7h7l-5.5 4.2 2.1 7L12 16l-6.6 4.2 2.1-7L2 9h7l3-7z"/></svg>
+            HERO 3D GENERATORS
           </span>
         </div>
-        <div class="add-form-row">
-          <select class="c-select" bind:value={addWorldPick} aria-label="Pick world or flagship">
-            {#each CREATOR_WORLD_OPTIONS as w (w.value)}
-              <option value={w.value}>{w.label}</option>
-            {/each}
-          </select>
-          <button class="add-chip accent" onclick={() => addWorld(addWorldPick)}>+ Add</button>
-        </div>
         <div class="chip-grid">
-          <button class="add-chip" onclick={() => addWorld('ink:forge-signal-pass')}>+ Signal Pass</button>
-          <button class="add-chip" onclick={() => addWorld('ink:forge-black-rain')}>+ Black Rain</button>
-          <button class="add-chip" onclick={() => addWorld('mercurial:ocean')}>+ Ocean World</button>
-          <button class="add-chip" onclick={() => addWorld('mercurial:space')}>+ Space World</button>
-          <button class="add-chip accent" onclick={() => addWorld('v3:v3-soft-signal')}>+ Soft Signal Hair</button>
-          <button class="add-chip" onclick={() => addWorld('v3:v3-glasswing')}>+ Glasswing</button>
+          {#each CREATOR_HERO_FLAGSHIP_OPTIONS as h (h.value)}
+            <button class="add-chip" class:accent={h.value === 'v3:v3-soft-signal'} onclick={() => addHeroFlagship(h.value)}>
+              + {h.label.split(' (')[0]}
+            </button>
+          {/each}
         </div>
       </section>
 
@@ -1473,6 +1523,7 @@
     <aside class="c-rail right">
       <div class="tab-bar">
         <button class:on={inspectorTab === 'item'} onclick={() => (inspectorTab = 'item')}>Item</button>
+        <button class:on={inspectorTab === 'world'} onclick={() => (inspectorTab = 'world')}>World</button>
         <button class:on={inspectorTab === 'lighting'} onclick={() => (inspectorTab = 'lighting')}>Light</button>
         <button class:on={inspectorTab === 'camera'} onclick={() => (inspectorTab = 'camera')}>Cam</button>
         <button class:on={inspectorTab === 'fx'} onclick={() => (inspectorTab = 'fx')}>
@@ -1920,6 +1971,152 @@
             {/if}
             <div class="s-row"><span>{@render pubBox('scale')} Scale <b>{selectedItem.scale.toFixed(2)}×</b></span><input type="range" min="0.25" max="2.5" step="0.02" value={selectedItem.scale} oninput={(e) => patchItem(selectedItem.id, { scale: Number(e.currentTarget.value) })} /></div>
           </section>
+        {:else if inspectorTab === 'world'}
+          <section class="card">
+            <div class="card-head">
+              <span class="card-title">
+                <svg class="ga-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>
+                ACTIVE WORLD &amp; BACKDROP
+              </span>
+              {#if activeWorld.mode !== 'studio'}
+                <button class="mini-btn" onclick={() => setWorldMode('studio')}>Reset</button>
+              {/if}
+            </div>
+            <label class="f-row">
+              <span>World Type</span>
+              <select
+                class="c-select"
+                value={activeWorld.mode}
+                onchange={(e) => setWorldMode(e.currentTarget.value as CreatorWorldBackdropMode)}
+              >
+                {#each CREATOR_BACKDROP_WORLD_OPTIONS as w (w.value)}
+                  <option value={w.value}>{w.label}</option>
+                {/each}
+              </select>
+            </label>
+            {#if activeWorld.mode !== 'studio'}
+              <label class="chk-row">
+                <input
+                  type="checkbox"
+                  checked={activeWorld.soloWorld}
+                  onchange={(e) => patchWorld({ soloWorld: e.currentTarget.checked })}
+                />
+                <span>Solo World (Temporarily hide 3D items)</span>
+              </label>
+              <p class="hint">
+                {#if activeWorld.mode.startsWith('ink:')}
+                  Your 3D items, lenses, hair &amp; FX composite live in front of this Ink World. Check <b>Solo World</b> to view the pure drawing full-screen.
+                {:else}
+                  Your 3D items, lenses, hair &amp; all FX (Ink Print, Oil, Kaleidoscope, Caustics) render live inside this 3D World.
+                {/if}
+              </p>
+            {/if}
+          </section>
+
+          {#if activeWorld.mode === 'studio'}
+            <section class="card">
+              <div class="card-head"><span class="card-title">STUDIO ENVIRONMENT &amp; SKY</span></div>
+              <label class="f-row">
+                <span>IBL Environment / Sky</span>
+                <select
+                  class="c-select"
+                  value={scene.environment.mode === 'physical-sky' ? 'physical-sky' : (scene.environment.preset ?? 'studio-softbox')}
+                  onchange={(e) => {
+                    const v = e.currentTarget.value;
+                    scene = {
+                      ...scene,
+                      environment: v === 'physical-sky'
+                        ? { mode: 'physical-sky', sunElevationDeg: 18, sunAzimuthDeg: -35, turbidity: 2.8, ozone: 1.2, cloudCover: 0.25, eclipse: 0, intensity: 1 }
+                        : { mode: 'ibl', preset: v as StageEnvironmentConfig['preset'], intensity: 1, rotation: 0 },
+                    };
+                  }}
+                >
+                  <option value="physical-sky">Physical Atmospheric Sky</option>
+                  {#each ENVIRONMENT_ROOMS as r (r.id)}
+                    <option value={r.id}>{r.label}</option>
+                  {/each}
+                </select>
+              </label>
+              <div class="s-row">
+                <span>Environment Intensity <b>{(scene.environment.intensity ?? 1).toFixed(2)}</b></span>
+                <input type="range" min="0" max="2.5" step="0.05" value={scene.environment.intensity ?? 1} oninput={(e) => (scene = { ...scene, environment: { ...scene.environment, intensity: Number(e.currentTarget.value) } })} />
+              </div>
+              {#if scene.environment.mode === 'physical-sky'}
+                <div class="s-row"><span>Sun Elevation <b>{Math.round(scene.environment.sunElevationDeg ?? 18)}°</b></span><input type="range" min="-5" max="85" step="1" value={scene.environment.sunElevationDeg ?? 18} oninput={(e) => (scene = { ...scene, environment: { ...scene.environment, sunElevationDeg: Number(e.currentTarget.value) } })} /></div>
+                <div class="s-row"><span>Sun Azimuth <b>{Math.round(scene.environment.sunAzimuthDeg ?? -35)}°</b></span><input type="range" min="-180" max="180" step="2" value={scene.environment.sunAzimuthDeg ?? -35} oninput={(e) => (scene = { ...scene, environment: { ...scene.environment, sunAzimuthDeg: Number(e.currentTarget.value) } })} /></div>
+                <div class="s-row"><span>Cloud Cover <b>{Math.round((scene.environment.cloudCover ?? 0.25) * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={scene.environment.cloudCover ?? 0.25} oninput={(e) => (scene = { ...scene, environment: { ...scene.environment, cloudCover: Number(e.currentTarget.value) } })} /></div>
+                <div class="s-row"><span>Solar Eclipse <b>{Math.round((scene.environment.eclipse ?? 0) * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={scene.environment.eclipse ?? 0} oninput={(e) => (scene = { ...scene, environment: { ...scene.environment, eclipse: Number(e.currentTarget.value) } })} /></div>
+              {/if}
+            </section>
+          {:else if activeWorld.mode.startsWith('mercurial:')}
+            <section class="card">
+              <div class="card-head">
+                <span class="card-title">{activeWorld.mode === 'mercurial:ocean' ? '3D OCEAN WORLD' : '3D DEEP SPACE WORLD'}</span>
+                <button class="mini-btn" onclick={() => (inspectorTab = 'fx')}>FX ({activeFxCount}) →</button>
+              </div>
+              <div class="seg-row" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
+                <button class:on={activeWorld.mode === 'mercurial:ocean'} onclick={() => patchWorld({ mode: 'mercurial:ocean' })}>Underwater Ocean</button>
+                <button class:on={activeWorld.mode === 'mercurial:space'} onclick={() => patchWorld({ mode: 'mercurial:space' })}>Deep Space</button>
+              </div>
+              <label class="f-row">
+                <span>World Fabric / Hair / Metal Coating</span>
+                <select class="c-select" value={activeWorld.coating} onchange={(e) => patchWorld({ coating: e.currentTarget.value as CreatorMaterialPreset })}>
+                  {#each CREATOR_MATERIAL_OPTIONS as opt (opt.value)}
+                    <option value={opt.value}>{opt.label}</option>
+                  {/each}
+                </select>
+              </label>
+              <label class="f-row">
+                <span>Creature Species</span>
+                <select class="c-select" value={activeWorld.species} onchange={(e) => patchWorld({ species: Number(e.currentTarget.value) })}>
+                  <option value={0}>Liquid Cell</option>
+                  <option value={1}>Twisted Spindle</option>
+                  <option value={2}>Crown</option>
+                  <option value={3}>Folded Shell</option>
+                  <option value={4}>Twin Core</option>
+                  <option value={5}>Bloom</option>
+                </select>
+              </label>
+              <div class="s-row"><span>Flight Speed <b>{activeWorld.travel.toFixed(2)}</b></span><input type="range" min="0" max="2" step="0.05" value={activeWorld.travel} oninput={(e) => patchWorld({ travel: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Turbulence <b>{activeWorld.turbulence.toFixed(2)}</b></span><input type="range" min="0" max="2" step="0.04" value={activeWorld.turbulence} oninput={(e) => patchWorld({ turbulence: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Creatures (Medusae) <b>{Math.round(activeWorld.medusae)}</b></span><input type="range" min="0" max="64" step="2" value={activeWorld.medusae} oninput={(e) => patchWorld({ medusae: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Glowing Plants <b>{Math.round(activeWorld.plants)}</b></span><input type="range" min="0" max="48" step="2" value={activeWorld.plants} oninput={(e) => patchWorld({ plants: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Mercury Fusion <b>{activeWorld.fusion.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={activeWorld.fusion} oninput={(e) => patchWorld({ fusion: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Hue Rotation <b>{Math.round(activeWorld.hue)}°</b></span><input type="range" min="0" max="360" step="2" value={activeWorld.hue} oninput={(e) => patchWorld({ hue: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Color Spectrum <b>{activeWorld.spectrum.toFixed(2)}</b></span><input type="range" min="0" max="1.6" step="0.02" value={activeWorld.spectrum} oninput={(e) => patchWorld({ spectrum: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Electric Glow <b>{activeWorld.electric.toFixed(2)}</b></span><input type="range" min="0" max="2.5" step="0.04" value={activeWorld.electric} oninput={(e) => patchWorld({ electric: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Water Atmosphere <b>{activeWorld.water.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={activeWorld.water} oninput={(e) => patchWorld({ water: Number(e.currentTarget.value) })} /></div>
+            </section>
+          {:else}
+            <section class="card">
+              <div class="card-head">
+                <span class="card-title">ILLUSTRATED INK WORLD</span>
+                <button class="mini-btn" onclick={() => (inspectorTab = 'fx')}>FX ({activeFxCount}) →</button>
+              </div>
+              <div class="s-row"><span>Travel Speed <b>{activeWorld.travel.toFixed(2)}</b></span><input type="range" min="-2" max="2" step="0.05" value={activeWorld.travel} oninput={(e) => patchWorld({ travel: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Zoom <b>{activeWorld.zoom.toFixed(2)}×</b></span><input type="range" min="0.5" max="2.5" step="0.05" value={activeWorld.zoom} oninput={(e) => patchWorld({ zoom: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Horizon Roll <b>{Math.round(activeWorld.cameraRoll)}°</b></span><input type="range" min="-45" max="45" step="1" value={activeWorld.cameraRoll} oninput={(e) => patchWorld({ cameraRoll: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Weather / Rain <b>{Math.round(activeWorld.weather * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={activeWorld.weather} oninput={(e) => patchWorld({ weather: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Wind <b>{activeWorld.wind.toFixed(2)}</b></span><input type="range" min="-1" max="1" step="0.04" value={activeWorld.wind} oninput={(e) => patchWorld({ wind: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Sun Disc <b>{activeWorld.disc.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={activeWorld.disc} oninput={(e) => patchWorld({ disc: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Light Beams <b>{activeWorld.beams.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={activeWorld.beams} oninput={(e) => patchWorld({ beams: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Valley Fog <b>{activeWorld.fog.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={activeWorld.fog} oninput={(e) => patchWorld({ fog: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Valley Flight Angle <b>{activeWorld.flight.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={activeWorld.flight} oninput={(e) => patchWorld({ flight: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Terrain Warp <b>{activeWorld.warp.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={activeWorld.warp} oninput={(e) => patchWorld({ warp: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Contrast <b>{activeWorld.contrast.toFixed(2)}</b></span><input type="range" min="0.6" max="1.8" step="0.02" value={activeWorld.contrast} oninput={(e) => patchWorld({ contrast: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Ink Bleed <b>{activeWorld.bleed.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={activeWorld.bleed} oninput={(e) => patchWorld({ bleed: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Paper Grain <b>{activeWorld.grain.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={activeWorld.grain} oninput={(e) => patchWorld({ grain: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Line Weight <b>{activeWorld.line.toFixed(2)}</b></span><input type="range" min="0.3" max="2" step="0.05" value={activeWorld.line} oninput={(e) => patchWorld({ line: Number(e.currentTarget.value) })} /></div>
+              <div class="color-row">
+                <span>Ink</span>
+                <input type="color" value={rgbToHex(activeWorld.inkColor)} oninput={(e) => patchWorld({ inkColor: hexToRgb(e.currentTarget.value) })} />
+                <span>Paper</span>
+                <input type="color" value={rgbToHex(activeWorld.paperColor)} oninput={(e) => patchWorld({ paperColor: hexToRgb(e.currentTarget.value) })} />
+                <span>Accent</span>
+                <input type="color" value={rgbToHex(activeWorld.accentColor)} oninput={(e) => patchWorld({ accentColor: hexToRgb(e.currentTarget.value) })} />
+              </div>
+            </section>
+          {/if}
         {:else if inspectorTab === 'lighting'}
           <section class="card">
             <div class="card-head"><span class="card-title">CINEMA LIGHTING PACKAGES</span></div>
@@ -2538,7 +2735,7 @@
   }
   .tab-bar {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     border-bottom: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.1));
     background: var(--ga-slot, #080a0f);
     flex: 0 0 auto;

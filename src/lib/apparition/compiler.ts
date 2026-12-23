@@ -636,7 +636,7 @@ fn anchor_${sid}(p: vec3f) -> vec3f {
   const illustration = one('ink');
   let inkPlate: Record<string, unknown> | undefined;
   if (illustration) {
-    if (graph.wires.some(w => w.to.node === out.id && w.to.port !== 'ink' && w.to.port !== 'picture')) {
+    if (!graph.creatorScene && graph.wires.some(w => w.to.node === out.id && w.to.port !== 'ink' && w.to.port !== 'picture')) {
       issues.push({ node: out.id, message: 'Ink fills the frame. Put the other output branches on a separate layer.' });
     }
     // Unplugging an effect silences it, including default-on effects in the edition.

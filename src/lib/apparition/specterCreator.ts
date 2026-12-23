@@ -114,6 +114,57 @@ export type CreatorWorldKind =
   | 'v3:v3-red-crossing'
   | 'v3:v3-sun-eater';
 
+export type CreatorWorldBackdropMode =
+  | 'studio'
+  | 'mercurial:ocean'
+  | 'mercurial:space'
+  | 'ink:forge-signal-pass'
+  | 'ink:forge-black-rain'
+  | 'ink:forge-last-market'
+  | 'ink:forge-umbra-basin'
+  | 'ink:forge-null-summit'
+  | 'ink:forge-vesper-divide'
+  | 'ink:forge-stone-choir'
+  | 'ink:forge-heliograph'
+  | 'ink:forge-hanging-sea'
+  | 'ink:forge-second-skin';
+
+export interface CreatorWorldConfig {
+  mode: CreatorWorldBackdropMode;
+  /** Hide 3D scene items to view/edit the World standalone. */
+  soloWorld: boolean;
+  // Shared motion
+  travel: number;
+  // Ocean / Deep Space (Mercurial) controls
+  turbulence: number;
+  species: number;
+  medusae: number;
+  plants: number;
+  fusion: number;
+  hue: number;
+  spectrum: number;
+  electric: number;
+  water: number;
+  coating: CreatorMaterialPreset;
+  // Illustrated Ink World controls
+  zoom: number;
+  cameraRoll: number;
+  weather: number;
+  wind: number;
+  fog: number;
+  disc: number;
+  beams: number;
+  flight: number;
+  warp: number;
+  contrast: number;
+  bleed: number;
+  grain: number;
+  line: number;
+  inkColor: [number, number, number];
+  paperColor: [number, number, number];
+  accentColor: [number, number, number];
+}
+
 export interface CreatorFurConfig {
   mode: 'strands' | 'shells';
   plume: boolean;
@@ -373,6 +424,8 @@ export interface CreatorScene {
   id: string;
   name: string;
   items: CreatorItem[];
+  /** Single first-class World / Backdrop slot (Studio Sky, 3D Ocean/Space, or 10 Illustrated Ink Worlds). */
+  world?: CreatorWorldConfig;
   lights: StageLight[];
   lightingPackage: string;
   environment: StageEnvironmentConfig;
@@ -436,6 +489,67 @@ export const CREATOR_MATERIAL_OPTIONS: ReadonlyArray<{ value: CreatorMaterialPre
   { value: 'frostCrystal', label: 'Exotic · Frost Crystal', group: 'Exotic' },
   { value: 'neon', label: 'Exotic · Emissive Neon', group: 'Exotic' },
 ];
+
+export const CREATOR_BACKDROP_WORLD_OPTIONS: ReadonlyArray<{
+  value: CreatorWorldBackdropMode;
+  label: string;
+  group: '3D Stage' | '3D Passage Worlds' | 'Illustrated Ink Worlds';
+}> = [
+  { value: 'studio', label: 'Studio / Sky Stage (Default)', group: '3D Stage' },
+  { value: 'mercurial:ocean', label: '3D Ocean World (Underwater)', group: '3D Passage Worlds' },
+  { value: 'mercurial:space', label: '3D Deep Space World', group: '3D Passage Worlds' },
+  { value: 'ink:forge-signal-pass', label: 'Signal Pass (Mountain & Train)', group: 'Illustrated Ink Worlds' },
+  { value: 'ink:forge-black-rain', label: 'Black Rain (Ink Rooftops)', group: 'Illustrated Ink Worlds' },
+  { value: 'ink:forge-last-market', label: 'Last Market (Cyber Alley)', group: 'Illustrated Ink Worlds' },
+  { value: 'ink:forge-umbra-basin', label: 'Umbra Basin (Ink Canyon)', group: 'Illustrated Ink Worlds' },
+  { value: 'ink:forge-null-summit', label: 'Null Summit (Wire Mountains)', group: 'Illustrated Ink Worlds' },
+  { value: 'ink:forge-vesper-divide', label: 'Vesper Divide (Shrine Gorge)', group: 'Illustrated Ink Worlds' },
+  { value: 'ink:forge-stone-choir', label: 'Stone Choir (Monoliths)', group: 'Illustrated Ink Worlds' },
+  { value: 'ink:forge-heliograph', label: 'Heliograph (Solar Array)', group: 'Illustrated Ink Worlds' },
+  { value: 'ink:forge-hanging-sea', label: 'Hanging Sea (Suspended Ocean)', group: 'Illustrated Ink Worlds' },
+  { value: 'ink:forge-second-skin', label: 'Second Skin (Paper Figure)', group: 'Illustrated Ink Worlds' },
+];
+
+export const CREATOR_HERO_FLAGSHIP_OPTIONS: ReadonlyArray<{ value: CreatorWorldKind; label: string }> = [
+  { value: 'v3:v3-soft-signal', label: 'Soft Signal (GPU Strand Hair)' },
+  { value: 'v3:v3-glasswing', label: 'Glasswing (Diffraction Moth)' },
+  { value: 'v3:v3-red-crossing', label: 'Red Crossing (Indigo Ink Waves)' },
+  { value: 'v3:v3-sun-eater', label: 'Sun Eater (Solar Eclipse)' },
+];
+
+export function defaultWorldConfig(mode: CreatorWorldBackdropMode = 'studio'): CreatorWorldConfig {
+  return {
+    mode,
+    soloWorld: false,
+    travel: 0.66,
+    turbulence: 0.68,
+    species: 0,
+    medusae: 24,
+    plants: 14,
+    fusion: 0.89,
+    hue: 0,
+    spectrum: 0.78,
+    electric: 1.24,
+    water: 0.45,
+    coating: 'chrome',
+    zoom: 1.0,
+    cameraRoll: 0,
+    weather: 0.32,
+    wind: 0.35,
+    fog: 0.3,
+    disc: 0.72,
+    beams: 0.85,
+    flight: 0,
+    warp: 0,
+    contrast: 1.08,
+    bleed: 0.08,
+    grain: 0.35,
+    line: 1.0,
+    inkColor: [3, 9, 14],
+    paperColor: [227, 235, 233],
+    accentColor: [251, 47, 15],
+  };
+}
 
 export const CREATOR_WORLD_OPTIONS: ReadonlyArray<{ value: CreatorWorldKind; label: string; group: 'Ink Worlds' | 'Passage Worlds' | 'Visual v3 Flagships' }> = [
   { value: 'ink:forge-signal-pass', label: 'Signal Pass (Mountain & Train)', group: 'Ink Worlds' },
@@ -1271,44 +1385,119 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     creatorScene: JSON.parse(JSON.stringify(scene)),
   };
   const out = addNode(g, 'output');
-  const activeItems = scene.items.filter((it) => it.enabled);
+  const rawActiveItems = scene.items.filter((it) => it.enabled);
 
-  // Full-frame Ink Drawing Worlds (`ink:*`, e.g. Signal Pass mountain + train, Black Rain, Last Market)
-  // occupy the entire frame in Ghost Forge, so the compiler only accepts `ink` (+ optional 2D `picture` FX).
-  const inkWorld = activeItems.find((it): it is CreatorWorldItem => it.kind === 'world' && it.worldKind.startsWith('ink:'));
-  if (inkWorld) {
-    const sceneId = inkWorld.worldKind.slice(4);
+  // Resolve the single active World / Backdrop slot.
+  // Supports both the new first-class `scene.world` and legacy `ink:*` / `mercurial:*` items.
+  const legacyBackdropItem = rawActiveItems.find(
+    (it): it is CreatorWorldItem =>
+      it.kind === 'world' && (it.worldKind.startsWith('ink:') || it.worldKind.startsWith('mercurial:')),
+  );
+  const resolvedWorld: CreatorWorldConfig =
+    scene.world && scene.world.mode !== 'studio'
+      ? { ...defaultWorldConfig(scene.world.mode), ...scene.world }
+      : legacyBackdropItem
+        ? {
+            ...defaultWorldConfig(legacyBackdropItem.worldKind as CreatorWorldBackdropMode),
+            travel: legacyBackdropItem.travel,
+            weather: legacyBackdropItem.weather,
+            contrast: legacyBackdropItem.contrast,
+            bleed: legacyBackdropItem.bleed,
+            disc: legacyBackdropItem.disc,
+            beams: legacyBackdropItem.beams,
+            inkColor: legacyBackdropItem.inkColor,
+            paperColor: legacyBackdropItem.paperColor,
+            accentColor: legacyBackdropItem.accentColor,
+            coating: legacyBackdropItem.material,
+          }
+        : defaultWorldConfig('studio');
+
+  // Strip legacy backdrop world items from 3D object processing (v3:* hero sculptures remain 3D objects!)
+  const activeItems = resolvedWorld.soloWorld
+    ? []
+    : rawActiveItems.filter(
+        (it) => !(it.kind === 'world' && (it.worldKind.startsWith('ink:') || it.worldKind.startsWith('mercurial:'))),
+      );
+
+  // Emit Illustrated Ink World (either standalone when soloWorld / no 3D items, OR live backdrop behind all 3D items + FX!)
+  if (resolvedWorld.mode.startsWith('ink:')) {
+    const sceneId = resolvedWorld.mode.slice(4);
     const plate = addNode(g, 'inkPlate', { sceneId });
-    const cam = addNode(g, 'inkCamera', { travel: inkWorld.travel });
-    const prt = addNode(g, 'inkPrint', {
-      ink: inkWorld.inkColor,
-      paper: inkWorld.paperColor,
-      accent: inkWorld.accentColor,
-      contrast: inkWorld.contrast,
-      bleed: inkWorld.bleed,
+    const cam = addNode(g, 'inkCamera', {
+      travel: resolvedWorld.travel,
+      zoom: resolvedWorld.zoom,
+      cameraRoll: resolvedWorld.cameraRoll,
     });
-    const wth = addNode(g, 'inkWeather', { weather: inkWorld.weather });
-    const sky = addNode(g, 'inkSky', { disc: inkWorld.disc, beams: inkWorld.beams });
+    const prt = addNode(g, 'inkPrint', {
+      ink: resolvedWorld.inkColor,
+      paper: resolvedWorld.paperColor,
+      accent: resolvedWorld.accentColor,
+      contrast: resolvedWorld.contrast,
+      bleed: resolvedWorld.bleed,
+      grain: resolvedWorld.grain,
+      line: resolvedWorld.line,
+    });
+    const wth = addNode(g, 'inkWeather', { weather: resolvedWorld.weather, wind: resolvedWorld.wind });
+    const sky = addNode(g, 'inkSky', { disc: resolvedWorld.disc, beams: resolvedWorld.beams, fog: resolvedWorld.fog });
+    const ter = addNode(g, 'inkTerrain', { flight: resolvedWorld.flight, warp: resolvedWorld.warp });
     connect(g, { from: { node: cam.id, port: 'out' }, to: { node: plate.id, port: 'inkCamera' } });
     connect(g, { from: { node: prt.id, port: 'out' }, to: { node: plate.id, port: 'inkPrint' } });
     connect(g, { from: { node: wth.id, port: 'out' }, to: { node: plate.id, port: 'inkWeather' } });
     connect(g, { from: { node: sky.id, port: 'out' }, to: { node: plate.id, port: 'inkSky' } });
+    connect(g, { from: { node: ter.id, port: 'out' }, to: { node: plate.id, port: 'inkTerrain' } });
     connect(g, { from: { node: plate.id, port: 'out' }, to: { node: out.id, port: 'ink' } });
-    if (scene.optics.postFx && scene.optics.postFx !== 'none') {
-      const fx =
-        scene.optics.postFx === 'feedback'
-          ? addNode(g, 'feedback', { decay: 0.91, zoom: 0.14, turn: 0.08, drift: 0.2, hue: 0.06, mix: scene.optics.postFxMix ?? 0.65 })
-          : addNode(g, 'warp', {
-              mode: scene.optics.postFx === 'kaleido' ? '1' : scene.optics.postFx === 'prism-warp' ? '2' : '0',
-              amount: 0.45,
-              scale: 1.2,
-              speed: 0.45,
-              segments: 6,
-              mix: scene.optics.postFxMix ?? 0.65,
-            });
-      connect(g, { from: { node: fx.id, port: 'out' }, to: { node: out.id, port: 'picture' } });
+
+    if (activeItems.length === 0) {
+      // Pure standalone Ink World + 2D Post FX (Kaleidoscope, Feedback, Liquid/Prism Warp)
+      if (scene.optics.postFx && scene.optics.postFx !== 'none') {
+        const fx =
+          scene.optics.postFx === 'feedback'
+            ? addNode(g, 'feedback', { decay: 0.91, zoom: 0.14, turn: 0.08, drift: 0.2, hue: 0.06, mix: scene.optics.postFxMix ?? 0.65 })
+            : addNode(g, 'warp', {
+                mode: scene.optics.postFx === 'kaleido' ? '1' : scene.optics.postFx === 'prism-warp' ? '2' : '0',
+                amount: 0.45,
+                scale: 1.2,
+                speed: 0.45,
+                segments: 6,
+                mix: scene.optics.postFxMix ?? 0.65,
+              });
+        connect(g, { from: { node: fx.id, port: 'out' }, to: { node: out.id, port: 'picture' } });
+      }
+      return layoutGraph(g);
     }
-    return layoutGraph(g);
+  }
+
+  // Emit 3D Passage World (Underwater Ocean or Deep Space) — fully compatible with ALL 3D objects & ALL FX!
+  if (resolvedWorld.mode.startsWith('mercurial:')) {
+    const isSpace = resolvedWorld.mode === 'mercurial:space';
+    const wNode = addNode(g, 'world', {
+      space: isSpace ? '1' : '0',
+      travelSpeed: Math.max(0, Math.min(3, Math.abs(resolvedWorld.travel) * 2.2)),
+      turbulence: resolvedWorld.turbulence,
+    });
+    const merc = addNode(g, 'mercury', { fusion: resolvedWorld.fusion });
+    const cr = addNode(g, 'creatures', {
+      species: String(Math.max(0, Math.min(5, Math.round(resolvedWorld.species)))),
+      medusae: Math.max(0, Math.min(64, Math.round(resolvedWorld.medusae))),
+    });
+    const rel = addNode(g, 'relics');
+    const pal = addNode(g, 'palette', {
+      hue: resolvedWorld.hue,
+      electric: resolvedWorld.electric,
+      spectrum: resolvedWorld.spectrum,
+      water: resolvedWorld.water,
+    });
+    const coat = addNode(g, 'coating', { finish: surfaceFinishForPreset(resolvedWorld.coating), finishAmount: 0.82 });
+    connect(g, { from: { node: merc.id, port: 'out' }, to: { node: wNode.id, port: 'mercury' } });
+    connect(g, { from: { node: cr.id, port: 'out' }, to: { node: wNode.id, port: 'creatures' } });
+    connect(g, { from: { node: rel.id, port: 'out' }, to: { node: wNode.id, port: 'relics' } });
+    connect(g, { from: { node: pal.id, port: 'out' }, to: { node: wNode.id, port: 'palette' } });
+    connect(g, { from: { node: coat.id, port: 'out' }, to: { node: wNode.id, port: 'coating' } });
+    if (resolvedWorld.plants > 0) {
+      const gar = addNode(g, 'garden', { plants: Math.round(resolvedWorld.plants) });
+      connect(g, { from: { node: gar.id, port: 'out' }, to: { node: wNode.id, port: 'garden' } });
+    }
+    connect(g, { from: { node: wNode.id, port: 'out' }, to: { node: out.id, port: 'pelagic' } });
   }
 
   // Shared audio bands node if any form uses audio reactivity
@@ -1730,28 +1919,14 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     connect(g, { from: { node: sNode.id, port: 'out' }, to: { node: out.id, port: 'surfaces' } });
   }
 
-  // 8b. Passage Worlds & Astra Visual v3 Flagship Generators (Mercurial Ocean/Space, Soft Signal Hair, Glasswing, Red Crossing, Sun Eater)
-  const worlds = activeItems.filter((it): it is CreatorWorldItem => it.kind === 'world' && !it.worldKind.startsWith('ink:')).slice(0, 2);
+  // 8b. Visual v3 3D Hero Generators (Soft Signal Hair, Glasswing, Red Crossing, Sun Eater)
+  const worlds = activeItems.filter((it): it is CreatorWorldItem => it.kind === 'world' && it.worldKind.startsWith('v3:')).slice(0, 2);
   for (const w of worlds) {
-    if (w.worldKind.startsWith('mercurial:')) {
-      const isSpace = w.worldKind === 'mercurial:space';
-      const wNode = addNode(g, 'world', { space: isSpace ? '1' : '0', travelSpeed: Math.max(0.2, Math.abs(w.travel) * 2.5) });
-      const merc = addNode(g, 'mercury');
-      const cr = addNode(g, 'creatures');
-      const rel = addNode(g, 'relics');
-      const coat = addNode(g, 'coating', { finish: surfaceFinishForPreset(w.material), finishAmount: 0.82 });
-      connect(g, { from: { node: merc.id, port: 'out' }, to: { node: wNode.id, port: 'mercury' } });
-      connect(g, { from: { node: cr.id, port: 'out' }, to: { node: wNode.id, port: 'creatures' } });
-      connect(g, { from: { node: rel.id, port: 'out' }, to: { node: wNode.id, port: 'relics' } });
-      connect(g, { from: { node: coat.id, port: 'out' }, to: { node: wNode.id, port: 'coating' } });
-      connect(g, { from: { node: wNode.id, port: 'out' }, to: { node: out.id, port: 'pelagic' } });
-    } else if (w.worldKind.startsWith('v3:')) {
-      const nodeType = w.worldKind.slice(3);
-      if (NODE_BY_TYPE.has(nodeType)) {
-        const inst = addNode(g, nodeType, { size: Math.max(0.45, Math.min(1.8, w.scale)) });
-        const mat = addMaterialNode(g, w.material, w.accentColor, 0.25);
-        wireMeshAndMaterial(inst, mat);
-      }
+    const nodeType = w.worldKind.slice(3);
+    if (NODE_BY_TYPE.has(nodeType)) {
+      const inst = addNode(g, nodeType, { size: Math.max(0.45, Math.min(1.8, w.scale)) });
+      const mat = addMaterialNode(g, w.material, w.accentColor, 0.25);
+      wireMeshAndMaterial(inst, mat);
     }
   }
 
@@ -1790,8 +1965,9 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     }
   }
 
-  // Fallback if all items hidden/deleted so the graph always compiles cleanly
+  // Fallback if all items hidden/deleted and no Passage/Ink World is active so the graph always compiles cleanly
   if (
+    resolvedWorld.mode === 'studio' &&
     lenses.length === 0 &&
     forms.length === 0 &&
     sdfs.length === 0 &&

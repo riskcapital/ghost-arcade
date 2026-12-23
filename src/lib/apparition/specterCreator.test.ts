@@ -31,6 +31,7 @@ import {
   createStarterCreatorScene,
   createSurfaceItem,
   createWorldItem,
+  defaultWorldConfig,
   randomizeCreatorScene,
 } from './specterCreator';
 import { creatorAssets, creatorAssetRef, resolveCreatorAsset } from './creatorAssets';
@@ -337,5 +338,48 @@ describe('3D Specter Creator & Random Mode', () => {
     expect(cleaned.optics.postFx).toBe('none');
     expect(cleaned.artMedium).toBe('none');
     expect(cleaned.furEnabled).toBe(false);
+  });
+
+  it('preserves ALL FX (Post FX, Art Medium, Fur, Caustics, Halation) in Underwater Ocean & Space Worlds AND composites 3D items over Ink Worlds', () => {
+    // 1. Ocean World + 3D objects + ALL FX must NOT drop post, medium, fur, or optics!
+    const ocean = createStarterCreatorScene();
+    ocean.world = { ...defaultWorldConfig('mercurial:ocean'), medusae: 32, plants: 18, hue: 120 };
+    ocean.artMedium = 'signal-ink';
+    ocean.furEnabled = true;
+    ocean.optics.postFx = 'kaleido';
+    ocean.optics.caustics = 'full';
+    ocean.optics.halation = 0.55;
+    const oceanCompiled = compileGraph(compileCreatorToGraph(ocean));
+    expect(oceanCompiled.issues).toEqual([]);
+    const oceanNative = apparitionParams(oceanCompiled.bundle!, {}).forge as any;
+    expect(oceanNative.post?.passes?.length).toBeGreaterThan(0);
+    expect(oceanNative.optics?.medium?.kind).toBe('signal-ink');
+    expect(oceanNative.fur?.enabled).toBe(true);
+    expect(oceanNative.optics?.caustics).toBe('full');
+    expect(oceanNative.optics?.halation).toBeCloseTo(0.55, 2);
+
+    // 2. Ink World Backdrop + 3D objects + FX must emit BOTH inkPlate AND 3D producers + FX!
+    const inkWith3d = createStarterCreatorScene();
+    inkWith3d.world = { ...defaultWorldConfig('ink:forge-signal-pass'), weather: 0.65, zoom: 1.25, soloWorld: false };
+    inkWith3d.artMedium = 'oil';
+    inkWith3d.optics.postFx = 'feedback';
+    const ink3dCompiled = compileGraph(compileCreatorToGraph(inkWith3d));
+    expect(ink3dCompiled.issues).toEqual([]);
+    const ink3dNative = apparitionParams(ink3dCompiled.bundle!, {}).forge as any;
+    expect(ink3dNative.inkPlate).toBeDefined();
+    expect(ink3dNative.producers?.length).toBeGreaterThan(0);
+    expect(ink3dNative.post?.passes?.length).toBeGreaterThan(0);
+    expect(ink3dNative.optics?.medium?.kind).toBe('oil');
+
+    // 3. Ink World with soloWorld: true renders pure standalone Ink World + 2D Post FX
+    const soloInk = createStarterCreatorScene();
+    soloInk.world = { ...defaultWorldConfig('ink:forge-signal-pass'), soloWorld: true };
+    soloInk.optics.postFx = 'prism-warp';
+    const soloCompiled = compileGraph(compileCreatorToGraph(soloInk));
+    expect(soloCompiled.issues).toEqual([]);
+    const soloNative = apparitionParams(soloCompiled.bundle!, {}).forge as any;
+    expect(soloNative.inkPlate).toBeDefined();
+    expect(soloNative.producers ?? []).toEqual([]);
+    expect(soloNative.post?.passes?.length).toBeGreaterThan(0);
   });
 });

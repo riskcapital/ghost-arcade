@@ -1230,6 +1230,7 @@ pub(crate) struct ForgeLayer {
     /// loader waits for the first (status `forge_layer_frames`).
     pub(crate) frames_drawn: u64,
     ink: Option<super::ink::Press>,
+    ink_backdrop: Option<(wgpu::Texture, wgpu::TextureView, u32, u32, wgpu::TextureFormat)>,
     forge: GhostForge,
     /// The base colour map of the model a `model` producer draws in its
     /// own look (the app's `<source>:model3d-texture` frame), when set.
@@ -1392,6 +1393,7 @@ impl ForgeLayer {
             frames_drawn: 0,
             forge,
             ink: None,
+            ink_backdrop: None,
             width,
             height,
             format,
@@ -1740,27 +1742,31 @@ impl ForgeLayer {
         collider: Option<(&wgpu::Buffer, &wgpu::Buffer, u32)>,
     ) {
         if let Some(spec) = &desc.ink {
-            let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
-            let press = self.ink.get_or_insert_with(|| super::ink::Press::new(device, self.width, self.height, self.format));
-            match desc.post.as_ref() {
-                // Picture effects over the illustration.
-                Some(post) => {
-                    let (w, h, format) = (self.width, self.height, self.format);
-                    if self.post.as_ref().is_none_or(|c| !c.matches(w, h, format)) {
-                        self.post = Some(super::apparition::post::PostChain::new(device, w, h, format));
+            if desc.producers.is_empty() {
+                let aspect = self.forge.display_aspect.unwrap_or(self.width as f32 / self.height.max(1) as f32);
+                let press = self.ink.get_or_insert_with(|| super::ink::Press::new(device, self.width, self.height, self.format));
+                match desc.post.as_ref() {
+                    // Picture effects over the illustration.
+                    Some(post) => {
+                        let (w, h, format) = (self.width, self.height, self.format);
+                        if self.post.as_ref().is_none_or(|c| !c.matches(w, h, format)) {
+                            self.post = Some(super::apparition::post::PostChain::new(device, w, h, format));
+                        }
+                        let chain = self.post.as_mut().unwrap();
+                        press.render(device, queue, encoder, spec, time, aspect, chain.scene_view());
+                        if let Some(shape) = desc.audio_shape.as_deref() {
+                            chain.upload_audio(queue, shape);
+                        }
+                        chain.encode(device, queue, encoder, post, time, 0., self.post_picture.as_ref(), output);
                     }
-                    let chain = self.post.as_mut().unwrap();
-                    press.render(device, queue, encoder, spec, time, aspect, chain.scene_view());
-                    if let Some(shape) = desc.audio_shape.as_deref() {
-                        chain.upload_audio(queue, shape);
-                    }
-                    chain.encode(device, queue, encoder, post, time, 0., self.post_picture.as_ref(), output);
+                    None => press.render(device, queue, encoder, spec, time, aspect, output),
                 }
-                None => press.render(device, queue, encoder, spec, time, aspect, output),
+                return;
             }
-            return;
+        } else {
+            if self.ink.take().is_some() { self.reset_history(); }
+            self.ink_backdrop = None;
         }
-        if self.ink.take().is_some() { self.reset_history(); }
         let o = &desc.optics;
         self.forge.set_render_scale(device, super::resolution::render_scale(o.render_scale, o.cinema.auto_scale, o.cinema.offline || o.cinema.full_resolution, self.height, &self.resolution));
         if desc.ambient != self.ambient || desc.environment != self.environment || desc.room != self.env_room || desc.physical_sky != self.physical_sky {
@@ -2628,27 +2634,66 @@ impl ForgeLayer {
             ps.mark_initialized();
         }
         if self.stages >= 3 {
-            match desc.post.as_ref() {
-                Some(spec) => {
-                    let (w, h, format) = (self.width, self.height, self.format);
-                    if self.post.as_ref().is_none_or(|c| !c.matches(w, h, format)) {
-                        self.post = Some(super::apparition::post::PostChain::new(device, w, h, format));
-                    }
-                    let chain = self.post.as_mut().unwrap();
-                    self.forge.encode_optics(device, encoder, chain.scene_view());
-                    if let Some(shape) = desc.audio_shape.as_deref() {
-                        chain.upload_audio(queue, shape);
-                    }
-                    let beat = desc.producers.iter().find_map(|p| if let Producer::Apparition(a) = p { Some(a.audio[1][2]) } else { None }).unwrap_or(0.);
-                    chain.encode(device, queue, encoder, spec, time, beat, self.post_picture.as_ref(), output);
+            let (w, h, format) = (self.width, self.height, self.format);
+            let has_post = desc.post.is_some();
+            if has_post {
+                if self.post.as_ref().is_none_or(|c| !c.matches(w, h, format)) {
+                    self.post = Some(super::apparition::post::PostChain::new(device, w, h, format));
                 }
-                None => {
-                    self.post = None;
-                    self.forge.encode_optics(device, encoder, output);
+            } else {
+                self.post = None;
+            }
+            {
+                let scene_target = match self.post.as_ref() {
+                    Some(chain) => chain.scene_view(),
+                    None => output,
+                };
+                self.forge.encode_optics(device, encoder, scene_target);
+                // When an Ink World acts as the 3D scene's live backdrop, key out empty
+                // depth pixels and draw the illustrated Ink World underneath before 2D Post FX.
+                if let Some(ink_spec) = &desc.ink {
+                    if self.cutout.as_ref().is_none_or(|c| !c.matches(format)) {
+                        self.cutout = Some(super::blocks::Cutout::new(device, format));
+                    }
+                    if let Some(cutout) = self.cutout.as_ref() {
+                        cutout.encode(device, encoder, &self.forge.targets.depth.1, scene_target);
+                    }
+                    let aspect = self.forge.display_aspect.unwrap_or(w as f32 / h.max(1) as f32);
+                    let press = self.ink.get_or_insert_with(|| super::ink::Press::new(device, w, h, format));
+                    let needs_tex = self.ink_backdrop.as_ref().is_none_or(|(_, _, bw, bh, bf)| *bw != w || *bh != h || *bf != format);
+                    if needs_tex {
+                        let tex = device.create_texture(&wgpu::TextureDescriptor {
+                            label: Some("Forge Ink Backdrop"),
+                            size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format,
+                            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                            view_formats: &[],
+                        });
+                        let view = tex.create_view(&Default::default());
+                        self.ink_backdrop = Some((tex, view, w, h, format));
+                    }
+                    if let Some((_, backdrop_view, _, _, _)) = self.ink_backdrop.as_ref() {
+                        press.render(device, queue, encoder, ink_spec, time, aspect, backdrop_view);
+                        if self.underlay.as_ref().is_none_or(|u| !u.matches(format)) {
+                            self.underlay = Some(super::underlay::Underlay::new(device, format));
+                        }
+                        if let Some(underlay) = self.underlay.as_ref() {
+                            underlay.draw(device, queue, encoder, scene_target, backdrop_view, super::underlay::UnderlaySettings { opacity: 1.0, mirror: false });
+                        }
+                    }
                 }
             }
-            if blocks_alpha || desc.optics.cutout {
-                let format = self.format;
+            if let (Some(spec), Some(chain)) = (desc.post.as_ref(), self.post.as_mut()) {
+                if let Some(shape) = desc.audio_shape.as_deref() {
+                    chain.upload_audio(queue, shape);
+                }
+                let beat = desc.producers.iter().find_map(|p| if let Producer::Apparition(a) = p { Some(a.audio[1][2]) } else { None }).unwrap_or(0.);
+                chain.encode(device, queue, encoder, spec, time, beat, self.post_picture.as_ref(), output);
+            }
+            if (blocks_alpha || desc.optics.cutout) && desc.ink.is_none() {
                 if self.cutout.as_ref().is_none_or(|c| !c.matches(format)) {
                     self.cutout = Some(super::blocks::Cutout::new(device, format));
                 }
