@@ -52,7 +52,10 @@
     CREATOR_MOTION_OPTIONS,
     CREATOR_RANDOM_STYLES,
     CREATOR_STARTER_PRESETS,
+    CREATOR_WORLD_OPTIONS,
+    clearAllFx,
     compileCreatorToGraph,
+    countActiveFx,
     countPublishedControls,
     createClothItem,
     createFormItem,
@@ -64,11 +67,16 @@
     createSdfItem,
     createStarterCreatorScene,
     createSurfaceItem,
+    createWorldItem,
+    defaultArtConfig,
+    defaultFurConfig,
     randomizeCreatorScene,
+    type CreatorArtConfig,
     type CreatorArtMedium,
     type CreatorClothItem,
     type CreatorFormItem,
     type CreatorFormType,
+    type CreatorFurConfig,
     type CreatorGooItem,
     type CreatorInteractionMode,
     type CreatorItem,
@@ -83,6 +91,8 @@
     type CreatorScene,
     type CreatorSdfItem,
     type CreatorSurfaceItem,
+    type CreatorWorldItem,
+    type CreatorWorldKind,
   } from './specterCreator';
 
   interface Props {
@@ -106,12 +116,13 @@
   let selectedTarget = $state<'item' | 'light' | 'camera'>('item');
   let selectedItemId = $state<string | null>(untrack(() => scene.items[0]?.id ?? null));
   let selectedLightId = $state<string | null>(untrack(() => scene.lights[0]?.id ?? null));
-  let inspectorTab = $state<'item' | 'lighting' | 'camera'>('item');
+  let inspectorTab = $state<'item' | 'lighting' | 'camera' | 'fx'>('item');
   let gizmoMode = $state<'move' | 'rotate' | 'scale'>('move');
   let showGrid = $state(true);
   let showHandles = $state(true);
   let previewHd = $state(true);
   let addFormPick = $state<CreatorFormType>('attractor');
+  let addWorldPick = $state<CreatorWorldKind>('ink:forge-signal-pass');
 
   let saving = $state(false);
   let loadingAsset = $state(false);
@@ -131,6 +142,7 @@
     scene.lights.find((l) => l.id === selectedLightId) ?? scene.lights[0] ?? null,
   );
   const publishedCount = $derived(countPublishedControls(scene));
+  const activeFxCount = $derived(countActiveFx(scene));
   const otherItems = $derived(scene.items.filter((it) => it.enabled && it.id !== selectedItem?.id));
 
   // Structural fingerprint excludes continuous camera/optics scrubbing so orbiting
@@ -142,9 +154,11 @@
       environment: scene.environment,
       artMedium: scene.artMedium,
       artMediumStrength: scene.artMediumStrength,
+      artConfig: scene.artConfig,
       furEnabled: scene.furEnabled,
       furLength: scene.furLength,
       furSway: scene.furSway,
+      furConfig: scene.furConfig,
       mirrorFloor: scene.optics.mirrorFloor,
       mirrorCeiling: scene.optics.mirrorCeiling,
       caustics: scene.optics.caustics,
@@ -355,6 +369,29 @@
 
   function addSurface(shape: 'plane' | 'cube' | 'sphere') {
     selectCreated(createSurfaceItem(shape));
+  }
+
+  function addWorld(worldKind: CreatorWorldKind) {
+    const item = createWorldItem(worldKind);
+    selectCreated(item);
+    if (worldKind === 'v3:v3-soft-signal') {
+      scene = { ...scene, furEnabled: true, furConfig: { ...defaultFurConfig(), ...(scene.furConfig ?? {}), mode: 'strands', plume: true } };
+    }
+  }
+
+  function patchFur(patch: Partial<CreatorFurConfig>) {
+    scene = {
+      ...scene,
+      furEnabled: true,
+      furConfig: { ...defaultFurConfig(), ...(scene.furConfig ?? {}), ...patch },
+    };
+  }
+
+  function patchArt(patch: Partial<CreatorArtConfig>) {
+    scene = {
+      ...scene,
+      artConfig: { ...defaultArtConfig(), ...(scene.artConfig ?? {}), ...patch },
+    };
   }
 
   function addMedia(mediaKind: 'model' | 'splat' | 'svg' | 'text', source = '', label?: string) {
@@ -1086,6 +1123,31 @@
         </div>
       </section>
 
+      <section class="card">
+        <div class="card-head">
+          <span class="card-title">
+            <svg class="ga-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>
+            WORLDS &amp; FLAGSHIPS
+          </span>
+        </div>
+        <div class="add-form-row">
+          <select class="c-select" bind:value={addWorldPick} aria-label="Pick world or flagship">
+            {#each CREATOR_WORLD_OPTIONS as w (w.value)}
+              <option value={w.value}>{w.label}</option>
+            {/each}
+          </select>
+          <button class="add-chip accent" onclick={() => addWorld(addWorldPick)}>+ Add</button>
+        </div>
+        <div class="chip-grid">
+          <button class="add-chip" onclick={() => addWorld('ink:forge-signal-pass')}>+ Signal Pass</button>
+          <button class="add-chip" onclick={() => addWorld('ink:forge-black-rain')}>+ Black Rain</button>
+          <button class="add-chip" onclick={() => addWorld('mercurial:ocean')}>+ Ocean World</button>
+          <button class="add-chip" onclick={() => addWorld('mercurial:space')}>+ Space World</button>
+          <button class="add-chip accent" onclick={() => addWorld('v3:v3-soft-signal')}>+ Soft Signal Hair</button>
+          <button class="add-chip" onclick={() => addWorld('v3:v3-glasswing')}>+ Glasswing</button>
+        </div>
+      </section>
+
       <section class="card outliner">
         <div class="card-head">
           <span class="card-title">
@@ -1116,6 +1178,8 @@
                 <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/>
               {:else if item.kind === 'goo' || item.kind === 'liquid' || item.kind === 'cloth'}
                 <path d="M3 13c3-4 6-4 9 0s6 4 9 0"/>
+              {:else if item.kind === 'world'}
+                <circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5a12 12 0 0 1 0 17M12 3.5a12 12 0 0 0 0 17"/>
               {:else}
                 <polygon points="12 4 20 8.5 20 15.5 12 20 4 15.5 4 8.5"/>
               {/if}
@@ -1409,8 +1473,11 @@
     <aside class="c-rail right">
       <div class="tab-bar">
         <button class:on={inspectorTab === 'item'} onclick={() => (inspectorTab = 'item')}>Item</button>
-        <button class:on={inspectorTab === 'lighting'} onclick={() => (inspectorTab = 'lighting')}>Light &amp; World</button>
-        <button class:on={inspectorTab === 'camera'} onclick={() => (inspectorTab = 'camera')}>Camera</button>
+        <button class:on={inspectorTab === 'lighting'} onclick={() => (inspectorTab = 'lighting')}>Light</button>
+        <button class:on={inspectorTab === 'camera'} onclick={() => (inspectorTab = 'camera')}>Cam</button>
+        <button class:on={inspectorTab === 'fx'} onclick={() => (inspectorTab = 'fx')}>
+          FX{#if activeFxCount > 0} ({activeFxCount}){/if}
+        </button>
       </div>
 
       <div class="rail-scroll">
@@ -1491,6 +1558,10 @@
                 <input type="color" value={rgbToHex(form.color)} oninput={(e) => patchItem(form.id, { color: hexToRgb(e.currentTarget.value) })} />
               </div>
               <div class="s-row"><span>{@render pubBox('glow')} Glow <b>{form.glow.toFixed(1)}</b></span><input type="range" min="0" max="8" step="0.1" value={form.glow} oninput={(e) => patchItem(form.id, { glow: Number(e.currentTarget.value) })} /></div>
+              <label class="chk-row">
+                <input type="checkbox" checked={!!form.furCoat} onchange={(e) => patchItem(form.id, { furCoat: e.currentTarget.checked })} />
+                <span>Coat with GPU Strand Hair / Fur</span>
+              </label>
               <label class="f-row">
                 <span>Motion / Deform</span>
                 <select class="c-select" value={form.motion} onchange={(e) => patchItem(form.id, { motion: e.currentTarget.value as CreatorMotionType })}>
@@ -1552,6 +1623,10 @@
                 </select>
               </label>
               <div class="color-row">{@render pubBox('color')}<span>Color</span><input type="color" value={rgbToHex(sdf.color)} oninput={(e) => patchItem(sdf.id, { color: hexToRgb(e.currentTarget.value) })} /></div>
+              <label class="chk-row">
+                <input type="checkbox" checked={!!sdf.furCoat} onchange={(e) => patchItem(sdf.id, { furCoat: e.currentTarget.checked })} />
+                <span>Coat with GPU Strand Hair / Fur</span>
+              </label>
             {:else if selectedItem.kind === 'particles'}
               {@const pt = selectedItem as CreatorParticlesItem}
               <label class="f-row">
@@ -1593,6 +1668,16 @@
                     <option value="connectors">Plexus Connectors</option>
                     <option value="wires">Glowing Wireframes</option>
                     <option value="puffs">Volumetric Puffs</option>
+                  </select>
+                </label>
+                <label class="f-row">
+                  <span>Particle Coat (Hair / Fabric / Finish)</span>
+                  <select class="c-select" value={pt.particleCoat ?? 'standard'} onchange={(e) => patchItem(pt.id, { particleCoat: e.currentTarget.value })}>
+                    <option value="standard">Standard Gradient</option>
+                    <option value="hair">Hairy Filaments (Fiber Strands)</option>
+                    <option value="fabric">Woven Fabric Spheres (Soft Sheen)</option>
+                    <option value="mirror">Liquid Mirror Spheres</option>
+                    <option value="glass">Refractive Glass Spheres</option>
                   </select>
                 </label>
               {/if}
@@ -1678,14 +1763,66 @@
               <label class="f-row">
                 <span>Surface Shape</span>
                 <select class="c-select" value={sf.shape} onchange={(e) => patchItem(sf.id, { shape: e.currentTarget.value })}>
-                  <option value="plane">Reflective Floor</option>
+                  <option value="plane">Floor Plane</option>
                   <option value="cube">Plinth / Wall</option>
-                  <option value="sphere">Mirror Orb (Goo Collider)</option>
+                  <option value="sphere">Sphere / Orb (Goo Collider)</option>
                 </select>
               </label>
+              <label class="f-row">
+                <span>Surface Fabric / Hair / Finish</span>
+                <select class="c-select" value={sf.material ?? 'custom'} onchange={(e) => patchItem(sf.id, { material: e.currentTarget.value })}>
+                  <option value="custom">Custom Metal / Roughness</option>
+                  {#each CREATOR_MATERIAL_OPTIONS as opt (opt.value)}
+                    <option value={opt.value}>{opt.label}</option>
+                  {/each}
+                </select>
+              </label>
+              {#if sf.shape === 'sphere'}
+                <label class="chk-row">
+                  <input type="checkbox" checked={!!sf.furCoat} onchange={(e) => patchItem(sf.id, { furCoat: e.currentTarget.checked })} />
+                  <span>Grow GPU Strand Hair / Fur on Sphere</span>
+                </label>
+              {/if}
               <div class="s-row"><span>Metallic <b>{sf.metallic.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={sf.metallic} oninput={(e) => patchItem(sf.id, { metallic: Number(e.currentTarget.value) })} /></div>
               <div class="s-row"><span>Roughness <b>{sf.roughness.toFixed(2)}</b></span><input type="range" min="0.02" max="1" step="0.02" value={sf.roughness} oninput={(e) => patchItem(sf.id, { roughness: Number(e.currentTarget.value) })} /></div>
               <div class="color-row"><span>Color</span><input type="color" value={rgbToHex(sf.color)} oninput={(e) => patchItem(sf.id, { color: hexToRgb(e.currentTarget.value) })} /></div>
+            {:else if selectedItem.kind === 'world'}
+              {@const w = selectedItem as CreatorWorldItem}
+              <label class="f-row">
+                <span>World / Flagship Generator</span>
+                <select class="c-select" value={w.worldKind} onchange={(e) => patchItem(w.id, { worldKind: e.currentTarget.value })}>
+                  {#each CREATOR_WORLD_OPTIONS as opt (opt.value)}
+                    <option value={opt.value}>{opt.label}</option>
+                  {/each}
+                </select>
+              </label>
+              {#if w.worldKind.startsWith('ink:')}
+                <div class="s-row"><span>Travel Speed <b>{w.travel.toFixed(2)}</b></span><input type="range" min="-2" max="2" step="0.05" value={w.travel} oninput={(e) => patchItem(w.id, { travel: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Weather / Rain <b>{Math.round(w.weather * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={w.weather} oninput={(e) => patchItem(w.id, { weather: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Contrast <b>{w.contrast.toFixed(2)}</b></span><input type="range" min="0.6" max="1.8" step="0.02" value={w.contrast} oninput={(e) => patchItem(w.id, { contrast: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Ink Bleed <b>{w.bleed.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={w.bleed} oninput={(e) => patchItem(w.id, { bleed: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Sun Disc <b>{w.disc.toFixed(2)}</b></span><input type="range" min="0" max="1.2" step="0.02" value={w.disc} oninput={(e) => patchItem(w.id, { disc: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Light Beams <b>{w.beams.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={w.beams} oninput={(e) => patchItem(w.id, { beams: Number(e.currentTarget.value) })} /></div>
+                <div class="color-row"><span>Ink</span><input type="color" value={rgbToHex(w.inkColor)} oninput={(e) => patchItem(w.id, { inkColor: hexToRgb(e.currentTarget.value) })} /><span>Paper</span><input type="color" value={rgbToHex(w.paperColor)} oninput={(e) => patchItem(w.id, { paperColor: hexToRgb(e.currentTarget.value) })} /><span>Accent</span><input type="color" value={rgbToHex(w.accentColor)} oninput={(e) => patchItem(w.id, { accentColor: hexToRgb(e.currentTarget.value) })} /></div>
+              {:else}
+                <label class="f-row">
+                  <span>World Fabric / Hair / Finish</span>
+                  <select class="c-select" value={w.material} onchange={(e) => patchItem(w.id, { material: e.currentTarget.value })}>
+                    {#each CREATOR_MATERIAL_OPTIONS as opt (opt.value)}
+                      <option value={opt.value}>{opt.label}</option>
+                    {/each}
+                  </select>
+                </label>
+                {#if w.worldKind.startsWith('v3:')}
+                  <label class="chk-row">
+                    <input type="checkbox" checked={!!w.furCoat} onchange={(e) => patchItem(w.id, { furCoat: e.currentTarget.checked })} />
+                    <span>Grow GPU Strand Hair / Fur</span>
+                  </label>
+                  <div class="color-row"><span>Accent Tint</span><input type="color" value={rgbToHex(w.accentColor)} oninput={(e) => patchItem(w.id, { accentColor: hexToRgb(e.currentTarget.value) })} /></div>
+                {:else}
+                  <div class="s-row"><span>Flight Speed <b>{w.travel.toFixed(2)}</b></span><input type="range" min="0.1" max="2" step="0.05" value={w.travel} oninput={(e) => patchItem(w.id, { travel: Number(e.currentTarget.value) })} /></div>
+                {/if}
+              {/if}
             {:else if selectedItem.kind === 'media'}
               {@const m = selectedItem as CreatorMediaItem}
               <label class="f-row">
@@ -1827,7 +1964,12 @@
           </section>
 
           <section class="card">
-            <div class="card-head"><span class="card-title">WORLD, MIRROR ROOM &amp; FX</span></div>
+            <div class="card-head">
+              <span class="card-title">ENVIRONMENT &amp; SKY</span>
+              <button class="mini-btn" onclick={() => (inspectorTab = 'fx')}>
+                FX ({activeFxCount}) →
+              </button>
+            </div>
             <label class="f-row">
               <span>IBL Environment / Sky</span>
               <select
@@ -1849,50 +1991,20 @@
                 {/each}
               </select>
             </label>
-            <label class="f-row">
-              <span>Mirror Room Floor</span>
-              <select class="c-select" value={scene.optics.mirrorFloor ?? 'off'} onchange={(e) => (scene = { ...scene, optics: { ...scene.optics, mirrorFloor: e.currentTarget.value as 'off' | 'mirror' | 'water' } })}>
-                <option value="off">Off</option>
-                <option value="mirror">Infinite Mirror</option>
-                <option value="water">Rippling Water Mirror</option>
-              </select>
-            </label>
-            <label class="chk-row">
-              <input type="checkbox" checked={!!scene.optics.mirrorCeiling} onchange={(e) => (scene = { ...scene, optics: { ...scene.optics, mirrorCeiling: e.currentTarget.checked } })} />
-              <span>Mirror Ceiling</span>
-            </label>
-            <label class="f-row">
-              <span>2D Post FX</span>
-              <select class="c-select" value={scene.optics.postFx ?? 'none'} onchange={(e) => (scene = { ...scene, optics: { ...scene.optics, postFx: e.currentTarget.value as CreatorScene['optics']['postFx'] } })}>
-                <option value="none">None</option>
-                <option value="feedback">Feedback Trails</option>
-                <option value="kaleido">Kaleidoscope Warp</option>
-                <option value="liquid-warp">Liquid Warp</option>
-                <option value="prism-warp">Prism Warp</option>
-              </select>
-            </label>
-            {#if scene.optics.postFx && scene.optics.postFx !== 'none'}
-              <div class="s-row"><span>Post FX Mix <b>{Math.round((scene.optics.postFxMix ?? 0.6) * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={scene.optics.postFxMix ?? 0.6} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, postFxMix: Number(e.currentTarget.value) } })} /></div>
-            {/if}
-            <label class="f-row">
-              <span>3D Art Medium</span>
-              <select class="c-select" value={scene.artMedium} onchange={(e) => (scene = { ...scene, artMedium: e.currentTarget.value as CreatorArtMedium })}>
-                {#each CREATOR_ART_MEDIUMS as m (m.value)}
-                  <option value={m.value}>{m.label}</option>
-                {/each}
-              </select>
-            </label>
-            <label class="chk-row">
-              <input type="checkbox" checked={scene.furEnabled} onchange={(e) => (scene = { ...scene, furEnabled: e.currentTarget.checked })} />
-              <span>GPU Strand Fur / Hair</span>
-            </label>
-            <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.denoise} onchange={() => togglePublishGlobal('denoise')} /> HDR Denoise <b>{Math.round((scene.optics.denoise ?? 0.42) * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={scene.optics.denoise ?? 0.42} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, denoise: Number(e.currentTarget.value) } })} /></div>
-            <div class="s-row"><span>Haze <b>{scene.optics.haze.toFixed(3)}</b></span><input type="range" min="0" max="0.08" step="0.002" value={scene.optics.haze} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, haze: Number(e.currentTarget.value) } })} /></div>
-            <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.halation} onchange={() => togglePublishGlobal('halation')} /> Halation <b>{scene.optics.halation.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={scene.optics.halation} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, halation: Number(e.currentTarget.value) } })} /></div>
-            <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.starburst} onchange={() => togglePublishGlobal('starburst')} /> Starburst <b>{scene.optics.starburst.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={scene.optics.starburst} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, starburst: Number(e.currentTarget.value) } })} /></div>
-            <div class="s-row"><span>Anamorphic Streak <b>{scene.optics.streak.toFixed(3)}</b></span><input type="range" min="0" max="0.1" step="0.002" value={scene.optics.streak} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, streak: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row">
+              <span>Environment Intensity <b>{(scene.environment.intensity ?? 1).toFixed(2)}</b></span>
+              <input
+                type="range"
+                min="0"
+                max="2.5"
+                step="0.05"
+                value={scene.environment.intensity ?? 1}
+                oninput={(e) => (scene = { ...scene, environment: { ...scene.environment, intensity: Number(e.currentTarget.value) } })}
+              />
+            </div>
+            <p class="hint">Kaleidoscope, Signal Pass Ink Print, GPU Strand Hair, Mirror Room, Caustics &amp; Atmosphere live in the <b>FX</b> tab so you can add or remove any effect cleanly.</p>
           </section>
-        {:else}
+        {:else if inspectorTab === 'camera'}
           <section class="card">
             <div class="card-head">
               <span class="card-title">
@@ -2022,6 +2134,214 @@
             <div class="s-row"><span>Lens Dispersion <b>{scene.optics.dispersion.toFixed(4)}</b></span><input type="range" min="0" max="0.025" step="0.0005" value={scene.optics.dispersion} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, dispersion: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span>Vignette <b>{scene.optics.vignette.toFixed(2)}</b></span><input type="range" min="0" max="1.2" step="0.02" value={scene.optics.vignette} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, vignette: Number(e.currentTarget.value) } })} /></div>
             <div class="s-row"><span>Film Grain <b>{(scene.optics.grain ?? 0).toFixed(2)}</b></span><input type="range" min="0" max="0.8" step="0.02" value={scene.optics.grain ?? 0} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, grain: Number(e.currentTarget.value) } })} /></div>
+          </section>
+        {:else}
+          {@const furCfg = { ...defaultFurConfig(), ...(scene.furConfig ?? {}) }}
+          {@const artCfg = { ...defaultArtConfig(), ...(scene.artConfig ?? {}) }}
+          {@const anyItemFur = scene.items.some((it) => it.enabled && 'furCoat' in it && !!it.furCoat)}
+          {@const furActive = scene.furEnabled || anyItemFur}
+          {@const artActive = scene.artMedium !== 'none' || !!artCfg.painterlySplats}
+          {@const postFxActive = !!scene.optics.postFx && scene.optics.postFx !== 'none'}
+          {@const mirrorActive = scene.optics.mirrorFloor !== 'off' || !!scene.optics.mirrorCeiling}
+
+          <section class="card">
+            <div class="card-head">
+              <span class="card-title">
+                <svg class="ga-ic" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+                ADD EFFECT ({activeFxCount} ACTIVE)
+              </span>
+              {#if activeFxCount > 0}
+                <button class="mini-btn danger" onclick={() => { scene = clearAllFx(scene); statusMsg = 'Cleared all active FX'; }} title="Remove Kaleidoscope, Art Medium, Fur, Mirror Room and atmosphere FX">
+                  Clear All
+                </button>
+              {/if}
+            </div>
+            <div class="chip-grid">
+              <button class="add-chip" class:on={scene.optics.postFx === 'kaleido'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: scene.optics.postFx === 'kaleido' ? 'none' : 'kaleido', postFxMix: scene.optics.postFxMix || 0.65 } })}>+ Kaleidoscope</button>
+              <button class="add-chip" class:on={scene.optics.postFx === 'feedback'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: scene.optics.postFx === 'feedback' ? 'none' : 'feedback', postFxMix: scene.optics.postFxMix || 0.6 } })}>+ Feedback Trails</button>
+              <button class="add-chip" class:on={scene.optics.postFx === 'liquid-warp'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: scene.optics.postFx === 'liquid-warp' ? 'none' : 'liquid-warp', postFxMix: scene.optics.postFxMix || 0.55 } })}>+ Liquid Warp</button>
+              <button class="add-chip" class:on={scene.optics.postFx === 'prism-warp'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: scene.optics.postFx === 'prism-warp' ? 'none' : 'prism-warp', postFxMix: scene.optics.postFxMix || 0.55 } })}>+ Prism Warp</button>
+              <button class="add-chip accent" class:on={scene.artMedium === 'signal-ink'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'signal-ink' ? 'none' : 'signal-ink', artMediumStrength: scene.artMediumStrength || 0.92 })}>+ Signal Ink Print</button>
+              <button class="add-chip" class:on={scene.artMedium === 'ink'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'ink' ? 'none' : 'ink', artMediumStrength: scene.artMediumStrength || 0.9 })}>+ Hand-Drawn Ink</button>
+              <button class="add-chip" class:on={scene.artMedium === 'oil'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'oil' ? 'none' : 'oil', artMediumStrength: scene.artMediumStrength || 0.9 })}>+ Oil Impasto</button>
+              <button class="add-chip" class:on={scene.artMedium === 'watercolor'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'watercolor' ? 'none' : 'watercolor', artMediumStrength: scene.artMediumStrength || 0.88 })}>+ Watercolor</button>
+              <button class="add-chip" class:on={scene.artMedium === 'woodblock'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'woodblock' ? 'none' : 'woodblock', artMediumStrength: scene.artMediumStrength || 0.92 })}>+ Woodblock</button>
+              <button class="add-chip" class:on={scene.artMedium === 'risograph'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'risograph' ? 'none' : 'risograph', artMediumStrength: scene.artMediumStrength || 0.9 })}>+ Risograph</button>
+              <button class="add-chip" class:on={scene.artMedium === 'stained-glass'} onclick={() => (scene = { ...scene, artMedium: scene.artMedium === 'stained-glass' ? 'none' : 'stained-glass', artMediumStrength: scene.artMediumStrength || 0.92 })}>+ Stained Glass</button>
+              <button class="add-chip accent" class:on={furActive} onclick={() => {
+                if (furActive) {
+                  scene = { ...scene, furEnabled: false, items: scene.items.map((it) => ('furCoat' in it ? ({ ...it, furCoat: false } as CreatorItem) : it)) };
+                } else {
+                  patchFur({ mode: 'strands', plume: true });
+                }
+              }}>+ GPU Strand Hair</button>
+              <button class="add-chip" class:on={artCfg.painterlySplats} onclick={() => patchArt({ painterlySplats: !artCfg.painterlySplats })}>+ Painterly Splats</button>
+              <button class="add-chip" class:on={mirrorActive} onclick={() => (scene = { ...scene, optics: { ...scene.optics, mirrorFloor: mirrorActive ? 'off' : 'mirror', mirrorCeiling: false } })}>+ Mirror Room</button>
+              <button class="add-chip" class:on={scene.optics.caustics !== 'off'} onclick={() => (scene = { ...scene, optics: { ...scene.optics, caustics: scene.optics.caustics === 'off' ? 'auto' : 'off' } })}>+ Caustics</button>
+              <button class="add-chip" class:on={scene.optics.haze > 0.002} onclick={() => (scene = { ...scene, optics: { ...scene.optics, haze: scene.optics.haze > 0.002 ? 0 : 0.022 } })}>+ Volumetric Haze</button>
+              <button class="add-chip" class:on={scene.optics.halation > 0.02} onclick={() => (scene = { ...scene, optics: { ...scene.optics, halation: scene.optics.halation > 0.02 ? 0 : 0.45 } })}>+ Film Halation</button>
+            </div>
+            <p class="hint">Every active effect (including Kaleidoscope or stylization added by Random Mode) appears below with a 1-click remove button.</p>
+          </section>
+
+          {#if postFxActive}
+            <section class="card fx-card">
+              <div class="card-head">
+                <span class="card-title">2D WARP &amp; KALEIDOSCOPE FX</span>
+                <button
+                  class="icon-btn danger"
+                  title="Remove 2D Post FX"
+                  onclick={() => (scene = { ...scene, optics: { ...scene.optics, postFx: 'none' } })}
+                >
+                  <svg class="ga-ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </div>
+              <label class="f-row">
+                <span>Effect Type</span>
+                <select class="c-select" value={scene.optics.postFx} onchange={(e) => (scene = { ...scene, optics: { ...scene.optics, postFx: e.currentTarget.value as CreatorScene['optics']['postFx'] } })}>
+                  <option value="kaleido">Kaleidoscope Warp</option>
+                  <option value="feedback">Feedback Trails</option>
+                  <option value="liquid-warp">Liquid Warp</option>
+                  <option value="prism-warp">Prism Warp</option>
+                </select>
+              </label>
+              <div class="s-row">
+                <span>Mix / Strength <b>{Math.round((scene.optics.postFxMix ?? 0.6) * 100)}%</b></span>
+                <input type="range" min="0" max="1" step="0.02" value={scene.optics.postFxMix ?? 0.6} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, postFxMix: Number(e.currentTarget.value) } })} />
+              </div>
+            </section>
+          {/if}
+
+          {#if artActive}
+            <section class="card fx-card">
+              <div class="card-head">
+                <span class="card-title">3D DRAWING &amp; ART MEDIUM</span>
+                <button
+                  class="icon-btn danger"
+                  title="Remove Art Medium & Painterly Splats"
+                  onclick={() => (scene = { ...scene, artMedium: 'none', artConfig: { ...artCfg, painterlySplats: false } })}
+                >
+                  <svg class="ga-ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </div>
+              <label class="f-row">
+                <span>Drawing / Paint Style (applies to ANY 3D scene)</span>
+                <select class="c-select" value={scene.artMedium} onchange={(e) => (scene = { ...scene, artMedium: e.currentTarget.value as CreatorArtMedium })}>
+                  {#each CREATOR_ART_MEDIUMS as m (m.value)}
+                    <option value={m.value}>{m.label}</option>
+                  {/each}
+                </select>
+              </label>
+              {#if scene.artMedium !== 'none'}
+                <div class="s-row"><span>Medium Blend <b>{Math.round(scene.artMediumStrength * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={scene.artMediumStrength} oninput={(e) => (scene = { ...scene, artMediumStrength: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Stroke / Cut Scale <b>{artCfg.strokeScale.toFixed(2)}</b></span><input type="range" min="0.4" max="2.5" step="0.05" value={artCfg.strokeScale} oninput={(e) => patchArt({ strokeScale: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Outline Ink Weight <b>{artCfg.inkWeight.toFixed(2)}</b></span><input type="range" min="0" max="2" step="0.05" value={artCfg.inkWeight} oninput={(e) => patchArt({ inkWeight: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Impasto / Relief <b>{artCfg.relief.toFixed(2)}</b></span><input type="range" min="0" max="2" step="0.05" value={artCfg.relief} oninput={(e) => patchArt({ relief: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Paper / Canvas Grain <b>{artCfg.paperGrain.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={artCfg.paperGrain} oninput={(e) => patchArt({ paperGrain: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Hand-Drawn Boil <b>{Math.round(artCfg.boilFps)} fps</b></span><input type="range" min="0" max="24" step="1" value={artCfg.boilFps} oninput={(e) => patchArt({ boilFps: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Pigment Palette Mix <b>{Math.round(artCfg.pigment * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={artCfg.pigment} oninput={(e) => patchArt({ pigment: Number(e.currentTarget.value) })} /></div>
+              {/if}
+              <label class="chk-row">
+                <input type="checkbox" checked={artCfg.painterlySplats} onchange={(e) => patchArt({ painterlySplats: e.currentTarget.checked })} />
+                <span>3D Painterly Brush Splats</span>
+              </label>
+              {#if artCfg.painterlySplats}
+                <div class="s-row"><span>Brush Splat Count <b>{Math.round(artCfg.splatCount / 1000)}k</b></span><input type="range" min="8000" max="120000" step="4000" value={artCfg.splatCount} oninput={(e) => patchArt({ splatCount: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>Brush Size <b>{artCfg.splatSize.toFixed(3)}</b></span><input type="range" min="0.02" max="0.14" step="0.005" value={artCfg.splatSize} oninput={(e) => patchArt({ splatSize: Number(e.currentTarget.value) })} /></div>
+              {/if}
+            </section>
+          {/if}
+
+          {#if furActive}
+            <section class="card fx-card">
+              <div class="card-head">
+                <span class="card-title">GPU STRAND HAIR &amp; FUR</span>
+                <button
+                  class="icon-btn danger"
+                  title="Remove Hair & Fur from scene and items"
+                  onclick={() => (scene = { ...scene, furEnabled: false, items: scene.items.map((it) => ('furCoat' in it ? ({ ...it, furCoat: false } as CreatorItem) : it)) })}
+                >
+                  <svg class="ga-ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </div>
+              <label class="f-row">
+                <span>Hair Engine Mode</span>
+                <select class="c-select" value={furCfg.mode} onchange={(e) => patchFur({ mode: e.currentTarget.value as 'strands' | 'shells' })}>
+                  <option value="strands">GPU Ribbon Strands (Marschner PBR)</option>
+                  <option value="shells">Volumetric Fur Shells (Soft Plush)</option>
+                </select>
+              </label>
+              <label class="chk-row">
+                <input type="checkbox" checked={furCfg.plume} onchange={(e) => patchFur({ plume: e.currentTarget.checked })} />
+                <span>Flowing Plume Curl &amp; Silhouette</span>
+              </label>
+              <div class="s-row"><span>Strand Length <b>{furCfg.length.toFixed(2)}m</b></span><input type="range" min="0.04" max="0.95" step="0.01" value={furCfg.length} oninput={(e) => patchFur({ length: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Strand Density <b>{Math.round(furCfg.density)}</b></span><input type="range" min="32" max="240" step="4" value={furCfg.density} oninput={(e) => patchFur({ density: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Thickness <b>{furCfg.thickness.toFixed(2)}</b></span><input type="range" min="0.15" max="1.2" step="0.02" value={furCfg.thickness} oninput={(e) => patchFur({ thickness: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Clump Grouping <b>{furCfg.clump.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={furCfg.clump} oninput={(e) => patchFur({ clump: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Stiffness <b>{furCfg.stiffness.toFixed(2)}</b></span><input type="range" min="0.05" max="1" step="0.02" value={furCfg.stiffness} oninput={(e) => patchFur({ stiffness: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Gravity Droop <b>{furCfg.gravity.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={furCfg.gravity} oninput={(e) => patchFur({ gravity: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Curl Wave <b>{furCfg.curl.toFixed(2)}</b></span><input type="range" min="0" max="1" step="0.02" value={furCfg.curl} oninput={(e) => patchFur({ curl: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Wind Sway <b>{furCfg.windStrength.toFixed(2)}</b></span><input type="range" min="0" max="1.6" step="0.02" value={furCfg.windStrength} oninput={(e) => patchFur({ windStrength: Number(e.currentTarget.value) })} /></div>
+              <div class="color-row">
+                <span>Root</span>
+                <input type="color" value={rgbToHex(furCfg.rootColor)} oninput={(e) => patchFur({ rootColor: hexToRgb(e.currentTarget.value) })} />
+                <span>Tip</span>
+                <input type="color" value={rgbToHex(furCfg.tipColor)} oninput={(e) => patchFur({ tipColor: hexToRgb(e.currentTarget.value) })} />
+              </div>
+            </section>
+          {/if}
+
+          {#if mirrorActive}
+            <section class="card fx-card">
+              <div class="card-head">
+                <span class="card-title">MIRROR ROOM</span>
+                <button
+                  class="icon-btn danger"
+                  title="Remove Mirror Room"
+                  onclick={() => (scene = { ...scene, optics: { ...scene.optics, mirrorFloor: 'off', mirrorCeiling: false } })}
+                >
+                  <svg class="ga-ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </div>
+              <label class="f-row">
+                <span>Mirror Floor</span>
+                <select class="c-select" value={scene.optics.mirrorFloor} onchange={(e) => (scene = { ...scene, optics: { ...scene.optics, mirrorFloor: e.currentTarget.value as 'off' | 'mirror' | 'water' } })}>
+                  <option value="off">Off</option>
+                  <option value="mirror">Infinite Mirror</option>
+                  <option value="water">Rippling Water Mirror</option>
+                </select>
+              </label>
+              <label class="chk-row">
+                <input type="checkbox" checked={!!scene.optics.mirrorCeiling} onchange={(e) => (scene = { ...scene, optics: { ...scene.optics, mirrorCeiling: e.currentTarget.checked } })} />
+                <span>Mirror Ceiling</span>
+              </label>
+            </section>
+          {/if}
+
+          <section class="card">
+            <div class="card-head">
+              <span class="card-title">CAUSTICS, ATMOSPHERE &amp; DENOISE</span>
+              <button
+                class="mini-btn"
+                onclick={() => (scene = { ...scene, optics: { ...scene.optics, caustics: 'off', haze: 0, halation: 0, starburst: 0, streak: 0 } })}
+                title="Zero out atmospheric & optical glow passes"
+              >Zero</button>
+            </div>
+            <label class="f-row">
+              <span>Spectral Caustics</span>
+              <select class="c-select" value={scene.optics.caustics} onchange={(e) => (scene = { ...scene, optics: { ...scene.optics, caustics: e.currentTarget.value as CreatorScene['optics']['caustics'] } })}>
+                <option value="auto">Auto (Refractive Glass)</option>
+                <option value="full">Full Spectral Caustics</option>
+                <option value="floor">Floor Caustics Only</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+            <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.denoise} onchange={() => togglePublishGlobal('denoise')} /> HDR Denoise <b>{Math.round((scene.optics.denoise ?? 0.42) * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={scene.optics.denoise ?? 0.42} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, denoise: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Volumetric Haze <b>{scene.optics.haze.toFixed(3)}</b></span><input type="range" min="0" max="0.08" step="0.002" value={scene.optics.haze} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, haze: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.halation} onchange={() => togglePublishGlobal('halation')} /> Film Halation <b>{scene.optics.halation.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={scene.optics.halation} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, halation: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.starburst} onchange={() => togglePublishGlobal('starburst')} /> Aperture Starburst <b>{scene.optics.starburst.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.02" value={scene.optics.starburst} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, starburst: Number(e.currentTarget.value) } })} /></div>
+            <div class="s-row"><span>Anamorphic Streak <b>{scene.optics.streak.toFixed(3)}</b></span><input type="range" min="0" max="0.1" step="0.002" value={scene.optics.streak} oninput={(e) => (scene = { ...scene, optics: { ...scene.optics, streak: Number(e.currentTarget.value) } })} /></div>
           </section>
         {/if}
       </div>
@@ -2218,7 +2538,7 @@
   }
   .tab-bar {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     border-bottom: 1px solid var(--ga-line-2, rgba(255, 255, 255, 0.1));
     background: var(--ga-slot, #080a0f);
     flex: 0 0 auto;
@@ -2265,6 +2585,13 @@
     display: flex;
     flex-direction: column;
     gap: 7px;
+  }
+  .fx-card {
+    border-color: var(--ga-selection-line, rgba(82, 120, 255, 0.34));
+  }
+  .mini-btn.danger:hover {
+    border-color: var(--tl-on, #ff725f);
+    color: var(--tl-on, #ff725f);
   }
   .random-card {
     background: var(--ga-sub, #13161d);

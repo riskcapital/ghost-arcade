@@ -1958,7 +1958,7 @@ const specterLooks: NodeDef[] = [
     inputs: [], outputs: [{ key: 'out', label: 'Art Medium', type: 'artMedium' }],
     params: [
       select('mode', 'Art medium', [
-        ['oil', 'Oil Impasto (Kuwahara)'], ['ink', 'Hand-Drawn Ink & Hatch'], ['watercolor', 'Watercolor Wash'],
+        ['oil', 'Oil Impasto (Kuwahara)'], ['signal-ink', 'Signal Pass Ink Print'], ['ink', 'Hand-Drawn Ink & Hatch'], ['watercolor', 'Watercolor Wash'],
         ['cel', 'Cel & Halftone'], ['risograph', 'Risograph Print'], ['woodblock', 'Woodblock Ukiyo-e'],
         ['stained-glass', 'Stained Glass Lead'], ['claymation', 'Stop-Motion Claymation'], ['cyanotype', 'Cyanotype Blueprint'],
         ['none', 'Off (Photoreal)'],

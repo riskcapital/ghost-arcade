@@ -37,6 +37,7 @@ pub(crate) enum ArtMediumKind {
     StainedGlass = 7,
     Claymation = 8,
     Cyanotype = 9,
+    SignalInkPrint = 10,
 }
 
 impl ArtMediumKind {
@@ -44,6 +45,7 @@ impl ArtMediumKind {
         match name.trim().to_ascii_lowercase().replace(['_', ' '], "-").as_str() {
             "oil" | "oil-impasto" | "impasto" | "painterly" => Self::OilImpasto,
             "ink" | "hand-drawn" | "hand-drawn-ink" | "charcoal" | "sketch" => Self::HandDrawnInk,
+            "signal-ink" | "signal-pass" | "ink-print" | "graphic-print" | "etching" => Self::SignalInkPrint,
             "watercolor" | "gouache" | "wash" => Self::Watercolor,
             "cel" | "cel-halftone" | "halftone" | "comic" | "graphic-novel" => Self::CelHalftone,
             "risograph" | "riso" => Self::Risograph,
@@ -477,6 +479,53 @@ fn fs_art_medium(in: FullOut) -> @location(0) vec4f {
         let e = min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y));
         let chem = smoothstep(0.01, 0.075, e + (tooth - 0.5) * 0.045);
         styled = mix(paper * 0.92, c * (0.92 + 0.16 * tooth * paper_grain), chem);
+    } else if (kind == 10u) {
+        // ── 10. SIGNAL PASS 4-PLATE INK PRINT (works on ANY real or abstract 3D scene) ──
+        let wobble = (vec2f(med_noise2(in.uv * 38.0 + boil * 6.17), med_noise2(in.uv * 38.0 - boil * 4.91)) - 0.5) * (t * 1.6 * stroke_scale);
+        let buv = clamp(in.uv + wobble, vec2f(0.001), vec2f(0.999));
+        let edge = contour_edge(buv, t * (0.9 + 0.55 * stroke_scale));
+        let raw_c = textureSampleLevel(tex_a, lin, buv, 0.0).rgb;
+        let lum = med_luma(raw_c);
+        let l = clamp(lum / (0.65 + lum), 0.0, 1.0);
+        let sat = max(max(raw_c.r, raw_c.g), raw_c.b) - min(min(raw_c.r, raw_c.g), raw_c.b);
+
+        // 3D world-space engraved diagonal cuts + screenprint halftone dots
+        let wp = world_from_depth(buv);
+        let n3 = abs(textureSampleLevel(tex_c, lin, buv, 0.0).xyz);
+        let tri_w = n3 / max(n3.x + n3.y + n3.z, 1e-4);
+        let p_tri = (wp.xy * tri_w.z + wp.xz * tri_w.y + wp.yz * tri_w.x) * (15.0 / stroke_scale);
+        let cut_line = smoothstep(0.28, 0.62, abs(sin((p_tri.x * 1.35 + p_tri.y * 0.85) * 3.14159)));
+        let fine_cut = smoothstep(0.32, 0.72, abs(sin((p_tri.x - p_tri.y * 1.4) * 5.2)));
+        let dot_cell = fract(in.pos.xy / max(4.2 * stroke_scale, 2.0)) - 0.5;
+        let halftone = smoothstep(0.18, 0.42, length(dot_cell));
+
+        // 4 Signal Pass plates: Sumi ink, cold-press mist paper, amber midtone, vermilion hot plate
+        let sumi = vec3f(0.012, 0.028, 0.044);
+        let paper_plate = vec3f(0.89, 0.92, 0.91) * (0.93 + 0.14 * tooth * paper_grain);
+        let amber_plate = vec3f(0.98, 0.64, 0.22);
+        let vermilion_plate = vec3f(0.98, 0.15, 0.05);
+
+        // High-contrast ink-block tonal separation
+        var print_c = paper_plate;
+        // Deep ink shadow masses
+        if (l < 0.22) {
+            print_c = sumi;
+        } else if (l < 0.44) {
+            // Engraved diagonal ink hatching in lower midtones
+            let h_mix = clamp(cut_line * 0.75 + fine_cut * 0.25, 0.0, 1.0);
+            print_c = mix(sumi, paper_plate * 0.76, h_mix);
+        } else if (l < 0.68) {
+            // Midtone halftone + warm amber second plate
+            let sec_amt = clamp((0.68 - l) * 2.2 * relief * 0.45, 0.0, 0.75);
+            print_c = mix(paper_plate, amber_plate, sec_amt * (0.45 + 0.55 * (1.0 - halftone)));
+        }
+        // Bright highlights, rim lights & emissives ignite the vermilion accent plate
+        let hot = smoothstep(0.74, 1.35, lum + sat * 0.45);
+        let tint_accent = mix(vermilion_plate, clamp(raw_c / max(lum, 0.15), vec3f(0.0), vec3f(1.5)), clamp((pigment - 0.85) * 0.6, 0.0, 0.55));
+        print_c = mix(print_c, tint_accent * (1.0 + hot * 0.45), hot * clamp(0.65 + 0.35 * relief, 0.0, 1.0));
+        // Razor ink outlines along depth/normal creases
+        let line_mask = smoothstep(0.14, 0.48, edge * (0.85 + 0.9 * ink_weight));
+        styled = mix(print_c, sumi, clamp(line_mask * (0.65 + 0.35 * ink_weight), 0.0, 1.0));
     }
 
     return vec4f(mix(orig.rgb, max(styled, vec3f(0.0)), strength), orig.a);
@@ -615,6 +664,7 @@ mod tests {
             ("stained-glass", ArtMediumKind::StainedGlass),
             ("claymation", ArtMediumKind::Claymation),
             ("cyanotype", ArtMediumKind::Cyanotype),
+            ("signal-ink", ArtMediumKind::SignalInkPrint),
         ];
         for (name, expected) in cases {
             let p = ArtMediumParams::parse(&serde_json::json!({ "medium": name }));

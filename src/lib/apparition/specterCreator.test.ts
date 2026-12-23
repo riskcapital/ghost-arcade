@@ -12,9 +12,13 @@ import {
 import { stageCameraBasis, stageWorldCamera } from './stageProjection';
 import {
   CREATOR_FORM_OPTIONS,
+  CREATOR_MATERIAL_OPTIONS,
   CREATOR_RANDOM_STYLES,
   CREATOR_STARTER_PRESETS,
+  CREATOR_WORLD_OPTIONS,
+  clearAllFx,
   compileCreatorToGraph,
+  countActiveFx,
   countPublishedControls,
   createClothItem,
   createFormItem,
@@ -26,6 +30,7 @@ import {
   createSdfItem,
   createStarterCreatorScene,
   createSurfaceItem,
+  createWorldItem,
   randomizeCreatorScene,
 } from './specterCreator';
 import { creatorAssets, creatorAssetRef, resolveCreatorAsset } from './creatorAssets';
@@ -126,8 +131,8 @@ describe('3D Specter Creator & Random Mode', () => {
     expect(sawLens).toBe(true);
   });
 
-  it('compiles all 5 starter presets cleanly and stores creatorScene for round-trip editing', () => {
-    expect(CREATOR_STARTER_PRESETS).toHaveLength(5);
+  it('compiles all 7 starter presets cleanly and stores creatorScene for round-trip editing', () => {
+    expect(CREATOR_STARTER_PRESETS).toHaveLength(7);
     for (const preset of CREATOR_STARTER_PRESETS) {
       const scene = preset.make();
       const graph = compileCreatorToGraph(scene);
@@ -264,5 +269,73 @@ describe('3D Specter Creator & Random Mode', () => {
       path: '/tmp/direct.splat',
     });
     expect(resolveCreatorAsset('asset:missing', 'model')).toBeNull();
+  });
+
+  it('applies all 8 Fabrics, Marschner Hair, and GPU Strand Hair to forms, spheres, and particles', () => {
+    const fabricsAndHair = CREATOR_MATERIAL_OPTIONS.filter((m) => m.group === 'Fabric' || m.group === 'Hair');
+    expect(fabricsAndHair.length).toBeGreaterThanOrEqual(9);
+    for (const mat of fabricsAndHair) {
+      const s = createStarterCreatorScene();
+      s.items = [
+        createFormItem('torusKnot', { material: mat.value }),
+        createSurfaceItem('sphere', { material: mat.value, label: `${mat.label} Orb` }),
+      ];
+      const compiled = compileGraph(compileCreatorToGraph(s));
+      expect(compiled.issues, `material=${mat.value}`).toEqual([]);
+    }
+
+    const hairy = createStarterCreatorScene();
+    hairy.items = [
+      createSurfaceItem('sphere', { label: 'Hairy Orb', material: 'velvet', furCoat: true }),
+      createParticlesItem({ engine: 'field', particleCoat: 'hair', label: 'Hairy Particles' }),
+      createParticlesItem({ engine: 'field', particleCoat: 'fabric', label: 'Fabric Particles' }),
+    ];
+    const graph = compileCreatorToGraph(hairy);
+    const furNode = graph.nodes.find((n) => n.type === 'hairFur');
+    expect(furNode?.values?.enabled).toBe(true);
+    expect(furNode?.values?.mode).toBe('strands');
+    const compiled = compileGraph(graph);
+    expect(compiled.issues).toEqual([]);
+    expect(compiled.bundle).toBeDefined();
+    const nativeHairy = apparitionParams(compiled.bundle!, {}).forge as any;
+    expect(nativeHairy.fur?.enabled).toBe(true);
+    expect(nativeHairy.fur?.mode).toBe('strands');
+  });
+
+  it('compiles all Worlds (Ink Drawing Worlds, Mercurial Worlds, Visual v3 Flagships) and Signal Pass Ink Print on any 3D scene', () => {
+    expect(CREATOR_WORLD_OPTIONS.length).toBeGreaterThanOrEqual(16);
+    const sampleWorlds = [
+      'ink:forge-signal-pass',
+      'ink:forge-black-rain',
+      'mercurial:ocean',
+      'mercurial:space',
+      'v3:v3-soft-signal',
+      'v3:v3-glasswing',
+    ] as const;
+    for (const wk of sampleWorlds) {
+      const s = createStarterCreatorScene();
+      s.items = [createWorldItem(wk)];
+      const compiled = compileGraph(compileCreatorToGraph(s));
+      expect(compiled.issues, `world=${wk}`).toEqual([]);
+      expect(compiled.bundle).toBeDefined();
+    }
+
+    const inkScene = createStarterCreatorScene();
+    inkScene.artMedium = 'signal-ink';
+    inkScene.optics.postFx = 'kaleido';
+    inkScene.optics.mirrorFloor = 'mirror';
+    inkScene.furEnabled = true;
+    expect(countActiveFx(inkScene)).toBeGreaterThanOrEqual(4);
+
+    const inkCompiled = compileGraph(compileCreatorToGraph(inkScene));
+    expect(inkCompiled.issues).toEqual([]);
+    const native = apparitionParams(inkCompiled.bundle!, {}).forge as any;
+    expect(native.optics?.medium?.kind).toBe('signal-ink');
+
+    const cleaned = clearAllFx(inkScene);
+    expect(countActiveFx(cleaned)).toBe(0);
+    expect(cleaned.optics.postFx).toBe('none');
+    expect(cleaned.artMedium).toBe('none');
+    expect(cleaned.furEnabled).toBe(false);
   });
 });

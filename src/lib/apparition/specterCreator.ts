@@ -56,6 +56,15 @@ export type CreatorMotionType =
   | 'kickBurst';
 
 export type CreatorMaterialPreset =
+  | 'velvet'
+  | 'silk'
+  | 'satin'
+  | 'wool'
+  | 'felt'
+  | 'denim'
+  | 'cotton'
+  | 'linen'
+  | 'marschnerHair'
   | 'chrome'
   | 'gold'
   | 'porcelain'
@@ -63,8 +72,6 @@ export type CreatorMaterialPreset =
   | 'oilslick'
   | 'pearl'
   | 'copper'
-  | 'velvet'
-  | 'silk'
   | 'diffraction'
   | 'glitter'
   | 'kintsugi'
@@ -78,8 +85,9 @@ export type CreatorInteractionMode = 'pass' | 'repel' | 'surface' | 'collide' | 
 
 export type CreatorArtMedium =
   | 'none'
-  | 'oil'
+  | 'signal-ink'
   | 'ink'
+  | 'oil'
   | 'watercolor'
   | 'cel'
   | 'risograph'
@@ -87,6 +95,55 @@ export type CreatorArtMedium =
   | 'stained-glass'
   | 'claymation'
   | 'cyanotype';
+
+export type CreatorWorldKind =
+  | 'ink:forge-signal-pass'
+  | 'ink:forge-black-rain'
+  | 'ink:forge-last-market'
+  | 'ink:forge-umbra-basin'
+  | 'ink:forge-null-summit'
+  | 'ink:forge-vesper-divide'
+  | 'ink:forge-stone-choir'
+  | 'ink:forge-heliograph'
+  | 'ink:forge-hanging-sea'
+  | 'ink:forge-second-skin'
+  | 'mercurial:ocean'
+  | 'mercurial:space'
+  | 'v3:v3-soft-signal'
+  | 'v3:v3-glasswing'
+  | 'v3:v3-red-crossing'
+  | 'v3:v3-sun-eater';
+
+export interface CreatorFurConfig {
+  mode: 'strands' | 'shells';
+  plume: boolean;
+  length: number;
+  density: number;
+  thickness: number;
+  taper: number;
+  clump: number;
+  stiffness: number;
+  gravity: number;
+  curl: number;
+  windStrength: number;
+  windFreq: number;
+  rootColor: [number, number, number];
+  tipColor: [number, number, number];
+  roughness: number;
+  shift: number;
+}
+
+export interface CreatorArtConfig {
+  strokeScale: number;
+  relief: number;
+  inkWeight: number;
+  paperGrain: number;
+  boilFps: number;
+  pigment: number;
+  painterlySplats: boolean;
+  splatCount: number;
+  splatSize: number;
+}
 
 export type CreatorRandomStyle =
   | 'wild'
@@ -147,6 +204,8 @@ export interface CreatorFormItem extends CreatorItemBase {
   color: [number, number, number];
   glow: number;
   audioDrive: CreatorAudioDrive;
+  /** Grow Astra's GPU Strand Hair / Fur directly off this form. */
+  furCoat?: boolean;
 }
 
 export interface CreatorSdfItem extends CreatorItemBase {
@@ -160,6 +219,7 @@ export interface CreatorSdfItem extends CreatorItemBase {
   material: CreatorMaterialPreset;
   color: [number, number, number];
   glow: number;
+  furCoat?: boolean;
 }
 
 export interface CreatorParticlesItem extends CreatorItemBase {
@@ -174,6 +234,8 @@ export interface CreatorParticlesItem extends CreatorItemBase {
   emitterShape?: 'knot' | 'ball' | 'ring' | 'gyroid' | 'cloud' | 'shell' | 'funnel';
   forceMode?: 'flow' | 'swirl' | 'flock' | 'fluid' | 'gravity' | 'atoms';
   renderMode?: 'grains' | 'spheres' | 'wires' | 'connectors' | 'puffs';
+  /** Apply Hair filaments, Woven Fabric sheen, Mirror, or Glass directly to the particle cloud. */
+  particleCoat?: 'standard' | 'hair' | 'fabric' | 'mirror' | 'glass';
 }
 
 export interface CreatorGooItem extends CreatorItemBase {
@@ -220,6 +282,10 @@ export interface CreatorSurfaceItem extends CreatorItemBase {
   metallic: number;
   roughness: number;
   glow: number;
+  /** Apply any Fabric (velvet/silk/wool/felt/denim/cotton/linen) or Marschner Hair directly to spheres/plinths/floors. */
+  material?: CreatorMaterialPreset | 'custom';
+  /** Grow Astra's GPU Strand Hair / Fur directly off this sphere/surface. */
+  furCoat?: boolean;
 }
 
 export interface CreatorMediaItem extends CreatorItemBase {
@@ -232,6 +298,23 @@ export interface CreatorMediaItem extends CreatorItemBase {
   scatterLayout: 'sphere' | 'ring' | 'spiral' | 'wave';
 }
 
+export interface CreatorWorldItem extends CreatorItemBase {
+  kind: 'world';
+  worldKind: CreatorWorldKind;
+  /** Shared world tuning knobs (Ink worlds: travel/weather/contrast/bleed/disc/beams; Mercurial: speed/turbulence/coating; V3: material/furCoat). */
+  travel: number;
+  weather: number;
+  contrast: number;
+  bleed: number;
+  disc: number;
+  beams: number;
+  inkColor: [number, number, number];
+  paperColor: [number, number, number];
+  accentColor: [number, number, number];
+  material: CreatorMaterialPreset;
+  furCoat?: boolean;
+}
+
 export type CreatorItem =
   | CreatorLensItem
   | CreatorFormItem
@@ -241,7 +324,8 @@ export type CreatorItem =
   | CreatorClothItem
   | CreatorLiquidItem
   | CreatorSurfaceItem
-  | CreatorMediaItem;
+  | CreatorMediaItem
+  | CreatorWorldItem;
 
 export interface CreatorCamera {
   orbit: number;
@@ -296,9 +380,11 @@ export interface CreatorScene {
   optics: CreatorOptics;
   artMedium: CreatorArtMedium;
   artMediumStrength: number;
+  artConfig?: CreatorArtConfig;
   furEnabled: boolean;
   furLength: number;
   furSway: number;
+  furConfig?: CreatorFurConfig;
   /** Published checkboxes for global scene/camera/optics params. */
   publishedGlobal?: Record<string, boolean>;
 }
@@ -326,22 +412,48 @@ export const CREATOR_FORM_OPTIONS: ReadonlyArray<{ value: CreatorFormType; label
   { value: 'phaseCells', label: 'Phase Cells', category: 'Procedural' },
 ];
 
-export const CREATOR_MATERIAL_OPTIONS: ReadonlyArray<{ value: CreatorMaterialPreset; label: string }> = [
-  { value: 'chrome', label: 'Mirror Chrome' },
-  { value: 'gold', label: 'Brushed Gold' },
-  { value: 'porcelain', label: 'Porcelain' },
-  { value: 'obsidian', label: 'Obsidian' },
-  { value: 'oilslick', label: 'Iridescent Oil' },
-  { value: 'pearl', label: 'Opal Pearl' },
-  { value: 'copper', label: 'Hammered Copper' },
-  { value: 'velvet', label: 'Velvet Fabric' },
-  { value: 'silk', label: 'Woven Silk' },
-  { value: 'diffraction', label: 'Rainbow Grating' },
-  { value: 'glitter', label: 'Micro-Flake Glitter' },
-  { value: 'kintsugi', label: 'Kintsugi Gold Seams' },
-  { value: 'patina', label: 'Verdigris Patina' },
-  { value: 'frostCrystal', label: 'Frost Crystal' },
-  { value: 'neon', label: 'Emissive Neon' },
+export const CREATOR_MATERIAL_OPTIONS: ReadonlyArray<{ value: CreatorMaterialPreset; label: string; group: 'Fabric' | 'Hair' | 'Metal' | 'Exotic' }> = [
+  { value: 'velvet', label: 'Fabric · Velvet', group: 'Fabric' },
+  { value: 'silk', label: 'Fabric · Silk', group: 'Fabric' },
+  { value: 'satin', label: 'Fabric · Satin', group: 'Fabric' },
+  { value: 'wool', label: 'Fabric · Wool', group: 'Fabric' },
+  { value: 'felt', label: 'Fabric · Felt', group: 'Fabric' },
+  { value: 'denim', label: 'Fabric · Denim Twill', group: 'Fabric' },
+  { value: 'cotton', label: 'Fabric · Cotton', group: 'Fabric' },
+  { value: 'linen', label: 'Fabric · Linen', group: 'Fabric' },
+  { value: 'marschnerHair', label: 'Hair · Marschner Fiber', group: 'Hair' },
+  { value: 'chrome', label: 'Metal · Mirror Chrome', group: 'Metal' },
+  { value: 'gold', label: 'Metal · Brushed Gold', group: 'Metal' },
+  { value: 'copper', label: 'Metal · Hammered Copper', group: 'Metal' },
+  { value: 'obsidian', label: 'Metal · Obsidian', group: 'Metal' },
+  { value: 'porcelain', label: 'Exotic · Porcelain', group: 'Exotic' },
+  { value: 'oilslick', label: 'Exotic · Iridescent Oil', group: 'Exotic' },
+  { value: 'pearl', label: 'Exotic · Opal Pearl', group: 'Exotic' },
+  { value: 'diffraction', label: 'Exotic · Rainbow Grating', group: 'Exotic' },
+  { value: 'glitter', label: 'Exotic · Micro-Flake Glitter', group: 'Exotic' },
+  { value: 'kintsugi', label: 'Exotic · Kintsugi Gold Seams', group: 'Exotic' },
+  { value: 'patina', label: 'Exotic · Verdigris Patina', group: 'Exotic' },
+  { value: 'frostCrystal', label: 'Exotic · Frost Crystal', group: 'Exotic' },
+  { value: 'neon', label: 'Exotic · Emissive Neon', group: 'Exotic' },
+];
+
+export const CREATOR_WORLD_OPTIONS: ReadonlyArray<{ value: CreatorWorldKind; label: string; group: 'Ink Worlds' | 'Passage Worlds' | 'Visual v3 Flagships' }> = [
+  { value: 'ink:forge-signal-pass', label: 'Signal Pass (Mountain & Train)', group: 'Ink Worlds' },
+  { value: 'ink:forge-black-rain', label: 'Black Rain (Ink Rooftops)', group: 'Ink Worlds' },
+  { value: 'ink:forge-last-market', label: 'Last Market (Cyber Alley)', group: 'Ink Worlds' },
+  { value: 'ink:forge-umbra-basin', label: 'Umbra Basin (Ink Canyon)', group: 'Ink Worlds' },
+  { value: 'ink:forge-null-summit', label: 'Null Summit (Wire Mountains)', group: 'Ink Worlds' },
+  { value: 'ink:forge-vesper-divide', label: 'Vesper Divide (Shrine Gorge)', group: 'Ink Worlds' },
+  { value: 'ink:forge-stone-choir', label: 'Stone Choir (Monoliths)', group: 'Ink Worlds' },
+  { value: 'ink:forge-heliograph', label: 'Heliograph (Solar Array)', group: 'Ink Worlds' },
+  { value: 'ink:forge-hanging-sea', label: 'Hanging Sea (Suspended Ocean)', group: 'Ink Worlds' },
+  { value: 'ink:forge-second-skin', label: 'Second Skin (Paper Figure)', group: 'Ink Worlds' },
+  { value: 'mercurial:ocean', label: 'Mercurial Ocean Passage', group: 'Passage Worlds' },
+  { value: 'mercurial:space', label: 'Mercurial Deep Space', group: 'Passage Worlds' },
+  { value: 'v3:v3-soft-signal', label: 'Soft Signal (GPU Strand Hair)', group: 'Visual v3 Flagships' },
+  { value: 'v3:v3-glasswing', label: 'Glasswing (Diffraction Moth)', group: 'Visual v3 Flagships' },
+  { value: 'v3:v3-red-crossing', label: 'Red Crossing (Indigo Ink Waves)', group: 'Visual v3 Flagships' },
+  { value: 'v3:v3-sun-eater', label: 'Sun Eater (Solar Eclipse)', group: 'Visual v3 Flagships' },
 ];
 
 export const CREATOR_MOTION_OPTIONS: ReadonlyArray<{ value: CreatorMotionType; label: string }> = [
@@ -376,8 +488,9 @@ export const CREATOR_RANDOM_STYLES: ReadonlyArray<{ id: CreatorRandomStyle; labe
 
 export const CREATOR_ART_MEDIUMS: ReadonlyArray<{ value: CreatorArtMedium; label: string }> = [
   { value: 'none', label: 'Photoreal (Off)' },
-  { value: 'oil', label: 'Oil Impasto' },
-  { value: 'ink', label: 'Hand-Drawn Ink' },
+  { value: 'signal-ink', label: 'Signal Pass Ink Print' },
+  { value: 'ink', label: 'Hand-Drawn Ink & Hatch' },
+  { value: 'oil', label: 'Oil Impasto (Kuwahara)' },
   { value: 'watercolor', label: 'Watercolor Wash' },
   { value: 'cel', label: 'Cel & Halftone' },
   { value: 'risograph', label: 'Risograph Print' },
@@ -386,6 +499,110 @@ export const CREATOR_ART_MEDIUMS: ReadonlyArray<{ value: CreatorArtMedium; label
   { value: 'claymation', label: 'Claymation' },
   { value: 'cyanotype', label: 'Cyanotype' },
 ];
+
+export function defaultFurConfig(): CreatorFurConfig {
+  return {
+    mode: 'strands',
+    plume: true,
+    length: 0.42,
+    density: 150,
+    thickness: 0.48,
+    taper: 1.35,
+    clump: 0.58,
+    stiffness: 0.36,
+    gravity: 0.28,
+    curl: 0.38,
+    windStrength: 0.58,
+    windFreq: 1.85,
+    rootColor: [24, 16, 36],
+    tipColor: [244, 198, 168],
+    roughness: 0.38,
+    shift: 0.05,
+  };
+}
+
+export function defaultArtConfig(): CreatorArtConfig {
+  return {
+    strokeScale: 1.1,
+    relief: 0.85,
+    inkWeight: 0.9,
+    paperGrain: 0.38,
+    boilFps: 12,
+    pigment: 1.0,
+    painterlySplats: false,
+    splatCount: 48000,
+    splatSize: 0.055,
+  };
+}
+
+export function createWorldItem(
+  worldKind: CreatorWorldKind = 'ink:forge-signal-pass',
+  overrides: Partial<CreatorWorldItem> = {},
+): CreatorWorldItem {
+  const opt = CREATOR_WORLD_OPTIONS.find((w) => w.value === worldKind);
+  return {
+    id: nextId('world'),
+    kind: 'world',
+    label: opt?.label.split(' (')[0] ?? 'World',
+    enabled: true,
+    locked: false,
+    position: [0, 0, 0],
+    turn: 0,
+    pitch: 0,
+    roll: 0,
+    scale: 1,
+    published: {},
+    worldKind,
+    travel: 0.66,
+    weather: 0.32,
+    contrast: 1.08,
+    bleed: 0.08,
+    disc: 0.72,
+    beams: 0.85,
+    inkColor: [3, 9, 14],
+    paperColor: [227, 235, 233],
+    accentColor: [251, 47, 15],
+    material: worldKind === 'v3:v3-soft-signal' ? 'silk' : 'velvet',
+    furCoat: worldKind === 'v3:v3-soft-signal',
+    ...overrides,
+  };
+}
+
+/** Count how many non-default FX passes are currently active on the CreatorScene. */
+export function countActiveFx(scene: CreatorScene): number {
+  let n = 0;
+  if (scene.optics.postFx && scene.optics.postFx !== 'none') n++;
+  if (scene.artMedium && scene.artMedium !== 'none') n++;
+  if (scene.artConfig?.painterlySplats) n++;
+  if (scene.furEnabled || scene.items.some((i) => i.enabled && 'furCoat' in i && i.furCoat)) n++;
+  if (scene.optics.mirrorFloor !== 'off' || scene.optics.mirrorCeiling) n++;
+  if (scene.optics.caustics !== 'off') n++;
+  if (scene.optics.haze > 0.002) n++;
+  if (scene.optics.halation > 0.02 || scene.optics.starburst > 0.02) n++;
+  return n;
+}
+
+/** Strip every optional post/stylization FX back to a clean photoreal baseline (kills Kaleidoscope, Feedback, etc.). */
+export function clearAllFx(scene: CreatorScene): CreatorScene {
+  return {
+    ...scene,
+    artMedium: 'none',
+    artConfig: { ...defaultArtConfig(), ...(scene.artConfig ?? {}), painterlySplats: false },
+    furEnabled: false,
+    items: scene.items.map((it) => ('furCoat' in it ? ({ ...it, furCoat: false } as CreatorItem) : it)),
+    optics: {
+      ...scene.optics,
+      postFx: 'none',
+      mirrorFloor: 'off',
+      mirrorCeiling: false,
+      caustics: 'off',
+      haze: 0,
+      halation: 0,
+      starburst: 0,
+      streak: 0,
+    },
+  };
+}
 
 let uid = 1;
 const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${(uid++).toString(36)}`;
@@ -742,9 +959,11 @@ export function createStarterCreatorScene(): CreatorScene {
     },
     artMedium: 'none',
     artMediumStrength: 0.85,
+    artConfig: defaultArtConfig(),
     furEnabled: false,
-    furLength: 0.08,
-    furSway: 0.5,
+    furLength: 0.42,
+    furSway: 0.58,
+    furConfig: defaultFurConfig(),
     publishedGlobal: {},
   };
 }
@@ -823,6 +1042,65 @@ export const CREATOR_STARTER_PRESETS: readonly CreatorStarterPreset[] = [
       return { ...s, name: 'Kintsugi Veil', items: [sdf, cloth, lens], lights: pkg.lights, lightingPackage: pkg.id, environment: pkg.environment };
     },
   },
+  {
+    id: 'soft-signal-hair',
+    label: 'Soft Signal · Hair & Velvet',
+    make: () => {
+      const s = createStarterCreatorScene();
+      const hairWorld = createWorldItem('v3:v3-soft-signal', { label: 'Silk Hair Sphere', material: 'silk', furCoat: true });
+      const velvetOrb = createSurfaceItem('sphere', {
+        label: 'Velvet Companion Orb',
+        position: [1.15, 0.95, 0.25],
+        sizeX: 0.34,
+        sizeY: 0.34,
+        sizeZ: 0.34,
+        color: [164, 34, 72],
+        material: 'velvet',
+      });
+      const pkg = lightingPackage('fashion-softbox-studio');
+      return {
+        ...s,
+        name: 'Soft Signal Studio',
+        items: [hairWorld, velvetOrb],
+        lights: pkg.lights,
+        lightingPackage: pkg.id,
+        environment: pkg.environment,
+        furEnabled: true,
+        furConfig: {
+          ...defaultFurConfig(),
+          mode: 'strands',
+          plume: true,
+          length: 0.58,
+          density: 168,
+          thickness: 0.48,
+          windStrength: 0.66,
+          rootColor: [24, 12, 48],
+          tipColor: [255, 197, 172],
+        },
+      };
+    },
+  },
+  {
+    id: 'signal-ink-sculpture',
+    label: 'Signal Ink · 3D Drawing',
+    make: () => {
+      const s = createStarterCreatorScene();
+      const monoliths = createFormItem('monolithArray', { label: 'Ink Monoliths', count: 28, material: 'porcelain', color: [235, 238, 240], motion: 'standingWave', motionAmount: 0.08 });
+      const knot = createFormItem('torusKnot', { label: 'Vermilion Knot', count: 32, material: 'neon', color: [255, 62, 24], glow: 2.8, motion: 'twist', motionAmount: 0.14 });
+      const pkg = lightingPackage('caravaggio-chiaroscuro');
+      return {
+        ...s,
+        name: 'Signal Ink Study',
+        items: [monoliths, knot],
+        lights: pkg.lights,
+        lightingPackage: pkg.id,
+        environment: pkg.environment,
+        artMedium: 'signal-ink',
+        artMediumStrength: 0.95,
+        artConfig: { ...defaultArtConfig(), strokeScale: 1.05, relief: 0.95, inkWeight: 1.15, paperGrain: 0.42, boilFps: 12 },
+      };
+    },
+  },
 ];
 
 // ── Graph Compiler: CreatorScene -> real ApparitionGraph ─────────────────
@@ -874,15 +1152,48 @@ export function countPublishedControls(scene: CreatorScene): number {
   return total;
 }
 
+const FABRIC_PRESETS = new Set<CreatorMaterialPreset>(['velvet', 'silk', 'satin', 'wool', 'felt', 'denim', 'cotton', 'linen']);
+
+function surfaceFinishForPreset(preset: CreatorMaterialPreset | 'custom' | undefined): string {
+  if (!preset || preset === 'custom') return 'polished';
+  if (FABRIC_PRESETS.has(preset)) return `cloth-${preset}`;
+  if (preset === 'marschnerHair') return 'marschner-hair';
+  const m: Partial<Record<CreatorMaterialPreset, string>> = {
+    gold: 'brushed',
+    porcelain: 'porcelain',
+    oilslick: 'iridescent',
+    pearl: 'opal',
+    copper: 'hammered',
+  };
+  return m[preset] ?? 'polished';
+}
+
 function addMaterialNode(g: ApparitionGraph, preset: CreatorMaterialPreset, color: [number, number, number], glow: number): GraphNode {
-  if (preset === 'velvet' || preset === 'silk') {
+  if (FABRIC_PRESETS.has(preset)) {
+    const pattern =
+      preset === 'silk' || preset === 'satin' ? 'satin'
+        : preset === 'denim' ? 'denim'
+        : preset === 'felt' ? 'felt'
+        : 'fabric';
     return addNode(g, 'clothMaterial', {
-      fabric: preset === 'silk' ? 'silk' : 'velvet',
-      weave: preset === 'silk' ? 'satin' : 'plain',
+      fabric: preset,
+      pattern,
       albedo: color,
-      sheen: 0.9,
-      sheenSoftness: preset === 'silk' ? 0.22 : 0.4,
-      fuzz: preset === 'silk' ? 0.18 : 0.72,
+      sheen: preset === 'velvet' || preset === 'silk' || preset === 'satin' ? 1.15 : 0.85,
+      softness: preset === 'silk' || preset === 'satin' ? 0.55 : 1.05,
+      fuzz: preset === 'wool' || preset === 'felt' ? 1.35 : preset === 'velvet' ? 1.0 : 0.45,
+      through: preset === 'silk' || preset === 'linen' ? 1.15 : 0.65,
+      glow,
+    });
+  }
+  if (preset === 'marschnerHair') {
+    return addNode(g, 'pbrMetal', {
+      albedo: color,
+      metallic: 0.08,
+      roughness: 0.34,
+      clearcoat: 0.15,
+      finish: 'marschner-hair',
+      finishAmount: 0.92,
       glow,
     });
   }
@@ -961,6 +1272,44 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
   };
   const out = addNode(g, 'output');
   const activeItems = scene.items.filter((it) => it.enabled);
+
+  // Full-frame Ink Drawing Worlds (`ink:*`, e.g. Signal Pass mountain + train, Black Rain, Last Market)
+  // occupy the entire frame in Ghost Forge, so the compiler only accepts `ink` (+ optional 2D `picture` FX).
+  const inkWorld = activeItems.find((it): it is CreatorWorldItem => it.kind === 'world' && it.worldKind.startsWith('ink:'));
+  if (inkWorld) {
+    const sceneId = inkWorld.worldKind.slice(4);
+    const plate = addNode(g, 'inkPlate', { sceneId });
+    const cam = addNode(g, 'inkCamera', { travel: inkWorld.travel });
+    const prt = addNode(g, 'inkPrint', {
+      ink: inkWorld.inkColor,
+      paper: inkWorld.paperColor,
+      accent: inkWorld.accentColor,
+      contrast: inkWorld.contrast,
+      bleed: inkWorld.bleed,
+    });
+    const wth = addNode(g, 'inkWeather', { weather: inkWorld.weather });
+    const sky = addNode(g, 'inkSky', { disc: inkWorld.disc, beams: inkWorld.beams });
+    connect(g, { from: { node: cam.id, port: 'out' }, to: { node: plate.id, port: 'inkCamera' } });
+    connect(g, { from: { node: prt.id, port: 'out' }, to: { node: plate.id, port: 'inkPrint' } });
+    connect(g, { from: { node: wth.id, port: 'out' }, to: { node: plate.id, port: 'inkWeather' } });
+    connect(g, { from: { node: sky.id, port: 'out' }, to: { node: plate.id, port: 'inkSky' } });
+    connect(g, { from: { node: plate.id, port: 'out' }, to: { node: out.id, port: 'ink' } });
+    if (scene.optics.postFx && scene.optics.postFx !== 'none') {
+      const fx =
+        scene.optics.postFx === 'feedback'
+          ? addNode(g, 'feedback', { decay: 0.91, zoom: 0.14, turn: 0.08, drift: 0.2, hue: 0.06, mix: scene.optics.postFxMix ?? 0.65 })
+          : addNode(g, 'warp', {
+              mode: scene.optics.postFx === 'kaleido' ? '1' : scene.optics.postFx === 'prism-warp' ? '2' : '0',
+              amount: 0.45,
+              scale: 1.2,
+              speed: 0.45,
+              segments: 6,
+              mix: scene.optics.postFxMix ?? 0.65,
+            });
+      connect(g, { from: { node: fx.id, port: 'out' }, to: { node: out.id, port: 'picture' } });
+    }
+    return layoutGraph(g);
+  }
 
   // Shared audio bands node if any form uses audio reactivity
   let bandsNode: GraphNode | null = null;
@@ -1231,17 +1580,40 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
         connect(g, { from: { node: att.id, port: 'out' }, to: { node: hub.id, port: 'forces' } });
       }
 
-      // Render mode
+      // Render mode & Hair/Fabric/Mirror/Glass particle coat
+      const coat = ptItem.particleCoat ?? 'standard';
       const rType =
-        ptItem.renderMode === 'spheres' ? 'pSpheres'
+        coat === 'hair' ? 'pWires'
+          : coat === 'fabric' || coat === 'mirror' || coat === 'glass' ? 'pSpheres'
+          : ptItem.renderMode === 'spheres' ? 'pSpheres'
           : ptItem.renderMode === 'wires' ? 'pWires'
           : ptItem.renderMode === 'connectors' ? 'pConnectors'
           : ptItem.renderMode === 'puffs' ? 'pPuffs'
           : 'pGrains';
       const rNode = addNode(g, rType);
       connect(g, { from: { node: rNode.id, port: 'out' }, to: { node: hub.id, port: 'render' } });
-      const pal = addNode(g, 'pPalette', { colorA: ptItem.color, colorB: [255, 255, 255] });
-      connect(g, { from: { node: pal.id, port: 'out' }, to: { node: hub.id, port: 'finish' } });
+      if (coat === 'mirror') {
+        const fin = addNode(g, 'pMirror', { tint: ptItem.color, roughness: 0.03 });
+        connect(g, { from: { node: fin.id, port: 'out' }, to: { node: hub.id, port: 'finish' } });
+      } else if (coat === 'glass') {
+        const fin = addNode(g, 'pGlass', { tint: ptItem.color, ior: 1.52, absorption: 0.45, roughness: 0.02 });
+        connect(g, { from: { node: fin.id, port: 'out' }, to: { node: hub.id, port: 'finish' } });
+      } else if (coat === 'fabric') {
+        const coatNode = addNode(g, 'pCoat', { metal: 0.02, roughness: 0.86, coat: 0.15, glow: 0.12 });
+        const lit = addNode(g, 'pMatter', { albedo: 1.15, sky: 0.35, rim: 1.35, grain: 0.55 });
+        const pal = addNode(g, 'pPalette', { mode: 'marble', a: ptItem.color, b: [36, 26, 48], c: [242, 232, 220] });
+        connect(g, { from: { node: coatNode.id, port: 'out' }, to: { node: hub.id, port: 'finish' } });
+        connect(g, { from: { node: lit.id, port: 'out' }, to: { node: hub.id, port: 'finish' } });
+        connect(g, { from: { node: pal.id, port: 'out' }, to: { node: hub.id, port: 'finish' } });
+      } else if (coat === 'hair') {
+        const lit = addNode(g, 'pMatter', { albedo: 1.05, sky: 0.32, rim: 1.75, grain: 0.42 });
+        const pal = addNode(g, 'pPalette', { mode: 'gradient', a: ptItem.color, b: [255, 226, 198], c: [42, 24, 38] });
+        connect(g, { from: { node: lit.id, port: 'out' }, to: { node: hub.id, port: 'finish' } });
+        connect(g, { from: { node: pal.id, port: 'out' }, to: { node: hub.id, port: 'finish' } });
+      } else {
+        const pal = addNode(g, 'pPalette', { mode: 'gradient', a: ptItem.color, b: [255, 255, 255], c: [38, 52, 88] });
+        connect(g, { from: { node: pal.id, port: 'out' }, to: { node: hub.id, port: 'finish' } });
+      }
       connect(g, { from: { node: hub.id, port: 'out' }, to: { node: out.id, port: 'field' } });
     } else {
       const pNode = addNode(g, 'particleSwarm', {
@@ -1327,9 +1699,18 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     connect(g, { from: { node: lNode.id, port: 'out' }, to: { node: out.id, port: 'matter' } });
   }
 
-  // 8. Stage Surfaces (Mirror floor, Plinths, Mirror Orbs — also act as Goo colliders!)
+  // 8. Stage Surfaces (Mirror floor, Plinths, Fabric/Hair/Mirror Orbs — also act as Goo colliders!)
   const surfaces = activeItems.filter((it): it is CreatorSurfaceItem => it.kind === 'surface').slice(0, 6);
   for (const surf of surfaces) {
+    if (surf.furCoat && surf.shape === 'sphere') {
+      // Promote a hairy sphere to a smooth indexed scalp mesh so Astra's GPU Strand Hair grows right off it!
+      const scalp = addNode(g, 'v3-soft-signal', { part: 'Coat', size: Math.max(0.45, Math.min(1.8, surf.sizeX * surf.scale * 2.0)) });
+      const mat = addMaterialNode(g, surf.material && surf.material !== 'custom' ? surf.material : 'velvet', surf.color, surf.glow);
+      wireMeshAndMaterial(scalp, mat);
+      continue;
+    }
+    const finish = surfaceFinishForPreset(surf.material);
+    const isFabric = surf.material && surf.material !== 'custom' && FABRIC_PRESETS.has(surf.material);
     const sNode = addNode(g, 'stageSurface', {
       shape: surf.shape,
       x: surf.position[0],
@@ -1340,11 +1721,38 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       scaleZ: surf.sizeZ * surf.scale,
       spin: surf.spin,
       albedo: surf.color,
-      metallic: surf.metallic,
-      roughness: surf.roughness,
+      metallic: isFabric ? 0.02 : surf.metallic,
+      roughness: isFabric ? 0.85 : surf.roughness,
       glow: surf.glow,
+      finish,
+      finishAmount: finish !== 'polished' ? 0.85 : 0.6,
     });
     connect(g, { from: { node: sNode.id, port: 'out' }, to: { node: out.id, port: 'surfaces' } });
+  }
+
+  // 8b. Passage Worlds & Astra Visual v3 Flagship Generators (Mercurial Ocean/Space, Soft Signal Hair, Glasswing, Red Crossing, Sun Eater)
+  const worlds = activeItems.filter((it): it is CreatorWorldItem => it.kind === 'world' && !it.worldKind.startsWith('ink:')).slice(0, 2);
+  for (const w of worlds) {
+    if (w.worldKind.startsWith('mercurial:')) {
+      const isSpace = w.worldKind === 'mercurial:space';
+      const wNode = addNode(g, 'world', { space: isSpace ? '1' : '0', travelSpeed: Math.max(0.2, Math.abs(w.travel) * 2.5) });
+      const merc = addNode(g, 'mercury');
+      const cr = addNode(g, 'creatures');
+      const rel = addNode(g, 'relics');
+      const coat = addNode(g, 'coating', { finish: surfaceFinishForPreset(w.material), finishAmount: 0.82 });
+      connect(g, { from: { node: merc.id, port: 'out' }, to: { node: wNode.id, port: 'mercury' } });
+      connect(g, { from: { node: cr.id, port: 'out' }, to: { node: wNode.id, port: 'creatures' } });
+      connect(g, { from: { node: rel.id, port: 'out' }, to: { node: wNode.id, port: 'relics' } });
+      connect(g, { from: { node: coat.id, port: 'out' }, to: { node: wNode.id, port: 'coating' } });
+      connect(g, { from: { node: wNode.id, port: 'out' }, to: { node: out.id, port: 'pelagic' } });
+    } else if (w.worldKind.startsWith('v3:')) {
+      const nodeType = w.worldKind.slice(3);
+      if (NODE_BY_TYPE.has(nodeType)) {
+        const inst = addNode(g, nodeType, { size: Math.max(0.45, Math.min(1.8, w.scale)) });
+        const mat = addMaterialNode(g, w.material, w.accentColor, 0.25);
+        wireMeshAndMaterial(inst, mat);
+      }
+    }
   }
 
   // 9. 3D Models, Gaussian Splats, SVGs, or 3D Text
@@ -1392,6 +1800,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     cloths.length === 0 &&
     !liqItem &&
     surfaces.length === 0 &&
+    worlds.length === 0 &&
     medias.length === 0
   ) {
     const fallback = addNode(g, 'crownLens', { style: 'biconvex', radius: 0.52 });
@@ -1487,13 +1896,51 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     const haze = addNode(g, 'smoke', { haze: scene.optics.haze });
     connect(g, { from: { node: haze.id, port: 'out' }, to: { node: out.id, port: 'smoke' } });
   }
-  if (scene.artMedium !== 'none') {
-    const art = addNode(g, 'artMedium', { mode: scene.artMedium, amount: scene.artMediumStrength });
-    applyPublishedPins(art, 'Art Medium', scene.publishedGlobal, { artMediumStrength: 'amount' });
+  if (scene.artMedium !== 'none' || scene.artConfig?.painterlySplats) {
+    const ac = { ...defaultArtConfig(), ...(scene.artConfig ?? {}) };
+    const art = addNode(g, 'artMedium', {
+      mode: scene.artMedium,
+      amount: scene.artMediumStrength,
+      strokeSize: ac.strokeScale,
+      impasto: ac.relief,
+      edgeInk: ac.inkWeight,
+      paperGrain: ac.paperGrain,
+      boilFps: ac.boilFps,
+      pigmentMix: ac.pigment,
+      painterlySplats: ac.painterlySplats,
+      splatCount: ac.splatCount,
+      splatSize: ac.splatSize,
+    });
+    applyPublishedPins(art, 'Art Medium', scene.publishedGlobal, { artMediumStrength: 'amount', artInkWeight: 'edgeInk' });
     connect(g, { from: { node: art.id, port: 'out' }, to: { node: out.id, port: 'artMedium' } });
   }
-  if (scene.furEnabled) {
-    const fur = addNode(g, 'hairFur', { length: scene.furLength, sway: scene.furSway });
+  const anyItemFur = activeItems.some((it) => 'furCoat' in it && it.furCoat);
+  if (scene.furEnabled || anyItemFur) {
+    const fc = { ...defaultFurConfig(), ...(scene.furConfig ?? {}) };
+    const fur = addNode(g, 'hairFur', {
+      enabled: true,
+      mode: fc.mode,
+      plume: fc.plume,
+      length: fc.length || scene.furLength || 0.42,
+      density: fc.density,
+      thickness: fc.thickness,
+      taper: fc.taper,
+      clump: fc.clump,
+      stiffness: fc.stiffness,
+      gravity: fc.gravity,
+      curl: fc.curl,
+      windStrength: fc.windStrength ?? scene.furSway ?? 0.55,
+      windFreq: fc.windFreq,
+      rootColor: fc.rootColor,
+      tipColor: fc.tipColor,
+      roughness: fc.roughness,
+      shift: fc.shift,
+    });
+    applyPublishedPins(fur, 'Hair / Fur', scene.publishedGlobal, {
+      furLength: 'length',
+      furWind: 'windStrength',
+      furCurl: 'curl',
+    });
     connect(g, { from: { node: fur.id, port: 'out' }, to: { node: out.id, port: 'fur' } });
   }
   if (scene.optics.postFx && scene.optics.postFx !== 'none') {
