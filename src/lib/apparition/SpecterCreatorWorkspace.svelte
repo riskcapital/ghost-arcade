@@ -84,6 +84,7 @@
     compileCreatorToGraph,
     countActiveFx,
     countPublishedControls,
+    createBlankCreatorScene,
     createClothItem,
     createFormItem,
     createGooItem,
@@ -500,6 +501,16 @@
     selectedItemId = item.id;
     selectedTarget = 'item';
     inspectorTab = 'item';
+  }
+
+  function newBlankScene() {
+    paintMode = false;
+    liveStrokePts = [];
+    scene = createBlankCreatorScene();
+    selectedItemId = null;
+    selectedTarget = 'camera';
+    inspectorTab = 'item';
+    statusMsg = 'New blank 3D canvas — add any object, model, splat, or press B to paint in 3D';
   }
 
   function addOpticalLens(style: OpticalLensStyle) {
@@ -1372,6 +1383,10 @@
         <option value={pr.id}>{pr.label}</option>
       {/each}
     </select>
+    <button class="act-btn" onclick={newBlankScene} title="Clear everything and start from a blank 3D canvas">
+      <svg class="ga-ic" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M12 11v6M9 14h6"/></svg>
+      New
+    </button>
     <div class="bar-seg" role="group" aria-label="Undo and redo">
       <button disabled={undoStack.length === 0} onclick={undoCreator} title="Undo (Cmd/Ctrl+Z)">
         <svg class="ga-ic" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>

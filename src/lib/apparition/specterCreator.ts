@@ -1519,6 +1519,18 @@ export function createStarterCreatorScene(): CreatorScene {
   };
 }
 
+export function createBlankCreatorScene(): CreatorScene {
+  const s = createStarterCreatorScene();
+  return {
+    ...clearAllFx(s),
+    name: 'Blank Scene',
+    items: [],
+    world: defaultWorldConfig('studio'),
+    skydome: defaultSkydomeConfig('none'),
+    publishedGlobal: {},
+  };
+}
+
 export const CREATOR_STARTER_PRESETS: readonly CreatorStarterPreset[] = [
   { id: 'crown-refract', label: 'Crown Refract', make: createStarterCreatorScene },
   {
@@ -3003,7 +3015,8 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     wireMeshAndMaterial(lpNode, lpMat);
   }
 
-  // Fallback if all items hidden/deleted and no Passage/Ink World is active so the graph always compiles cleanly
+  // Fallback if all items hidden/deleted and no Passage/Ink World is active:
+  // emit an invisible micro-anchor off-camera so the graph compiles cleanly as a truly blank 3D slate!
   if (
     resolvedWorld.mode === 'studio' &&
     lenses.length === 0 &&
@@ -3018,8 +3031,21 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     medias.length === 0 &&
     lightPaints.length === 0
   ) {
-    const fallback = addNode(g, 'crownLens', { style: 'biconvex', radius: 0.52 });
-    connect(g, { from: { node: fallback.id, port: 'out' }, to: { node: out.id, port: 'lenses' } });
+    const blankAnchor = addNode(g, 'stageSurface', {
+      shape: 'sphere',
+      x: 0,
+      y: -50,
+      z: 0,
+      scaleX: 0.001,
+      scaleY: 0.001,
+      scaleZ: 0.001,
+      spin: 0,
+      albedo: [0, 0, 0],
+      metallic: 0,
+      roughness: 1,
+      glow: 0,
+    });
+    connect(g, { from: { node: blankAnchor.id, port: 'out' }, to: { node: out.id, port: 'surfaces' } });
   }
 
   // 10. Lights (Spots & LTC Area Lights)
