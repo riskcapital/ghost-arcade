@@ -47,8 +47,10 @@ fn integrate(@builtin(global_invocation_id) gid:vec3u) {
     let curl=fur.wind.y;
     let wav=angle.x*9.+angle.y*3.+1.5*sin(angle.x*5.-angle.y);
     let tuft=.5+.5*sin(wav);
+    let plume=fur.counts.w!=0u;
     let scale=length(fur.model[0].xyz);
-    let len=scale*fur.shape.x*(.66+.26*tuft+.26*rnd+.17*pow(rnd,11.));
+    let len=scale*fur.shape.x*select(.66+.26*tuft+.26*rnd+.17*pow(rnd,11.),
+        .76+.17*tuft+.14*rnd+.095*pow(rnd,8.),plume);
     let stepLen=len/12.;
     let dt=fur.motion.y;
     let oldRoot=guides[k].points[0].p.xyz;
@@ -74,6 +76,11 @@ fn integrate(@builtin(global_invocation_id) gid:vec3u) {
     var vel:array<vec3f,13>;
     var rest:array<vec3f,13>;
     rest[0]=root;
+    // The outward groom builds a broad whorl across neighbouring triangles.
+    // Modulate the parting with a travelling pulse, then add fine kinks.
+    let swirl=sin(4.*angle.x+2.*angle.y+1.2*sin(3.*angle.y+angle.x));
+    let comb=t*(.28+.35*swirl)+sideways*(.31*sin(wav)+.23*swirl);
+    let fluff=fur.wind.y*(.35+.65*rnd);
     // Build the rest curve in the moving scalp frame. Wind travels from
     // root to tip. Its periodic version is also the seek/loop solution.
     for(var i=1u;i<=12u;i++){
@@ -85,6 +92,13 @@ fn integrate(@builtin(global_invocation_id) gid:vec3u) {
         let wave=curl*sin(6.5*s+wav+.38*whorl);
         let fall=s*(gravity+air);
         var d=n*(.88-.96*s+.39*wave)+brush*(.5+1.06*s)+crossBrush*(.48*wave+.37*s*sin(wav)) + fall;
+        if plume {
+            let bend=s*(.48+.52*s);
+            let turbulence=t*sin(s*9.+wav)+sideways*cos(s*11.+wav);
+            let gustDir=wind+.68*whorl*t+.45*sin(q-2.*s)*sideways;
+            let drift=gravity+fur.wind.z*gustDir;
+            d=n+comb*(.4+s)+fluff*turbulence+.86*bend*(drift-n*dot(n,drift));
+        }
         d+=n*max(-.16-dot(n,d),0.);
         rest[i]=rest[i-1u]+unitOr(d,n)*stepLen;
     }
@@ -94,7 +108,32 @@ fn integrate(@builtin(global_invocation_id) gid:vec3u) {
         vel[i]=select(old.velocity.xyz,vec3f(0.),reset);
         guides[k].points[i].prev=select(old.p,vec4f(p[i],0.),(reset && !cycle) || dt<0.);
     }
-    if !reset {
+    if plume && !reset {
+        // Integrate the link directions. Feeding positional constraint
+        // corrections back as velocity amplified tiny errors down the chain.
+        // Only transverse momentum survives, and arc length is exact by construction.
+        let drag=(oldRoot-root)/max(.001,tick);
+        let flow=drag*min(1.,1./max(.001,length(drag)));
+        for(var sub=0u;sub<substeps;sub++){
+            var parent=p[0];
+            p[0]=mix(oldRoot,root,f32(sub+1u)/f32(substeps));
+            var prevDir=n;
+            for(var i=1u;i<=12u;i++){
+                let s=f32(i)/12.;
+                let dir=unitOr(p[i]-parent,n);
+                parent=p[i];
+                let omega=(11.+stiffness*23.)*(1.32-.62*s);
+                let restDir=(rest[i]-rest[i-1u])/stepLen;
+                let targetDir=unitOr(mix(restDir,prevDir,.24)+flow*(.47*s),n);
+                let dv=(targetDir-dir)*(h*omega*omega);
+                let velocity=vel[i]*exp(-h*omega*1.42)+dv;
+                let next=unitOr(dir+h*(velocity-dir*dot(dir,velocity)),n);
+                prevDir=unitOr(next+n*max(0.,.055-dot(next,n)),n);
+                p[i]=p[i-1u]+prevDir*stepLen;
+                vel[i]=velocity-prevDir*dot(velocity,prevDir);
+            }
+        }
+    } else if !reset {
         // Semi-implicit damped bending springs, then project each link to
         // fixed length from the pinned root. Transport the root between steps.
         for(var sub=0u;sub<substeps;sub++){
@@ -118,7 +157,7 @@ fn integrate(@builtin(global_invocation_id) gid:vec3u) {
             }
         }
     }
-    let spread=clamp(length(e)*.43,.006,.043);
+    let spread=select(clamp(length(e)*.43,.006,.043),.026*scale,plume);
     guides[k].oldComb=select(guides[k].comb,vec4f(t,spread),reset);
     guides[k].comb=vec4f(t,spread);
     guides[k].normal=vec4f(n,rnd);

@@ -10,7 +10,11 @@ struct Fiber {
     @location(5) velocity:vec2f,
 };
 @vertex fn strand_vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) child:u32)->Fiber{
-    let k=child/fur.counts.z;
+    // The 128 x 32 spherical panel stores one longitude at a time.
+    // Blend latitude rings back to front to layer the fine translucent ends.
+    let order=child/fur.counts.z;
+    let rings=fur.counts.w!=0u && fur.counts.x==8192u && fur.counts.y==8192u;
+    let k=select(order,(order%128u)*64u+order/128u,rings);
     let i=vertex/2u;
     let s=f32(i)/12.;
     let side=select(-1.,1.,vertex%2u!=0u);
@@ -25,12 +29,19 @@ struct Fiber {
     let ang=phi+s*(.82+frizz*1.5)*fur.wind.y;
     let r=brush.w*sqrt(seed)*(1.-fur.shape.w*s+.23*s*sin(phi+7.*s));
     let fan=vec2f(cos(ang),sin(ang))*r+vec2f(frizz,seed-.5)*(.035*s*s);
-    let off=brush.xyz*fan.x+cross(n,brush.xyz)*fan.y;
+    let plume=fur.counts.w!=0u;
+    // Followers fan out over the skin before gathering into tapered locks.
+    let fly=strandRand(key+33u);
+    let kink=vec2f(sin(s*11.+phi),cos(s*10.+phi))*(.002+.005*fly)*fur.wind.y;
+    let stray=vec2f(frizz,seed-.5)*(.053+.18*pow(fly,8.))*s*s;
+    let xy=select(fan,fan*(1.+.46*s)+stray+kink,plume);
+    let off=brush.xyz*xy.x+cross(n,brush.xyz)*xy.y;
     let old=guides[k].oldComb.xyz;
-    let prevOff=old*fan.x+cross(n,old)*fan.y;
+    let prevOff=old*xy.x+cross(n,old)*xy.y;
     let root=guides[k].points[0];
     let node=guides[k].points[i];
-    let ratio=.78+.34*strandRand(key+18u)+.14*pow(seed,10.);
+    let ratio=select(.78+.34*strandRand(key+18u)+.14*pow(seed,10.),
+        .64+.40*strandRand(key+18u)+.23*pow(fly,10.),plume);
     let p=mix(root.p.xyz,node.p.xyz,ratio)+off;
     let prior=mix(root.prev.xyz,node.prev.xyz,ratio)+prevOff;
     let along=guides[k].points[min(12u,i+1u)].p.xyz-guides[k].points[max(1u,i)-1u].p.xyz;
@@ -41,7 +52,7 @@ struct Fiber {
     let before=frame.prev_view_proj*vec4f(prior,1.);
     let pixel=max(.00001,abs(2.*clip.w/(frame.proj[1].y*frame.cam_params.z)));
     let radius=(.0019+.001*seed)*fur.shape.y*(1.-.97*pow(s,fur.shape.z));
-    let aa=max(.69*pixel,radius+.31*pixel);
+    let aa=select(max(.69*pixel,radius+.31*pixel),max(.68*pixel,radius+.24*pixel),plume);
     var o:Fiber;
     o.pos=frame.view_proj*vec4f(p+axis*aa*side,1.);
     o.world=p;
@@ -49,6 +60,10 @@ struct Fiber {
     o.tangent=t;
     let dye=mix(fur.root.rgb,pigment.xyz,.46+.5*s);
     o.color=mix(dye,fur.tip.rgb,.38*s*s*s)*(.63+.72*strandRand(key+124u))*(.68+.52*guides[k].normal.w);
+    if plume {
+        let tint=mix(fur.root.rgb,pigment.xyz,.37+.63*s);
+        o.color=mix(tint,fur.tip.rgb,.08*s*s*s)*(.47+1.04*strandRand(key+124u))*(.33+1.01*pigment.w);
+    }
     o.coverage=vec3f(side,radius/aa,s);
     o.velocity=(clip.xy/max(clip.w,.001)-before.xy/max(before.w,.001))*vec2f(.5,-.5);
     return o;
@@ -66,6 +81,42 @@ struct HairOutput {
     let rough=fur.root.w;
     let ao=.12+.88*smoothstep(.0,.92,s);
     let dye=f.color;
+    if fur.counts.w!=0u {
+        // Cylindrical fibres: a shifted specular band, warm internal scatter
+        // and back transmission around the silhouette. The shadow map stores
+        // the clumps. A small forward-scattered term survives within the pile.
+        let rim=pow(max(0.,1.-abs(dot(n,v))),1.6);
+        let open=smoothstep(.22,.96,s);
+        var col=dye*.16;
+        for(var i=0u;i<min(light_count(),4u);i++){
+            let delta=lights[i].pos.xyz-f.world;
+            let l=normalize(delta);
+            let facing=clamp(dot(n,l)*.91+.49,0.,1.);
+            if facing<=0. { continue; }
+            let direct=spot_radiance(i,f.world,n,1);
+            let diffuse=lights[i].color.rgb/max(.4,dot(delta,delta));
+            let h=unitOr(l+v,t);
+            let cone=dot(t,h)+fur.tip.w;
+            let shine=exp(-cone*cone/(.004+.18*rough*rough));
+            let tr=pow(max(.0,dot(l,-v)),2.);
+            let fiber=length(cross(t,l));
+            let tint=dye*(.095+.06*fiber)+vec3f(.044*shine+.004)+tr*(.08+dye*.16);
+            // Accumulated optical depth drops quickly on the light-facing edge.
+            let scatter=diffuse*(.056+.13*open+.20*rim);
+            col+=(direct*.65+scatter)*facing*tint;
+            col+=diffuse*rim*open*facing*(.016+.073*shine);
+        }
+        if area_lights.count_pad.x>0u {
+            let lamp=area_lights.lights[0];
+            let dl=lamp.center_kind.xyz-f.world;
+            col+=lamp.color_power.rgb*(.06+dye)*(.24+.76*max(0.,dot(n,normalize(dl))))/max(dot(dl,dl),1.);
+        }
+        let coverage=1.-smoothstep(.05,1.,abs(f.coverage.x));
+        // Keep bright flyaways from blooming to full width at the tip.
+        let fade=1.-.58*smoothstep(.73,1.,s);
+        let alpha=clamp((.14+.86*coverage)*f.coverage.y*1.95*fade,0.,1.);
+        return HairOutput(vec4f(col*ao*(.49+1.03*rim+.50*open),alpha),vec4f(n,rough),f.velocity);
+    }
     var lit=dye*(.105+.21*env_diffuse(n));
     for(var i=0u;i<min(light_count(),4u);i++){
         let l=normalize(lights[i].pos.xyz-f.world);

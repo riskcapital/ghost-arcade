@@ -234,6 +234,25 @@ describe('Apparition Visual Engine v3', () => {
     }
   });
 
+  it('resolves the Soft Signal groom on the layer without changing its mesh', () => {
+    const tpl = GRAPH_TEMPLATES.find(t => t.id === 'soft-signal')!;
+    const { bundle } = compileGraph(autoControls(tpl.make()));
+    const raw = bundle!.manifest.stage.fur!;
+    expect(raw.length).toBe('$hairLength');
+    const tuned = apparitionParams(bundle!, {
+      hairLength: 0.72, wind: 0.18, gustSpeed: 2.9, stiffness: 0.9, clumping: 0.12,
+      strandWidth: 0.19, density: 112, gravity: 0.65, curl: 0.77, hairRoughness: 0.27,
+    });
+    expect(tuned.forge.fur).toMatchObject({
+      mode: 'strands', plume: true, length: 0.72, wind: 0.18, windFreq: 2.9,
+      stiffness: 0.9, clump: 0.12, thickness: 0.19, density: 112,
+      gravity: 0.65, curl: 0.77, roughness: 0.27,
+    });
+    expect(apparitionParams(bundle!).forge.fur).toMatchObject({ length: 0.58, wind: 0.66 });
+    expect(bundle!.manifest.meshes).toHaveLength(1);
+    expect(raw.length).toBe('$hairLength');
+  });
+
   it('compiles the v3 showcase instruments and restored Fault Jewel for the native renderer', () => {
     const dumpDir = process.env.DUMP_V3_AUDIT_SCENES;
     if (dumpDir) mkdirSync(dumpDir, { recursive: true });

@@ -89,6 +89,7 @@ impl ShellFurSpec {
         };
         let shells = (num("shells", 4.0, MAX_FUR_SHELLS as f32, d.shells as f32).round() as u32).min(tier_cap);
         let groom = (obj.get("mode").and_then(|v| v.as_str()) == Some("strands")).then(|| super::strand_fur::Groom {
+            plume: obj.get("plume").and_then(|v| v.as_bool()).unwrap_or(false),
             children: ((num("density", 12., 600., d.density) / 14.).round() as u32).clamp(1, tier_cap / 2),
             clump: num("clump", 0., 1., 0.6),
             stiffness: num("stiffness", 0., 1., 0.45),

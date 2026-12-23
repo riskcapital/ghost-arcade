@@ -1,6 +1,6 @@
 struct GroomParams {
     model: mat4x4f,
-    counts: vec4u, // guides, triangles, children, points
+    counts: vec4u, // guides, triangles, children, outward groom
     motion: vec4f, // time, dt, loop period, stiffness
     shape: vec4f,  // length, thickness, taper, clump
     wind: vec4f,   // gravity, curl, wind, frequency

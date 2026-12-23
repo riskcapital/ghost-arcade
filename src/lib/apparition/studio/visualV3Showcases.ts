@@ -415,117 +415,48 @@ const crossing: Instrument = {
   ],
 };
 
-// A closed cable with a rotating trefoil centreline. Transport a local frame
-// around the cable so the ribs and guard hairs follow the same twist.
-const braid = (hair = false) => `
-    let a = ${hair ? 'seed' : 't'}*TAU;
-    let b = 3.*a+spin;
-    let turn = 2.*a-spin;
-    let radial = vec3f(cos(turn),sin(turn),0.);
-    let azimuth = vec3f(-radial.y,radial.x,0.);
-    let depth = vec3f(0.,0.,1.);
-    let knot = .23+.23*shape+.058*sin(clock)+.09*bass;
-    let r = .68+knot*cos(b);
-    let axis = radial*r+depth*(.52*sin(b));
-    let tangent = normalize(2.*azimuth*r-radial*(3.*knot*sin(b))+depth*(1.56*cos(b)));
-    let north = normalize(cross(tangent,depth));
-    let east = cross(north,tangent);
-    let roll = 6.*a+clock+.7*sin(b+clock);
-    let ripple = .5+.5*cos(21.*a-2.*beat);
-    let width = .142+.045*ripple*motion+.069*bass+.055*sin(b-clock);
-`;
+// One continuous scalp. Longitude is the comb axis. Stop just short
+// of the poles so both derivatives exist even on the final ring.
 const soft: Instrument = {
   id: 'soft-signal',
   label: 'Soft Signal',
   description:
-    'A living braid of plush cables turns itself inside out. Combed guard hairs follow the twist and shiver on the high notes.',
-  colors: [
-    [78, 9, 39],
-    [248, 53, 36],
-    [255, 199, 79],
-  ],
-  controls: ['Knot depth', 'Rib travel', 'Guard hairs'],
-  camera: { distance: 5.4, lens: 37, fStop: 4.9, bloom: 0.045, dolly: 0.3 },
-  optics: { halation: 0.16, starburst: 0.06, catsEye: 0.47 },
+    'A breathing sphere of silk. A travelling gust parts the coat, lifting long guard hairs above a dense blue and coral undercoat.',
+  colors: [[34, 42, 255], [255, 10, 76], [255, 149, 32]],
+  controls: ['Fullness', 'Breathing', 'Pigment swirl'],
+  camera: { distance: 5.55, lens: 39, fStop: 18, bloom: 0.026, dolly: 0.06 },
+  optics: { halation: 0.08, starburst: 0, catsEye: 0 },
   fur: {
-    mode: 'strands',
-    layers: 12,
-    length: 0.24,
-    density: 182,
-    thickness: 0.86,
-    taper: 1.5,
-    clump: 0.62,
-    stiffness: 0.42,
-    windStrength: 0.68,
-    windFreq: 2.1,
-    curl: 0.66,
-    gravity: 0.34,
-    roughness: 0.38,
-    shift: 0.08,
-    rootColor: [29, 9, 72],
-    tipColor: [246, 98, 142],
+    mode: 'strands', plume: true, length: 0.58, density: 168, thickness: 0.48,
+    windStrength: 0.66, windFreq: 1.85, curl: 0.43, gravity: 0.28, clump: 0.58, stiffness: 0.34,
+    roughness: 0.41, rootColor: [18, 4, 31], tipColor: [255, 197, 172],
   },
   lights: [
-    ['spotlight', { x: -2.2, y: 3.2, z: 2.45, color: [255, 187, 124], intensity: 740, angle: 1.24 }],
-    ['rimLight', { color: [72, 142, 255], intensity: 1780 }],
-    [
-      'areaLight',
-      {
-        kind: 'tube',
-        x: -1.46,
-        y: 1.4,
-        z: -0.72,
-        roll: 1.57,
-        width: 2.7,
-        radius: 0.14,
-        gel: 'flame-orange',
-        intensity: 15,
-      },
-    ],
+    ['spotlight', { x: -2.3, y: 1.18, z: -0.9, color: [32, 222, 255], intensity: 108, angle: 1.16 }],
+    ['spotlight', { x: 2.38, y: 1.43, z: -0.82, color: [255, 143, 68], intensity: 104, angle: 1.1 }],
+    ['spotlight', { x: 0.1, y: 3.56, z: -0.52, color: [255, 183, 248], intensity: 148, angle: 1.2 }],
+    ['areaLight', { kind: 'rect', x: -0.48, y: 2.8, z: 2.3, width: 2.7, height: 1.34, kelvin: 4800, intensity: 1.2 }],
   ],
   surfaces: [
     {
-      name: 'Cord',
-      count: 6,
-      steps: 192,
-      lanes: 21,
-      material: { hair: 0.91, hairShift: 0.15, roughness: 0.56 },
-      pattern:
-        braid() +
-        `
-    let thick = strip==0u;
-    let phase = roll+id*(TAU/5.);
-    let perch = north*cos(phase)+east*sin(phase);
-    let twist = TAU*v;
-    let offset = select(width,.0,thick);
-    let radius = select(.048+.024*motion,width,thick);
-    s.p = axis+perch*offset+radius*(north*cos(twist)+east*sin(twist));
-    s.p = rotX(s.p,.09+.65*sin(spin));
-    s.p.x *= 1.27;
-    s.glow = select(mix(hot,trim,ripple),cold,thick); `,
-    },
-    {
-      name: 'Guard hairs',
-      count: 1850,
-      steps: 9,
-      lanes: 3,
-      shadow: false,
-      material: { hair: 1, roughness: 0.34 },
-      pattern:
-        `
-    let h = t;
-    {` +
-        braid(true) +
-        `
-    let phase = roll+TAU*hashU(strip+55u);
-    let tuft = pow(hashU(strip+13u),3.);
-    let reach = h*(.06+tuft*(.21*detail+.11*high));
-    let angle = phase+.85*reach+w*.0065*(1.-.92*h);
-    s.p = axis+(north*cos(angle)+east*sin(angle))*(width+.028+reach)+tangent*reach*(.85+.55*sin(beat+3.*a))-vec3f(0.,.06*h*h,0.);
-    s.p = rotX(s.p,.09+.65*sin(spin));
-    s.p.x *= 1.27;
-    s.glow = mix(hot,trim,h);
-    } `,
+      name: 'Coat',
+      count: 1,
+      steps: 128,
+      lanes: 33,
+      material: { metallic: 0, clearcoat: 0, roughness: 0.94 },
+      pattern: `
+    let lon = TAU*t;
+    let z = (v*2.-1.)*.99996;
+    let equator = sqrt(1.-z*z);
+    let n = vec3f(equator*cos(lon),equator*sin(lon),z);
+    let swell = sin(5.*n.y+2.*n.x+clock)+.52*cos(7.*n.x-4.*n.z-beat);
+    let radius = .435+.27*shape+.026*motion*swell+.081*bass+.018*high;
+    let q = rotY(n,.19*sin(clock));
+    s.p = rotZ(q, .35*sin(spin))*radius;
+    let dye = n.x+.21*n.y+.24*detail*sin(6.*n.y+3.*n.x+1.7*n.z)+.056*sin(17.*n.x+15.*n.y);
+    let peach = smoothstep(.13,.77,n.x*.84-n.y*.79+.11*sin(7.*n.y+5.*n.x));
+    let shade = mix(cold,hot,smoothstep(-.57,.33,dye));
+    s.glow = mix(shade,trim,peach)*(.66+.28*sin(4.*lon+2.*n.z)*equator);`,
     },
   ],
 };
@@ -650,8 +581,19 @@ export function visualV3Series(build: typeof buildGraph): GraphTemplate[] {
         links.push(['print', 'out.artMedium']);
       }
       if (d.fur) {
-        specs.push(['coat', 'hairFur', d.fur]);
+        specs.push(['mist', 'smoke', { haze: 0 }], ['coat', 'hairFur', d.fur]);
+        links.push(['mist', 'out.smoke']);
         links.push(['coat', 'out.fur']);
+        for (const [key, name, min, max] of [
+          ['length', 'Hair length', 0.04, 0.92], ['stiffness', 'Stiffness', 0, 1],
+          ['clump', 'Clumping', 0, 1], ['curl', 'Curl', 0, 1],
+          ['gravity', 'Gravity', 0, 1], ['windStrength', 'Wind', 0, 1],
+          ['windFreq', 'Gust speed', 0.5, 6], ['thickness', 'Strand width', 0.15, 1],
+          ['density', 'Density', 14, 224], ['roughness', 'Hair roughness', 0.1, 0.8],
+        ] as const) {
+          specs.push([key, 'expose', { name, group: 'Hair', min, max, default: d.fur[key] }]);
+          links.push([key, 'coat.' + key]);
+        }
       }
       // These settings are numeric references in the stage, so they can be
       // modulated directly on a layer without a shader rebuild.
