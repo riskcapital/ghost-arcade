@@ -165,9 +165,9 @@ fn fx(uv: vec2f) -> vec4f {
 const draw = `
 fn bp_region(i: i32) -> vec3f {
     return vec3f(
-        textureLoad(fx_in, vec2i(i, 0), 0).a * u.res.x,
-        textureLoad(fx_in, vec2i(i, 1), 0).a * u.res.y,
-        textureLoad(fx_in, vec2i(i, 2), 0).a
+        textureLoad(fx_in0, vec2i(i, 0), 0).a * u.res.x,
+        textureLoad(fx_in0, vec2i(i, 1), 0).a * u.res.y,
+        textureLoad(fx_in0, vec2i(i, 2), 0).a
     );
 }
 fn bp_seg(p: vec2f, a: vec2f, b: vec2f, dashed: bool) -> f32 {
