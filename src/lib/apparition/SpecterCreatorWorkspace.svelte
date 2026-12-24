@@ -3541,8 +3541,8 @@
                   <option value="4">Phosphor Radar</option>
                 </select>
               </label>
-              <div class="s-row"><span>{@render pubGlobalBox('bpMix')} HUD Opacity <b>{Math.round(bpCfg.mix * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={bpCfg.mix} oninput={(e) => patchBlueprint({ mix: Number(e.currentTarget.value) })} /></div>
-              <div class="s-row"><span>{@render pubGlobalBox('bpWash')} Blueprint Wash <b>{Math.round(bpCfg.blueprintWash * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={bpCfg.blueprintWash} oninput={(e) => patchBlueprint({ blueprintWash: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.bpMix} onchange={() => togglePublishGlobal('bpMix')} /> HUD Opacity <b>{Math.round(bpCfg.mix * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={bpCfg.mix} oninput={(e) => patchBlueprint({ mix: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.bpWash} onchange={() => togglePublishGlobal('bpWash')} /> Blueprint Wash <b>{Math.round(bpCfg.blueprintWash * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={bpCfg.blueprintWash} oninput={(e) => patchBlueprint({ blueprintWash: Number(e.currentTarget.value) })} /></div>
               <label class="f-row">
                 <span>Blob Track Mode</span>
                 <select class="c-select" value={String(bpCfg.trackMode)} onchange={(e) => patchBlueprint({ trackMode: Number(e.currentTarget.value) })}>
@@ -3552,7 +3552,7 @@
                   <option value="3">Free Orbit (Loop-Safe)</option>
                 </select>
               </label>
-              <div class="s-row"><span>{@render pubGlobalBox('bpTargets')} Tracked Blobs <b>{Math.round(bpCfg.targetCount)}</b></span><input type="range" min="1" max="12" step="1" value={bpCfg.targetCount} oninput={(e) => patchBlueprint({ targetCount: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.bpTargets} onchange={() => togglePublishGlobal('bpTargets')} /> Tracked Blobs <b>{Math.round(bpCfg.targetCount)}</b></span><input type="range" min="1" max="12" step="1" value={bpCfg.targetCount} oninput={(e) => patchBlueprint({ targetCount: Number(e.currentTarget.value) })} /></div>
               <div class="s-row"><span>Blob Threshold <b>{bpCfg.threshold.toFixed(2)}</b></span><input type="range" min="0.01" max="0.7" step="0.01" value={bpCfg.threshold} oninput={(e) => patchBlueprint({ threshold: Number(e.currentTarget.value) })} /></div>
               <div class="s-row"><span>Track Smoothing <b>{Math.round(bpCfg.follow * 100)}%</b></span><input type="range" min="0" max="0.95" step="0.02" value={bpCfg.follow} oninput={(e) => patchBlueprint({ follow: Number(e.currentTarget.value) })} /></div>
               {#if bpCfg.trackMode === 3}
@@ -3580,7 +3580,7 @@
                 <div class="s-row"><span>0 Origin Y <b>{bpCfg.originY.toFixed(2)}</b></span><input type="range" min="-0.45" max="0.45" step="0.01" value={bpCfg.originY} oninput={(e) => patchBlueprint({ originY: Number(e.currentTarget.value) })} /></div>
               {/if}
               {#if bpCfg.showNotches}
-                <div class="s-row"><span>{@render pubGlobalBox('bpNotchDensity')} Notch Density <b>{Math.round(bpCfg.notchDensity)}</b></span><input type="range" min="4" max="32" step="1" value={bpCfg.notchDensity} oninput={(e) => patchBlueprint({ notchDensity: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.bpNotchDensity} onchange={() => togglePublishGlobal('bpNotchDensity')} /> Notch Density <b>{Math.round(bpCfg.notchDensity)}</b></span><input type="range" min="4" max="32" step="1" value={bpCfg.notchDensity} oninput={(e) => patchBlueprint({ notchDensity: Number(e.currentTarget.value) })} /></div>
               {/if}
               {#if bpCfg.showGrid}
                 <div class="s-row"><span>Grid Density <b>{Math.round(bpCfg.gridDensity)}</b></span><input type="range" min="4" max="24" step="1" value={bpCfg.gridDensity} oninput={(e) => patchBlueprint({ gridDensity: Number(e.currentTarget.value) })} /></div>
@@ -3616,9 +3616,9 @@
                   <option value="3">ID + Dist from 0</option>
                 </select>
               </label>
-              <div class="s-row"><span>{@render pubGlobalBox('bpLineWeight')} Line Weight <b>{bpCfg.lineWeight.toFixed(2)}px</b></span><input type="range" min="0.4" max="3.5" step="0.05" value={bpCfg.lineWeight} oninput={(e) => patchBlueprint({ lineWeight: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.bpLineWeight} onchange={() => togglePublishGlobal('bpLineWeight')} /> Line Weight <b>{bpCfg.lineWeight.toFixed(2)}px</b></span><input type="range" min="0.4" max="3.5" step="0.05" value={bpCfg.lineWeight} oninput={(e) => patchBlueprint({ lineWeight: Number(e.currentTarget.value) })} /></div>
               <div class="s-row"><span>Frame Scale <b>{bpCfg.boxScale.toFixed(2)}×</b></span><input type="range" min="0.3" max="2.0" step="0.05" value={bpCfg.boxScale} oninput={(e) => patchBlueprint({ boxScale: Number(e.currentTarget.value) })} /></div>
-              <div class="s-row"><span>{@render pubGlobalBox('bpAudioPulse')} Audio Pulse <b>{bpCfg.audioPulse.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.05" value={bpCfg.audioPulse} oninput={(e) => patchBlueprint({ audioPulse: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span><input type="checkbox" class="pub-chk" checked={!!scene.publishedGlobal?.bpAudioPulse} onchange={() => togglePublishGlobal('bpAudioPulse')} /> Audio Pulse <b>{bpCfg.audioPulse.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.05" value={bpCfg.audioPulse} oninput={(e) => patchBlueprint({ audioPulse: Number(e.currentTarget.value) })} /></div>
             </section>
           {/if}
 
