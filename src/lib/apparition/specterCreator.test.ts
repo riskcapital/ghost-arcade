@@ -783,6 +783,7 @@ describe('3D Specter Creator & Random Mode', () => {
       };
       const c = compileGraph(compileCreatorToGraph(s));
       expect(c.issues, 'blueprintHud').toEqual([]);
+      expect(JSON.stringify(c.bundle ?? {}).includes('BP3_COUNT')).toBe(true);
       cmds.push({ id: rpcId++, method: 'apparition_validate', params: { test: true, ...bundleProducer(c.bundle!) } });
       labels.push('blueprintHud:2pass');
     }

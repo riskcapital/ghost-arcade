@@ -899,21 +899,22 @@ export function buildBlueprint3dSegments(opts: {
   return segs.slice(0, MAX_SEGS);
 }
 
-export function buildBlueprint3dWgsl(opts: {
+export function buildBlueprint3dHelpers(opts: {
   segs: Seg3D[];
   palette: number;
-  lineWeight: number;
-  audioPulse: number;
-  opacity: number;
 }): string {
   const count = Math.max(1, opts.segs.length);
-  const segList = opts.segs.length > 0 ? opts.segs : [{ a: [0, 0, 0] as [number, number, number], b: [0, 0.001, 0] as [number, number, number], tag: 4, dashed: 0 }];
-  const arrA = segList.map((s) => `vec4f(${s.a[0].toFixed(3)},${s.a[1].toFixed(3)},${s.a[2].toFixed(3)},${s.tag}.0)`).join(',');
-  const arrB = segList.map((s) => `vec4f(${s.b[0].toFixed(3)},${s.b[1].toFixed(3)},${s.b[2].toFixed(3)},${s.dashed}.0)`).join(',');
-  const radius = Math.max(0.0025, Math.min(0.022, 0.0042 * opts.lineWeight));
+  const segList =
+    opts.segs.length > 0
+      ? opts.segs
+      : [{ a: [0, 0, 0] as [number, number, number], b: [0, 0.001, 0] as [number, number, number], tag: 4, dashed: 0 }];
+  const arrA = segList
+    .map((s) => `vec4f(${s.a[0].toFixed(3)},${s.a[1].toFixed(3)},${s.a[2].toFixed(3)},${s.tag}.0)`)
+    .join(',');
+  const arrB = segList
+    .map((s) => `vec4f(${s.b[0].toFixed(3)},${s.b[1].toFixed(3)},${s.b[2].toFixed(3)},${s.dashed}.0)`)
+    .join(',');
   const pal = Math.max(0, Math.min(4, Math.round(opts.palette)));
-  const pulseAmt = Math.max(0, Math.min(1.5, opts.audioPulse));
-  const op = Math.max(0.05, Math.min(1.0, opts.opacity));
 
   return `
 const BP3_COUNT: u32 = ${count}u;
@@ -966,69 +967,83 @@ fn bp3_palette(tag: i32) -> vec3f {
     if (tag == 6) { return connCol; }
     return gridCol;
 }
-
-@compute @workgroup_size(64)
-fn compute_mesh(@builtin(global_invocation_id) gid: vec3u) {
-    let idx = gid.x;
-    let total = u.stripCount * u.steps * u.lanes;
-    if (idx >= total) { return; }
-    let strip = idx / (u.steps * u.lanes);
-    let rem = idx % (u.steps * u.lanes);
-    let step = rem / u.lanes;
-    let lane = rem % u.lanes;
-
-    if (strip >= BP3_COUNT) {
-        vertices[idx] = Vertex(vec3f(0.0, -99.0, 0.0), 0.0, vec3f(0.0, 1.0, 0.0), 0.0, vec2f(0.0), vec2f(0.0), vec4f(0.0));
-        return;
-    }
-
-    let a4 = BP3_A[strip];
-    let b4 = BP3_B[strip];
-    let pA = a4.xyz;
-    let pB = b4.xyz;
-    let tag = i32(round(a4.w));
-    let isDashed = b4.w > 0.5;
-
-    let t = f32(step) / max(f32(u.steps - 1u), 1.0);
-    let center = mix(pA, pB, t);
-    let segVec = pB - pA;
-    let segLen = max(length(segVec), 1e-4);
-    let tang = segVec / segLen;
-    let upRef = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(tang.y) > 0.92);
-    let side = normalize(cross(tang, upRef));
-    let up = normalize(cross(side, tang));
-
-    let ang = f32(lane) / max(f32(u.lanes - 1u), 1.0) * 6.2831853;
-    let n = cos(ang) * side + sin(ang) * up;
-
-    let beatPulse = 1.0 + u.audioLevel * 0.45 * ${pulseAmt.toFixed(3)};
-    var r = ${radius.toFixed(5)};
-    if (tag == 7) { r *= 0.48; }
-    else if (tag == 4) { r *= 0.78; }
-    else if (tag == 3 || tag <= 2) { r *= 1.15; }
-    if (isDashed && fract(t * max(2.0, segLen * 7.0)) > 0.55) {
-        r *= 0.01;
-    }
-
-    let pos = center + n * r;
-    let baseCol = bp3_palette(tag);
-    let bright = select(1.65, 0.55, tag == 7) * beatPulse * ${op.toFixed(3)};
-    let glow = baseCol * bright;
-    vertices[idx] = Vertex(pos, 0.0, n, 0.0, vec2f(t, f32(lane) / max(f32(u.lanes - 1u), 1.0)), vec2f(0.0), vec4f(glow, 1.0));
-}
 `;
+}
+
+export function buildBlueprint3dStrandWgsl(opts: {
+  lineWeight: number;
+  audioPulse: number;
+  opacity: number;
+}): string {
+  const radius = Math.max(0.0025, Math.min(0.024, 0.0048 * opts.lineWeight));
+  const pulseAmt = Math.max(0, Math.min(1.5, opts.audioPulse));
+  const op = Math.max(0.05, Math.min(1.0, opts.opacity));
+  return `
+let bp_i = min(strip, BP3_COUNT - 1u);
+let bp_a4 = BP3_A[bp_i];
+let bp_b4 = BP3_B[bp_i];
+let bp_tag = i32(round(bp_a4.w));
+let bp_dashed = bp_b4.w > 0.5;
+let bp_seg = bp_b4.xyz - bp_a4.xyz;
+let bp_len = max(length(bp_seg), 1e-4);
+var bp_pos = mix(bp_a4.xyz, bp_b4.xyz, t);
+let bp_dir = bp_seg / bp_len;
+let bp_beat = 1.0 + (0.48 * u.audio.y + 0.55 * kick()) * ${pulseAmt.toFixed(3)};
+var bp_r = ${radius.toFixed(5)};
+if (bp_tag == 7) { bp_r *= 0.48; }
+else if (bp_tag == 4) { bp_r *= 0.82; }
+else if (bp_tag == 3 || bp_tag <= 2) { bp_r *= 1.25; }
+if (bp_dashed && fract(t * max(2.0, bp_len * 7.0)) > 0.55) {
+    bp_r *= 0.01;
+}
+if (strip >= BP3_COUNT) {
+    bp_pos = vec3f(0.0, -99.0, 0.0);
+    bp_r = 0.0001;
+}
+let bp_col = bp3_palette(bp_tag);
+let bp_bright = select(1.9, 0.62, bp_tag == 7) * bp_beat * ${op.toFixed(3)};
+s.root = bp_a4.xyz;
+s.p = bp_pos;
+s.dir = bp_dir;
+s.radius = bp_r;
+s.flat = 0.05;
+s.glow = bp_col * bp_bright;
+`;
+}
+
+function parseBlueprintCageSegs(c: Parameters<NonNullable<NodeDef['shape']>>[0]): Seg3D[] {
+  let boxes: BlueprintBox3D[] = [];
+  try {
+    const parsed = JSON.parse(String(c.v('boxesJson') || '[]'));
+    if (Array.isArray(parsed)) boxes = parsed;
+  } catch {
+    boxes = [];
+  }
+  return buildBlueprint3dSegments({
+    boxes,
+    showAxes: Boolean(c.v('showAxes')),
+    origin: [Number(c.v('originX') ?? 0), Number(c.v('originY') ?? 0.05), 0],
+    showDimensions: Boolean(c.v('showDimensions')),
+    showNotches: Boolean(c.v('showNotches')),
+    notchDensity: Number(c.v('notchDensity') ?? 16),
+    connectorMode: Number(c.v('connectorMode') ?? 4),
+    boxStyle: Number(c.v('boxStyle') ?? 2),
+    showGrid: Boolean(c.v('showGrid')),
+    gridDensity: Number(c.v('gridDensity') ?? 10),
+  });
 }
 
 export const blueprintCage3d: NodeDef = {
   type: 'blueprintCage3d',
   label: '3D CAD Dimension Cage',
   family: 'form',
-  description: 'True 3D SolidWorks-style CAD MBD dimension lines, witness extensions, double-headed arrowheads, 0 datum triad, notches, and 3D connectors orbiting in real 3D space.',
+  description:
+    'True 3D SolidWorks-style CAD MBD dimension lines, witness extensions, double-headed arrowheads, 0 datum triad, notches, and 3D connectors orbiting in real 3D space.',
   inputs: [],
-  outputs: [{ key: 'out', label: 'Mesh', type: 'geo' }],
+  outputs: [{ key: 'out', label: 'CAD Lines', type: 'strands' }],
   params: [
     { key: 'boxesJson', label: 'Boxes JSON', kind: 'text', default: '[]' },
-    select('palette', 'Palette', [['0', 'Blueprint'], ['1', 'CAD Red/Blue'], ['2', 'Vellum'], ['3', 'Neon'], ['4', 'Radar']], '0'),
+    select('palette', 'Palette', [['0', 'Blueprint'], ['1', 'CAD Red/Blue'], ['2', 'Vellum'], ['3', 'Neon'], ['4', 'Radar']], '1'),
     toggle('showAxes', 'X/Y/Z 0 Axes', true),
     num('originX', 'Origin X', -2, 2, 0, 0.05),
     num('originY', 'Origin Y', 0, 2, 0.05, 0.05),
@@ -1044,39 +1059,25 @@ export const blueprintCage3d: NodeDef = {
     num('mix', 'Opacity', 0.05, 1, 0.92, 0.02),
   ],
   shape: (c) => {
-    let boxes: BlueprintBox3D[] = [];
-    try {
-      const parsed = JSON.parse(String(c.v('boxesJson') || '[]'));
-      if (Array.isArray(parsed)) boxes = parsed;
-    } catch {
-      boxes = [];
-    }
-    const segs = buildBlueprint3dSegments({
-      boxes,
-      showAxes: Boolean(c.v('showAxes')),
-      origin: [Number(c.v('originX') ?? 0), Number(c.v('originY') ?? 0.05), 0],
-      showDimensions: Boolean(c.v('showDimensions')),
-      showNotches: Boolean(c.v('showNotches')),
-      notchDensity: Number(c.v('notchDensity') ?? 16),
-      connectorMode: Number(c.v('connectorMode') ?? 4),
-      boxStyle: Number(c.v('boxStyle') ?? 2),
-      showGrid: Boolean(c.v('showGrid')),
-      gridDensity: Number(c.v('gridDensity') ?? 10),
-    });
+    const segs = parseBlueprintCageSegs(c);
     return {
-      kind: 'mesh',
+      kind: 'strip',
       maxStrips: Math.max(1, segs.length),
-      steps: 10,
+      steps: 12,
       lanes: 5,
-      loop: 'exact',
-      wgsl: buildBlueprint3dWgsl({
-        segs,
-        palette: Number(c.v('palette') ?? 0),
-        lineWeight: Number(c.v('lineWeight') ?? 1.25),
-        audioPulse: Number(c.v('audioPulse') ?? 0.35),
-        opacity: Number(c.v('mix') ?? 0.92),
-      }),
+      castsShadow: false,
     };
   },
+  helpers: (c) =>
+    buildBlueprint3dHelpers({
+      segs: parseBlueprintCageSegs(c),
+      palette: Number(c.v('palette') ?? 1),
+    }),
+  strand: (c) =>
+    buildBlueprint3dStrandWgsl({
+      lineWeight: Number(c.v('lineWeight') ?? 1.25),
+      audioPulse: Number(c.v('audioPulse') ?? 0.35),
+      opacity: Number(c.v('mix') ?? 0.92),
+    }),
 };
 

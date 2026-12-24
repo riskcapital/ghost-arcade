@@ -3404,7 +3404,8 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       audioPulse: bpCfg.audioPulse,
       mix: bpCfg.mix,
     });
-    connect(g, { from: { node: cage.id, port: 'out' }, to: { node: out.id, port: 'geo' } });
+    const cageMat = addMaterialNode(g, 'neon', [220, 240, 255], 1.6);
+    wireMeshAndMaterial(cage, cageMat);
 
     // Optional 2D Blueprint Wash + Blob Tracking & Numeric Readouts
     if (bpCfg.show2dBlobHud || bpCfg.blueprintWash > 0.01) {
