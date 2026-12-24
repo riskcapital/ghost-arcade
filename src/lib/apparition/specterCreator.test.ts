@@ -773,6 +773,19 @@ describe('3D Specter Creator & Random Mode', () => {
       cmds.push({ id: rpcId++, method: 'apparition_validate', params: { test: true, ...bundleProducer(c.bundle!) } });
       labels.push(`lightPaint3d:${animMode}`);
     }
+    {
+      const s = createStarterCreatorScene();
+      s.blueprint = {
+        enabled: true, mix: 0.92, blueprintWash: 0.45, palette: 0, trackMode: 0, targetCount: 5,
+        threshold: 0.08, follow: 0.45, drift: 0.45, showAxes: true, originX: 0, originY: 0,
+        showDimensions: true, showNotches: true, notchDensity: 16, connectorMode: 4, boxStyle: 2,
+        showGrid: true, gridDensity: 10, showLabels: 1, lineWeight: 1.25, boxScale: 1, audioPulse: 0.35,
+      };
+      const c = compileGraph(compileCreatorToGraph(s));
+      expect(c.issues, 'blueprintHud').toEqual([]);
+      cmds.push({ id: rpcId++, method: 'apparition_validate', params: { test: true, ...bundleProducer(c.bundle!) } });
+      labels.push('blueprintHud:2pass');
+    }
     const res = spawnSync(metalBin, ['--stdio'], {
       input: cmds.map((c) => JSON.stringify(c)).join('\n') + '\n',
       encoding: 'utf8',

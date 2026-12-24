@@ -98,6 +98,7 @@
     createSurfaceItem,
     createWorldItem,
     defaultArtConfig,
+    defaultBlueprintConfig,
     defaultFurConfig,
     defaultSkydomeConfig,
     defaultWorldConfig,
@@ -108,6 +109,7 @@
     randomizeCreatorScene,
     type CreatorArtConfig,
     type CreatorArtMedium,
+    type CreatorBlueprintConfig,
     type CreatorClothItem,
     type CreatorFormItem,
     type CreatorFormType,
@@ -758,6 +760,13 @@
     scene = {
       ...scene,
       artConfig: { ...defaultArtConfig(), ...(scene.artConfig ?? {}), ...patch },
+    };
+  }
+
+  function patchBlueprint(patch: Partial<CreatorBlueprintConfig>) {
+    scene = {
+      ...scene,
+      blueprint: { ...defaultBlueprintConfig(), ...(scene.blueprint ?? {}), ...patch },
     };
   }
 
@@ -3441,6 +3450,8 @@
         {:else}
           {@const furCfg = { ...defaultFurConfig(), ...(scene.furConfig ?? {}) }}
           {@const artCfg = { ...defaultArtConfig(), ...(scene.artConfig ?? {}) }}
+          {@const bpCfg = { ...defaultBlueprintConfig(), ...(scene.blueprint ?? {}) }}
+          {@const bpActive = !!bpCfg.enabled}
           {@const anyItemFur = scene.items.some((it) => it.enabled && 'furCoat' in it && !!it.furCoat)}
           {@const furActive = scene.furEnabled || anyItemFur}
           {@const artActive = scene.artMedium !== 'none' || !!artCfg.painterlySplats}
@@ -3488,6 +3499,7 @@
                 }
               }}>+ GPU Strand Hair</button>
               <button class="add-chip" class:on={artCfg.painterlySplats} onclick={() => patchArt({ painterlySplats: !artCfg.painterlySplats })}>+ 3D Brush Splats</button>
+              <button class="add-chip" class:on={bpActive} onclick={() => patchBlueprint({ enabled: !bpActive })}>+ 3D Blueprint Telemetry</button>
             </div>
             <div class="card-sub">NEXT-GEN GI, WARP &amp; MIRROR FX</div>
             <div class="chip-grid">
@@ -3506,6 +3518,109 @@
             </div>
             <p class="hint">Every active effect appears below with a 1-click remove button. 3D-Aware FX read real Depth, Normals &amp; Velocity from Ghost Forge.</p>
           </section>
+
+          {#if bpActive}
+            <section class="card fx-card">
+              <div class="card-head">
+                <span class="card-title">3D BLUEPRINT &amp; BLOB TELEMETRY</span>
+                <button
+                  class="icon-btn danger"
+                  title="Remove 3D Blueprint Telemetry"
+                  onclick={() => patchBlueprint({ enabled: false })}
+                >
+                  <svg class="ga-ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </div>
+              <label class="f-row">
+                <span>Drafting Palette</span>
+                <select class="c-select" value={String(bpCfg.palette)} onchange={(e) => patchBlueprint({ palette: Number(e.currentTarget.value) })}>
+                  <option value="0">Classic Blueprint (Cobalt)</option>
+                  <option value="1">Technical CAD Dark</option>
+                  <option value="2">Architectural Vellum</option>
+                  <option value="3">Neon Telemetry</option>
+                  <option value="4">Phosphor Radar</option>
+                </select>
+              </label>
+              <div class="s-row"><span>{@render pubGlobalBox('bpMix')} HUD Opacity <b>{Math.round(bpCfg.mix * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={bpCfg.mix} oninput={(e) => patchBlueprint({ mix: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>{@render pubGlobalBox('bpWash')} Blueprint Wash <b>{Math.round(bpCfg.blueprintWash * 100)}%</b></span><input type="range" min="0" max="1" step="0.02" value={bpCfg.blueprintWash} oninput={(e) => patchBlueprint({ blueprintWash: Number(e.currentTarget.value) })} /></div>
+              <label class="f-row">
+                <span>Blob Track Mode</span>
+                <select class="c-select" value={String(bpCfg.trackMode)} onchange={(e) => patchBlueprint({ trackMode: Number(e.currentTarget.value) })}>
+                  <option value="0">Highlights</option>
+                  <option value="1">Mass / Luminance</option>
+                  <option value="2">Edges / Contours</option>
+                  <option value="3">Free Orbit (Loop-Safe)</option>
+                </select>
+              </label>
+              <div class="s-row"><span>{@render pubGlobalBox('bpTargets')} Tracked Blobs <b>{Math.round(bpCfg.targetCount)}</b></span><input type="range" min="1" max="12" step="1" value={bpCfg.targetCount} oninput={(e) => patchBlueprint({ targetCount: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Blob Threshold <b>{bpCfg.threshold.toFixed(2)}</b></span><input type="range" min="0.01" max="0.7" step="0.01" value={bpCfg.threshold} oninput={(e) => patchBlueprint({ threshold: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Track Smoothing <b>{Math.round(bpCfg.follow * 100)}%</b></span><input type="range" min="0" max="0.95" step="0.02" value={bpCfg.follow} oninput={(e) => patchBlueprint({ follow: Number(e.currentTarget.value) })} /></div>
+              {#if bpCfg.trackMode === 3}
+                <div class="s-row"><span>Orbit Drift <b>{bpCfg.drift.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.05" value={bpCfg.drift} oninput={(e) => patchBlueprint({ drift: Number(e.currentTarget.value) })} /></div>
+              {/if}
+              <div class="card-sub">AXES, DIMENSIONS &amp; NOTCHES</div>
+              <label class="chk-row">
+                <input type="checkbox" checked={bpCfg.showAxes} onchange={(e) => patchBlueprint({ showAxes: e.currentTarget.checked })} />
+                <span>X / Y / Z &amp; 0 Datum Axes</span>
+              </label>
+              <label class="chk-row">
+                <input type="checkbox" checked={bpCfg.showDimensions} onchange={(e) => patchBlueprint({ showDimensions: e.currentTarget.checked })} />
+                <span>CAD Dimension &amp; Witness Lines</span>
+              </label>
+              <label class="chk-row">
+                <input type="checkbox" checked={bpCfg.showNotches} onchange={(e) => patchBlueprint({ showNotches: e.currentTarget.checked })} />
+                <span>Ruler Notches / Tick Marks</span>
+              </label>
+              <label class="chk-row">
+                <input type="checkbox" checked={bpCfg.showGrid} onchange={(e) => patchBlueprint({ showGrid: e.currentTarget.checked })} />
+                <span>Drafting Graph Grid</span>
+              </label>
+              {#if bpCfg.showAxes}
+                <div class="s-row"><span>0 Origin X <b>{bpCfg.originX.toFixed(2)}</b></span><input type="range" min="-0.45" max="0.45" step="0.01" value={bpCfg.originX} oninput={(e) => patchBlueprint({ originX: Number(e.currentTarget.value) })} /></div>
+                <div class="s-row"><span>0 Origin Y <b>{bpCfg.originY.toFixed(2)}</b></span><input type="range" min="-0.45" max="0.45" step="0.01" value={bpCfg.originY} oninput={(e) => patchBlueprint({ originY: Number(e.currentTarget.value) })} /></div>
+              {/if}
+              {#if bpCfg.showNotches}
+                <div class="s-row"><span>{@render pubGlobalBox('bpNotchDensity')} Notch Density <b>{Math.round(bpCfg.notchDensity)}</b></span><input type="range" min="4" max="32" step="1" value={bpCfg.notchDensity} oninput={(e) => patchBlueprint({ notchDensity: Number(e.currentTarget.value) })} /></div>
+              {/if}
+              {#if bpCfg.showGrid}
+                <div class="s-row"><span>Grid Density <b>{Math.round(bpCfg.gridDensity)}</b></span><input type="range" min="4" max="24" step="1" value={bpCfg.gridDensity} oninput={(e) => patchBlueprint({ gridDensity: Number(e.currentTarget.value) })} /></div>
+              {/if}
+              <label class="f-row">
+                <span>Connectors</span>
+                <select class="c-select" value={String(bpCfg.connectorMode)} onchange={(e) => patchBlueprint({ connectorMode: Number(e.currentTarget.value) })}>
+                  <option value="0">Off</option>
+                  <option value="1">Chain</option>
+                  <option value="2">Closed Circuit</option>
+                  <option value="3">Origin 0 Hub</option>
+                  <option value="4">Orthogonal 90° CAD</option>
+                  <option value="5">Dashed Telemetry</option>
+                </select>
+              </label>
+              <label class="f-row">
+                <span>Blob Frame Style</span>
+                <select class="c-select" value={String(bpCfg.boxStyle)} onchange={(e) => patchBlueprint({ boxStyle: Number(e.currentTarget.value) })}>
+                  <option value="0">CAD Corner Brackets</option>
+                  <option value="1">Full Bounding Box</option>
+                  <option value="2">3D Wireframe Cube</option>
+                  <option value="3">Crosshair Reticle</option>
+                  <option value="4">Polar Target Ring</option>
+                  <option value="5">Off</option>
+                </select>
+              </label>
+              <label class="f-row">
+                <span>Telemetry Labels</span>
+                <select class="c-select" value={String(bpCfg.showLabels)} onchange={(e) => patchBlueprint({ showLabels: Number(e.currentTarget.value) })}>
+                  <option value="0">Off</option>
+                  <option value="1">X / Y / Z Coords</option>
+                  <option value="2">W × H Dimensions</option>
+                  <option value="3">ID + Dist from 0</option>
+                </select>
+              </label>
+              <div class="s-row"><span>{@render pubGlobalBox('bpLineWeight')} Line Weight <b>{bpCfg.lineWeight.toFixed(2)}px</b></span><input type="range" min="0.4" max="3.5" step="0.05" value={bpCfg.lineWeight} oninput={(e) => patchBlueprint({ lineWeight: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>Frame Scale <b>{bpCfg.boxScale.toFixed(2)}×</b></span><input type="range" min="0.3" max="2.0" step="0.05" value={bpCfg.boxScale} oninput={(e) => patchBlueprint({ boxScale: Number(e.currentTarget.value) })} /></div>
+              <div class="s-row"><span>{@render pubGlobalBox('bpAudioPulse')} Audio Pulse <b>{bpCfg.audioPulse.toFixed(2)}</b></span><input type="range" min="0" max="1.5" step="0.05" value={bpCfg.audioPulse} oninput={(e) => patchBlueprint({ audioPulse: Number(e.currentTarget.value) })} /></div>
+            </section>
+          {/if}
 
           {#if postFxActive}
             <section class="card fx-card">

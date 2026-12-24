@@ -605,6 +605,32 @@ export interface CreatorOptics {
   postFxMix: number;
 }
 
+export interface CreatorBlueprintConfig {
+  enabled: boolean;
+  mix: number;
+  blueprintWash: number;
+  palette: number; // 0 Blueprint Cobalt, 1 CAD Dark, 2 Vellum, 3 Neon, 4 Radar
+  trackMode: number; // 0 Highlights, 1 Mass, 2 Edges, 3 Free Orbit
+  targetCount: number; // 1..12
+  threshold: number;
+  follow: number;
+  drift: number;
+  showAxes: boolean;
+  originX: number;
+  originY: number;
+  showDimensions: boolean;
+  showNotches: boolean;
+  notchDensity: number;
+  connectorMode: number; // 0 Off, 1 Chain, 2 Closed, 3 Origin Hub, 4 Ortho 90 CAD, 5 Dashed
+  boxStyle: number; // 0 Corners, 1 Full Box, 2 3D Cube, 3 Crosshair, 4 Polar Ring, 5 Off
+  showGrid: boolean;
+  gridDensity: number;
+  showLabels: number; // 0 Off, 1 X/Y/Z Coords, 2 WxH Dim, 3 ID + Dist
+  lineWeight: number;
+  boxScale: number;
+  audioPulse: number;
+}
+
 export interface CreatorScene {
   id: string;
   name: string;
@@ -629,6 +655,8 @@ export interface CreatorScene {
   furLength: number;
   furSway: number;
   furConfig?: CreatorFurConfig;
+  /** Architectural 3D Blueprint & Blob-Tracking Dimension HUD (stackable over any Specter). */
+  blueprint?: CreatorBlueprintConfig;
   /** Published checkboxes for global scene/camera/optics params. */
   publishedGlobal?: Record<string, boolean>;
 }
@@ -1027,6 +1055,34 @@ export function defaultArtConfig(): CreatorArtConfig {
   };
 }
 
+export function defaultBlueprintConfig(): CreatorBlueprintConfig {
+  return {
+    enabled: false,
+    mix: 0.92,
+    blueprintWash: 0.35,
+    palette: 0,
+    trackMode: 0,
+    targetCount: 5,
+    threshold: 0.08,
+    follow: 0.45,
+    drift: 0.45,
+    showAxes: true,
+    originX: 0,
+    originY: 0,
+    showDimensions: true,
+    showNotches: true,
+    notchDensity: 16,
+    connectorMode: 4,
+    boxStyle: 2,
+    showGrid: true,
+    gridDensity: 10,
+    showLabels: 1,
+    lineWeight: 1.25,
+    boxScale: 1.0,
+    audioPulse: 0.35,
+  };
+}
+
 export function createWorldItem(
   worldKind: CreatorWorldKind = 'ink:forge-signal-pass',
   overrides: Partial<CreatorWorldItem> = {},
@@ -1077,6 +1133,7 @@ export function createWorldItem(
 export function countActiveFx(scene: CreatorScene): number {
   let n = 0;
   if (scene.optics.postFx && scene.optics.postFx !== 'none') n++;
+  if (scene.blueprint?.enabled) n++;
   if (scene.artMedium && scene.artMedium !== 'none') n++;
   if (scene.artConfig?.painterlySplats) n++;
   if (scene.furEnabled || scene.items.some((i) => i.enabled && 'furCoat' in i && i.furCoat)) n++;
@@ -1097,6 +1154,7 @@ export function clearAllFx(scene: CreatorScene): CreatorScene {
     ...scene,
     artMedium: 'none',
     artConfig: { ...defaultArtConfig(), ...(scene.artConfig ?? {}), painterlySplats: false },
+    blueprint: scene.blueprint ? { ...scene.blueprint, enabled: false } : undefined,
     furEnabled: false,
     items: scene.items.map((it) => ('furCoat' in it ? ({ ...it, furCoat: false } as CreatorItem) : it)),
     optics: {
@@ -2193,7 +2251,8 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     connect(g, { from: { node: plate.id, port: 'out' }, to: { node: out.id, port: 'ink' } });
 
     if (activeItems.length === 0) {
-      // Pure standalone Ink World + 2D Post FX (Kaleidoscope, Feedback, Liquid/Prism Warp)
+      // Pure standalone Ink World + 2D Post FX (Kaleidoscope, Feedback, Liquid/Prism Warp) + Blueprint HUD
+      let lastPic: { id: string } | null = null;
       if (scene.optics.postFx && scene.optics.postFx !== 'none') {
         const fx =
           scene.optics.postFx === 'feedback'
@@ -2206,7 +2265,39 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
                 segments: 6,
                 mix: scene.optics.postFxMix ?? 0.65,
               });
-        connect(g, { from: { node: fx.id, port: 'out' }, to: { node: out.id, port: 'picture' } });
+        lastPic = fx;
+      }
+      if (scene.blueprint?.enabled) {
+        const bpCfg = { ...defaultBlueprintConfig(), ...scene.blueprint };
+        const bp = addNode(g, 'blueprintHud', {
+          mix: bpCfg.mix,
+          blueprintWash: bpCfg.blueprintWash,
+          palette: String(bpCfg.palette),
+          trackMode: String(scene.perfectLoop ? 3 : bpCfg.trackMode),
+          targetCount: bpCfg.targetCount,
+          threshold: bpCfg.threshold,
+          follow: bpCfg.follow,
+          drift: bpCfg.drift,
+          showAxes: bpCfg.showAxes,
+          originX: bpCfg.originX,
+          originY: bpCfg.originY,
+          showDimensions: bpCfg.showDimensions,
+          showNotches: bpCfg.showNotches,
+          notchDensity: bpCfg.notchDensity,
+          connectorMode: String(bpCfg.connectorMode),
+          boxStyle: String(bpCfg.boxStyle),
+          showGrid: bpCfg.showGrid,
+          gridDensity: bpCfg.gridDensity,
+          showLabels: String(bpCfg.showLabels),
+          lineWeight: bpCfg.lineWeight,
+          boxScale: bpCfg.boxScale,
+          audioPulse: bpCfg.audioPulse,
+        });
+        if (lastPic) connect(g, { from: { node: lastPic.id, port: 'out' }, to: { node: bp.id, port: 'in' } });
+        lastPic = bp;
+      }
+      if (lastPic) {
+        connect(g, { from: { node: lastPic.id, port: 'out' }, to: { node: out.id, port: 'picture' } });
       }
       return layoutGraph(g);
     }
@@ -3261,6 +3352,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
     });
     connect(g, { from: { node: fur.id, port: 'out' }, to: { node: out.id, port: 'fur' } });
   }
+  let lastPicNode: { id: string } | null = null;
   if (scene.optics.postFx && scene.optics.postFx !== 'none') {
     const fx =
       scene.optics.postFx === 'feedback'
@@ -3273,7 +3365,49 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
             segments: 6,
             mix: scene.optics.postFxMix ?? 0.65,
           });
-    connect(g, { from: { node: fx.id, port: 'out' }, to: { node: out.id, port: 'picture' } });
+    lastPicNode = fx;
+  }
+  if (scene.blueprint?.enabled) {
+    const bpCfg = { ...defaultBlueprintConfig(), ...scene.blueprint };
+    const bp = addNode(g, 'blueprintHud', {
+      mix: bpCfg.mix,
+      blueprintWash: bpCfg.blueprintWash,
+      palette: String(bpCfg.palette),
+      trackMode: String(scene.perfectLoop ? 3 : bpCfg.trackMode),
+      targetCount: bpCfg.targetCount,
+      threshold: bpCfg.threshold,
+      follow: bpCfg.follow,
+      drift: bpCfg.drift,
+      showAxes: bpCfg.showAxes,
+      originX: bpCfg.originX,
+      originY: bpCfg.originY,
+      showDimensions: bpCfg.showDimensions,
+      showNotches: bpCfg.showNotches,
+      notchDensity: bpCfg.notchDensity,
+      connectorMode: String(bpCfg.connectorMode),
+      boxStyle: String(bpCfg.boxStyle),
+      showGrid: bpCfg.showGrid,
+      gridDensity: bpCfg.gridDensity,
+      showLabels: String(bpCfg.showLabels),
+      lineWeight: bpCfg.lineWeight,
+      boxScale: bpCfg.boxScale,
+      audioPulse: bpCfg.audioPulse,
+    });
+    applyPublishedPins(bp, 'Blueprint', scene.publishedGlobal, {
+      bpMix: 'mix',
+      bpWash: 'blueprintWash',
+      bpTargets: 'targetCount',
+      bpNotchDensity: 'notchDensity',
+      bpLineWeight: 'lineWeight',
+      bpAudioPulse: 'audioPulse',
+    });
+    if (lastPicNode) {
+      connect(g, { from: { node: lastPicNode.id, port: 'out' }, to: { node: bp.id, port: 'in' } });
+    }
+    lastPicNode = bp;
+  }
+  if (lastPicNode) {
+    connect(g, { from: { node: lastPicNode.id, port: 'out' }, to: { node: out.id, port: 'picture' } });
   }
 
   // 13. Cinema Camera Rig
