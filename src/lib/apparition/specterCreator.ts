@@ -629,6 +629,8 @@ export interface CreatorBlueprintConfig {
   lineWeight: number;
   boxScale: number;
   audioPulse: number;
+  /** Also overlay 2D blob-tracking frames & vector numeric readouts in screen space. */
+  show2dBlobHud?: boolean;
 }
 
 export interface CreatorScene {
@@ -1059,8 +1061,8 @@ export function defaultBlueprintConfig(): CreatorBlueprintConfig {
   return {
     enabled: false,
     mix: 0.92,
-    blueprintWash: 0.35,
-    palette: 0,
+    blueprintWash: 0.0,
+    palette: 1,
     trackMode: 0,
     targetCount: 5,
     threshold: 0.08,
@@ -1080,6 +1082,7 @@ export function defaultBlueprintConfig(): CreatorBlueprintConfig {
     lineWeight: 1.25,
     boxScale: 1.0,
     audioPulse: 0.35,
+    show2dBlobHud: false,
   };
 }
 
@@ -3369,18 +3372,27 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
   }
   if (scene.blueprint?.enabled) {
     const bpCfg = { ...defaultBlueprintConfig(), ...scene.blueprint };
-    const bp = addNode(g, 'blueprintHud', {
-      mix: bpCfg.mix,
-      blueprintWash: bpCfg.blueprintWash,
+    // True 3D CAD MBD Dimension Lines, Witness Extensions, Double-Headed Arrows, 0 Datum Triad, Notches & 3D Connectors
+    const bpScale = Math.max(0.3, Math.min(2.2, bpCfg.boxScale ?? 1.0));
+    const boxes3d = activeItems.slice(0, 6).map((it) => {
+      const s = Math.max(0.25, Math.min(3.5, it.scale || 1)) * 0.72 * bpScale;
+      const cx = it.position[0];
+      const cy = it.position[1] + (it.kind === 'surface' && it.shape === 'plane' ? 0.05 : 0.85);
+      const cz = it.position[2];
+      const hx = it.kind === 'lens' && it.style === 'pill' ? s * 1.35 : s;
+      const hy = it.kind === 'surface' && it.shape === 'plane' ? 0.06 : s;
+      const hz = it.kind === 'lens' ? s * 0.48 : s;
+      return {
+        center: [Number(cx.toFixed(3)), Number(cy.toFixed(3)), Number(cz.toFixed(3))],
+        half: [Number(hx.toFixed(3)), Number(hy.toFixed(3)), Number(hz.toFixed(3))],
+      };
+    });
+    const cage = addNode(g, 'blueprintCage3d', {
+      boxesJson: JSON.stringify(boxes3d),
       palette: String(bpCfg.palette),
-      trackMode: String(scene.perfectLoop ? 3 : bpCfg.trackMode),
-      targetCount: bpCfg.targetCount,
-      threshold: bpCfg.threshold,
-      follow: bpCfg.follow,
-      drift: bpCfg.drift,
       showAxes: bpCfg.showAxes,
-      originX: bpCfg.originX,
-      originY: bpCfg.originY,
+      originX: bpCfg.originX * 3.0,
+      originY: Math.max(0.02, 0.05 + bpCfg.originY * 2.0),
       showDimensions: bpCfg.showDimensions,
       showNotches: bpCfg.showNotches,
       notchDensity: bpCfg.notchDensity,
@@ -3388,23 +3400,51 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       boxStyle: String(bpCfg.boxStyle),
       showGrid: bpCfg.showGrid,
       gridDensity: bpCfg.gridDensity,
-      showLabels: String(bpCfg.showLabels),
       lineWeight: bpCfg.lineWeight,
-      boxScale: bpCfg.boxScale,
       audioPulse: bpCfg.audioPulse,
+      mix: bpCfg.mix,
     });
-    applyPublishedPins(bp, 'Blueprint', scene.publishedGlobal, {
-      bpMix: 'mix',
-      bpWash: 'blueprintWash',
-      bpTargets: 'targetCount',
-      bpNotchDensity: 'notchDensity',
-      bpLineWeight: 'lineWeight',
-      bpAudioPulse: 'audioPulse',
-    });
-    if (lastPicNode) {
-      connect(g, { from: { node: lastPicNode.id, port: 'out' }, to: { node: bp.id, port: 'in' } });
+    connect(g, { from: { node: cage.id, port: 'out' }, to: { node: out.id, port: 'geo' } });
+
+    // Optional 2D Blueprint Wash + Blob Tracking & Numeric Readouts
+    if (bpCfg.show2dBlobHud || bpCfg.blueprintWash > 0.01) {
+      const bp = addNode(g, 'blueprintHud', {
+        mix: bpCfg.mix,
+        blueprintWash: bpCfg.blueprintWash,
+        palette: String(bpCfg.palette),
+        trackMode: String(scene.perfectLoop ? 3 : bpCfg.trackMode),
+        targetCount: bpCfg.show2dBlobHud ? bpCfg.targetCount : 1,
+        threshold: bpCfg.threshold,
+        follow: bpCfg.follow,
+        drift: bpCfg.drift,
+        showAxes: false,
+        originX: bpCfg.originX,
+        originY: bpCfg.originY,
+        showDimensions: !!bpCfg.show2dBlobHud && bpCfg.showDimensions,
+        showNotches: !!bpCfg.show2dBlobHud && bpCfg.showNotches,
+        notchDensity: bpCfg.notchDensity,
+        connectorMode: bpCfg.show2dBlobHud ? String(bpCfg.connectorMode) : '0',
+        boxStyle: bpCfg.show2dBlobHud ? String(bpCfg.boxStyle) : '5',
+        showGrid: false,
+        gridDensity: bpCfg.gridDensity,
+        showLabels: bpCfg.show2dBlobHud ? String(bpCfg.showLabels) : '0',
+        lineWeight: bpCfg.lineWeight,
+        boxScale: bpCfg.boxScale,
+        audioPulse: bpCfg.audioPulse,
+      });
+      applyPublishedPins(bp, 'Blueprint', scene.publishedGlobal, {
+        bpMix: 'mix',
+        bpWash: 'blueprintWash',
+        bpTargets: 'targetCount',
+        bpNotchDensity: 'notchDensity',
+        bpLineWeight: 'lineWeight',
+        bpAudioPulse: 'audioPulse',
+      });
+      if (lastPicNode) {
+        connect(g, { from: { node: lastPicNode.id, port: 'out' }, to: { node: bp.id, port: 'in' } });
+      }
+      lastPicNode = bp;
     }
-    lastPicNode = bp;
   }
   if (lastPicNode) {
     connect(g, { from: { node: lastPicNode.id, port: 'out' }, to: { node: out.id, port: 'picture' } });

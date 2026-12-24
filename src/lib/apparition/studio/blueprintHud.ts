@@ -652,3 +652,431 @@ export const blueprintHud: NodeDef = {
     },
   ],
 };
+
+// ── True 3D CAD MBD Dimension Lines, Witness Bars, Arrowheads, Notches & Connectors ──
+
+export interface BlueprintBox3D {
+  center: [number, number, number];
+  half: [number, number, number];
+}
+
+interface Seg3D {
+  a: [number, number, number];
+  b: [number, number, number];
+  /** 0 = X axis (red), 1 = Y axis (green), 2 = Z axis (blue), 3 = Dimension bar + arrows, 4 = Witness / cage, 5 = Notches, 6 = Connectors, 7 = Floor grid */
+  tag: number;
+  /** 0 = solid, 1 = dashed */
+  dashed: number;
+}
+
+function pushArrow3D(
+  segs: Seg3D[],
+  tip: [number, number, number],
+  dir: [number, number, number],
+  perp: [number, number, number],
+  len: number,
+  tag: number,
+) {
+  const bx = tip[0] - dir[0] * len;
+  const by = tip[1] - dir[1] * len;
+  const bz = tip[2] - dir[2] * len;
+  const w = len * 0.42;
+  segs.push({ a: tip, b: [bx + perp[0] * w, by + perp[1] * w, bz + perp[2] * w], tag, dashed: 0 });
+  segs.push({ a: tip, b: [bx - perp[0] * w, by - perp[1] * w, bz - perp[2] * w], tag, dashed: 0 });
+}
+
+function pushNotches3D(
+  segs: Seg3D[],
+  a: [number, number, number],
+  b: [number, number, number],
+  perp: [number, number, number],
+  count: number,
+  tickLen: number,
+  tag: number,
+) {
+  const n = Math.max(2, Math.min(20, Math.round(count)));
+  for (let i = 1; i < n; i++) {
+    const t = i / n;
+    const px = a[0] + (b[0] - a[0]) * t;
+    const py = a[1] + (b[1] - a[1]) * t;
+    const pz = a[2] + (b[2] - a[2]) * t;
+    const s = i % 4 === 0 ? tickLen * 1.45 : tickLen * 0.85;
+    segs.push({
+      a: [px - perp[0] * s, py - perp[1] * s, pz - perp[2] * s],
+      b: [px + perp[0] * s, py + perp[1] * s, pz + perp[2] * s],
+      tag,
+      dashed: 0,
+    });
+  }
+}
+
+export function buildBlueprint3dSegments(opts: {
+  boxes: BlueprintBox3D[];
+  showAxes: boolean;
+  origin: [number, number, number];
+  showDimensions: boolean;
+  showNotches: boolean;
+  notchDensity: number;
+  connectorMode: number;
+  boxStyle: number;
+  showGrid: boolean;
+  gridDensity: number;
+}): Seg3D[] {
+  const segs: Seg3D[] = [];
+  const MAX_SEGS = 480;
+  const push = (s: Seg3D) => {
+    if (segs.length < MAX_SEGS) segs.push(s);
+  };
+  const [ox, oy, oz] = opts.origin;
+  const tickCount = Math.max(4, Math.min(18, Math.round(opts.notchDensity * 0.65)));
+
+  // 1. 3D Origin (0) Datum Axes (X / Y / Z) + Arrowheads + 3D Ruler Notches
+  if (opts.showAxes) {
+    const span = 2.6;
+    const xA: [number, number, number] = [ox - span, oy, oz];
+    const xB: [number, number, number] = [ox + span, oy, oz];
+    const yA: [number, number, number] = [ox, oy, oz];
+    const yB: [number, number, number] = [ox, oy + span * 1.05, oz];
+    const zA: [number, number, number] = [ox, oy, oz - span];
+    const zB: [number, number, number] = [ox, oy, oz + span];
+    push({ a: xA, b: xB, tag: 0, dashed: 0 });
+    push({ a: yA, b: yB, tag: 1, dashed: 0 });
+    push({ a: zA, b: zB, tag: 2, dashed: 0 });
+    pushArrow3D(segs, xB, [1, 0, 0], [0, 1, 0], 0.16, 0);
+    pushArrow3D(segs, yB, [0, 1, 0], [1, 0, 0], 0.16, 1);
+    pushArrow3D(segs, zB, [0, 0, 1], [1, 0, 0], 0.16, 2);
+    // 3D "0" Origin diamond reticle
+    const r0 = 0.09;
+    push({ a: [ox - r0, oy, oz], b: [ox, oy + r0, oz], tag: 3, dashed: 0 });
+    push({ a: [ox, oy + r0, oz], b: [ox + r0, oy, oz], tag: 3, dashed: 0 });
+    push({ a: [ox + r0, oy, oz], b: [ox, oy - r0, oz], tag: 3, dashed: 0 });
+    push({ a: [ox, oy - r0, oz], b: [ox - r0, oy, oz], tag: 3, dashed: 0 });
+
+    if (opts.showNotches) {
+      pushNotches3D(segs, xA, xB, [0, 1, 0], tickCount, 0.055, 5);
+      pushNotches3D(segs, yA, yB, [1, 0, 0], Math.max(4, Math.round(tickCount * 0.6)), 0.055, 5);
+      pushNotches3D(segs, zA, zB, [0, 1, 0], tickCount, 0.055, 5);
+    }
+  }
+
+  // 2. 3D Floor Drafting Grid (Y = 0.005)
+  if (opts.showGrid) {
+    const gHalf = 2.8;
+    const gLines = Math.max(4, Math.min(12, Math.round(opts.gridDensity * 0.6)));
+    for (let i = -gLines; i <= gLines; i++) {
+      if (i === 0 && opts.showAxes) continue;
+      const t = (i / gLines) * gHalf;
+      push({ a: [ox + t, 0.005, oz - gHalf], b: [ox + t, 0.005, oz + gHalf], tag: 7, dashed: 0 });
+      push({ a: [ox - gHalf, 0.005, oz + t], b: [ox + gHalf, 0.005, oz + t], tag: 7, dashed: 0 });
+    }
+  }
+
+  // 3. Per-Object 3D Bounding Cages, SolidWorks-style MBD Witness Lines, Double-Headed Arrows & Notches
+  const boxes = opts.boxes.length > 0 ? opts.boxes.slice(0, 6) : [{ center: [0, 0.95, 0] as [number, number, number], half: [0.85, 0.85, 0.85] as [number, number, number] }];
+  for (let bi = 0; bi < boxes.length; bi++) {
+    const { center: [cx, cy, cz], half: [hx, hy, hz] } = boxes[bi];
+    const x0 = cx - hx, x1 = cx + hx;
+    const y0 = cy - hy, y1 = cy + hy;
+    const z0 = cz - hz, z1 = cz + hz;
+
+    // 3D Bounding Box Cage (12 edges or corner brackets)
+    if (opts.boxStyle !== 5) {
+      const dashedCage = opts.boxStyle === 2 ? 1 : 0;
+      if (opts.boxStyle === 0) {
+        // 3D CAD Corner Brackets at all 8 corners
+        const k = Math.min(hx, hy, hz) * 0.35;
+        for (const sx of [-1, 1]) {
+          for (const sy of [-1, 1]) {
+            for (const sz of [-1, 1]) {
+              const px = cx + sx * hx, py = cy + sy * hy, pz = cz + sz * hz;
+              push({ a: [px, py, pz], b: [px - sx * k, py, pz], tag: 4, dashed: 0 });
+              push({ a: [px, py, pz], b: [px, py - sy * k, pz], tag: 4, dashed: 0 });
+              push({ a: [px, py, pz], b: [px, py, pz - sz * k], tag: 4, dashed: 0 });
+            }
+          }
+        }
+      } else {
+        // Full 12-edge 3D wireframe box
+        const corners: [number, number, number][] = [
+          [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1],
+          [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1],
+        ];
+        const edges: [number, number][] = [
+          [0, 1], [1, 2], [2, 3], [3, 0],
+          [4, 5], [5, 6], [6, 7], [7, 4],
+          [0, 4], [1, 5], [2, 6], [3, 7],
+        ];
+        for (const [e0, e1] of edges) {
+          push({ a: corners[e0], b: corners[e1], tag: 4, dashed: dashedCage });
+        }
+      }
+    }
+
+    // 3D SolidWorks MBD Dimension Lines: Witness Extensions + Double-Headed Arrows + Optional Notches
+    if (opts.showDimensions) {
+      const off = Math.max(0.26, Math.min(0.65, Math.max(hx, hy, hz) * 0.36));
+      const ext = 0.08;
+      const arr = Math.max(0.08, Math.min(0.16, Math.min(hx, hy, hz) * 0.16));
+
+      // (A) Bottom-Front X Width Dimension Bar (offset +Z)
+      const zBar = z1 + off;
+      const xBarA: [number, number, number] = [x0, y0, zBar];
+      const xBarB: [number, number, number] = [x1, y0, zBar];
+      push({ a: [x0, y0, z1 + 0.02], b: [x0, y0, zBar + ext], tag: 4, dashed: 0 });
+      push({ a: [x1, y0, z1 + 0.02], b: [x1, y0, zBar + ext], tag: 4, dashed: 0 });
+      push({ a: xBarA, b: xBarB, tag: 3, dashed: 0 });
+      pushArrow3D(segs, xBarA, [-1, 0, 0], [0, 0, 1], arr, 3);
+      pushArrow3D(segs, xBarB, [1, 0, 0], [0, 0, 1], arr, 3);
+      if (opts.showNotches) pushNotches3D(segs, xBarA, xBarB, [0, 1, 0], 8, 0.04, 5);
+
+      // (B) Bottom-Right Z Depth Dimension Bar (offset +X)
+      const xBar = x1 + off;
+      const zBarA: [number, number, number] = [xBar, y0, z0];
+      const zBarB: [number, number, number] = [xBar, y0, z1];
+      push({ a: [x1 + 0.02, y0, z0], b: [xBar + ext, y0, z0], tag: 4, dashed: 0 });
+      push({ a: [x1 + 0.02, y0, z1], b: [xBar + ext, y0, z1], tag: 4, dashed: 0 });
+      push({ a: zBarA, b: zBarB, tag: 3, dashed: 0 });
+      pushArrow3D(segs, zBarA, [0, 0, -1], [1, 0, 0], arr, 3);
+      pushArrow3D(segs, zBarB, [0, 0, 1], [1, 0, 0], arr, 3);
+      if (opts.showNotches) pushNotches3D(segs, zBarA, zBarB, [0, 1, 0], 8, 0.04, 5);
+
+      // (C) Front-Left Y Height Dimension Bar (offset -X)
+      const xLeft = x0 - off;
+      const yBarA: [number, number, number] = [xLeft, y0, z1];
+      const yBarB: [number, number, number] = [xLeft, y1, z1];
+      push({ a: [x0 - 0.02, y0, z1], b: [xLeft - ext, y0, z1], tag: 4, dashed: 0 });
+      push({ a: [x0 - 0.02, y1, z1], b: [xLeft - ext, y1, z1], tag: 4, dashed: 0 });
+      push({ a: yBarA, b: yBarB, tag: 3, dashed: 0 });
+      pushArrow3D(segs, yBarA, [0, -1, 0], [1, 0, 0], arr, 3);
+      pushArrow3D(segs, yBarB, [0, 1, 0], [1, 0, 0], arr, 3);
+      if (opts.showNotches) pushNotches3D(segs, yBarA, yBarB, [1, 0, 0], 8, 0.04, 5);
+
+      // (D) Top-Back Secondary X Dimension Callout (offset +Y, just like SolidWorks MBD!)
+      const yTop = y1 + off * 0.85;
+      const topA: [number, number, number] = [x0, yTop, z0];
+      const topB: [number, number, number] = [x1, yTop, z0];
+      push({ a: [x0, y1 + 0.02, z0], b: [x0, yTop + ext, z0], tag: 4, dashed: 0 });
+      push({ a: [x1, y1 + 0.02, z0], b: [x1, yTop + ext, z0], tag: 4, dashed: 0 });
+      push({ a: topA, b: topB, tag: 3, dashed: 0 });
+      pushArrow3D(segs, topA, [-1, 0, 0], [0, 1, 0], arr * 0.85, 3);
+      pushArrow3D(segs, topB, [1, 0, 0], [0, 1, 0], arr * 0.85, 3);
+
+      // (E) Angled Radius/Center Leader Callout Arrow
+      const leadTip: [number, number, number] = [cx, y1, cz];
+      const leadElbow: [number, number, number] = [cx + hx * 0.65, y1 + off * 0.72, cz + hz * 0.35];
+      const leadEnd: [number, number, number] = [leadElbow[0] + 0.35, leadElbow[1], leadElbow[2]];
+      push({ a: leadTip, b: leadElbow, tag: 3, dashed: 0 });
+      push({ a: leadElbow, b: leadEnd, tag: 3, dashed: 0 });
+      const ldx = leadTip[0] - leadElbow[0], ldy = leadTip[1] - leadElbow[1], ldz = leadTip[2] - leadElbow[2];
+      const lLen = Math.max(1e-4, Math.hypot(ldx, ldy, ldz));
+      pushArrow3D(segs, leadTip, [ldx / lLen, ldy / lLen, ldz / lLen], [0, 0, 1], arr * 0.85, 3);
+    }
+
+    // 4. 3D Connectors (between objects or back to Origin 0)
+    if (opts.connectorMode > 0) {
+      if (opts.connectorMode === 3) {
+        // Origin 0 Hub
+        push({ a: [ox, oy, oz], b: [cx, cy, cz], tag: 6, dashed: 1 });
+      } else if (bi > 0) {
+        const prev = boxes[bi - 1].center;
+        if (opts.connectorMode === 4) {
+          // 3D Orthogonal X -> Y -> Z Manhattan CAD routing
+          const e1: [number, number, number] = [cx, prev[1], prev[2]];
+          const e2: [number, number, number] = [cx, cy, prev[2]];
+          push({ a: prev, b: e1, tag: 6, dashed: 0 });
+          push({ a: e1, b: e2, tag: 6, dashed: 0 });
+          push({ a: e2, b: [cx, cy, cz], tag: 6, dashed: 0 });
+        } else {
+          push({ a: prev, b: [cx, cy, cz], tag: 6, dashed: opts.connectorMode === 5 ? 1 : 0 });
+        }
+      }
+    }
+  }
+  if (opts.connectorMode === 2 && boxes.length > 2) {
+    push({ a: boxes[boxes.length - 1].center, b: boxes[0].center, tag: 6, dashed: 0 });
+  }
+
+  return segs.slice(0, MAX_SEGS);
+}
+
+export function buildBlueprint3dWgsl(opts: {
+  segs: Seg3D[];
+  palette: number;
+  lineWeight: number;
+  audioPulse: number;
+  opacity: number;
+}): string {
+  const count = Math.max(1, opts.segs.length);
+  const segList = opts.segs.length > 0 ? opts.segs : [{ a: [0, 0, 0] as [number, number, number], b: [0, 0.001, 0] as [number, number, number], tag: 4, dashed: 0 }];
+  const arrA = segList.map((s) => `vec4f(${s.a[0].toFixed(3)},${s.a[1].toFixed(3)},${s.a[2].toFixed(3)},${s.tag}.0)`).join(',');
+  const arrB = segList.map((s) => `vec4f(${s.b[0].toFixed(3)},${s.b[1].toFixed(3)},${s.b[2].toFixed(3)},${s.dashed}.0)`).join(',');
+  const radius = Math.max(0.0025, Math.min(0.022, 0.0042 * opts.lineWeight));
+  const pal = Math.max(0, Math.min(4, Math.round(opts.palette)));
+  const pulseAmt = Math.max(0, Math.min(1.5, opts.audioPulse));
+  const op = Math.max(0.05, Math.min(1.0, opts.opacity));
+
+  return `
+const BP3_COUNT: u32 = ${count}u;
+const BP3_A = array<vec4f, ${count}>(${arrA});
+const BP3_B = array<vec4f, ${count}>(${arrB});
+
+fn bp3_palette(tag: i32) -> vec3f {
+    // 0=X(red), 1=Y(green), 2=Z(blue), 3=Dim+Arrows, 4=Witness/Cage, 5=Notches, 6=Connectors, 7=Grid
+    if (tag == 0) { return vec3f(1.0, 0.24, 0.22); }
+    if (tag == 1) { return vec3f(0.18, 0.94, 0.42); }
+    if (tag == 2) { return vec3f(0.24, 0.56, 1.0); }
+    let pal = ${pal};
+    var dimCol = vec3f(0.26, 0.88, 1.0);
+    var cageCol = vec3f(0.84, 0.95, 1.0);
+    var notchCol = vec3f(0.45, 0.96, 1.0);
+    var connCol = vec3f(1.0, 0.68, 0.22);
+    var gridCol = vec3f(0.18, 0.44, 0.78);
+    if (pal == 1) {
+        // SolidWorks / Technical CAD Red + Cobalt
+        dimCol = vec3f(1.0, 0.26, 0.22);
+        cageCol = vec3f(0.28, 0.68, 1.0);
+        notchCol = vec3f(1.0, 0.68, 0.2);
+        connCol = vec3f(0.24, 0.92, 0.68);
+        gridCol = vec3f(0.2, 0.3, 0.48);
+    } else if (pal == 2) {
+        // Vellum / SolidWorks Blue & Crimson
+        dimCol = vec3f(0.12, 0.42, 0.98);
+        cageCol = vec3f(0.2, 0.52, 0.95);
+        notchCol = vec3f(0.92, 0.22, 0.16);
+        connCol = vec3f(0.1, 0.72, 0.42);
+        gridCol = vec3f(0.35, 0.48, 0.68);
+    } else if (pal == 3) {
+        // Neon Telemetry
+        dimCol = vec3f(0.16, 0.98, 0.94);
+        cageCol = vec3f(1.0, 0.24, 0.68);
+        notchCol = vec3f(0.98, 0.94, 0.24);
+        connCol = vec3f(0.54, 0.42, 1.0);
+        gridCol = vec3f(0.14, 0.34, 0.46);
+    } else if (pal == 4) {
+        // Phosphor Radar
+        dimCol = vec3f(0.32, 1.0, 0.56);
+        cageCol = vec3f(0.22, 0.82, 0.45);
+        notchCol = vec3f(0.86, 1.0, 0.34);
+        connCol = vec3f(0.45, 1.0, 0.82);
+        gridCol = vec3f(0.1, 0.36, 0.2);
+    }
+    if (tag == 3) { return dimCol; }
+    if (tag == 4) { return cageCol; }
+    if (tag == 5) { return notchCol; }
+    if (tag == 6) { return connCol; }
+    return gridCol;
+}
+
+@compute @workgroup_size(64)
+fn compute_mesh(@builtin(global_invocation_id) gid: vec3u) {
+    let idx = gid.x;
+    let total = u.stripCount * u.steps * u.lanes;
+    if (idx >= total) { return; }
+    let strip = idx / (u.steps * u.lanes);
+    let rem = idx % (u.steps * u.lanes);
+    let step = rem / u.lanes;
+    let lane = rem % u.lanes;
+
+    if (strip >= BP3_COUNT) {
+        vertices[idx] = Vertex(vec3f(0.0, -99.0, 0.0), 0.0, vec3f(0.0, 1.0, 0.0), 0.0, vec2f(0.0), vec2f(0.0), vec4f(0.0));
+        return;
+    }
+
+    let a4 = BP3_A[strip];
+    let b4 = BP3_B[strip];
+    let pA = a4.xyz;
+    let pB = b4.xyz;
+    let tag = i32(round(a4.w));
+    let isDashed = b4.w > 0.5;
+
+    let t = f32(step) / max(f32(u.steps - 1u), 1.0);
+    let center = mix(pA, pB, t);
+    let segVec = pB - pA;
+    let segLen = max(length(segVec), 1e-4);
+    let tang = segVec / segLen;
+    let upRef = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(tang.y) > 0.92);
+    let side = normalize(cross(tang, upRef));
+    let up = normalize(cross(side, tang));
+
+    let ang = f32(lane) / max(f32(u.lanes - 1u), 1.0) * 6.2831853;
+    let n = cos(ang) * side + sin(ang) * up;
+
+    let beatPulse = 1.0 + u.audioLevel * 0.45 * ${pulseAmt.toFixed(3)};
+    var r = ${radius.toFixed(5)};
+    if (tag == 7) { r *= 0.48; }
+    else if (tag == 4) { r *= 0.78; }
+    else if (tag == 3 || tag <= 2) { r *= 1.15; }
+    if (isDashed && fract(t * max(2.0, segLen * 7.0)) > 0.55) {
+        r *= 0.01;
+    }
+
+    let pos = center + n * r;
+    let baseCol = bp3_palette(tag);
+    let bright = select(1.65, 0.55, tag == 7) * beatPulse * ${op.toFixed(3)};
+    let glow = baseCol * bright;
+    vertices[idx] = Vertex(pos, 0.0, n, 0.0, vec2f(t, f32(lane) / max(f32(u.lanes - 1u), 1.0)), vec2f(0.0), vec4f(glow, 1.0));
+}
+`;
+}
+
+export const blueprintCage3d: NodeDef = {
+  type: 'blueprintCage3d',
+  label: '3D CAD Dimension Cage',
+  family: 'form',
+  description: 'True 3D SolidWorks-style CAD MBD dimension lines, witness extensions, double-headed arrowheads, 0 datum triad, notches, and 3D connectors orbiting in real 3D space.',
+  inputs: [],
+  outputs: [{ key: 'out', label: 'Mesh', type: 'geo' }],
+  params: [
+    { key: 'boxesJson', label: 'Boxes JSON', kind: 'text', default: '[]' },
+    select('palette', 'Palette', [['0', 'Blueprint'], ['1', 'CAD Red/Blue'], ['2', 'Vellum'], ['3', 'Neon'], ['4', 'Radar']], '0'),
+    toggle('showAxes', 'X/Y/Z 0 Axes', true),
+    num('originX', 'Origin X', -2, 2, 0, 0.05),
+    num('originY', 'Origin Y', 0, 2, 0.05, 0.05),
+    toggle('showDimensions', 'Dimension Lines', true),
+    toggle('showNotches', '3D Notches', true),
+    num('notchDensity', 'Notch Density', 4, 32, 16, 1),
+    select('connectorMode', 'Connectors', [['0', 'Off'], ['1', 'Chain'], ['2', 'Closed'], ['3', '0 Hub'], ['4', 'Ortho 3D'], ['5', 'Dashed']], '4'),
+    select('boxStyle', 'Box Style', [['0', 'Corners'], ['1', 'Full Box'], ['2', 'Dashed Box'], ['3', 'Full Box'], ['4', 'Full Box'], ['5', 'Off']], '2'),
+    toggle('showGrid', '3D Floor Grid', true),
+    num('gridDensity', 'Grid Density', 4, 24, 10, 1),
+    num('lineWeight', 'Line Weight', 0.4, 3.5, 1.25, 0.05),
+    num('audioPulse', 'Audio Pulse', 0, 1.5, 0.35, 0.05),
+    num('mix', 'Opacity', 0.05, 1, 0.92, 0.02),
+  ],
+  shape: (c) => {
+    let boxes: BlueprintBox3D[] = [];
+    try {
+      const parsed = JSON.parse(String(c.v('boxesJson') || '[]'));
+      if (Array.isArray(parsed)) boxes = parsed;
+    } catch {
+      boxes = [];
+    }
+    const segs = buildBlueprint3dSegments({
+      boxes,
+      showAxes: Boolean(c.v('showAxes')),
+      origin: [Number(c.v('originX') ?? 0), Number(c.v('originY') ?? 0.05), 0],
+      showDimensions: Boolean(c.v('showDimensions')),
+      showNotches: Boolean(c.v('showNotches')),
+      notchDensity: Number(c.v('notchDensity') ?? 16),
+      connectorMode: Number(c.v('connectorMode') ?? 4),
+      boxStyle: Number(c.v('boxStyle') ?? 2),
+      showGrid: Boolean(c.v('showGrid')),
+      gridDensity: Number(c.v('gridDensity') ?? 10),
+    });
+    return {
+      kind: 'mesh',
+      maxStrips: Math.max(1, segs.length),
+      steps: 10,
+      lanes: 5,
+      loop: 'exact',
+      wgsl: buildBlueprint3dWgsl({
+        segs,
+        palette: Number(c.v('palette') ?? 0),
+        lineWeight: Number(c.v('lineWeight') ?? 1.25),
+        audioPulse: Number(c.v('audioPulse') ?? 0.35),
+        opacity: Number(c.v('mix') ?? 0.92),
+      }),
+    };
+  },
+};
+

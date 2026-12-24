@@ -328,6 +328,7 @@
       ssr: scene.optics.ssr,
       postFx: scene.optics.postFx,
       postFxMix: scene.optics.postFxMix,
+      blueprint: scene.blueprint,
       perfectLoop: scene.perfectLoop,
       loopDuration: scene.loopDuration,
       publishedGlobal: scene.publishedGlobal,
@@ -3573,7 +3574,11 @@
               </label>
               <label class="chk-row">
                 <input type="checkbox" checked={bpCfg.showGrid} onchange={(e) => patchBlueprint({ showGrid: e.currentTarget.checked })} />
-                <span>Drafting Graph Grid</span>
+                <span>3D Floor Drafting Grid</span>
+              </label>
+              <label class="chk-row">
+                <input type="checkbox" checked={!!bpCfg.show2dBlobHud} onchange={(e) => patchBlueprint({ show2dBlobHud: e.currentTarget.checked })} />
+                <span>2D Blob Tracking &amp; Numeric Readouts</span>
               </label>
               {#if bpCfg.showAxes}
                 <div class="s-row"><span>0 Origin X <b>{bpCfg.originX.toFixed(2)}</b></span><input type="range" min="-0.45" max="0.45" step="0.01" value={bpCfg.originX} oninput={(e) => patchBlueprint({ originX: Number(e.currentTarget.value) })} /></div>

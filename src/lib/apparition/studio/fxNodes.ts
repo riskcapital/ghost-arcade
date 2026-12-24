@@ -16,7 +16,7 @@
  * Its code is checked like every kernel; a broken edit keeps the last good one.
  */
 import type { EmitContext, NodeDef, ParamDef, PortDef } from './nodes';
-import { blueprintHud } from './blueprintHud';
+import { blueprintCage3d, blueprintHud } from './blueprintHud';
 
 const num = (key: string, label: string, min: number, max: number, def: number, step = 0.01): ParamDef => ({ key, label, kind: 'number', min, max, step, default: def });
 const select = (key: string, label: string, options: Array<[string, string]>, def?: string): ParamDef => ({ key, label, kind: 'select', default: def ?? options[0][0], options: options.map(([value, l]) => ({ value, label: l })) });
@@ -116,6 +116,7 @@ export const FX_NODES: NodeDef[] = [
     fx: (c) => ({ kind: 'warp', params: [Number(c.v('mode')), c.s('amount'), c.s('scale'), c.s('speed'), c.s('segments')], mix: c.s('mix') }),
   },
   blueprintHud,
+  blueprintCage3d,
   {
     type: 'livePicture', label: 'Live picture', family: 'fx',
     description: 'Another layer\'s live frame (a video, a camera, any layer) as a second picture for the effects. Name the layer.',
