@@ -107,6 +107,20 @@ describe('quit wiring', () => {
   const main = mainProcessSource();
   const preload = readFileSync(join(electron, 'preload.cjs'), 'utf8');
 
+  it('detaches Link events before disabling the session, once across cleanup and quit', () => {
+    const source = main.match(/^function shutdownLink\(\) \{.*?^\}/ms)![0];
+    const session = { setEventHandler: vi.fn(), enable: vi.fn() };
+    const shutdown = new Function('linkSession', 'cleanupError', `${source}\nreturn shutdownLink;`)(session, vi.fn());
+    shutdown();
+    shutdown();
+    expect(session.setEventHandler).toHaveBeenCalledExactlyOnceWith(null);
+    expect(session.enable).toHaveBeenCalledExactlyOnceWith(false);
+    expect(session.setEventHandler).toHaveBeenCalledBefore(session.enable);
+    expect(main).toContain("runCleanupStep('shutdownLink', shutdownLink)");
+    // Direct app.exit() on relaunch skips before-quit and will-quit.
+    expect(main).toContain("app.once('quit', shutdownLink)");
+  });
+
   it('routes before-quit through the guard', () => {
     const beforeQuit = main.slice(main.indexOf("app.on('before-quit'"), main.indexOf("app.on('before-quit'") + 400);
     expect(beforeQuit).toContain('quitGuard.shouldHoldQuit()');

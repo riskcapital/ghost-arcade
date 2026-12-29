@@ -5709,11 +5709,17 @@ const nativeMidiHost = createNativeMidiHost({ loadAddon: loadMidiAddon, loadErro
 
 function shutdownLink() {
   if (linkSession) {
+    // Release the native thread-safe function while Node is still running.
+    // Waiting for the LinkSession finalizer can deadlock during teardown.
+    try { linkSession.setEventHandler?.(null); } catch (err) { cleanupError('Link events', err); }
     try { linkSession.enable(false); } catch {}
     linkSession = null;
     console.log('[Link] Session disabled');
   }
 }
+
+// Direct app.exit() on relaunch skips before-quit and will-quit.
+app.once('quit', shutdownLink);
 
 /**
  * Create a texture-sharing sender (platform-dispatched).
