@@ -3572,13 +3572,24 @@
                 <input type="checkbox" checked={bpCfg.showNotches} onchange={(e) => patchBlueprint({ showNotches: e.currentTarget.checked })} />
                 <span>Ruler Notches / Tick Marks</span>
               </label>
-              <label class="chk-row">
-                <input type="checkbox" checked={bpCfg.showGrid} onchange={(e) => patchBlueprint({ showGrid: e.currentTarget.checked })} />
-                <span>3D Floor Drafting Grid</span>
+              <label class="f-row">
+                <span>Measure Axes (Point-to-Point)</span>
+                <select class="c-select" value={String(bpCfg.measureAxes ?? 0)} onchange={(e) => patchBlueprint({ measureAxes: Number(e.currentTarget.value) })}>
+                  <option value="0">X + Y + Z (Full 3D Depth)</option>
+                  <option value="1">X + Y (Orthogonal)</option>
+                  <option value="2">X Only (Horizontal Span)</option>
+                  <option value="3">Y Only (Vertical Span)</option>
+                  <option value="4">Z Only (Depth Span)</option>
+                  <option value="5">Direct Distance</option>
+                </select>
               </label>
               <label class="chk-row">
-                <input type="checkbox" checked={!!bpCfg.show2dBlobHud} onchange={(e) => patchBlueprint({ show2dBlobHud: e.currentTarget.checked })} />
-                <span>2D Blob Tracking &amp; Numeric Readouts</span>
+                <input type="checkbox" checked={bpCfg.showGrid} onchange={(e) => patchBlueprint({ showGrid: e.currentTarget.checked })} />
+                <span>Drafting Graph Grid</span>
+              </label>
+              <label class="chk-row">
+                <input type="checkbox" checked={!!bpCfg.show3dCage} onchange={(e) => patchBlueprint({ show3dCage: e.currentTarget.checked })} />
+                <span>3D Static Object CAD Cage</span>
               </label>
               {#if bpCfg.showAxes}
                 <div class="s-row"><span>0 Origin X <b>{bpCfg.originX.toFixed(2)}</b></span><input type="range" min="-0.45" max="0.45" step="0.01" value={bpCfg.originX} oninput={(e) => patchBlueprint({ originX: Number(e.currentTarget.value) })} /></div>
@@ -3602,22 +3613,22 @@
                 </select>
               </label>
               <label class="f-row">
-                <span>Blob Frame Style</span>
+                <span>Point Marker / Frame</span>
                 <select class="c-select" value={String(bpCfg.boxStyle)} onchange={(e) => patchBlueprint({ boxStyle: Number(e.currentTarget.value) })}>
-                  <option value="0">CAD Corner Brackets</option>
-                  <option value="1">Full Bounding Box</option>
-                  <option value="2">3D Wireframe Cube</option>
-                  <option value="3">Crosshair Reticle</option>
+                  <option value="0">CAD Point Crosshair</option>
+                  <option value="1">CAD Corner Brackets</option>
+                  <option value="2">Full Bounding Box</option>
+                  <option value="3">3D Wireframe Cube</option>
                   <option value="4">Polar Target Ring</option>
-                  <option value="5">Off</option>
+                  <option value="5">Points Only</option>
                 </select>
               </label>
               <label class="f-row">
                 <span>Telemetry Labels</span>
                 <select class="c-select" value={String(bpCfg.showLabels)} onchange={(e) => patchBlueprint({ showLabels: Number(e.currentTarget.value) })}>
                   <option value="0">Off</option>
-                  <option value="1">X / Y / Z Coords</option>
-                  <option value="2">W × H Dimensions</option>
+                  <option value="1">ΔX / ΔY / ΔZ Span Distances</option>
+                  <option value="2">Point X / Y / Z Coords</option>
                   <option value="3">ID + Dist from 0</option>
                 </select>
               </label>

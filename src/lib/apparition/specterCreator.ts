@@ -629,8 +629,10 @@ export interface CreatorBlueprintConfig {
   lineWeight: number;
   boxScale: number;
   audioPulse: number;
-  /** Also overlay 2D blob-tracking frames & vector numeric readouts in screen space. */
-  show2dBlobHud?: boolean;
+  /** Which axes to measure between tracked moving points: 0=X+Y+Z, 1=X+Y, 2=X only, 3=Y only, 4=Z only, 5=Direct. */
+  measureAxes?: number;
+  /** Optional static 3D CAD tube cage around scene objects. */
+  show3dCage?: boolean;
 }
 
 export interface CreatorScene {
@@ -1060,11 +1062,11 @@ export function defaultArtConfig(): CreatorArtConfig {
 export function defaultBlueprintConfig(): CreatorBlueprintConfig {
   return {
     enabled: false,
-    mix: 0.92,
-    blueprintWash: 0.0,
+    mix: 0.94,
+    blueprintWash: 0.12,
     palette: 1,
     trackMode: 0,
-    targetCount: 5,
+    targetCount: 4,
     threshold: 0.08,
     follow: 0.45,
     drift: 0.45,
@@ -1074,15 +1076,16 @@ export function defaultBlueprintConfig(): CreatorBlueprintConfig {
     showDimensions: true,
     showNotches: true,
     notchDensity: 16,
-    connectorMode: 4,
-    boxStyle: 2,
+    connectorMode: 1,
+    boxStyle: 0,
     showGrid: true,
     gridDensity: 10,
     showLabels: 1,
     lineWeight: 1.25,
     boxScale: 1.0,
     audioPulse: 0.35,
-    show2dBlobHud: false,
+    measureAxes: 0,
+    show3dCage: false,
   };
 }
 
@@ -2293,7 +2296,7 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
           gridDensity: bpCfg.gridDensity,
           showLabels: String(bpCfg.showLabels),
           lineWeight: bpCfg.lineWeight,
-          boxScale: bpCfg.boxScale,
+          measureAxes: String(bpCfg.measureAxes ?? 0),
           audioPulse: bpCfg.audioPulse,
         });
         if (lastPic) connect(g, { from: { node: lastPic.id, port: 'out' }, to: { node: bp.id, port: 'in' } });
@@ -3372,27 +3375,19 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
   }
   if (scene.blueprint?.enabled) {
     const bpCfg = { ...defaultBlueprintConfig(), ...scene.blueprint };
-    // True 3D CAD MBD Dimension Lines, Witness Extensions, Double-Headed Arrows, 0 Datum Triad, Notches & 3D Connectors
-    const bpScale = Math.max(0.3, Math.min(2.2, bpCfg.boxScale ?? 1.0));
-    const boxes3d = activeItems.slice(0, 6).map((it) => {
-      const s = Math.max(0.25, Math.min(3.5, it.scale || 1)) * 0.72 * bpScale;
-      const cx = it.position[0];
-      const cy = it.position[1] + (it.kind === 'surface' && it.shape === 'plane' ? 0.05 : 0.85);
-      const cz = it.position[2];
-      const hx = it.kind === 'lens' && it.style === 'pill' ? s * 1.35 : s;
-      const hy = it.kind === 'surface' && it.shape === 'plane' ? 0.06 : s;
-      const hz = it.kind === 'lens' ? s * 0.48 : s;
-      return {
-        center: [Number(cx.toFixed(3)), Number(cy.toFixed(3)), Number(cz.toFixed(3))],
-        half: [Number(hx.toFixed(3)), Number(hy.toFixed(3)), Number(hz.toFixed(3))],
-      };
-    });
-    const cage = addNode(g, 'blueprintCage3d', {
-      boxesJson: JSON.stringify(boxes3d),
+    // Live GPU Blob-Tracking Point-to-Point Depth-Space CAD Measurement HUD
+    const bp = addNode(g, 'blueprintHud', {
+      mix: bpCfg.mix,
+      blueprintWash: bpCfg.blueprintWash,
       palette: String(bpCfg.palette),
+      trackMode: String(scene.perfectLoop ? 3 : bpCfg.trackMode),
+      targetCount: bpCfg.targetCount,
+      threshold: bpCfg.threshold,
+      follow: bpCfg.follow,
+      drift: bpCfg.drift,
       showAxes: bpCfg.showAxes,
-      originX: bpCfg.originX * 3.0,
-      originY: Math.max(0.02, 0.05 + bpCfg.originY * 2.0),
+      originX: bpCfg.originX,
+      originY: bpCfg.originY,
       showDimensions: bpCfg.showDimensions,
       showNotches: bpCfg.showNotches,
       notchDensity: bpCfg.notchDensity,
@@ -3400,51 +3395,61 @@ export function compileCreatorToGraph(scene: CreatorScene): ApparitionGraph {
       boxStyle: String(bpCfg.boxStyle),
       showGrid: bpCfg.showGrid,
       gridDensity: bpCfg.gridDensity,
+      showLabels: String(bpCfg.showLabels),
       lineWeight: bpCfg.lineWeight,
+      measureAxes: String(bpCfg.measureAxes ?? 0),
       audioPulse: bpCfg.audioPulse,
-      mix: bpCfg.mix,
     });
-    const cageMat = addMaterialNode(g, 'neon', [220, 240, 255], 1.6);
-    wireMeshAndMaterial(cage, cageMat);
+    applyPublishedPins(bp, 'Blueprint', scene.publishedGlobal, {
+      bpMix: 'mix',
+      bpWash: 'blueprintWash',
+      bpTargets: 'targetCount',
+      bpNotchDensity: 'notchDensity',
+      bpLineWeight: 'lineWeight',
+      bpAudioPulse: 'audioPulse',
+    });
+    if (lastPicNode) {
+      connect(g, { from: { node: lastPicNode.id, port: 'out' }, to: { node: bp.id, port: 'in' } });
+    }
+    lastPicNode = bp;
 
-    // Optional 2D Blueprint Wash + Blob Tracking & Numeric Readouts
-    if (bpCfg.show2dBlobHud || bpCfg.blueprintWash > 0.01) {
-      const bp = addNode(g, 'blueprintHud', {
-        mix: bpCfg.mix,
-        blueprintWash: bpCfg.blueprintWash,
+    // Optional static 3D CAD tube cage around scene objects
+    if (bpCfg.show3dCage) {
+      const bpScale = Math.max(0.3, Math.min(2.2, bpCfg.boxScale ?? 1.0));
+      const boxes3d = activeItems.slice(0, 6).map((it) => {
+        const s = Math.max(0.25, Math.min(3.5, it.scale || 1)) * 0.72 * bpScale;
+        return {
+          center: [
+            Number(it.position[0].toFixed(3)),
+            Number((it.position[1] + (it.kind === 'surface' && it.shape === 'plane' ? 0.05 : 0.85)).toFixed(3)),
+            Number(it.position[2].toFixed(3)),
+          ],
+          half: [
+            Number((it.kind === 'lens' && it.style === 'pill' ? s * 1.35 : s).toFixed(3)),
+            Number((it.kind === 'surface' && it.shape === 'plane' ? 0.06 : s).toFixed(3)),
+            Number((it.kind === 'lens' ? s * 0.48 : s).toFixed(3)),
+          ],
+        };
+      });
+      const cage = addNode(g, 'blueprintCage3d', {
+        boxesJson: JSON.stringify(boxes3d),
         palette: String(bpCfg.palette),
-        trackMode: String(scene.perfectLoop ? 3 : bpCfg.trackMode),
-        targetCount: bpCfg.show2dBlobHud ? bpCfg.targetCount : 1,
-        threshold: bpCfg.threshold,
-        follow: bpCfg.follow,
-        drift: bpCfg.drift,
-        showAxes: false,
-        originX: bpCfg.originX,
-        originY: bpCfg.originY,
-        showDimensions: !!bpCfg.show2dBlobHud && bpCfg.showDimensions,
-        showNotches: !!bpCfg.show2dBlobHud && bpCfg.showNotches,
+        showAxes: bpCfg.showAxes,
+        originX: bpCfg.originX * 3.0,
+        originY: Math.max(0.02, 0.05 + bpCfg.originY * 2.0),
+        showDimensions: bpCfg.showDimensions,
+        showNotches: bpCfg.showNotches,
         notchDensity: bpCfg.notchDensity,
-        connectorMode: bpCfg.show2dBlobHud ? String(bpCfg.connectorMode) : '0',
-        boxStyle: bpCfg.show2dBlobHud ? String(bpCfg.boxStyle) : '5',
-        showGrid: false,
+        connectorMode: String(bpCfg.connectorMode),
+        boxStyle: String(bpCfg.boxStyle),
+        showGrid: bpCfg.showGrid,
         gridDensity: bpCfg.gridDensity,
-        showLabels: bpCfg.show2dBlobHud ? String(bpCfg.showLabels) : '0',
         lineWeight: bpCfg.lineWeight,
-        boxScale: bpCfg.boxScale,
         audioPulse: bpCfg.audioPulse,
+        mix: bpCfg.mix,
       });
-      applyPublishedPins(bp, 'Blueprint', scene.publishedGlobal, {
-        bpMix: 'mix',
-        bpWash: 'blueprintWash',
-        bpTargets: 'targetCount',
-        bpNotchDensity: 'notchDensity',
-        bpLineWeight: 'lineWeight',
-        bpAudioPulse: 'audioPulse',
-      });
-      if (lastPicNode) {
-        connect(g, { from: { node: lastPicNode.id, port: 'out' }, to: { node: bp.id, port: 'in' } });
-      }
-      lastPicNode = bp;
+      const cageMat = addMaterialNode(g, 'neon', [220, 240, 255], 1.6);
+      wireMeshAndMaterial(cage, cageMat);
     }
   }
   if (lastPicNode) {

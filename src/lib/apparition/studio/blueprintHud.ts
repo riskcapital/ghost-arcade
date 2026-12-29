@@ -144,7 +144,10 @@ fn fx(uv: vec2f) -> vec4f {
     return vec4f(raw.rgb, outVal);
 }`;
 
-// Pass 2: 3D Blueprint Architectural Telemetry & Dimension HUD.
+// Pass 2: Architectural CAD Blueprint & Moving Point-to-Point Depth Dimension HUD.
+// Tracks live blobs in depth space and draws X / Y / Z / XY / XYZ CAD dimension spans
+// (witness extensions, double-headed arrowheads, toggleable ruler notches, and numeric
+// distance readouts) moving dynamically between pairs of tracked points.
 // Params:
 //  P(0u): blueprintWash (0..1)
 //  P(1u): palette (0..4)
@@ -160,7 +163,7 @@ fn fx(uv: vec2f) -> vec4f {
 //  P(11u): gridDensity (4..24)
 //  P(12u): showLabels (0..3)
 //  P(13u): lineWeight (0.4..3.5)
-//  P(14u): boxScale (0.3..2.0)
+//  P(14u): measureAxes (0=XYZ, 1=XY, 2=X, 3=Y, 4=Z, 5=Direct)
 //  P(15u): audioPulse (0..1.5)
 const draw = `
 fn bp_region(i: i32) -> vec3f {
@@ -176,6 +179,25 @@ fn bp_seg(p: vec2f, a: vec2f, b: vec2f, dashed: bool) -> f32 {
     let t = clamp(dot(p - a, ab) / (len * len), 0.0, 1.0);
     let d = length(p - (a + ab * t));
     if (dashed && fract(t * len / 11.0) > 0.52) { return 1e5; }
+    return d;
+}
+fn bp_arrow_head(p: vec2f, tip: vec2f, dir: vec2f, arrLen: f32) -> f32 {
+    let perp = vec2f(-dir.y, dir.x);
+    let base = tip - dir * arrLen;
+    let w = arrLen * 0.42;
+    let d1 = bp_seg(p, tip, base + perp * w, false);
+    let d2 = bp_seg(p, tip, base - perp * w, false);
+    return min(d1, d2);
+}
+fn bp_dim_bar(p: vec2f, a: vec2f, b: vec2f, arrLen: f32, dashed: bool) -> f32 {
+    let ab = b - a;
+    let len = length(ab);
+    if (len < 2.0) { return 1e5; }
+    let dir = ab / len;
+    var d = bp_seg(p, a, b, dashed);
+    let al = min(arrLen, len * 0.35);
+    d = min(d, bp_arrow_head(p, a, -dir, al));
+    d = min(d, bp_arrow_head(p, b, dir, al));
     return d;
 }
 fn bp_notched_seg(p: vec2f, a: vec2f, b: vec2f, stepPx: f32, tickLen: f32) -> f32 {
@@ -202,7 +224,6 @@ fn bp_glyph(pos: vec2i, code: i32) -> bool {
     return (g & (1u << u32(14 - pos.y * 3 - pos.x))) != 0u;
 }
 fn bp_axis_num(pos: vec2i, axisCode: i32, valSigned: i32) -> bool {
-    // Renders e.g. "X-042" or "Z 128" (5 chars, 4px pitch = 20px wide)
     let ch = pos.x / 4;
     let lx = pos.x - ch * 4;
     if (lx >= 3 || pos.y < 0 || pos.y >= 5 || ch < 0 || ch > 4) { return false; }
@@ -233,7 +254,7 @@ fn fx(uv: vec2f) -> vec4f {
     let gridDens = clamp(P(11u), 4.0, 24.0);
     let labelMode = clamp(i32(round(P(12u))), 0, 3);
     let lw = max(0.35, P(13u)) * max(0.75, u.res.y / 820.0);
-    let boxScale = clamp(P(14u), 0.3, 2.0);
+    let measureAxes = clamp(i32(round(P(14u))), 0, 5);
     let audioAmt = clamp(P(15u), 0.0, 1.5);
     let pulse = 1.0 + (fft(0.08) * 0.65 + fft(0.62) * 0.35) * audioAmt;
 
@@ -242,15 +263,15 @@ fn fx(uv: vec2f) -> vec4f {
     var inkCol = vec3f(0.86, 0.95, 1.0);
     var accentCol = vec3f(0.24, 0.88, 1.0);
     if (pal == 1) {
-        // Technical CAD Dark
+        // Technical CAD Dark (SolidWorks Red/Cyan)
         paperCol = vec3f(0.035, 0.045, 0.068);
-        inkCol = vec3f(0.42, 0.72, 1.0);
-        accentCol = vec3f(1.0, 0.64, 0.18);
+        inkCol = vec3f(0.45, 0.78, 1.0);
+        accentCol = vec3f(1.0, 0.34, 0.24);
     } else if (pal == 2) {
         // Architectural Vellum
         paperCol = vec3f(0.91, 0.89, 0.84);
-        inkCol = vec3f(0.09, 0.12, 0.18);
-        accentCol = vec3f(0.86, 0.22, 0.14);
+        inkCol = vec3f(0.1, 0.38, 0.92);
+        accentCol = vec3f(0.88, 0.22, 0.14);
     } else if (pal == 3) {
         // Neon Telemetry Black
         paperCol = vec3f(0.015, 0.018, 0.028);
@@ -286,13 +307,15 @@ fn fx(uv: vec2f) -> vec4f {
         let subPx = cellPx * 0.25;
         let dMaj = min(abs(fract(gRel.x / cellPx + 0.5) - 0.5) * cellPx, abs(fract(gRel.y / cellPx + 0.5) - 0.5) * cellPx);
         let dMin = min(abs(fract(gRel.x / subPx + 0.5) - 0.5) * subPx, abs(fract(gRel.y / subPx + 0.5) - 0.5) * subPx);
-        let aMaj = (1.0 - smoothstep(0.0, max(1.0, lw * 0.8), dMaj)) * 0.22;
-        let aMin = (1.0 - smoothstep(0.0, 0.9, dMin)) * 0.08;
+        let aMaj = (1.0 - smoothstep(0.0, max(1.0, lw * 0.8), dMaj)) * 0.2;
+        let aMin = (1.0 - smoothstep(0.0, 0.9, dMin)) * 0.07;
         col = mix(col, inkCol, max(aMaj, aMin));
     }
 
     let notchPx = max(12.0, u.res.y / notchDens);
     let unit = max(1.0, round(u.res.y / 520.0));
+    let arrLen = 8.5 * unit;
+    let zDir = vec2f(0.81915, -0.57358);
     var dPrimary = 1e5;
     var dAccent = 1e5;
     var dDim = 1e5;
@@ -303,123 +326,89 @@ fn fx(uv: vec2f) -> vec4f {
     // 2. X / Y / Z Origin (0) Datum Axes + Notches + Vector Labels
     if (showAxes) {
         let relO = pt - origin;
-        // X axis (horizontal) & Y axis (vertical)
-        dAccent = min(dAccent, abs(relO.y));
-        dAccent = min(dAccent, abs(relO.x));
-        // 3D Isometric Z axis passing through origin (angle -35 deg)
-        let zDir = vec2f(0.81915, -0.57358);
+        dDim = min(dDim, abs(relO.y));
+        dDim = min(dDim, abs(relO.x));
         let zPerp = vec2f(-zDir.y, zDir.x);
         let zAlong = dot(relO, zDir);
         let zAcross = abs(dot(relO, zPerp));
         let zSpan = u.res.y * 0.42;
-        if (abs(zAlong) <= zSpan) {
-            // Dashed Z axis line
-            if (fract(abs(zAlong) / 14.0) < 0.68) {
-                dAccent = min(dAccent, zAcross);
-            }
+        if (abs(zAlong) <= zSpan && fract(abs(zAlong) / 14.0) < 0.68) {
+            dDim = min(dDim, zAcross);
         }
-        // Origin "0" double-ring target
         let rO = length(relO);
-        dAccent = min(dAccent, abs(rO - 8.0 * unit));
-        dPrimary = min(dPrimary, abs(rO - 3.5 * unit));
+        dAccent = min(dAccent, abs(rO - 7.5 * unit));
+        dPrimary = min(dPrimary, abs(rO - 3.0 * unit));
 
-        // Ruler notches along X, Y, Z axes & viewport edges
         if (showNotches) {
             let nx = abs(fract(relO.x / notchPx + 0.5) - 0.5) * notchPx;
             let ix = i32(round(relO.x / notchPx));
-            let txLen = select(4.0 * unit, 8.5 * unit, (ix % 4) == 0);
+            let txLen = select(3.5 * unit, 7.5 * unit, (ix % 4) == 0);
             dNotch = min(dNotch, length(vec2f(nx, max(abs(relO.y) - txLen, 0.0))));
 
             let ny = abs(fract(relO.y / notchPx + 0.5) - 0.5) * notchPx;
             let iy = i32(round(relO.y / notchPx));
-            let tyLen = select(4.0 * unit, 8.5 * unit, (iy % 4) == 0);
+            let tyLen = select(3.5 * unit, 7.5 * unit, (iy % 4) == 0);
             dNotch = min(dNotch, length(vec2f(max(abs(relO.x) - tyLen, 0.0), ny)));
 
             if (abs(zAlong) <= zSpan) {
                 let nz = abs(fract(zAlong / notchPx + 0.5) - 0.5) * notchPx;
                 let iz = i32(round(zAlong / notchPx));
-                let tzLen = select(3.5 * unit, 7.0 * unit, (iz % 4) == 0);
+                let tzLen = select(3.0 * unit, 6.5 * unit, (iz % 4) == 0);
                 dNotch = min(dNotch, length(vec2f(nz, max(zAcross - tzLen, 0.0))));
-            }
-            // Top & left viewport border calibration ticks
-            if (pt.y < 14.0 * unit) {
-                let bx = abs(fract(relO.x / notchPx + 0.5) - 0.5) * notchPx;
-                let bLen = select(4.0 * unit, 9.0 * unit, (ix % 4) == 0);
-                dNotch = min(dNotch, length(vec2f(bx, max(pt.y - bLen, 0.0))));
-            }
-            if (pt.x < 14.0 * unit) {
-                let by = abs(fract(relO.y / notchPx + 0.5) - 0.5) * notchPx;
-                let bLen = select(4.0 * unit, 9.0 * unit, (iy % 4) == 0);
-                dNotch = min(dNotch, length(vec2f(max(pt.x - bLen, 0.0), by)));
             }
         }
 
-        // Vector labels: "0" at origin, "X" at right, "Y" at top, "Z" at Z-tip
-        let oLbl = vec2i(floor((pt - (origin + vec2f(11.0, -14.0) * unit)) / (unit * 1.2)));
+        let oLbl = vec2i(floor((pt - (origin + vec2f(10.0, -13.0) * unit)) / (unit * 1.15)));
         if (bp_glyph(oLbl, 0)) { labelHit = true; labelInk = true; }
-        let xLbl = vec2i(floor((pt - vec2f(u.res.x - 18.0 * unit, origin.y - 12.0 * unit)) / (unit * 1.4)));
+        let xLbl = vec2i(floor((pt - vec2f(u.res.x - 18.0 * unit, origin.y - 12.0 * unit)) / (unit * 1.3)));
         if (bp_glyph(xLbl, 12)) { labelHit = true; labelInk = true; }
-        let yLbl = vec2i(floor((pt - vec2f(origin.x + 8.0 * unit, 16.0 * unit)) / (unit * 1.4)));
+        let yLbl = vec2i(floor((pt - vec2f(origin.x + 8.0 * unit, 16.0 * unit)) / (unit * 1.3)));
         if (bp_glyph(yLbl, 13)) { labelHit = true; labelInk = true; }
         let zTip = origin + zDir * (zSpan + 10.0 * unit);
-        let zLbl = vec2i(floor((pt - zTip) / (unit * 1.4)));
+        let zLbl = vec2i(floor((pt - zTip) / (unit * 1.3)));
         if (bp_glyph(zLbl, 14)) { labelHit = true; labelInk = true; }
     }
 
-    // 3. Tracked Blobs: Frames, 3D Cubes, Dimension Witness Bars, Connectors & XYZ Telemetry
-    var prevCenter = vec2f(0.0);
-    var firstCenter = vec2f(0.0);
+    // 3. Gather live tracked points (center + estimated depth Z from blob scale)
+    var pts: array<vec3f, 12>;
     var seen = 0;
     for (var i = 0; i < 12; i++) {
         if (i >= i32(u.res.x) || u.res.y < 3.0) { break; }
         let info = bp_region(i);
         if (info.z <= 0.005) { break; }
         if (info.z >= 0.99) { continue; }
-        let c = info.xy;
-        let halfW = clamp(info.z * u.res.y * 0.95 * boxScale, 16.0 * unit, u.res.y * 0.28);
-        let halfH = halfW * (0.86 + 0.14 * sin(f32(i) * 1.7));
-
-        if (seen == 0) { firstCenter = c; }
-        // Connectors between tracked blobs
-        if (connMode > 0) {
-            if (connMode == 3) {
-                // Origin 0 Hub
-                dDim = min(dDim, bp_seg(pt, origin, c, false));
-            } else if (seen > 0) {
-                if (connMode == 4) {
-                    // Orthogonal 90-degree CAD elbow connector
-                    let elbow = vec2f(c.x, prevCenter.y);
-                    dDim = min(dDim, bp_seg(pt, prevCenter, elbow, false));
-                    dDim = min(dDim, bp_seg(pt, elbow, c, false));
-                    // Corner solder dot
-                    dAccent = min(dAccent, length(pt - elbow) - 2.2 * unit);
-                } else {
-                    dDim = min(dDim, bp_seg(pt, prevCenter, c, connMode == 5));
-                }
-            }
-        }
-        prevCenter = c;
+        pts[seen] = info;
         seen++;
+    }
 
-        // Center reticle dot
+    // 4. Draw Tracked Point Markers & Optional Frames
+    for (var i = 0; i < 12; i++) {
+        if (i >= seen) { break; }
+        let info = pts[i];
+        let c = info.xy;
+        let halfW = clamp(info.z * u.res.y * 0.65, 10.0 * unit, u.res.y * 0.22);
+        let halfH = halfW * 0.88;
         let pc = pt - c;
         let apc = abs(pc);
-        dAccent = min(dAccent, max(min(apc.x, apc.y), max(apc.x, apc.y) - 5.0 * unit));
+        let r = length(pc);
 
-        // Blob Frame / 3D Isometric Cube
+        // Crisp tracked point dot & crosshair
+        dAccent = min(dAccent, abs(r - 3.2 * unit));
         if (boxStyle == 0) {
+            // CAD Point Crosshair (cleanest for point-to-point space measurement!)
+            dPrimary = min(dPrimary, max(min(apc.x, apc.y), max(apc.x, apc.y) - 9.0 * unit));
+            dDim = min(dDim, abs(r - 12.0 * unit));
+        } else if (boxStyle == 1) {
             // CAD Corner Brackets
             let dBox = abs(max(apc.x - halfW, apc.y - halfH));
-            let cLen = min(halfW, halfH) * 0.34;
-            if (apc.x > halfW - cLen || apc.y > halfH - cLen) {
-                dPrimary = min(dPrimary, dBox);
-            }
-        } else if (boxStyle == 1) {
+            let cLen = min(halfW, halfH) * 0.36;
+            if (apc.x > halfW - cLen || apc.y > halfH - cLen) { dPrimary = min(dPrimary, dBox); }
+        } else if (boxStyle == 2) {
             // Full Bounding Box
             dPrimary = min(dPrimary, abs(max(apc.x - halfW, apc.y - halfH)));
-        } else if (boxStyle == 2) {
+        } else if (boxStyle == 3) {
             // 3D Isometric Wireframe Cube
-            let depthOff = vec2f(halfW * 0.42, -halfH * 0.36);
+            let depthOff = zDir * (halfW * 0.55);
             dPrimary = min(dPrimary, abs(max(apc.x - halfW, apc.y - halfH)));
             let pBack = abs(pt - (c + depthOff));
             dDim = min(dDim, abs(max(pBack.x - halfW, pBack.y - halfH)));
@@ -431,103 +420,148 @@ fn fx(uv: vec2f) -> vec4f {
             dDim = min(dDim, bp_seg(pt, c10, c10 + depthOff, false));
             dDim = min(dDim, bp_seg(pt, c01, c01 + depthOff, false));
             dDim = min(dDim, bp_seg(pt, c11, c11 + depthOff, false));
-        } else if (boxStyle == 3) {
-            // Crosshair Reticle
-            let r = length(pc);
-            dPrimary = min(dPrimary, abs(r - halfW * 0.65));
-            dDim = min(dDim, max(min(apc.x, apc.y), max(apc.x, apc.y) - halfW));
         } else if (boxStyle == 4) {
-            // Polar Target Ring with 4 notches
-            let r = length(pc);
-            dPrimary = min(dPrimary, abs(r - halfW * 0.85));
-            let tickBand = abs(r - halfW * 0.85) < 5.0 * unit;
-            if (tickBand) {
-                dAccent = min(dAccent, min(apc.x, apc.y));
-            }
+            // Polar Target Ring
+            dPrimary = min(dPrimary, abs(r - halfW * 0.78));
+            if (abs(r - halfW * 0.78) < 4.5 * unit) { dAccent = min(dAccent, min(apc.x, apc.y)); }
         }
 
-        // CAD Dimension Lines, Witness Extensions & Z Depth Vector
-        if (showDims) {
-            let off = 11.0 * unit;
-            let cap = 4.5 * unit;
-            // Top horizontal X dimension bar + witness lines
-            let yBar = c.y - halfH - off;
-            let xA = vec2f(c.x - halfW, yBar);
-            let xB = vec2f(c.x + halfW, yBar);
-            dDim = min(dDim, bp_seg(pt, xA, xB, false));
-            dDim = min(dDim, bp_seg(pt, vec2f(c.x - halfW, c.y - halfH - 2.0), vec2f(c.x - halfW, yBar - cap), false));
-            dDim = min(dDim, bp_seg(pt, vec2f(c.x + halfW, c.y - halfH - 2.0), vec2f(c.x + halfW, yBar - cap), false));
-            // Right vertical Y dimension bar + witness lines
-            let xBar = c.x + halfW + off;
-            let yA = vec2f(xBar, c.y - halfH);
-            let yB = vec2f(xBar, c.y + halfH);
-            dDim = min(dDim, bp_seg(pt, yA, yB, false));
-            dDim = min(dDim, bp_seg(pt, vec2f(c.x + halfW + 2.0, c.y - halfH), vec2f(xBar + cap, c.y - halfH), false));
-            dDim = min(dDim, bp_seg(pt, vec2f(c.x + halfW + 2.0, c.y + halfH), vec2f(xBar + cap, c.y + halfH), false));
-            // Diagonal Z depth dimension callout
-            let zVec = vec2f(halfW * 0.42, -halfH * 0.36);
-            let zStart = vec2f(c.x + halfW, c.y - halfH);
-            dAccent = min(dAccent, bp_seg(pt, zStart, zStart + zVec, false));
-            // Dashed drop lines to 0 datum axes
-            if (showAxes) {
-                dDim = min(dDim, bp_seg(pt, c, vec2f(c.x, origin.y), true));
-                dDim = min(dDim, bp_seg(pt, c, vec2f(origin.x, c.y), true));
-            }
-            // Ruler notches along each blob's X and Y dimension bars
-            if (showNotches) {
-                let dStep = max(7.0 * unit, notchPx * 0.45);
-                dNotch = min(dNotch, bp_notched_seg(pt, xA, xB, dStep, 3.8 * unit));
-                dNotch = min(dNotch, bp_notched_seg(pt, yA, yB, dStep, 3.8 * unit));
-            }
-        }
-
-        // Vector Telemetry Readouts (X / Y / Z, W x H, or ID + Dist)
-        if (labelMode > 0) {
-            let relX = i32(round((c.x - origin.x) / max(u.res.y, 1.0) * 200.0));
-            let relY = i32(round((origin.y - c.y) / max(u.res.y, 1.0) * 200.0));
-            let relZ = i32(round((0.18 - info.z) * 480.0));
-            let tagOrigin = c + vec2f(-halfW, halfH + 6.0 * unit);
+        // Per-point coordinate labels (Mode 2 = Point X/Y/Z, Mode 3 = ID + Dist from 0)
+        if (labelMode == 2 || labelMode == 3) {
+            let tagOrigin = c + vec2f(10.0 * unit, 8.0 * unit);
             let lp = vec2i(floor((pt - floor(tagOrigin)) / unit));
-            if (labelMode == 1) {
-                // 3-line X / Y / Z readout
-                if (lp.x >= 0 && lp.x < 20 && lp.y >= 0 && lp.y < 19) {
-                    if (lp.y < 5 && bp_axis_num(lp, 12, relX)) { labelHit = true; labelInk = true; }
-                    else if (lp.y >= 7 && lp.y < 12 && bp_axis_num(lp - vec2i(0, 7), 13, relY)) { labelHit = true; labelInk = true; }
-                    else if (lp.y >= 14 && lp.y < 19 && bp_axis_num(lp - vec2i(0, 14), 14, relZ)) { labelHit = true; labelInk = true; }
-                }
-            } else if (labelMode == 2) {
-                // Width & Height dimensions
-                let wVal = i32(round(halfW * 2.0));
-                let hVal = i32(round(halfH * 2.0));
-                if (lp.x >= 0 && lp.x < 20 && lp.y >= 0 && lp.y < 12) {
-                    if (lp.y < 5 && bp_axis_num(lp, 12, wVal)) { labelHit = true; labelInk = true; }
-                    else if (lp.y >= 7 && lp.y < 12 && bp_axis_num(lp - vec2i(0, 7), 13, hVal)) { labelHit = true; labelInk = true; }
-                }
-            } else if (labelMode == 3) {
-                // ID + Distance from 0
+            if (labelMode == 2 && lp.x >= 0 && lp.x < 20 && lp.y >= 0 && lp.y < 19) {
+                let relX = i32(round((c.x - origin.x) / max(u.res.y, 1.0) * 200.0));
+                let relY = i32(round((origin.y - c.y) / max(u.res.y, 1.0) * 200.0));
+                let relZ = i32(round((0.18 - info.z) * 480.0));
+                if (lp.y < 5 && bp_axis_num(lp, 12, relX)) { labelHit = true; labelInk = true; }
+                else if (lp.y >= 7 && lp.y < 12 && bp_axis_num(lp - vec2i(0, 7), 13, relY)) { labelHit = true; labelInk = true; }
+                else if (lp.y >= 14 && lp.y < 19 && bp_axis_num(lp - vec2i(0, 14), 14, relZ)) { labelHit = true; labelInk = true; }
+            } else if (labelMode == 3 && lp.x >= 0 && lp.x < 20 && lp.y >= 0 && lp.y < 12) {
                 let dist0 = i32(round(length(c - origin)));
-                if (lp.x >= 0 && lp.x < 20 && lp.y >= 0 && lp.y < 12) {
-                    if (lp.y < 5 && bp_axis_num(lp, 0, i + 1)) { labelHit = true; labelInk = true; }
-                    else if (lp.y >= 7 && lp.y < 12 && bp_axis_num(lp - vec2i(0, 7), 14, dist0)) { labelHit = true; labelInk = true; }
-                }
+                if (lp.y < 5 && bp_axis_num(lp, 0, i + 1)) { labelHit = true; labelInk = true; }
+                else if (lp.y >= 7 && lp.y < 12 && bp_axis_num(lp - vec2i(0, 7), 14, dist0)) { labelHit = true; labelInk = true; }
             }
         }
     }
-    if (connMode == 2 && seen > 2) {
-        dDim = min(dDim, bp_seg(pt, prevCenter, firstCenter, false));
+
+    // 5. Moving Point-to-Point Depth-Space CAD Measurement Spans (X, Y, Z, X+Y, X+Y+Z, Direct)
+    if (seen >= 1 && (showDims || connMode > 0)) {
+        let pairCount = select(seen, seen - 1, connMode != 2 && connMode != 3);
+        for (var i = 0; i < 12; i++) {
+            if (i >= pairCount) { break; }
+            var infoA = pts[i];
+            var infoB = pts[(i + 1) % seen];
+            if (connMode == 3) {
+                // Measure every tracked point directly against Origin 0!
+                infoA = vec3f(origin, 0.12);
+                infoB = pts[i];
+            }
+            let a = infoA.xy;
+            let b = infoB.xy;
+            let dz = (infoB.z - infoA.z) * u.res.y * 1.45;
+            let zShift = zDir * dz;
+            let b3 = b + zShift;
+            let elbow = vec2f(b.x, a.y);
+            let dashedConn = connMode == 5;
+
+            // Optional direct connector line between points
+            if (connMode > 0 && !showDims) {
+                dPrimary = min(dPrimary, bp_seg(pt, a, b, dashedConn));
+            }
+
+            if (showDims) {
+                let dStep = max(8.0 * unit, notchPx * 0.55);
+                let ext = 10.0 * unit;
+                let wantX = measureAxes == 0 || measureAxes == 1 || measureAxes == 2;
+                let wantY = measureAxes == 0 || measureAxes == 1 || measureAxes == 3;
+                let wantZ = measureAxes == 0 || measureAxes == 4;
+                let wantDirect = measureAxes == 5;
+
+                // Subtle dashed chord between A and B so the pair relationship is unmistakable
+                if (connMode > 0 && !wantDirect) {
+                    dDim = min(dDim, bp_seg(pt, a, b, true));
+                }
+
+                // (A) Horizontal X Distance Span between A and B
+                if (wantX) {
+                    let ySpan = select(min(a.y, b.y) - 18.0 * unit, a.y, measureAxes == 0 || measureAxes == 1);
+                    let xA = vec2f(a.x, ySpan);
+                    let xB = vec2f(b.x, ySpan);
+                    // Witness extension lines from A and B to the X dimension bar
+                    if (measureAxes == 2) {
+                        dDim = min(dDim, bp_seg(pt, a, xA - vec2f(0.0, ext * 0.5), false));
+                        dDim = min(dDim, bp_seg(pt, b, xB - vec2f(0.0, ext * 0.5), false));
+                    } else {
+                        // Right-angle corner dot at orthogonal elbow
+                        dAccent = min(dAccent, length(pt - xB) - 2.4 * unit);
+                    }
+                    dPrimary = min(dPrimary, bp_dim_bar(pt, xA, xB, arrLen, dashedConn));
+                    if (showNotches) { dNotch = min(dNotch, bp_notched_seg(pt, xA, xB, dStep, 4.0 * unit)); }
+                    if (labelMode == 1) {
+                        let midX = (xA + xB) * 0.5 + vec2f(-10.0 * unit, -9.0 * unit);
+                        let dxVal = i32(round(abs(b.x - a.x)));
+                        if (bp_axis_num(vec2i(floor((pt - floor(midX)) / unit)), 12, dxVal)) { labelHit = true; labelInk = true; }
+                    }
+                }
+
+                // (B) Vertical Y Distance Span between A and B
+                if (wantY) {
+                    let xSpan = select(max(a.x, b.x) + 18.0 * unit, b.x, measureAxes == 0 || measureAxes == 1);
+                    let yA = vec2f(xSpan, a.y);
+                    let yB = vec2f(xSpan, b.y);
+                    if (measureAxes == 3) {
+                        dDim = min(dDim, bp_seg(pt, a, yA + vec2f(ext * 0.5, 0.0), false));
+                        dDim = min(dDim, bp_seg(pt, b, yB + vec2f(ext * 0.5, 0.0), false));
+                    }
+                    dPrimary = min(dPrimary, bp_dim_bar(pt, yA, yB, arrLen, dashedConn));
+                    if (showNotches) { dNotch = min(dNotch, bp_notched_seg(pt, yA, yB, dStep, 4.0 * unit)); }
+                    if (labelMode == 1) {
+                        let midY = (yA + yB) * 0.5 + vec2f(6.0 * unit, -2.5 * unit);
+                        let dyVal = i32(round(abs(b.y - a.y)));
+                        if (bp_axis_num(vec2i(floor((pt - floor(midY)) / unit)), 13, dyVal)) { labelHit = true; labelInk = true; }
+                    }
+                }
+
+                // (C) Depth Z Vector Span between A and B in 3D Depth Space
+                if (wantZ) {
+                    let zStart = select(b, a, measureAxes == 4);
+                    let zEnd = zStart + zShift;
+                    dAccent = min(dAccent, bp_dim_bar(pt, zStart, zEnd, arrLen * 0.9, false));
+                    dDim = min(dDim, bp_seg(pt, zEnd, b3, true));
+                    if (showNotches) { dNotch = min(dNotch, bp_notched_seg(pt, zStart, zEnd, dStep, 3.6 * unit)); }
+                    if (labelMode == 1 && abs(dz) > 6.0) {
+                        let midZ = (zStart + zEnd) * 0.5 + vec2f(5.0 * unit, -8.0 * unit);
+                        let dzVal = i32(round(abs(dz)));
+                        if (bp_axis_num(vec2i(floor((pt - floor(midZ)) / unit)), 14, dzVal)) { labelHit = true; labelInk = true; }
+                    }
+                }
+
+                // (D) Direct 3D Diagonal Span between A and B
+                if (wantDirect) {
+                    dPrimary = min(dPrimary, bp_dim_bar(pt, a, b, arrLen, dashedConn));
+                    if (showNotches) { dNotch = min(dNotch, bp_notched_seg(pt, a, b, dStep, 4.0 * unit)); }
+                    if (labelMode == 1) {
+                        let midD = (a + b) * 0.5 + vec2f(-10.0 * unit, -9.0 * unit);
+                        let dVal = i32(round(length(b - a)));
+                        if (bp_axis_num(vec2i(floor((pt - floor(midD)) / unit)), 14, dVal)) { labelHit = true; labelInk = true; }
+                    }
+                }
+            }
+        }
     }
 
     // Composite anti-aliased drafting lines with subtle audio pulse
-    let aDim = (1.0 - smoothstep(-0.6, 0.65, dDim - lw * 0.38)) * 0.72 * min(pulse, 1.35);
+    let aDim = (1.0 - smoothstep(-0.6, 0.65, dDim - lw * 0.36)) * 0.62 * min(pulse, 1.35);
     let aNotch = (1.0 - smoothstep(-0.55, 0.6, dNotch - lw * 0.42)) * 0.88 * min(pulse, 1.4);
     let aPrim = (1.0 - smoothstep(-0.6, 0.65, dPrimary - lw * 0.55)) * 0.96;
-    let aAcc = (1.0 - smoothstep(-0.6, 0.65, dAccent - lw * 0.48)) * 0.92 * min(pulse, 1.45);
+    let aAcc = (1.0 - smoothstep(-0.6, 0.65, dAccent - lw * 0.5)) * 0.94 * min(pulse, 1.45);
 
     col = mix(col, inkCol, clamp(max(aDim, aNotch * 0.9), 0.0, 1.0));
-    col = mix(col, inkCol * 1.1, clamp(aPrim, 0.0, 1.0));
+    col = mix(col, inkCol * 1.12, clamp(aPrim, 0.0, 1.0));
     col = mix(col, accentCol, clamp(aAcc, 0.0, 1.0));
     if (labelHit && labelInk) {
-        col = mix(col, accentCol * 1.15 + vec3f(0.18), 0.95);
+        col = mix(col, accentCol * 1.15 + vec3f(0.22), 0.96);
     }
 
     return vec4f(col, 1.0);
@@ -617,7 +651,19 @@ export const blueprintHud: NodeDef = {
       '1',
     ),
     num('lineWeight', 'Line Weight', 0.4, 3.5, 1.25, 0.05),
-    num('boxScale', 'Frame Scale', 0.3, 2.0, 1.0, 0.05),
+    select(
+      'measureAxes',
+      'Measure Axes',
+      [
+        ['0', 'X + Y + Z (Full 3D)'],
+        ['1', 'X + Y (Orthogonal)'],
+        ['2', 'X Only'],
+        ['3', 'Y Only'],
+        ['4', 'Z Depth Only'],
+        ['5', 'Direct 3D Distance'],
+      ],
+      '0',
+    ),
     num('audioPulse', 'Audio Pulse', 0, 1.5, 0.35, 0.05),
   ],
   fx: (c) => [
@@ -646,7 +692,7 @@ export const blueprintHud: NodeDef = {
         c.m('gridDensity'),
         Number(c.v('showLabels')),
         c.m('lineWeight'),
-        c.m('boxScale'),
+        Number(c.v('measureAxes')),
         c.m('audioPulse'),
       ],
     },

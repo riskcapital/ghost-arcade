@@ -776,10 +776,11 @@ describe('3D Specter Creator & Random Mode', () => {
     {
       const s = createStarterCreatorScene();
       s.blueprint = {
-        enabled: true, mix: 0.92, blueprintWash: 0.45, palette: 0, trackMode: 0, targetCount: 5,
+        enabled: true, mix: 0.94, blueprintWash: 0.15, palette: 1, trackMode: 0, targetCount: 4,
         threshold: 0.08, follow: 0.45, drift: 0.45, showAxes: true, originX: 0, originY: 0,
-        showDimensions: true, showNotches: true, notchDensity: 16, connectorMode: 4, boxStyle: 2,
+        showDimensions: true, showNotches: true, notchDensity: 16, connectorMode: 1, boxStyle: 0,
         showGrid: true, gridDensity: 10, showLabels: 1, lineWeight: 1.25, boxScale: 1, audioPulse: 0.35,
+        measureAxes: 0, show3dCage: true,
       };
       const c = compileGraph(compileCreatorToGraph(s));
       expect(c.issues, 'blueprintHud').toEqual([]);
