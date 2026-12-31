@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { bundledPageUrl } from '$lib/renderer/bundledPage';
   import { get } from 'svelte/store';
   import { project, selectedLayerId } from '../stores/layers';
   import { confirmDeleteIfSafeMode } from '../utils/safeMode';
@@ -7,6 +8,7 @@
   import type { MediaSource, JSAnimationSource } from '../types';
   import { generateUUID } from '../types';
   import { createAssetRefFromFile } from '../storage/assetRegistry';
+  import { parseShaderParamDefs, parseShaderParamValues } from '../renderer/jsAnimationPage';
   import AIShaderGenerator from './AIShaderGenerator.svelte';
 
   // Library state
@@ -45,10 +47,12 @@
 
   // Generate thumbnail from Three.js iframe
   async function generateThreeJSThumbnail(src: string): Promise<string | undefined> {
+    const pageUrl = bundledPageUrl(src);
+    if (!pageUrl) return undefined;
     return new Promise((resolve) => {
       const iframe = document.createElement('iframe');
       iframe.style.cssText = 'position: absolute; left: -9999px; top: -9999px; width: 320px; height: 180px; border: none;';
-      iframe.src = src;
+      iframe.src = pageUrl;
       document.body.appendChild(iframe);
 
       // Give it time to render
@@ -247,7 +251,7 @@
       const animationType: 'threejs' | 'p5js' = isP5 ? 'p5js' : 'threejs';
       const params = parseShaderParamDefs(htmlCode);
       const values = parseShaderParamValues(htmlCode);
-      const paramValues: Record<string, number | boolean | number[]> = {};
+      const paramValues: Record<string, number | boolean | number[] | string> = {};
       for (const p of params) paramValues[p.name] = values[p.name] ?? p.default;
 
       const layerSource: MediaSource = {
@@ -266,40 +270,6 @@
     } catch (err) {
       console.error('[MediaLibrary] failed to load built-in Three.js item:', item.src, err);
     }
-  }
-
-  // ---- shaderParamDefs parsers ----
-  // Shared with the file-upload path in MediaTray. Both need to extract
-  // the same object-literal-with-unquoted-keys format from raw HTML.
-  function parseShaderParamDefs(html: string): Array<{
-    name: string; type: 'number' | 'boolean' | 'color';
-    default: number | boolean | number[];
-    min?: number; max?: number; label?: string;
-  }> {
-    const m = html.match(/window\.shaderParamDefs\s*=\s*(\[[\s\S]*?\])\s*;?/);
-    if (!m) return [];
-    try {
-      const arr = new Function('return ' + m[1])();
-      if (!Array.isArray(arr)) return [];
-      return arr.filter(d => d && typeof d.name === 'string' && d.type).map(d => ({
-        name: String(d.name),
-        type: d.type as 'number' | 'boolean' | 'color',
-        default: d.default,
-        min: typeof d.min === 'number' ? d.min : undefined,
-        max: typeof d.max === 'number' ? d.max : undefined,
-        label: typeof d.label === 'string' ? d.label : d.name,
-      }));
-    } catch {
-      return [];
-    }
-  }
-  function parseShaderParamValues(html: string): Record<string, number | boolean | number[]> {
-    const m = html.match(/window\.shaderParams\s*=\s*(\{[\s\S]*?\})\s*;?/);
-    if (!m) return {};
-    try {
-      const obj = new Function('return ' + m[1])();
-      return (obj && typeof obj === 'object') ? obj : {};
-    } catch { return {}; }
   }
 
   // Drag Three.js item

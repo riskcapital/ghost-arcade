@@ -3,17 +3,14 @@
  * Handles rendering of AI-generated or custom Three.js and p5.js animations
  * by creating iframes from HTML code and capturing to texture
  *
- * Two kinds of page play here:
- *
- * - p5.js pages, which include every imported sketch, play sandboxed: the
- *   iframe has `sandbox="allow-scripts"` and no `allow-same-origin`, so its
- *   code runs in an origin of its own and cannot reach the app's window, its
- *   storage or its desktop bridge. p5 and p5.sound are written into the page
- *   (a sandboxed page cannot load the app's files), and the page sends its
- *   canvas up as an ImageBitmap when asked; errors, controls and the show's
- *   audio travel by postMessage too.
- * - Other pages (three.js) keep the same-origin iframe whose canvas the
- *   texture samples directly.
+ * Every page plays sandboxed, whoever wrote it and whatever it says it is:
+ * a page's code comes from a project or an imported file. The iframe has
+ * `sandbox="allow-scripts"` and no `allow-same-origin`, so the code runs in
+ * an origin of its own and cannot reach the app's window, its storage or its
+ * desktop bridge. p5, p5.sound and three are written into the page (a
+ * sandboxed page cannot load the app's files), and the page sends its canvas
+ * up as an ImageBitmap when asked; errors, controls and the show's audio
+ * travel by postMessage too.
  */
 
 import * as THREE from 'three';
@@ -25,36 +22,61 @@ type PageParams = Record<string, number | boolean | number[] | string>;
 
 const wantsP5 = (html: string) => /p5\.(min\.)?js|new\s+p5\s*\(/i.test(html);
 
-/**
- * True for a page that plays sandboxed: a p5.js sketch or any page that uses
- * p5.js. These are the pages imported from other people.
- */
-export function playsSandboxed(jsAnimation: Pick<JSAnimationSource, 'animationType' | 'htmlCode' | 'sketch'>): boolean {
+/** True for a p5.js sketch or any page that uses p5.js. */
+function isP5Source(jsAnimation: Pick<JSAnimationSource, 'animationType' | 'htmlCode' | 'sketch'>): boolean {
   return !!jsAnimation.sketch || jsAnimation.animationType === 'p5js' || wantsP5(jsAnimation.htmlCode ?? '');
 }
 
+/** True for a page that imports three by name ('three', 'three/addons/…'). */
+const wantsThree = (html: string) => /["']three(?:\/[^"']*)?["']/.test(html);
+
 // ---------------------------------------------------------------------------
-// The libraries a sandboxed page carries
+// The libraries a page carries
 
 interface PageLibraries {
   p5: string;
   sound: string;
+  /** three and the core it imports, as data: URLs for the page's import map. */
+  three: string;
+  threeCore: string;
+}
+
+/** The name three reaches its core by in a page: a data: URL has no './'. */
+const THREE_CORE = 'ghost-arcade:three-core';
+
+/** ASCII-safe data: URL for a module's code. */
+function moduleUrl(code: string): string {
+  const bytes = new TextEncoder().encode(code);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:text/javascript;base64,${btoa(binary)}`;
 }
 
 let pageLibraries: PageLibraries | null = null;
 let pageLibrariesLoading: Promise<PageLibraries> | null = null;
 
 /**
- * p5 and p5.sound as text, loaded on first use. A sandboxed page cannot load
- * the app's own files, so they are written into the page.
+ * p5, p5.sound and three as text, loaded on first use. A sandboxed page
+ * cannot load the app's own files, so they are written into the page.
  */
 export function loadPageLibraries(): Promise<PageLibraries> {
   pageLibrariesLoading ??= Promise.all([
     import('p5/lib/p5.min.js?raw'),
     import('p5/lib/addons/p5.sound.min.js?raw'),
-  ]).then(([core, sound]) => {
-    pageLibraries = { p5: core.default, sound: sound.default };
+    import('three-build/three.module.min.js?raw'),
+    import('three-build/three.core.min.js?raw'),
+  ]).then(([core, sound, three, threeCore]) => {
+    pageLibraries = {
+      p5: core.default,
+      sound: sound.default,
+      three: moduleUrl(three.default.replace(/(["'])\.\/three\.core\.min\.js\1/g, `"${THREE_CORE}"`)),
+      threeCore: moduleUrl(threeCore.default),
+    };
     return pageLibraries;
+  }).catch((err) => {
+    // Tried again the next time a page asks, instead of staying failed.
+    pageLibrariesLoading = null;
+    throw err;
   });
   return pageLibrariesLoading;
 }
@@ -71,13 +93,13 @@ const REMOTE_P5_TAG = /<script\b[^>]*\bsrc\s*=\s*["']https?:\/\/[^"']*\/p5(?:\.m
  * Inject runtime shims into user-supplied Three.js / p5.js HTML before
  * loading it into the offscreen iframe.
  *
- * 1) Local bundled Three.js — an importmap pointing `three` at the copy
- *    we ship in /public/lib/ (same-origin pages). Otherwise every layer's
+ * 1) Bundled three.js, for a page that imports it: an importmap pointing
+ *    `three` at the copy written into the page. Otherwise every layer's
  *    first frame stalls 100–500ms while it fetches three from a public CDN,
  *    and the app refuses to work offline at all.
  *
- * 2) Bundled p5.js (sandboxed pages), written into the page. A remote p5
- *    tag in the page goes, so only one global-mode sketch starts, and a
+ * 2) Bundled p5.js, for a page that uses it, written into the page. A remote
+ *    p5 tag in the page goes, so only one global-mode sketch starts, and a
  *    p5.sound tag gives way to the bundled add-on. A tag that goes keeps its
  *    line breaks, so the lines after it keep their numbers for error reports.
  *
@@ -88,9 +110,8 @@ const REMOTE_P5_TAG = /<script\b[^>]*\bsrc\s*=\s*["']https?:\/\/[^"']*\/p5(?:\.m
  *    display for nothing. Forcing the global to 1 before the user's
  *    code reads it cuts that waste without requiring the LLM to know.
  *
- * 4) Error capture — uncaught errors are kept on the page (and sent up from
- *    a sandboxed one), so they can be shown with the file and line the
- *    author wrote.
+ * 4) Error capture — uncaught errors are kept on the page and sent up, so
+ *    they can be shown with the file and line the author wrote.
  *
  * 5) window.ghostAudio — the show's audio, all 0 until the layer plays and
  *    the first analysis arrives (see pageAudioFrom).
@@ -102,20 +123,11 @@ const REMOTE_P5_TAG = /<script\b[^>]*\bsrc\s*=\s*["']https?:\/\/[^"']*\/p5(?:\.m
  * exists, else first inside <body>, else prepended to the document.
  * This guarantees ordering: shims run before any user <script>.
  */
-function injectIframeRuntimeShims(html: string, sandboxed: boolean): { html: string; layout: ShimLayout } {
-  // Absolute URLs based on the editor window's origin. Blob iframes
-  // inherit the creator's origin, so same-origin fetches against the
-  // app's /lib/ assets bypass CORS regardless of dev (http://localhost)
-  // vs prod (file:///).
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const base = typeof window !== 'undefined'
-    ? window.location.pathname.replace(/\/[^/]*$/, '/')
-    : '/';
-  const threeUrl = origin + base + 'lib/three.module.min.js';
-
+function injectIframeRuntimeShims(html: string, isP5: boolean): { html: string; layout: ShimLayout } {
+  if (!pageLibraries) throw new Error('The page libraries are not loaded yet (loadPageLibraries).');
+  const libraries = pageLibraries;
   let wantsSound = false;
-  if (sandboxed) {
-    if (!pageLibraries) throw new Error('The p5.js library is not loaded yet (loadPageLibraries).');
+  if (isP5) {
     const breaks = (tag: string) => tag.replace(/[^\n]/g, '');
     wantsSound = new RegExp(P5_SOUND_TAG.source, 'i').test(html);
     html = html.replace(REMOTE_P5_TAG, breaks).replace(P5_SOUND_TAG, breaks);
@@ -127,13 +139,10 @@ function injectIframeRuntimeShims(html: string, sandboxed: boolean): { html: str
     ERROR_CAPTURE_SHIM,
     `<script>(function(){try{Object.defineProperty(window,"devicePixelRatio",{value:1,configurable:true});}catch(e){}window.ghostAudio=${JSON.stringify(SILENT_PAGE_AUDIO)};})();</script>`,
     MUTE_SHIM,
-    ...(sandboxed
-      ? [
-        SANDBOX_BRIDGE_SHIM,
-        `<script data-ghost-lib="p5">${inlineScript(pageLibraries!.p5)}</script>`,
-        wantsSound ? `<script data-ghost-lib="p5.sound">${inlineScript(pageLibraries!.sound)}</script>` : '',
-      ]
-      : [`<script type="importmap">{"imports":{"three":"${threeUrl}","three/":"${threeUrl.replace(/three\.module\.min\.js$/, '')}"}}</script>`]),
+    SANDBOX_BRIDGE_SHIM,
+    wantsThree(html) ? `<script type="importmap">${JSON.stringify({ imports: { three: libraries.three, [THREE_CORE]: libraries.threeCore } })}</script>` : '',
+    isP5 ? `<script data-ghost-lib="p5">${inlineScript(libraries.p5)}</script>` : '',
+    wantsSound ? `<script data-ghost-lib="p5.sound">${inlineScript(libraries.sound)}</script>` : '',
   ].filter(Boolean).join('\n');
 
   // Insert position priority: inside <head>, else inside <body>, else prepend.
@@ -248,7 +257,7 @@ const MUTE_SHIM = '<script>(function(){try{'
   + '}catch(e){}})();</script>';
 
 /**
- * The sandboxed page's side of the conversation. When the app asks for a
+ * The page's side of the conversation. When the app asks for a
  * frame, the canvas is sent after the last animation callback of the next
  * frame has drawn (or after a moment, for a page that stopped looping).
  * Controls and the show's audio arrive from the app.
@@ -282,25 +291,23 @@ function writtenLine(layout: ShimLayout, line: number | null): number | null {
 /** What an iframe loads for a source: its page as one document, with the runtime shims. */
 export interface IframePage {
   html: string;
-  /** True when the page plays in a sandboxed iframe (see playsSandboxed). */
-  sandboxed: boolean;
   /** The file and line behind a line of `html`, or null for an added line. */
   place(line: number | null): SketchPlace | null;
 }
 
 /**
- * The page for a source. A sandboxed page needs the libraries loaded first
+ * The page for a source. It needs the libraries loaded first
  * (loadPageLibraries); every caller in the app waits for them.
  */
 export function iframePage(jsAnimation: JSAnimationSource): IframePage {
-  const sandboxed = playsSandboxed(jsAnimation);
-  // A sandboxed page shares the app's process: a loop of its own that never
-  // ends is stopped after half a second (p5sketch/loopGuard.ts).
-  const document = singlePlayableDocument(jsAnimation, { guardLoops: sandboxed });
-  const { html, layout } = injectIframeRuntimeShims(document.html, sandboxed);
+  const isP5 = isP5Source(jsAnimation);
+  // A page shares the app's process: a sketch's own loop that never ends is
+  // stopped after half a second (p5sketch/loopGuard.ts). three.js pages keep
+  // their loops as written; some build large scenes before the first frame.
+  const document = singlePlayableDocument(jsAnimation, { guardLoops: isP5 });
+  const { html, layout } = injectIframeRuntimeShims(document.html, isP5);
   return {
     html,
-    sandboxed,
     place(line) {
       const written = writtenLine(layout, line);
       return written === null ? null : document.place(written);
@@ -367,7 +374,7 @@ function placedErrors(page: IframePage, raw: RawPageError[]): JSAnimationPageErr
 }
 
 // ---------------------------------------------------------------------------
-// Sandboxed pages talk to the app by postMessage
+// Pages talk to the app by postMessage
 
 type PageMessageHandler = (data: Record<string, unknown>) => void;
 const pageHandlers = new Map<MessageEventSource, PageMessageHandler>();
@@ -403,37 +410,31 @@ function isImageBitmap(value: unknown): value is ImageBitmap {
 }
 
 /**
- * Where a page's iframe sits. A sandboxed page counts as cross-origin, and
+ * Where a page's iframe sits. A page counts as cross-origin, and
  * the browser stops drawing cross-origin frames that lie outside the
  * window, so it stays in the window, transparent and out of the way.
  */
-function iframeStyle(sandboxed: boolean, width: number, height: number): string {
-  return sandboxed
-    ? `position: fixed; left: 0; top: 0; width: ${width}px; height: ${height}px; border: none; opacity: 0; pointer-events: none; z-index: -1;`
-    : `position: fixed; left: -9999px; top: -9999px; width: ${width}px; height: ${height}px; border: none; pointer-events: none;`;
+function iframeStyle(width: number, height: number): string {
+  return `position: fixed; left: 0; top: 0; width: ${width}px; height: ${height}px; border: none; opacity: 0; pointer-events: none; z-index: -1;`;
 }
 
-function prepareIframe(iframe: HTMLIFrameElement, sandboxed: boolean, width: number, height: number): void {
-  iframe.style.cssText = iframeStyle(sandboxed, width, height);
+function prepareIframe(iframe: HTMLIFrameElement, width: number, height: number): void {
+  iframe.style.cssText = iframeStyle(width, height);
   // A picture source, never part of the interface: no focus, nothing to read out.
   iframe.setAttribute('aria-hidden', 'true');
   iframe.setAttribute('tabindex', '-1');
-  if (sandboxed) {
-    // Scripts only: no same origin, no popups, no navigating the app.
-    iframe.setAttribute('sandbox', 'allow-scripts');
-    iframe.setAttribute('referrerpolicy', 'no-referrer');
-  } else {
-    iframe.removeAttribute('sandbox');
-  }
+  // Scripts only: no same origin, no popups, no navigating the app. Never add
+  // allow-same-origin: the page would reach window.electronAPI.
+  iframe.setAttribute('sandbox', 'allow-scripts');
+  iframe.setAttribute('referrerpolicy', 'no-referrer');
 }
 
 export interface JSAnimationContext {
   id: string;
   iframe: HTMLIFrameElement;
   /** Stable HTMLCanvasElement reference. Starts as a 1×1 placeholder
-   *  and is hot-swapped to the iframe's WebGL canvas (or, for a sandboxed
-   *  page, to the canvas its frames are drawn on) the first time
-   *  `updateTexture()` finds it. The texture's `.image` property is
+   *  and is hot-swapped to the canvas the page's frames are drawn on the
+   *  first time `updateTexture()` has one. The texture's `.image` property is
    *  rebound at the same time so consumers that grabbed `texture`
    *  early keep a valid reference throughout. */
   canvas: HTMLCanvasElement;
@@ -480,8 +481,7 @@ export function createJSAnimationContext(
 
   // Hidden iframe — runs the JS animation HTML in its own WebGL context.
   const iframe = document.createElement('iframe');
-  let sandboxed = playsSandboxed(jsAnimation);
-  prepareIframe(iframe, sandboxed, width, height);
+  prepareIframe(iframe, width, height);
 
   // Inject local bundled libs + a pixel-ratio clamp BEFORE the user's
   // script runs. This is the difference between "every layer stalls for
@@ -504,7 +504,7 @@ export function createJSAnimationContext(
   iframe.addEventListener('load', () => {
     loadedUrl = iframe.src;
     frameRequested = false;
-    if (sandboxed && Object.keys(lastParams).length > 0) postToPage(iframe, { ghost: 'params', params: lastParams });
+    if (Object.keys(lastParams).length > 0) postToPage(iframe, { ghost: 'params', params: lastParams });
   });
 
   const onPageMessage: PageMessageHandler = (data) => {
@@ -517,20 +517,15 @@ export function createJSAnimationContext(
     }
   };
 
-  /** Navigates the iframe to the page for `next`; a sandboxed page waits for its libraries. */
+  /** Navigates the iframe to the page for `next`, once the libraries are there. */
   const navigate = (next: JSAnimationSource) => {
-    const wantsSandbox = playsSandboxed(next);
-    if (wantsSandbox && !pageLibraries) {
-      void loadPageLibraries().then(() => {
+    if (!pageLibraries) {
+      loadPageLibraries().then(() => {
         if (!disposed && runningHtml === next.htmlCode) navigate(next);
-      });
+      }).catch((err) => console.warn('[JSAnimation] the page libraries did not load', err));
       return;
     }
     page = iframePage(next);
-    if (wantsSandbox !== sandboxed) {
-      sandboxed = wantsSandbox;
-      prepareIframe(iframe, sandboxed, width, height);
-    }
     rawErrors = [];
     frameRequested = false;
     const previousUrl = blobUrl;
@@ -546,8 +541,8 @@ export function createJSAnimationContext(
 
   // Stable placeholder canvas — 1×1 black pixel. Sampling this gives
   // a black layer until the iframe loads, which is fine (it would
-  // have been black anyway). Once `updateTexture()` finds the real
-  // canvas, we point `texture.image` at it. The texture object
+  // have been black anyway). Once `updateTexture()` has the page's first
+  // frame, we point `texture.image` at its canvas. The texture object
   // and the `context.canvas`/`context.texture` references stay stable,
   // so consumers that grabbed them at layer setup don't need to
   // re-read.
@@ -562,26 +557,16 @@ export function createJSAnimationContext(
   texture.magFilter = THREE.LinearFilter;
   texture.colorSpace = THREE.SRGBColorSpace;
 
-  // Track the iframe canvas we last bound so we can detect when the
-  // iframe replaces its canvas (rare — happens on resize in some
-  // demos). On change, rebind `texture.image` to the new one.
-  let lastBoundIframeCanvas: HTMLCanvasElement | null = null;
   let lastAudio: { page: Window; value: Readonly<PageAudio> } | null = null;
 
   const bindCanvas = (canvasEl: HTMLCanvasElement) => {
-    // First frame OR a new canvas. Repoint the texture at it.
-    // CanvasTexture is happy to source from any HTMLCanvasElement,
-    // including one belonging to a different WebGL context — the browser
-    // handles the GPU-side blit on `texImage2D` upload, which is
-    // hardware-accelerated and avoids the GPU→CPU→GPU round trip the old
-    // `drawImage` version paid every single frame.
+    // First frame, or a new size: repoint the texture at its canvas.
     texture.image = canvasEl;
     context.canvas = canvasEl;
-    lastBoundIframeCanvas = canvasEl;
   };
 
-  /** Sandboxed pages: draws the latest frame the page sent, and asks for the next. */
-  const updateSandboxedTexture = () => {
+  /** Draws the latest frame the page sent, and asks for the next. */
+  const updateTexture = () => {
     const pageWindow = iframe.contentWindow;
     if (pageWindow && loadedUrl === blobUrl) {
       const audio = currentPageAudio(performance.now());
@@ -621,49 +606,9 @@ export function createJSAnimationContext(
     }
   };
 
-  const updateTexture = () => {
-    if (sandboxed) {
-      updateSandboxedTexture();
-      return;
-    }
-    try {
-      const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
-      if (!iframeDoc) return;
-
-      const pageWindow = iframe.contentWindow as (Window & { ghostAudio?: Readonly<PageAudio> }) | null;
-      if (pageWindow) {
-        const audio = currentPageAudio(performance.now());
-        if (lastAudio?.page !== pageWindow || lastAudio.value !== audio) {
-          pageWindow.ghostAudio = audio;
-          lastAudio = { page: pageWindow, value: audio };
-        }
-      }
-
-      const iframeCanvas = iframeDoc.querySelector('canvas') as HTMLCanvasElement | null;
-      if (!iframeCanvas || iframeCanvas.width <= 0 || iframeCanvas.height <= 0) return;
-
-      if (lastBoundIframeCanvas !== iframeCanvas) bindCanvas(iframeCanvas);
-
-      texture.needsUpdate = true;
-    } catch {
-      // Cross-origin or not ready yet — ignore.
-    }
-  };
-
   const updateParams = (params: PageParams) => {
     lastParams = { ...lastParams, ...params };
-    if (sandboxed) {
-      postToPage(iframe, { ghost: 'params', params });
-      return;
-    }
-    try {
-      const iframeWindow = iframe.contentWindow as Window & { shaderParams?: Record<string, unknown> };
-      if (iframeWindow?.shaderParams) {
-        Object.assign(iframeWindow.shaderParams, params);
-      }
-    } catch {
-      // Cross-origin — ignore.
-    }
+    postToPage(iframe, { ghost: 'params', params });
   };
 
   const restart = (next: JSAnimationSource) => {
@@ -679,14 +624,7 @@ export function createJSAnimationContext(
   const runs = (htmlCode: string) => htmlCode === runningHtml && !!blobUrl && loadedUrl === blobUrl;
 
   const readErrors = (): JSAnimationPageError[] => {
-    if (!page) return [];
-    if (sandboxed) return placedErrors(page, rawErrors);
-    try {
-      const pageWindow = iframe.contentWindow as (Window & { __ghostSketchErrors?: RawPageError[] }) | null;
-      return placedErrors(page, cleanErrors(pageWindow?.__ghostSketchErrors));
-    } catch {
-      return [];
-    }
+    return page ? placedErrors(page, rawErrors) : [];
   };
 
   // Safe to call more than once; only drops the cache entry if it is
@@ -806,47 +744,30 @@ interface BriefPage {
 }
 
 async function openBriefPage(source: JSAnimationSource, width: number, height: number): Promise<BriefPage> {
-  if (playsSandboxed(source)) await loadPageLibraries();
+  await loadPageLibraries();
   const page = iframePage(source);
   const iframe = document.createElement('iframe');
-  prepareIframe(iframe, page.sandboxed, width, height);
+  prepareIframe(iframe, width, height);
   const url = URL.createObjectURL(new Blob([page.html], { type: 'text/html' }));
   iframe.src = url;
   document.body.appendChild(iframe);
   let rawErrors: RawPageError[] = [];
   let waiting: ((bitmap: ImageBitmap) => void) | null = null;
-  const stop = page.sandboxed
-    ? listenToPage(iframe, (data) => {
-      if (data.ghost === 'errors') rawErrors = cleanErrors(data.errors);
-      else if (data.ghost === 'frame' && isImageBitmap(data.bitmap)) {
-        if (waiting) waiting(data.bitmap);
-        else data.bitmap.close();
-      }
-    })
-    : () => {};
+  const stop = listenToPage(iframe, (data) => {
+    if (data.ghost === 'errors') rawErrors = cleanErrors(data.errors);
+    else if (data.ghost === 'frame' && isImageBitmap(data.bitmap)) {
+      if (waiting) waiting(data.bitmap);
+      else data.bitmap.close();
+    }
+  });
   let closed = false;
   return {
     page,
     iframe,
     errors() {
-      if (page.sandboxed) return placedErrors(page, rawErrors);
-      try {
-        const pageWindow = iframe.contentWindow as (Window & { __ghostSketchErrors?: RawPageError[] }) | null;
-        return placedErrors(page, cleanErrors(pageWindow?.__ghostSketchErrors));
-      } catch {
-        return [];
-      }
+      return placedErrors(page, rawErrors);
     },
     frame(timeoutMs) {
-      if (!page.sandboxed) {
-        try {
-          const doc = iframe.contentDocument || iframe.contentWindow?.document;
-          const canvasEl = doc?.querySelector('canvas') as HTMLCanvasElement | null;
-          return Promise.resolve(canvasEl && canvasEl.width > 0 ? canvasEl : null);
-        } catch {
-          return Promise.resolve(null);
-        }
-      }
       return new Promise((resolve) => {
         const timer = setTimeout(() => { waiting = null; resolve(null); }, timeoutMs);
         waiting = (bitmap) => { clearTimeout(timer); waiting = null; resolve(bitmap); };
@@ -912,8 +833,8 @@ export async function trialRunJSAnimation(jsAnimation: JSAnimationSource, ms = 1
     return [{ message: err instanceof Error ? err.message : String(err), file: null, line: null, count: 1 }];
   }
   await new Promise((resolve) => setTimeout(resolve, ms));
-  // A sandboxed page sends its errors a moment after they happen.
-  if (brief.page.sandboxed) await new Promise((resolve) => setTimeout(resolve, 300));
+  // A page sends its errors a moment after they happen.
+  await new Promise((resolve) => setTimeout(resolve, 300));
   const errors = brief.errors();
   brief.close();
   return errors;

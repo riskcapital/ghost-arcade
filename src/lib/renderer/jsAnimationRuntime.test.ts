@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { iframePage, jsAnimationIframeHtml, loadPageLibraries, pageAudioFrom, playsSandboxed } from './js-animation';
+import { iframePage, jsAnimationIframeHtml, loadPageLibraries, pageAudioFrom } from './js-animation';
 import type { VisualAudioState } from '../audio/visualAudio';
 
 const p5Page = `<!DOCTYPE html>
@@ -41,29 +41,39 @@ describe('the page an iframe plays', () => {
   it('does not load p5 into pages that never mention it', () => {
     const html = jsAnimationIframeHtml('<html><head></head><body><canvas></canvas></body></html>');
     expect(html).not.toContain('data-ghost-lib');
-    expect(html).toContain('<script type="importmap">');
+    expect(html).not.toContain('importmap');
   });
 
-  it('plays p5 pages and sketches sandboxed, and three.js pages as before', () => {
-    expect(playsSandboxed({ animationType: 'threejs', htmlCode: p5Page })).toBe(true);
-    expect(playsSandboxed({ animationType: 'p5js', htmlCode: '<canvas></canvas>' })).toBe(true);
-    expect(playsSandboxed({ animationType: 'threejs', htmlCode: '', sketch: { files: [] } })).toBe(true);
-    expect(playsSandboxed({ animationType: 'threejs', htmlCode: '<script type="module">import * as THREE from "three";</script>' })).toBe(false);
-    const page = iframePage({ animationType: 'p5js', htmlCode: p5Page });
-    expect(page.sandboxed).toBe(true);
-    // A sandboxed page talks to the app only by message; it has no importmap to the app's files.
-    expect(page.html).toContain('ghost:"frame"');
-    expect(page.html).not.toContain('importmap');
+  it('plays every page as one that reaches the app only by message', () => {
+    const pages = [
+      { animationType: 'p5js', htmlCode: p5Page },
+      { animationType: 'threejs', htmlCode: p5Page },
+      { animationType: 'threejs', htmlCode: '<html><head></head><body><canvas></canvas></body></html>' },
+      { animationType: 'threejs', htmlCode: '<script type="module">import * as THREE from "three";</script>' },
+    ] as const;
+    for (const page of pages) expect(iframePage(page).html).toContain('ghost:"frame"');
   });
 
-  it('stops a loop that never ends in a sandboxed page, keeping its lines', () => {
+  it('carries three and its core inside a page that imports it, with no address of the app', () => {
+    const html = jsAnimationIframeHtml('<html><head></head><body><script type="module">import * as THREE from "three";</script></body></html>');
+    const map = JSON.parse(/<script type="importmap">([^<]*)<\/script>/.exec(html)![1]).imports as Record<string, string>;
+    const code = (url: string) => Buffer.from(url.replace('data:text/javascript;base64,', ''), 'base64').toString('utf8');
+    const core = Object.keys(map).find((name) => name !== 'three')!;
+    expect(Object.keys(map)).toHaveLength(2);
+    // three asks for its core by the name the map gives it, not by a path.
+    expect(code(map.three)).toContain(`from"${core}"`);
+    expect(code(map.three)).not.toContain('./three.core');
+    expect(code(map[core])).toContain('Three.js Authors');
+  });
+
+  it('stops a loop that never ends in a sketch, keeping its lines', () => {
     const looping = p5Page.replace('function draw() { background(0); }', 'function draw() { while (true) {} }');
     const page = iframePage({ animationType: 'p5js', htmlCode: looping });
     expect(page.html).toContain('window.__ghostLoopGuard=');
     const line = lastLineOf(page.html, 'function draw()');
     expect(page.html.split('\n')[line - 1]).toContain('__ghostLoopGuard.c(');
     expect(page.place(line)).toEqual({ file: 'index.html', line: lineOf(looping, 'function draw()') });
-    // three.js pages play as they always have.
+    // three.js pages keep their loops as written.
     const three = iframePage({ animationType: 'threejs', htmlCode: '<html><head></head><body><script>while (go()) {}</script></body></html>' });
     expect(three.html).not.toContain('__ghostLoopGuard');
   });

@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createJSAnimationContext, disposeJSAnimationContext, getJSAnimationContext } from './js-animation';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createJSAnimationContext, disposeJSAnimationContext, getJSAnimationContext, loadPageLibraries } from './js-animation';
 
 function fakeElement(tag: string) {
   return {
@@ -17,6 +17,8 @@ function fakeElement(tag: string) {
 }
 
 describe('JS animation context dispose', () => {
+  beforeAll(async () => { await loadPageLibraries(); });
+
   beforeEach(() => {
     vi.stubGlobal('window', { location: { origin: 'http://app', pathname: '/index.html' } });
     vi.stubGlobal('document', {

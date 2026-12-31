@@ -88,6 +88,9 @@ export default defineConfig({
   resolve: {
     alias: {
       '$lib': resolve(__dirname, 'src/lib'),
+      // three's built files as text for the pages that import it; its package
+      // does not export them by path (src/lib/renderer/js-animation.ts).
+      'three-build': resolve(__dirname, 'node_modules/three/build'),
     },
   },
   server: {
@@ -118,7 +121,7 @@ export default defineConfig({
   },
   // Optimize dependencies
   optimizeDeps: {
-    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
+    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', 'three-build'],
     // The sketch editor is loaded on first use. Bundling its editor packages
     // up front stops the dev server from reloading the page (and dropping an
     // unsaved project) the first time it opens.

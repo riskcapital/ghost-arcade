@@ -8,6 +8,7 @@
 
   import { onMount, onDestroy, afterUpdate } from 'svelte';
   import { isMac, getTextureShareLabel } from '$lib/bridge';
+  import { bundledPageUrl } from '$lib/renderer/bundledPage';
   import { get } from 'svelte/store';
   import { mediaLibrary, type MediaItem } from '../stores/media';
   import { vjClipLauncher, vjCrossfader, vjSlice, type VJClip, type VJBlock, type VJDeck } from '../stores/vjClipLauncher';
@@ -1675,10 +1676,12 @@
 
   // Generate thumbnail from Three.js iframe
   async function generateThreeJSThumbnail(src: string): Promise<string | undefined> {
+    const pageUrl = bundledPageUrl(src);
+    if (!pageUrl) return undefined;
     return new Promise((resolve) => {
       const iframe = document.createElement('iframe');
       iframe.style.cssText = 'position: absolute; left: -9999px; top: -9999px; width: 320px; height: 180px; border: none;';
-      iframe.src = src;
+      iframe.src = pageUrl;
       document.body.appendChild(iframe);
 
       // Give it time to render

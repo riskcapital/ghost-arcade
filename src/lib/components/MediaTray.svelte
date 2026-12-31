@@ -25,6 +25,7 @@
   } from '../api/ai-client';
   import { settings } from '../stores/settings';
   import { captureJSAnimationThumbnail as captureJSAnimationThumbnailInIframe, updateJSAnimationParams } from '../renderer/js-animation';
+  import { parseShaderParamDefs, parseShaderParamValues } from '../renderer/jsAnimationPage';
   import { confirmDeleteIfSafeMode } from '../utils/safeMode';
   // Tier-related imports removed — FluidGen plugin always available.
   import AIShaderGenerator from './AIShaderGenerator.svelte';
@@ -1687,90 +1688,6 @@
       } catch (err) {
         console.error('[MediaTray] failed to import .html as Three.js animation:', err);
       }
-    }
-  }
-
-  /**
-   * Extract a balanced object-or-array literal from `html` starting after
-   * the first match of `pattern`. Handles nested brackets (e.g. a defs
-   * array whose entries contain `default: [0.4, 0.7, 1.0]`) and strings
-   * with brackets inside them. Returns the literal text including its
-   * outer brackets, or null when no match / unbalanced.
-   *
-   * Why this exists: the original regex match `\[[\s\S]*?\]` is non-
-   * greedy and stops at the FIRST closing bracket, so a color default
-   * like `[0.4, 0.7, 1.0]` truncates the entire defs array and the
-   * caller falls back to "no params" — exactly the user-visible bug we
-   * just hit with the Embryo defaults.
-   */
-  function extractBracketedAfter(html: string, pattern: RegExp): string | null {
-    const m = html.match(pattern);
-    if (!m || m.index === undefined) return null;
-    let i = m.index + m[0].length;
-    while (i < html.length && /\s/.test(html[i])) i++;
-    if (i >= html.length) return null;
-    const open = html[i];
-    if (open !== '[' && open !== '{') return null;
-    const close = open === '[' ? ']' : '}';
-    let depth = 0;
-    let inStr = false;
-    let strCh = '';
-    for (let j = i; j < html.length; j++) {
-      const c = html[j];
-      if (inStr) {
-        if (c === '\\') { j++; continue; }
-        if (c === strCh) inStr = false;
-      } else {
-        if (c === '"' || c === "'" || c === '`') { inStr = true; strCh = c; }
-        else if (c === open) depth++;
-        else if (c === close) {
-          depth--;
-          if (depth === 0) return html.slice(i, j + 1);
-        }
-      }
-    }
-    return null;
-  }
-
-  function parseShaderParamDefs(html: string): Array<{
-    name: string;
-    type: 'number' | 'boolean' | 'color' | 'text' | 'select';
-    default: number | boolean | number[] | string;
-    min?: number;
-    max?: number;
-    label?: string;
-    options?: string[];
-  }> {
-    const lit = extractBracketedAfter(html, /window\.shaderParamDefs\s*=\s*/);
-    if (!lit) return [];
-    try {
-      const arr = new Function('return ' + lit)();
-      if (!Array.isArray(arr)) return [];
-      return arr.filter(d => d && typeof d.name === 'string' && d.type)
-        .filter(d => d.type !== 'select' || (Array.isArray(d.options) && d.options.length > 0))
-        .map(d => ({
-          name: String(d.name),
-          type: d.type as 'number' | 'boolean' | 'color' | 'text' | 'select',
-          default: typeof d.default === 'string' ? d.default.slice(0, 500) : d.default,
-          min: typeof d.min === 'number' ? d.min : undefined,
-          max: typeof d.max === 'number' ? d.max : undefined,
-          label: typeof d.label === 'string' ? d.label : d.name,
-          options: Array.isArray(d.options) ? d.options.filter((o: unknown) => typeof o === 'string').slice(0, 64) : undefined,
-        }));
-    } catch (err) {
-      console.warn('[MediaTray] failed to parse shaderParamDefs:', err);
-      return [];
-    }
-  }
-
-  function parseShaderParamValues(html: string): Record<string, number | boolean | number[] | string> {
-    const lit = extractBracketedAfter(html, /window\.shaderParams\s*=\s*/);
-    if (!lit) return {};
-    try {
-      const obj = new Function('return ' + lit)();
-      return (obj && typeof obj === 'object') ? obj : {};
-    } catch {
-      return {};
     }
   }
 
