@@ -215,6 +215,7 @@ const aiKeyStore = createAiKeyStore({ safeStorage, dir: app.getPath('userData') 
 // ghost-asset:// (see electron/path-grants.cjs).
 const mediaLocate = require('./media-locate.cjs');
 const { appPageMode, isInAppNavigation } = require('./app-page-url.cjs');
+const { externalLink } = require('./external-links.cjs');
 const { shouldRestoreEditorFocus, outputOnEditorDisplay } = require('./output-focus.cjs');
 const { MEDIA_EXTENSIONS } = require('./path-grants.cjs');
 const { networkHost } = require('./network-paths.cjs');
@@ -231,6 +232,7 @@ const pathGrants = require('./path-grants.cjs').createPathGrants({
     path.join(app.getPath('userData'), 'updates'),
     path.join(app.getPath('userData'), 'remote-pairing.json'),
     path.join(app.getPath('userData'), 'pjlink-credentials.json'),
+    path.join(app.getPath('userData'), 'show-startup.json'),
   ],
 });
 const PATH_NOT_ALLOWED = { success: false, code: 'path-not-allowed', error: 'That location was not chosen in a file dialog, so the app will not write there.' };
@@ -8287,7 +8289,10 @@ function createMainWindow() {
       // Block any other window.open from the renderer — the editor
       // shouldn't be opening arbitrary windows for any other reason.
       // The legacy output modes still go through the IPC create_output_window
-      // path, which doesn't trigger this handler.
+      // path, which doesn't trigger this handler. A link to a page the app
+      // knows opens in the browser.
+      const link = externalLink(details.url);
+      if (link) shell.openExternal(link).catch(() => {});
       return { action: 'deny' };
     }
 
@@ -9132,7 +9137,7 @@ app.on('second-instance', (_event, argv) => {
 
 // Every web contents: no window.open unless its own handler allows it (the
 // editor's, for the output and slice windows), and an app page never
-// navigates off the app. A web link opens in the browser instead.
+// navigates off the app. A link to a page the app knows opens in the browser.
 app.on('web-contents-created', (_event, contents) => {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', (event, url) => {
@@ -9141,7 +9146,8 @@ app.on('web-contents-created', (_event, contents) => {
     if (!current || isInAppNavigation(url, current)) return;
     event.preventDefault();
     const fromAppPage = /^(file|https?):/i.test(current);
-    if (fromAppPage && /^https?:\/\//i.test(url)) shell.openExternal(url).catch(() => {});
+    const link = fromAppPage ? externalLink(url) : null;
+    if (link) shell.openExternal(link).catch(() => {});
   });
 });
 

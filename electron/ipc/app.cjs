@@ -5,6 +5,7 @@
 // uses from main.js arrives on ctx (see createIpcContext there).
 
 const { app, BrowserWindow, ipcMain, screen, shell } = require('electron');
+const { externalLink } = require('../external-links.cjs');
 const fs = require('fs');
 
 function register(ctx) {
@@ -178,18 +179,9 @@ function register(ctx) {
   ipcMain.handle('open_external_url', async (_, args) => {
     const rawUrl = typeof args === 'string' ? args : args?.url;
     try {
-      const url = new URL(rawUrl);
-      const isGhostArcade = url.hostname === 'ghostarcade.live' || url.hostname === 'www.ghostarcade.live';
-      const isReleaseRepo = url.hostname === 'github.com' && url.pathname.startsWith('/riskcapital/ghost-arcade-releases/');
-      // The sketch editor's learning links: the p5.js reference, The Nature
-      // of Code and The Coding Train.
-      const isLearning = ['p5js.org', 'natureofcode.com', 'thecodingtrain.com'].includes(url.hostname.replace(/^www\./, ''));
-      // Mobile Control's "Get the iPhone app": this app's own App Store listing only.
-      const isIphoneApp = url.hostname === 'apps.apple.com' && /^\/(?:[a-z]{2}\/)?app\/ghost-arcade\/id6783072881$/.test(url.pathname);
-      if (url.protocol !== 'https:' || (!isGhostArcade && !isReleaseRepo && !isLearning && !isIphoneApp)) {
-        throw new Error('URL is not allowed');
-      }
-      await shell.openExternal(url.toString());
+      const url = externalLink(rawUrl);
+      if (!url) throw new Error('URL is not allowed');
+      await shell.openExternal(url);
       return { success: true };
     } catch (error) {
       return { success: false, error: error?.message || String(error) };
