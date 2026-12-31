@@ -68,7 +68,7 @@ function injectIframeRuntimeShims(html: string, options: IframePageOptions): { h
   if (wantsP5) {
     const breaks = (tag: string) => tag.replace(/[^\n]/g, '');
     html = html
-      .replace(/<script\b[^>]*\bsrc\s*=\s*["']https?:\/\/[^"']*\/p5(?:\.min)?\.js["'][^>]*>\s*<\/script>/gi, breaks)
+      .replace(/<script\b[^>]*\bsrc\s*=\s*["'](?:https?:\/\/[^"']*\/|(?:\.\.\/)+lib\/)p5(?:\.min)?\.js["'][^>]*>\s*<\/script>/gi, breaks)
       .replace(/<script\b[^>]*\bsrc\s*=\s*["'][^"']*\bp5\.sound(?:\.min)?\.js["'][^>]*>\s*<\/script>/gi, (tag) => {
         wantsSound = true;
         return breaks(tag);

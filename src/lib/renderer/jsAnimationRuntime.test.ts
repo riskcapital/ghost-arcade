@@ -45,6 +45,12 @@ describe('the page an iframe plays', () => {
     expect(html.indexOf('data-ghost-lib="p5.sound"')).toBeLessThan(html.indexOf('function setup()'));
   });
 
+  it('takes the place of the tag in the pages that ship with the app too', () => {
+    const html = jsAnimationIframeHtml(p5Page.replace(/https:[^"]*\/p5\.min\.js/, '../../lib/p5.min.js'));
+    expect(html).not.toMatch(/src="[^"]*lib\/p5\.min\.js"/);
+    expect(html.match(/<script data-ghost-lib="p5">/g)).toHaveLength(1);
+  });
+
   it('does not load p5 into pages that never mention it', () => {
     expect(jsAnimationIframeHtml('<html><head></head><body><canvas></canvas></body></html>')).not.toContain('data-ghost-lib');
   });

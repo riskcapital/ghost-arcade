@@ -139,7 +139,7 @@ export function buildHostPage(html, { extraShims = [], renderClock = null } = {}
   // give way to the local one, and a p5.sound tag loads the bundled add-on.
   const page = wantsP5
     ? source
-      .replace(/<script\b[^>]*\bsrc\s*=\s*["']https?:\/\/[^"']*\/p5(?:\.min)?\.js["'][^>]*>\s*<\/script>/gi, breaks)
+      .replace(/<script\b[^>]*\bsrc\s*=\s*["'](?:https?:\/\/[^"']*\/|(?:\.\.\/)+lib\/)p5(?:\.min)?\.js["'][^>]*>\s*<\/script>/gi, breaks)
       .replace(/<script\b[^>]*\bsrc\s*=\s*["'][^"']*\bp5\.sound(?:\.min)?\.js["'][^>]*>\s*<\/script>/gi, (tag) => `<script src="/lib/p5.sound.min.js"></script>${breaks(tag)}`)
     : source;
   const transparent = wantsTransparentBackground(source);
