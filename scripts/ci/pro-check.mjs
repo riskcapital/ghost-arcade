@@ -66,7 +66,7 @@ const status = `window.electronAPI.invoke('native_renderer_get_status').catch(e=
 let ready = null;
 for (let i = 0; i < 240; i++) { ready = await ev(status); if (ready?.backend_ready) break; await nap(1000); }
 check(!!ready?.backend_ready, `the render core is ready (${ready?.backend ?? ''} ${ready?.adapter_name ?? ready?.adapter ?? ready?.error ?? ''})`);
-const drawn = `window.electronAPI.invoke('native_renderer_get_stats').then(s=>s?.frames_rendered??s?.frame_count??s?.frame??null).catch(()=>null)`;
+const drawn = `${status}.then((s) => s?.frames_presented ?? null)`;
 const a = await ev(drawn); await nap(8000); const b = await ev(drawn);
 console.log(`     pictures drawn: ${a} then ${b}`);
 if (a !== null && b !== null) check(b > a, 'the render core keeps drawing');

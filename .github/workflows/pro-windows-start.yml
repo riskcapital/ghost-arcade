@@ -1,0 +1,59 @@
+name: Pro Windows start
+
+# Installs the Windows app of an earlier check run, starts it and runs the tests.
+on:
+  push:
+    branches: ['ci/pro-241-windows']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  start:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Get the installer
+        shell: bash
+        run: gh run download 52905318238 -n pro-windows -D built && find built -type f | xargs ls -la
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Check its signature and install it
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem built -Recurse -Filter '*Setup*.exe' | Select-Object -First 1
+          $sig = Get-AuthenticodeSignature $setup.FullName; "$($sig.Status) $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { exit 1 }
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Programs", "$env:ProgramFiles" -Recurse -Filter 'Ghost-Arcade-Pro.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { 'the app is not there'; exit 1 }
+          $s2 = Get-AuthenticodeSignature $app.FullName; "$($app.FullName) $($s2.Status)"
+          "APP=$($app.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - run: npm install --no-save --ignore-scripts ws@8.23.4
+      - name: Start the installed app
+        timeout-minutes: 12
+        shell: bash
+        run: node scripts/ci/pro-check.mjs "$APP"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: start-windows
+          path: check-out/
+          retention-days: 3
+
+  tests:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run src/lib/security src/lib/storage src/lib/stores/quitGuard.test.ts src/lib/remote src/lib/renderer/jsAnimationRuntime.test.ts src/lib/renderer/jsAnimationPage.test.ts src/lib/svg --testTimeout=60000
