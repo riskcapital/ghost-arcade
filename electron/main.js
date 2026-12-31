@@ -4522,12 +4522,12 @@ function registerIpcHandlers() {
   ipcMain.handle('http_fetch', async (_, args) => {
     try {
       const { method, url, headers, body } = args;
-      console.log('[http_fetch]', method, url);
+      console.log('[http_fetch]', method, String(url).split('?')[0]);
       const opts = { method: method || 'GET', headers: headers || {}, signal: AbortSignal.timeout(30000) };
       if (body && method !== 'GET') opts.body = body;
       const resp = await fetchAllowed(url, opts, proxyRules);
       const respBody = await resp.text();
-      console.log('[http_fetch] Response:', resp.status, respBody.slice(0, 100));
+      console.log('[http_fetch] Response:', resp.status);
       return {
         status: resp.status,
         body: respBody,
@@ -4548,7 +4548,7 @@ function registerIpcHandlers() {
     const sender = event.sender;
 
     try {
-      console.log('[http_fetch_stream]', url, 'streamId:', streamId);
+      console.log('[http_fetch_stream]', String(url).split('?')[0], 'streamId:', streamId);
 
       const resp = await fetchAllowed(url, {
         method: 'POST',

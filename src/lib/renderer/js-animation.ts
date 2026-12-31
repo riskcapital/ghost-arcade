@@ -87,7 +87,7 @@ function inlineScript(code: string): string {
 }
 
 const P5_SOUND_TAG = /<script\b[^>]*\bsrc\s*=\s*["'][^"']*\bp5\.sound(?:\.min)?\.js["'][^>]*>\s*<\/script>/gi;
-const REMOTE_P5_TAG = /<script\b[^>]*\bsrc\s*=\s*["']https?:\/\/[^"']*\/p5(?:\.min)?\.js["'][^>]*>\s*<\/script>/gi;
+const REMOTE_P5_TAG = /<script\b[^>]*\bsrc\s*=\s*["'](?:https?:\/\/[^"']*\/|(?:\.\.\/)+lib\/)p5(?:\.min)?\.js["'][^>]*>\s*<\/script>/gi;
 
 /**
  * Inject runtime shims into user-supplied Three.js / p5.js HTML before
