@@ -84,6 +84,7 @@ const pathGrantsStorePath = path.join(app.getPath('userData'), 'path-grants.json
 // grants. Paths the previous version remembered (the autosave, the media
 // library) may be handed over once; see path_grant_restore.
 let pathGrantsFirstRun = !fs.existsSync(pathGrantsStorePath);
+const { networkHost } = require('./network-paths.cjs');
 const pathGrants = require('./path-grants.cjs').createPathGrants({
   assetDirs: [path.join(app.getPath('userData'), 'project-assets')],
   storePath: pathGrantsStorePath,
@@ -94,6 +95,13 @@ const pathGrants = require('./path-grants.cjs').createPathGrants({
 });
 const PATH_NOT_ALLOWED = { success: false, code: 'path-not-allowed', error: 'That location was not chosen in a file dialog, so the app will not write there.' };
 app.on('will-quit', () => pathGrants.flush());
+// The servers this computer already works with: where the app and the user's own folders are.
+if (process.platform === 'win32') {
+  for (const place of ['home', 'userData', 'documents', 'desktop', 'downloads', 'music', 'pictures', 'videos']) {
+    try { pathGrants.allowNetworkHost(networkHost(path.join(app.getPath(place), 'x'))); } catch { /* no such folder here */ }
+  }
+  pathGrants.allowNetworkHost(networkHost(path.join(app.getAppPath(), 'x')));
+}
 
 // ─── MCP server (AI clients operating the app) ──────────────────────
 // The protocol and its auth live in mcp-server.cjs. This is lifecycle plus
@@ -419,6 +427,7 @@ app.on('child-process-gone', (_ev, details) => {
 // Files go to the app's own pages only, never to a page from a project.
 const assetGate = require('./asset-gate.cjs').createAssetGate({
   ownOrigins: [app.isPackaged ? 'file://' : new URL(process.env.VITE_DEV_SERVER_URL || 'http://localhost:1420').origin],
+  mayUseServer: (url) => pathGrants.knowsNetworkHost(networkHost(url)),
 });
 protocol.registerSchemesAsPrivileged([
   {
@@ -2937,12 +2946,28 @@ function registerIpcHandlers() {
 
   // --- Project media: check, relink, collect ---
   const projectMedia = require('./project-media.cjs');
+  const { networkHost: hostOf , settleNetworkHosts } = require('./network-paths.cjs');
+  projectMedia.setPathCheck((file) => { const host = hostOf(file); return !host || pathGrants.knowsNetworkHost(host); });
+  /** A show names files on a server this app has not used: ask before Windows signs in there. */
+  async function askAboutServers(hosts) {
+    const options = {
+      type: 'question',
+      message: hosts.length === 1 ? `This show uses files on "${hosts[0]}". Connect to it?` : `This show uses files on other computers: ${hosts.slice(0, 6).join(', ')}. Connect to them?`,
+      detail: 'Windows signs in with your account when it connects. Connect only if you know this computer. Otherwise the files show as missing and you can choose them yourself.',
+      buttons: ["Don't connect", 'Connect'],
+      defaultId: 0, cancelId: 0, noLink: true,
+    };
+    const win = mainWindow;
+    const answer = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
+    return answer.response === 1;
+  }
   /** Point a project's media at files that are there (see project-media.cjs). */
   async function prepareProjectContent(content, dir) {
     let data;
     try { data = JSON.parse(content); } catch { return { content, media: null }; }
     if (!data || typeof data !== 'object' || Array.isArray(data)) return { content, media: null };
     try {
+      await settleNetworkHosts(data, { knows: pathGrants.knowsNetworkHost, allow: pathGrants.allowNetworkHost, ask: askAboutServers });
       const media = await projectMedia.prepareProjectMediaForOpen(data, dir);
       // Files still in iCloud start downloading now, so they are here by
       // the time the show needs them (a read would otherwise stall on them).

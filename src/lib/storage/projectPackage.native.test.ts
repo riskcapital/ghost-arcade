@@ -119,8 +119,10 @@ describe('project packages', () => {
     }
     // The same builder with plain files opens: it is the content that is refused.
     const plain = path.join(root, 'Plain.zip');
-    await fs.writeFile(plain, rawZip([project, second]));
+    await fs.writeFile(plain, rawZip([project, { ...second, mode: 0o100755 }]));
     expect((await unpackProjectPackage(plain, into)).projectPath).toBe(path.join(into, 'Plain', 'Show.gha'));
+    // Nothing in it may be run.
+    expect((await fs.stat(path.join(into, 'Plain', 'Media', 'clip.mp4'))).mode & 0o111).toBe(0);
   });
 
   it('writes ZIP64 records that unzip tools and the unpacker read', async () => {
