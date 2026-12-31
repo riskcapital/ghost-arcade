@@ -1,3 +1,4 @@
+import { bundledPageUrl } from './bundledPage';
 import { hasShaderContent } from '$lib/types';
 import * as THREE from 'three';
 import { withGroupsApart } from './groupsApart';
@@ -3402,9 +3403,13 @@ export function createThreeJSIframeContext(id: string, src: string, width = 1920
   }
 
   // Create hidden iframe — runs the Three.js HTML page in its own
-  // WebGL context. Same-origin so we can read its DOM.
+  // WebGL context. Same-origin so we can read its DOM, so only the pages
+  // that ship with the app load here (bundledPage.ts); any other address
+  // leaves the frame empty and the layer black.
   const iframe = document.createElement('iframe');
-  iframe.src = src;
+  const pageUrl = bundledPageUrl(src);
+  if (pageUrl) iframe.src = pageUrl;
+  else console.warn('[ThreeJS] not one of the pages that ship with the app; not loading it');
   iframe.width = String(width);
   iframe.height = String(height);
   iframe.style.position = 'absolute';

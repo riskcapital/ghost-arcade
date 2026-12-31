@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { bundledPageUrl } from '$lib/renderer/bundledPage';
   import { get } from 'svelte/store';
   import { project, selectedLayerId } from '../stores/layers';
   import { confirmDeleteIfSafeMode } from '../utils/safeMode';
@@ -47,10 +48,12 @@
 
   // Generate thumbnail from Three.js iframe
   async function generateThreeJSThumbnail(src: string): Promise<string | undefined> {
+    const pageUrl = bundledPageUrl(src);
+    if (!pageUrl) return undefined;
     return new Promise((resolve) => {
       const iframe = document.createElement('iframe');
       iframe.style.cssText = 'position: absolute; left: -9999px; top: -9999px; width: 320px; height: 180px; border: none;';
-      iframe.src = src;
+      iframe.src = pageUrl;
       document.body.appendChild(iframe);
 
       // Give it time to render
