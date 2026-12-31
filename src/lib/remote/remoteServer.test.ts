@@ -361,7 +361,10 @@ describe('paired devices cannot become the host or access other phones', () => {
       host.ws!.send(JSON.stringify({type:'studio_calibration_status',requestId:'cal-a',accepted:true}));
       await waitFor(() => a.received!.find(m => m.type === 'studio_calibration_status'));
       expect(b.received!.some(m => m.type.startsWith('studio_calibration_'))).toBe(false);
-    } finally { for (const peer of [host,a,b]) peer.ws!.close(); }
+    } finally {
+      // Gone before the next test: a phone that leaves later tells that test's desktop.
+      const gone = [a,b,host].map(peer => closed(peer.ws!)); for (const peer of [a,b,host]) peer.ws!.close(); await Promise.all(gone);
+    }
   });
 
   it('tells the desktop when a phone goes away in the middle of a camera feed', async () => {
