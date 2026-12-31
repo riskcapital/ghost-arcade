@@ -5,7 +5,7 @@ This update fixes a security problem, adds 23 new visuals and makes everything t
 
 ## Security fix
 
-A show file can contain custom code, such as the JavaScript in a three.js page. In Studio 2.0.7 and earlier, custom code in a show made by someone else could reach the rest of the app. On Windows it could download and start a program as soon as the show was opened, without asking.
+A show file can contain custom code, such as the JavaScript in a three.js page. In Studio 2.0.7 and earlier, custom code in a show made by someone else could reach the rest of the app. On Windows it could download and start a program as soon as the show was opened, without asking. Mac and Linux were affected too, so please update there as well.
 
 This only concerns shows that came from someone else. Shows you made yourself are not a risk. If you have opened shows from people you don't know, update before you open any more.
 
