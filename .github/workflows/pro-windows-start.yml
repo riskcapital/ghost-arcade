@@ -14,8 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [2.4.0, 2.4.1]
-        os: [windows-2022, windows-2025]
+        version: [2.4.1]
+        os: [windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -26,8 +26,7 @@ jobs:
       - name: Get the installer
         shell: bash
         run: |
-          if [ "${{ matrix.version }}" = 2.4.1 ]; then gh run download 52905318238 -n pro-windows -D built
-          else gh release download v2.4.0 -R riskcapital/ghost-arcade-releases -p '*Setup*.exe' -D built; fi
+          gh release download v2.4.1 -R riskcapital/ghost-arcade-releases -p '*Setup*.exe' -D built
           find built -type f | xargs ls -la
         env:
           GH_TOKEN: ${{ github.token }}
