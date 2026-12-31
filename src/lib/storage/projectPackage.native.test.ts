@@ -72,6 +72,57 @@ describe('project packages', () => {
     expect((await unpackProjectPackage(zip, elsewhere)).folder).toBe(path.join(elsewhere, 'Tour 2'));
   });
 
+  // A hand-built zip: stored entries, with the file type in the attributes.
+  const rawZip = (entries: { name: string; body: string; mode: number }[]) => {
+    const { crc32 } = require('node:zlib');
+    const parts: Buffer[] = []; const index: Buffer[] = []; let at = 0;
+    for (const { name, body, mode } of entries) {
+      const n = Buffer.from(name); const b = Buffer.from(body); const crc = crc32(b);
+      const head = Buffer.alloc(30);
+      head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt32LE(crc, 14);
+      head.writeUInt32LE(b.length, 18); head.writeUInt32LE(b.length, 22); head.writeUInt16LE(n.length, 26);
+      const dir = Buffer.alloc(46);
+      dir.writeUInt32LE(0x02014b50, 0); dir.writeUInt16LE((3 << 8) | 20, 4); dir.writeUInt16LE(20, 6); dir.writeUInt32LE(crc, 16);
+      dir.writeUInt32LE(b.length, 20); dir.writeUInt32LE(b.length, 24); dir.writeUInt16LE(n.length, 28);
+      dir.writeUInt32LE((mode << 16) >>> 0, 38); dir.writeUInt32LE(at, 42);
+      parts.push(head, n, b); index.push(dir, n); at += 30 + n.length + b.length;
+    }
+    const size = index.reduce((sum, part) => sum + part.length, 0);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+    end.writeUInt32LE(size, 12); end.writeUInt32LE(at, 16);
+    return Buffer.concat([...parts, ...index, end]);
+  };
+
+  it('writes nothing outside the new folder, whatever the zip holds', async () => {
+    const home = path.join(root, 'home');
+    const into = path.join(home, 'Shows');
+    await fs.mkdir(into, { recursive: true });
+    const kept = path.join(home, 'settings.txt');
+    await fs.writeFile(kept, 'mine');
+    const project = { name: 'Show.gha', body: '{}', mode: 0o100644 };
+    const link = { name: 'Media/clip.mp4', body: '../../../settings.txt', mode: 0o120777 };
+    const second = { name: 'Media/clip.mp4', body: 'changed', mode: 0o100644 };
+    const cases = {
+      'link then file': [project, link, second],
+      'only a link': [project, link],
+      'a linked folder': [project, { name: 'Media', body: '../..', mode: 0o120777 }, { name: 'Media/settings.txt', body: 'changed', mode: 0o100644 }],
+      'the same name twice': [project, second, { ...second, name: 'media/CLIP.mp4' }],
+      'a path upwards': [project, { ...second, name: '../../settings.txt' }],
+    };
+    for (const [name, entries] of Object.entries(cases)) {
+      const zip = path.join(root, `${name}.zip`);
+      await fs.writeFile(zip, rawZip(entries));
+      await expect(unpackProjectPackage(zip, into), name).rejects.toThrow('Could not unpack');
+      expect(await fs.readFile(kept, 'utf8'), name).toBe('mine');
+      expect(await fs.readdir(into), name).toEqual([]);
+    }
+    // The same builder with plain files opens: it is the content that is refused.
+    const plain = path.join(root, 'Plain.zip');
+    await fs.writeFile(plain, rawZip([project, second]));
+    expect((await unpackProjectPackage(plain, into)).projectPath).toBe(path.join(into, 'Plain', 'Show.gha'));
+  });
+
   it('writes ZIP64 records that unzip tools and the unpacker read', async () => {
     const data: any = await show();
     const zip = path.join(root, 'zip64', 'Big.zip');
