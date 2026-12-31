@@ -65,7 +65,7 @@ describe('commands that show a folder never open a file', () => {
     const files = ['electron/main.js', ...['electron', 'electron/ipc'].flatMap((dir) => {
       try { return readdirSync(dir).filter((f: string) => f.endsWith('.cjs')).map((f: string) => `${dir}/${f}`); } catch { return []; }
     })];
-    const opened = files.flatMap((file) => Array.from(readFileSync(file, 'utf8').matchAll(/shell\.openPath\(([^\n]*)/g), (m) => m[1].replace(/\);.*$/, '')));
+    const opened = files.flatMap((file) => Array.from(readFileSync(file, 'utf8').matchAll(/shell\.openPath\(([^\n]*)/g), (m) => m[1].trimEnd().replace(/\);.*$/, '')));
     expect(opened.filter((arg) => !['_logDir', 'store.root', 'abletonBridge.remoteScriptsFolder(app)'].includes(arg))).toEqual([]);
   });
 });
