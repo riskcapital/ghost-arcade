@@ -283,31 +283,7 @@ function register(ctx) {
     }
   });
 
-  function extensionFromMime(mime) {
-    const m = String(mime || '').toLowerCase();
-    if (m.includes('mp4')) return '.mp4';
-    if (m.includes('webm')) return '.webm';
-    if (m.includes('quicktime')) return '.mov';
-    if (m.includes('png')) return '.png';
-    if (m.includes('jpeg') || m.includes('jpg')) return '.jpg';
-    if (m.includes('gif')) return '.gif';
-    if (m.includes('svg')) return '.svg';
-    return '.bin';
-  }
-
-  function safeGeneratedAssetFilename(filename, mime) {
-    const parsed = path.parse(String(filename || 'asset'));
-    const base = (parsed.name || 'asset')
-      .replace(/[^a-zA-Z0-9._ -]/g, '_')
-      .replace(/\s+/g, '_')
-      .slice(0, 80) || 'asset';
-    const ext = (parsed.ext && parsed.ext.length <= 12)
-      ? parsed.ext.replace(/[^a-zA-Z0-9.]/g, '')
-      : extensionFromMime(mime);
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const rand = Math.random().toString(36).slice(2, 8);
-    return `${base}_${stamp}_${rand}${ext || extensionFromMime(mime)}`;
-  }
+  const { generatedAssetFilename } = require('../generated-asset-name.cjs');
 
   // --- Persist generated/session blobs to app-managed disk storage ---
   // AI videos, looped clips, and recordings do not have an original filesystem
@@ -333,7 +309,7 @@ function register(ctx) {
 
       const dir = path.join(app.getPath('userData'), 'project-assets');
       fs.mkdirSync(dir, { recursive: true });
-      const safeName = safeGeneratedAssetFilename(filename, mime);
+      const safeName = generatedAssetFilename(filename, mime);
       const dest = path.join(dir, safeName);
       // Async: a recording can be gigabytes, and a sync write stalls every
       // other IPC until it is on disk.

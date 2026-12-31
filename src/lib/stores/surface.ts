@@ -11,6 +11,7 @@
  */
 
 import { writable, derived, get } from 'svelte/store';
+import { svgShapesOnly, SVG_GEOM_TAGS } from '../svg/svgShapes';
 import type { Surface, SurfaceSlice, SurfaceSliceBinding, Point2D, BezierPoint, StageEffect, StageEffectType, SurfaceEffectAutomation } from '../types';
 import { generateUUID } from '../utils/uuid';
 import { syncStageEffectsFromSurfaces, createDefaultStageEffect } from './stageEffects';
@@ -58,7 +59,6 @@ export const surfaceCanRedo = derived(surfaceHistoryState, state => state.canRed
 const SVG_SAMPLE_POINTS = 64;
 
 /** Tag types we successfully extract polygons from. */
-const SVG_GEOM_TAGS = new Set(['path', 'polygon', 'polyline', 'rect', 'circle', 'ellipse', 'line']);
 
 interface ParsedSurfaceSlice {
   name: string;
@@ -315,8 +315,9 @@ export function parseSurfaceSVG(svgSource: string): {
 
     // SVGGeometryElement.getPointAtLength() requires the element to be
     // rendered in the DOM tree (Chromium quirk — detached subtrees
-    // return NaN for some primitives).  Clone into a hidden host.
-    const clone = svgEl.cloneNode(true) as SVGSVGElement;
+    // return NaN for some primitives). The file's own nodes never go into
+    // the page: a script or an onerror in them would run in the editor.
+    const clone = svgShapesOnly(svgEl, document);
     hidden.appendChild(clone);
     document.body.appendChild(hidden);
 
