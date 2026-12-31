@@ -9,6 +9,18 @@ import { get, writable } from 'svelte/store';
 import { audioStore, type AudioState } from '../stores/audio';
 import type { AudioBands, BandKickSnare } from './analyzer';
 import { MilkdropFollower } from './milkdropFollower';
+import { HitPulse } from './hitPulse';
+import {
+  attackRelease,
+  detectOnset,
+  freshOnsets,
+  freshSmoothSignals,
+  hitNow,
+  musicSwell,
+  smoothSignals,
+  surge as surgeHit,
+  MUSIC_SWELL_PEAK_SECONDS,
+} from './smoothMusic';
 
 export interface VisualAudioState {
   isActive: boolean;
@@ -28,6 +40,9 @@ export interface VisualAudioState {
   presence: number;
   kick: number;
   snare: number;
+  /** Hits as a setting wants them: up at once, down before the next (hitPulse.ts). */
+  kickHit: number;
+  snareHit: number;
   beat: number;
   beatPhase: number;
   lfoBeat: number;
@@ -35,6 +50,13 @@ export interface VisualAudioState {
   lfoBar: number;
   centroid: number;
   bpm: number;
+  // Smooth music signals (smoothMusic.ts maths on this follower's output).
+  /** 0..1: the music's swell against its loudest of the last ~20 s. */
+  swell: number;
+  /** 0..1: hits as a surge with a ~35 ms soft attack and ~0.45 s fall. */
+  surge: number;
+  /** 0..1: a quarter step per hit, gliding there and turning at the ends, never snapping back. */
+  glide: number;
 }
 
 const EMPTY_BANDS: AudioBands = {
@@ -76,6 +98,8 @@ const DEFAULT_VISUAL_AUDIO: VisualAudioState = {
   presence: 0,
   kick: 0,
   snare: 0,
+  kickHit: 0,
+  snareHit: 0,
   beat: 0,
   beatPhase: 0,
   lfoBeat: 0.5,
@@ -83,7 +107,23 @@ const DEFAULT_VISUAL_AUDIO: VisualAudioState = {
   lfoBar: 0.5,
   centroid: 0,
   bpm: 0,
+  swell: 0,
+  surge: 0,
+  glide: 0,
 };
+
+/** Presence over high is a ratio of two raw bands: it chatters frame to frame without this. */
+const PRESENCE_RISE = 0.045;
+const PRESENCE_FALL = 0.32;
+/** Hits per full glide cycle (up and back down). */
+const GLIDE_HITS = 8;
+
+/** The hit count as 0..1: a triangle with a quarter-step per hit. */
+export function glideFromMorph(morph: number): number {
+  const x = (Number.isFinite(morph) ? morph : 0) / GLIDE_HITS;
+  const f = x - Math.floor(x);
+  return 1 - Math.abs(2 * f - 1);
+}
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
@@ -126,6 +166,8 @@ function decayVisualAudio(prev: VisualAudioState, dt: number): VisualAudioState 
     presence: smoothTowards(prev.presence, 0, 650, dt),
     kick: smoothTowards(prev.kick, 0, 180, dt),
     snare: smoothTowards(prev.snare, 0, 220, dt),
+    kickHit: smoothTowards(prev.kickHit, 0, 120, dt),
+    snareHit: smoothTowards(prev.snareHit, 0, 120, dt),
     beat: smoothTowards(prev.beat, 0, 260, dt),
     beatPhase: phase,
     lfoBeat,
@@ -149,6 +191,42 @@ function createVisualAudioStore() {
   let lastInputType: AudioState['inputType'] = 'none';
   let energy = 0;
   let peak = 0;
+  const kickHit = new HitPulse();
+  const snareHit = new HitPulse();
+  let presenceRatio = 0;
+  let signals = freshSmoothSignals();
+  let onsets = freshOnsets();
+  let swellPeak = 0;
+
+  function resetFollowers() {
+    follower.reset();
+    kickHit.reset();
+    snareHit.reset();
+    energy = 0;
+    peak = 0;
+    presenceRatio = 0;
+    signals = freshSmoothSignals();
+    onsets = freshOnsets();
+    swellPeak = 0;
+  }
+
+  /** Advance the smooth music signals and copy them onto `state`. */
+  function withSmoothSignals(state: VisualAudioState, dt: number, struck = 0): VisualAudioState {
+    let env = 0;
+    if (state.isActive) {
+      const hit = hitNow(onsets, detectOnset(onsets, state.bassFast, state.high, dt), struck);
+      if (hit > 0) surgeHit(signals, hit);
+      env = clamp01(Math.max(state.level, state.energy));
+    }
+    smoothSignals(signals, env, dt);
+    swellPeak = Math.max(signals.swell, swellPeak * Math.exp(-dt / MUSIC_SWELL_PEAK_SECONDS));
+    return {
+      ...state,
+      swell: musicSwell(signals.swell, swellPeak),
+      surge: clamp01(signals.pulse),
+      glide: glideFromMorph(signals.morph),
+    };
+  }
 
   // ─── Manual-clock (offline render) state ──────────────────────────
   // Mirrors setISFManualTime / setStageEffectsManualTime: while a virtual
@@ -169,14 +247,14 @@ function createVisualAudioStore() {
 
   function advance(audio: AudioState, dt: number) {
     if (audio.inputType !== lastInputType) {
-      follower.reset();
-      energy = 0;
-      peak = 0;
+      resetFollowers();
       lastInputType = audio.inputType;
     }
 
     if (!audio.isActive) {
-      latest = decayVisualAudio(latest, dt);
+      kickHit.reset();
+      snareHit.reset();
+      latest = withSmoothSignals(decayVisualAudio(latest, dt), dt);
       set(latest);
       return;
     }
@@ -193,6 +271,9 @@ function createVisualAudioStore() {
       isBeat: audio.beat?.isBeat,
     }, dt);
 
+    if (kickSnare.isKick) kickHit.trigger(kickSnare.kickIntensity);
+    if (kickSnare.isSnare) snareHit.trigger(kickSnare.snareIntensity);
+
     const bass = ratioToUnit(follower.bass_att);
     const bassFast = Math.max(ratioToUnit(follower.bass, 0.82, 0.85), follower.kickEnv * 0.8);
     const mid = ratioToUnit(follower.mid_att);
@@ -202,14 +283,17 @@ function createVisualAudioStore() {
     const lowMid = ratioToUnit(follower.lowMid_att);
     const highMid = ratioToUnit(follower.highMid_att);
     const air = ratioToUnit(follower.air_att);
-    const presence = ratioToUnit((audio.bands.presence / Math.max(audio.bands.high || 0.05, 0.05)) || 0, 0.5, 1.2);
+    const rawPresence = (bands.presence / Math.max(bands.high || 0.05, 0.05)) || 0;
+    presenceRatio = attackRelease(presenceRatio, Number.isFinite(rawPresence) ? rawPresence : 0, dt, PRESENCE_RISE, PRESENCE_FALL);
+    const presence = ratioToUnit(presenceRatio, 0.5, 1.2);
     const high = clamp01((treble + air + presence) / 3);
     const rawPeak = Math.max(audio.peak ?? 0, audio.amplitude ?? 0);
 
     energy = smoothTowards(energy, Math.max(level, (audio.rms ?? 0) * 2.2), 1400, dt);
     peak = rawPeak > peak ? rawPeak : smoothTowards(peak, rawPeak, 600, dt);
 
-    latest = {
+    latest = withSmoothSignals({
+      ...latest,
       isActive: true,
       bands: { sub, bass, lowMid, mid, highMid, treble, air, presence, high },
       level,
@@ -227,6 +311,8 @@ function createVisualAudioStore() {
       presence,
       kick: clamp01(follower.kickEnv),
       snare: clamp01(follower.snareEnv),
+      kickHit: kickHit.update(dt),
+      snareHit: snareHit.update(dt),
       beat: clamp01(follower.beatEnv),
       beatPhase: ((follower.beats % 1) + 1) % 1,
       lfoBeat: follower.lfo01(1, 'sin'),
@@ -234,7 +320,7 @@ function createVisualAudioStore() {
       lfoBar: follower.lfo01(0.25, 'sin'),
       centroid: clamp01(follower.centroid_att),
       bpm: audio.bpm || 0,
-    };
+    }, dt, Math.max(kickSnare.isKick ? kickSnare.kickIntensity : 0, kickSnare.isSnare ? kickSnare.snareIntensity : 0));
     set(latest);
   }
 
@@ -260,9 +346,7 @@ function createVisualAudioStore() {
       if (manualTime === null) return;
       manualTime = null;
       lastManualTime = null;
-      follower.reset();
-      energy = 0;
-      peak = 0;
+      resetFollowers();
       // Force the next live emission onto the 1/60 bootstrap step instead
       // of a dt the size of the whole export.
       lastAt = 0;
@@ -275,9 +359,9 @@ function createVisualAudioStore() {
     }
     if (manualTime === null) {
       liveSnapshot = latest;
-      follower.reset();
-      energy = 0;
-      peak = 0;
+      resetFollowers();
+      // The export's envelopes start from rest, not from wherever the live show was.
+      latest = DEFAULT_VISUAL_AUDIO;
       lastManualTime = null;
     }
     manualTime = seconds;
@@ -300,6 +384,7 @@ function createVisualAudioStore() {
     setManualTime,
     pump,
     isManual: () => manualTime !== null,
+    getManualTime: () => manualTime,
   };
 }
 
@@ -337,6 +422,11 @@ export function setVisualAudioManualTime(seconds: number | null): void {
  */
 export function pumpVisualAudio(virtualTime: number): void {
   visualAudio.pump(virtualTime);
+}
+
+/** The export's own time while it owns the follower's clock, else null. */
+export function visualAudioManualTime(): number | null {
+  return visualAudio.getManualTime();
 }
 
 /** True while an offline render owns the follower's clock. */

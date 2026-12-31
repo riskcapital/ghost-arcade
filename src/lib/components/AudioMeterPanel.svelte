@@ -14,6 +14,7 @@
    */
   import { tick } from 'svelte';
   import { audioStore } from '../stores/audio';
+  import { MOD_FEELS, modFeelDefault, setModFeelDefault, type ModFeel } from '../audio/modSmoothing';
   import BpmTapWidget from './BpmTapWidget.svelte';
   import AudioWaveformIndicator from './AudioWaveformIndicator.svelte';
   import { portal } from '../utils/portal';
@@ -163,9 +164,22 @@
           <span class="amp-row-value">{fmt($audioStore.smoothing)}</span>
         </div>
 
+        <div class="amp-row">
+          <label class="amp-row-label" for="amp-mod-feel">Feel</label>
+          <select id="amp-mod-feel" class="amp-select" value={$modFeelDefault}
+            title="How settings linked to the music move, unless one has a feel of its own"
+            onchange={(e) => setModFeelDefault((e.target as HTMLSelectElement).value as ModFeel)}>
+            {#each MOD_FEELS as f (f)}
+              <option value={f}>{f[0].toUpperCase() + f.slice(1)}</option>
+            {/each}
+          </select>
+          <span></span>
+        </div>
+
         <div class="amp-popover-hint">
           Sensitivity scales every band's response. Smoothing damps frame-to-frame
-          jitter — higher values feel calmer, lower values feel snappier.
+          jitter — higher values feel calmer, lower values feel snappier. Feel is how
+          settings linked to the music move: Silky and Liquid glide, Raw jumps.
         </div>
 
         <!-- Per-band gain — 8 sliders, one per real frequency band. Each
@@ -354,6 +368,18 @@
     font-size: var(--ga-text-control, 12px);
     color: var(--ga-ink-0);
     text-align: right;
+  }
+  .amp-select {
+    min-width: 0;
+    height: auto;
+    padding: 4px 8px;
+    line-height: 1.4;
+    border: 1px solid var(--ga-line-2);
+    border-radius: var(--ga-r-hard, 3px);
+    background: var(--ga-card, #16140f);
+    color: var(--ga-ink-0);
+    font: inherit;
+    font-size: var(--ga-text-control, 12px);
   }
   .amp-popover-hint {
     font-size: var(--ga-text-meta, 11px);

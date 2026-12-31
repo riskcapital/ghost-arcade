@@ -18,6 +18,10 @@
       case 'beatPhase': return 'Beat';
       case 'kick': return 'Kick';
       case 'snare': return 'Snare';
+      case 'swell': return 'Swell';
+      case 'surge': return 'Surge';
+      case 'energy': return 'Energy';
+      case 'glide': return 'Glide';
       case 'lfo-sine': return 'LFO ∿';
       case 'lfo-saw': return 'LFO ⊿';
       case 'lfo-square': return 'LFO ⊓';
@@ -52,6 +56,7 @@
   import { scale } from 'svelte/transition';
   import { quintOut } from 'svelte/easing';
   import type { ModSource, ParamModulation } from '../audio/modulation';
+  import { MOD_FEELS, modFeelDefault, type ModFeel } from '../audio/modSmoothing';
   import { getVisualAudioSnapshot } from '../audio/visualAudio';
   import { audioBpm, audioManualBpm } from '../stores/audio';
   import type { AutoConfig } from '../types';
@@ -76,6 +81,19 @@
   // ─── Source catalog ────────────────────────────────────────────────
   type Category = 'manual' | 'audio' | 'lfo' | 'sync' | 'auto';
 
+  /** Already-eased music signals: the first choice for most params. */
+  const SMOOTH_SOURCES: { v: ModSource; l: string; title: string }[] = [
+    { v: 'swell', l: 'Swell', title: 'Rises softly with the music, falls slowly in breaks' },
+    { v: 'surge', l: 'Surge', title: 'Each hit blooms in and fades over half a second' },
+    { v: 'energy', l: 'Energy', title: 'Loudness over the last second or so' },
+    { v: 'glide', l: 'Glide', title: 'Glides to a new value on every hit and stays there' },
+  ];
+  const FEEL_LABELS: Record<ModFeel, { l: string; title: string }> = {
+    silky: { l: 'Silky', title: 'Soft rise, smooth fall: no jumps, no chatter' },
+    liquid: { l: 'Liquid', title: 'Slow and weighted: swells, fog, zoom' },
+    snappy: { l: 'Snappy', title: 'Fast but still smooth: punchy hits' },
+    raw: { l: 'Raw', title: 'Instant, unsmoothed' },
+  };
   const AUDIO_SOURCES: { v: ModSource; l: string }[] = [
     { v: 'sub', l: 'Sub' },
     { v: 'bass', l: 'Bass' },
@@ -124,12 +142,13 @@
   $: depth = mod?.amount ?? 0.5;
   $: invert = mod?.invert ?? false;
   $: speed = mod?.speed ?? 1;
+  $: feel = (mod?.feel ?? $modFeelDefault) as ModFeel;
   $: bpm = $audioManualBpm || $audioBpm || 0;
 
   function pickCategory(c: Category) {
     if (c === category) return;
     if (c === 'manual') onSetSource('manual');
-    else if (c === 'audio') onSetSource('bass');
+    else if (c === 'audio') onSetSource('swell');
     else if (c === 'lfo') onSetSource('lfo-sine');
     else if (c === 'sync') onSetSource('beatPhase');
     else if (c === 'auto') onSetSource('auto' as ModSource);
@@ -167,8 +186,12 @@
       case 'presence': return v.presence;
       case 'high': return v.high;
       case 'amplitude': return v.level;
-      case 'kick': return v.kick;
-      case 'snare': return v.snare;
+      case 'kick': return feel === 'raw' ? v.kick : v.kickHit;
+      case 'snare': return feel === 'raw' ? v.snare : v.snareHit;
+      case 'swell': return v.swell;
+      case 'surge': return v.surge;
+      case 'energy': return v.energy;
+      case 'glide': return v.glide;
       case 'beatPhase': return v.beatPhase;
       default: {
         if (!source.startsWith('lfo-')) return 0;
@@ -274,6 +297,12 @@
   {/if}
 
   {#if category === 'audio'}
+    <div class="mt-section-label">Smooth music</div>
+    <div class="mt-grid mt-grid-4">
+      {#each SMOOTH_SOURCES as s (s.v)}
+        <button class="mt-cell" class:active={source === s.v} aria-pressed={source === s.v} title={s.title} onclick={() => onSetSource(s.v)}>{s.l}</button>
+      {/each}
+    </div>
     <div class="mt-section-label">Band</div>
     <div class="mt-grid">
       {#each AUDIO_SOURCES as s (s.v)}
@@ -334,6 +363,14 @@
         oninput={(e) => onPatchMod({ amount: parseFloat((e.target as HTMLInputElement).value) })} />
       <span class="mt-row-val">{(depth * 100).toFixed(0)}%</span>
     </div>
+    {#if category === 'audio'}
+      <div class="mt-section-label">Feel</div>
+      <div class="mt-grid mt-grid-4" role="group" aria-label="How this moves with the music">
+        {#each MOD_FEELS as f (f)}
+          <button class="mt-cell" class:active={feel === f} aria-pressed={feel === f} title={FEEL_LABELS[f].title} onclick={() => onPatchMod({ feel: f })}>{FEEL_LABELS[f].l}</button>
+        {/each}
+      </div>
+    {/if}
     <label class="mt-check">
       <input type="checkbox" checked={invert} onchange={(e) => onPatchMod({ invert: (e.target as HTMLInputElement).checked })} />
       <span>Invert response</span>

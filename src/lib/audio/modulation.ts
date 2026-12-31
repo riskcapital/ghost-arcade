@@ -5,7 +5,8 @@
 import { get } from 'svelte/store';
 import { writable } from 'svelte/store';
 import { audioStore, type AudioState } from '../stores/audio';
-import { getVisualAudioSnapshot } from './visualAudio';
+import { getVisualAudioSnapshot, visualAudioManualTime } from './visualAudio';
+import { ModSmoother, isHitSource, isSmoothedSource, resolveModFeel, shapeBand, type ModFeel } from './modSmoothing';
 import { vjClipLauncher } from '../stores/vjClipLauncher';
 import { runAsLiveControl } from '../stores/historyHooks';
 import type { ISFInput } from '../isf/parser';
@@ -92,6 +93,12 @@ export type ModSource =
   // Use these when you want a flash on the kick or snare specifically.
   | 'kick'
   | 'snare'
+  // Smooth music signals (visualAudio.ts, smoothMusic.ts): already eased,
+  // made to move a setting without jolting it.
+  | 'swell'      // The music's energy against its loudest of late: soft rise, long fall
+  | 'surge'      // Each hit blooms in over ~35 ms and dies away over ~0.5 s
+  | 'energy'     // Loudness averaged over ~1.4 s
+  | 'glide'      // Glides to a new value on every hit and stays there
   | 'lfo-sine'   // Sine wave LFO
   | 'lfo-saw'    // Sawtooth LFO
   | 'lfo-square' // Square wave LFO
@@ -116,6 +123,9 @@ export type ModTarget = 'vj' | 'mapping';
 // A single parameter modulation assignment
 export interface ParamModulation {
   source: ModSource;
+  /** Smoothing between the audio source and the param (modSmoothing.ts).
+   *  Absent: the app's own (Silky unless changed). `raw` is instant. */
+  feel?: ModFeel;
   /** Which render-graph side this modulation drives. Optional for
    *  back-compat with old project saves; when absent the engine
    *  falls back to the legacy global-mode routing. New code paths
@@ -177,6 +187,7 @@ export const DEFAULT_MOD: Omit<ParamModulation, 'source'> = {
 
 // Pre-parsed key for hot-path use (avoids split(':') per frame)
 interface ParsedModEntry {
+  key: string;
   mod: ParamModulation;
   // Special target sentinel — when set, takes precedence over layer/effect
   // routing. 'xfade-value' modulates the global VJ crossfader fader.
@@ -515,6 +526,7 @@ function rebuildParsedCache(map: ModulationMap) {
     // Special: crossfader value target
     if (parts[0] === 'xfade' && parts[1] === 'value') {
       parsedCache.push({
+        key,
         mod,
         special: 'xfade-value',
         bank: 'A',
@@ -544,6 +556,7 @@ function rebuildParsedCache(map: ModulationMap) {
       // include colons (rare but possible) so rejoin everything
       // after the clipId.
       parsedCache.push({
+        key,
         mod,
         bank: 'A',
         target: 'vj',
@@ -571,6 +584,7 @@ function rebuildParsedCache(map: ModulationMap) {
 
     if (parts[cursor + 1] === 'fx') {
       parsedCache.push({
+        key,
         mod,
         bank,
         target,
@@ -587,6 +601,7 @@ function rebuildParsedCache(map: ModulationMap) {
       // anything after the effect id so the nested path is preserved
       // intact. Splitting was on `:` only, so dots in paramName are safe.
       parsedCache.push({
+        key,
         mod,
         bank,
         target,
@@ -602,6 +617,7 @@ function rebuildParsedCache(map: ModulationMap) {
       // GPU shader-layer param: map:N:gpu:paramKey (mapping-only).
       // paramKey may contain colons in theory, rejoin to preserve.
       parsedCache.push({
+        key,
         mod,
         bank,
         target,
@@ -615,6 +631,7 @@ function rebuildParsedCache(map: ModulationMap) {
       });
     } else if (parts[cursor + 1] === 'splat') {
       parsedCache.push({
+        key,
         mod,
         bank,
         target,
@@ -628,6 +645,7 @@ function rebuildParsedCache(map: ModulationMap) {
       });
     } else {
       parsedCache.push({
+        key,
         mod,
         bank,
         target,
@@ -933,6 +951,7 @@ export function setParamModSource(layerIndex: number, paramName: string, source:
       amount: existing?.amount ?? DEFAULT_MOD.amount,
       speed: existing?.speed ?? DEFAULT_MOD.speed,
       invert: existing?.invert ?? DEFAULT_MOD.invert,
+      feel: existing?.feel,
       // Carry over auto-fields when the mod was already in auto
       // mode, otherwise seed from DEFAULT_MOD. autoPlaying defaults
       // true so picking "Auto" immediately starts the sweep — user
@@ -999,6 +1018,7 @@ export function setCrossfaderModSource(source: ModSource) {
       amount: existing?.amount ?? DEFAULT_MOD.amount,
       speed: existing?.speed ?? DEFAULT_MOD.speed,
       invert: existing?.invert ?? DEFAULT_MOD.invert,
+      feel: existing?.feel,
       bpmSync: existing?.bpmSync ?? DEFAULT_MOD.bpmSync,
     });
   }
@@ -1006,6 +1026,9 @@ export function setCrossfaderModSource(source: ModSource) {
     modulationEngine.start();
   }
 }
+
+/** One follower per modulation (modSmoothing.ts): the feel stage between source and param. */
+const modSmoother = new ModSmoother();
 
 // Modulation engine - runs each frame
 class ModulationEngine {
@@ -1067,6 +1090,8 @@ class ModulationEngine {
    *  derive `dt` so the auto-playhead phase advances by exactly
    *  `speedHz × dt` per frame regardless of RAF cadence. */
   private lastApplyTimeSec = 0;
+  /** The export's time at the previous call, null when playing live. */
+  private lastManualTimeSec: number | null = null;
 
   private applyModulations() {
     const audio = get(audioStore);
@@ -1094,6 +1119,16 @@ class ModulationEngine {
       ? Math.min(0.1, Math.max(0, now - this.lastApplyTimeSec))
       : 0.016;
     this.lastApplyTimeSec = now;
+    // An export runs on its own clock, slower or faster than real time: the
+    // followers have to move by its frames or the video would react
+    // differently from the show.
+    const manual = visualAudioManualTime();
+    if ((manual === null) !== (this.lastManualTimeSec === null)) modSmoother.clear();
+    const followDt = manual === null
+      ? dt
+      : Math.min(0.25, Math.max(0, manual - (this.lastManualTimeSec ?? manual)));
+    this.lastManualTimeSec = manual;
+    modSmoother.beginFrame();
     const vjState = get(vjClipLauncher);
 
     // Batch shader updates per (bank, layerIndex). Bank A and Bank B route
@@ -1171,7 +1206,14 @@ class ModulationEngine {
       // any legacy 'auto' mods loaded from old projects don't
       // double-write on top of the autoEngine's output.
 
-      let signal = this.getSignal(mod.source, audio, now, mod.speed, mod.bpmSync === true, mod);
+      const feel = resolveModFeel(mod);
+      let signal = this.getSignal(mod.source, audio, now, mod.speed, mod.bpmSync === true, mod, feel);
+      // The feel's follower: a soft rise and fall instead of the source's
+      // frame-to-frame jumps. It follows the source's own 0..1, which an
+      // audio signal carries in its upper half (see getSignal).
+      if (feel !== 'raw' && isSmoothedSource(mod.source)) {
+        signal = 0.5 + modSmoother.step(entry.key, (signal - 0.5) * 2, followDt, feel, isHitSource(mod.source)) * 0.5;
+      }
       if (mod.invert) signal = 1 - signal;
 
       // ===== Special: crossfader value =====
@@ -1453,33 +1495,53 @@ class ModulationEngine {
         _mappingSplatUpdater(layerIndex, values);
       }
     }
+    // Followers whose modulation did not run this frame are gone (removed, clip not playing, layer deleted).
+    modSmoother.endFrame();
   }
 
-  private getSignal(source: ModSource, audio: AudioState, time: number, speed: number, bpmSync: boolean, mod?: ParamModulation): number {
+  private getSignal(source: ModSource, audio: AudioState, time: number, speed: number, bpmSync: boolean, mod?: ParamModulation, feel: ModFeel = 'raw'): number {
     const visual = getVisualAudioSnapshot();
+    // The bands are measured against their own long-term average, so the
+    // audio panel's Sensitivity and per-band gains have to be put on after
+    // that or they change nothing here. Both default to 1.
+    const sens = Number.isFinite(audio.sensitivity) ? audio.sensitivity : 1;
+    const gain = (audio.bandGain ?? {}) as Partial<Record<string, number>>;
     // Audio bands/envelopes are unipolar control signals: silence should
     // mean "stay at the user's base value", not "pull below base". Map
     // smooth 0..1 visual energy to 0.5..1 so the existing centered formula
     // (`base + (signal - 0.5) * amount * span`) becomes additive. Invert
     // still works as an intentional subtractive response.
-    const audioUp = (v: number) => 0.5 + Math.max(0, Math.min(1, v)) * 0.5;
+    // Raw clamps hard; any other feel tapers the floor (no chatter near
+    // silence) and bends the top (no flat pinning when boosted).
+    const audioUp = (v: number, key?: string) => {
+      const g = key && Number.isFinite(gain[key]) ? gain[key]! : 1;
+      return 0.5 + shapeBand(v, sens * g, feel) * 0.5;
+    };
+    // Already eased, and measured against the music's own level.
+    const smoothUp = (v: number) => 0.5 + Math.max(0, Math.min(1, v)) * 0.5;
     switch (source) {
-      case 'sub':       return audioUp(visual.sub);
-      case 'bass':      return audioUp(visual.bass);
-      case 'lowMid':    return audioUp(visual.lowMid);
-      case 'mid':       return audioUp(visual.mid);
-      case 'highMid':   return audioUp(visual.highMid);
-      case 'treble':    return audioUp(visual.treble);
-      case 'air':       return audioUp(visual.air);
-      case 'presence':  return audioUp(visual.presence);
-      case 'high':      return audioUp(visual.high);
+      case 'sub':       return audioUp(visual.sub, 'sub');
+      case 'bass':      return audioUp(visual.bass, 'bass');
+      case 'lowMid':    return audioUp(visual.lowMid, 'lowMid');
+      case 'mid':       return audioUp(visual.mid, 'mid');
+      case 'highMid':   return audioUp(visual.highMid, 'highMid');
+      case 'treble':    return audioUp(visual.treble, 'treble');
+      case 'air':       return audioUp(visual.air, 'air');
+      case 'presence':  return audioUp(visual.presence, 'presence');
+      case 'high':      return audioUp(visual.high, 'high');
       case 'amplitude': return audioUp(visual.level);
       case 'beatPhase': return visual.beatPhase;
       // Kick / snare are onset-based one-shots: shape an exponential decay
       // from the onset so the modulation reads as a hit, not a level.
       // ~150ms decay window matches the eye's perception of a flash.
-      case 'kick':      return audioUp(visual.kick);
-      case 'snare':     return audioUp(visual.snare);
+      // Raw keeps the longer tail, any other feel gets a hit that is down
+      // again before the next one.
+      case 'kick':      return audioUp(feel === 'raw' ? visual.kick : visual.kickHit);
+      case 'snare':     return audioUp(feel === 'raw' ? visual.snare : visual.snareHit);
+      case 'swell':     return smoothUp(visual.swell);
+      case 'surge':     return smoothUp(visual.surge);
+      case 'energy':    return smoothUp(visual.energy);
+      case 'glide':     return smoothUp(visual.glide);
       // LFOs: bpmSync reinterprets `speed` from "cycles per second" to
       // "cycles per beat". effectiveRate = speed × (bpm/60). When no BPM
       // is detected (bpm=0) fall back to the manual speed so the LFO

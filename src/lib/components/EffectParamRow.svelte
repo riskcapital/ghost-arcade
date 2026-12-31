@@ -253,7 +253,7 @@
       const spd = existingMod?.speed ?? 1.0;
       const inv = existingMod?.invert ?? false;
       const sync = existingMod?.bpmSync ?? false;
-      writeMod({ source, amount: amt, speed: spd, invert: inv, bpmSync: sync });
+      writeMod({ source, amount: amt, speed: spd, invert: inv, bpmSync: sync, feel: existingMod?.feel });
     }
   }
   function setAutoField<K extends keyof AutoConfig>(field: K, value: AutoConfig[K]) {
