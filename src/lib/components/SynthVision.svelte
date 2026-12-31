@@ -27,7 +27,7 @@
   import { project, svKeyboardPresets } from '../stores/layers';
   import { globalSVKeyboardPresets } from '../stores/globalPresets';
   import { parseISF, getInputDefault, type ISFInput } from '../isf/parser';
-  import { createISFShader, updateISFShader, setISFInputValue, type ISFShaderInstance } from '../isf/renderer';
+  import { createISFShader, updateISFShader, renderISFPasses, releaseISFShader, setISFInputValue, type ISFShaderInstance } from '../isf/renderer';
   import { generateCachedThumbnail, disposeThumbnailResources } from '../isf/thumbnail';
   import { generateUUID } from '../types';
   import type { Effect, EffectType, SVClipAssignment, SVKeyboardPreset } from '../types';
@@ -3630,6 +3630,7 @@ void main() {
           }
           isfQuad.material = isfShaderInstance.material;
           updateISFShader(isfShaderInstance, w, h, dt, audioStateForISF());
+          renderISFPasses(isfRenderer, isfShaderInstance, w, h);
           isfRenderer.render(isfScene, isfCamera);
 
           // 3. Upload ISF canvas to WebGL2 texture and apply post-FX
@@ -3813,6 +3814,7 @@ void main() {
     // Create/update ISF shader instance only if shader changed
     if (isfShaderCode_internal !== assignment.shaderCode) {
       try {
+        if (isfShaderInstance) releaseISFShader(isfShaderInstance);
         isfShaderInstance = createISFShader(
           `sv-isf-${Date.now()}`,
           assignment.shaderName || 'ISF',
@@ -3844,6 +3846,7 @@ void main() {
 
   function deactivateISF() {
     isfActive = false;
+    if (isfShaderInstance) releaseISFShader(isfShaderInstance);
     isfShaderInstance = null;
     isfShaderCode_internal = '';
     isfAssignment = null;

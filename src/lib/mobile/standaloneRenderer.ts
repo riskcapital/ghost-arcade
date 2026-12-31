@@ -187,6 +187,8 @@ export class StandaloneRenderer {
     const gl = canvas.getContext('webgl', { premultipliedAlpha: false, antialias: false });
     if (!gl) throw new Error('WebGL not available');
     this.gl = gl;
+    // For shaders that use fwidth and friends.
+    gl.getExtension('OES_standard_derivatives');
     this.quadBuffer = this.createQuad();
     this.audioFFTTex = this.createScratchTexture(256);
     this.audioWaveformTex = this.createScratchTexture(256);

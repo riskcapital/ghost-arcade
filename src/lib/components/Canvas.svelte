@@ -33,6 +33,8 @@
   import {
     createISFShader,
     updateISFShader,
+    renderISFPasses,
+    releaseISFShader,
     setISFInputValue,
     setISFInputTexture,
     type ISFShaderInstance,
@@ -3156,7 +3158,7 @@
 
     // Clear shader instances
     for (const shader of shaderInstances.values()) {
-      shader.material.dispose();
+      releaseISFShader(shader);
     }
     shaderInstances.clear();
 
@@ -3297,7 +3299,7 @@
 
     // Dispose shader resources
     for (const shader of shaderInstances.values()) {
-      shader.material.dispose();
+      releaseISFShader(shader);
     }
     shaderInstances.clear();
 
@@ -3875,7 +3877,7 @@
     // Dispose shader instance
     const shader = shaderInstances.get(cacheKey);
     if (shader) {
-      shader.material.dispose();
+      releaseISFShader(shader);
       for (const texture of shader.inputTextures.values()) {
         texture.dispose();
       }
@@ -4798,7 +4800,7 @@
       // After updateISFShader set TIME from performance.now(), override it with
       // integrated phase so `TIME * speed` becomes a smoothly accumulated phase.
       const _kfState = get(keyframeTimeline);
-      let _phaseStash: { origTime: number; origParam: number; paramName: string } | null = null;
+      let _phaseStash: { origTime: number; origDelta: number; origParam: number; paramName: string } | null = null;
       if (_kfState.config.isPlaying) {
         // VJ layers key their overrides by clip ID
         const _isVJ = (layer.id as string)?.startsWith('vj-layer-');
@@ -4830,10 +4832,13 @@
             // Stash and override (restored after render below)
             _phaseStash = {
               origTime: shaderInstance.uniforms.TIME.value as number,
+              origDelta: (shaderInstance.uniforms.TIMEDELTA?.value ?? 0) as number,
               origParam: (shaderInstance.uniforms[ovParam]?.value ?? 1) as number,
               paramName: ovParam,
             };
             shaderInstance.uniforms.TIME.value = state.phase;
+            // A shader that counts its own time from TIMEDELTA follows the same speed.
+            if (shaderInstance.uniforms.TIMEDELTA) shaderInstance.uniforms.TIMEDELTA.value = Math.max(0, _phaseStash.origDelta * ovValue);
             if (shaderInstance.uniforms[ovParam]) {
               shaderInstance.uniforms[ovParam].value = 1.0;
             }
@@ -4843,6 +4848,7 @@
       }
 
       // Render shader to its render target
+      renderISFPasses(renderer, shaderInstance, rtW, rtH);
       shaderQuad.material = shaderInstance.material;
       renderer.setRenderTarget(renderTarget);
       renderer.clear();
@@ -4852,6 +4858,7 @@
       // Restore phase-overridden uniforms
       if (_phaseStash) {
         shaderInstance.uniforms.TIME.value = _phaseStash.origTime;
+        if (shaderInstance.uniforms.TIMEDELTA) shaderInstance.uniforms.TIMEDELTA.value = _phaseStash.origDelta;
         if (shaderInstance.uniforms[_phaseStash.paramName]) {
           shaderInstance.uniforms[_phaseStash.paramName].value = _phaseStash.origParam;
         }

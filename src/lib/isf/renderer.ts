@@ -1,6 +1,8 @@
 // ISF Shader Renderer for Three.js
 import * as THREE from 'three';
 import { parseISF, createUniformsFromInputs, getISFPassTargets, type ISFMetadata } from './parser';
+import { fragmentToGLSL3, usesDerivatives, vertexToGLSL3 } from './glsl3';
+import { createISFPassState, disposeISFPassState, drawISFPasses, planISFPasses, type ISFPassState } from './passes';
 import { audioTextures } from '../audio/audioTextures';
 import { getVisualAudioSnapshot } from '../audio/visualAudio';
 import type { AudioState } from '../stores/audio';
@@ -13,6 +15,10 @@ export interface ISFShaderInstance {
   uniforms: Record<string, { value: unknown }>;
   startTime: number;
   inputTextures: Map<string, THREE.Texture>;
+  /** The passes before the picture, for a shader that has them. */
+  passes?: ISFPassState | null;
+  /** TIME at the last update. */
+  lastTime?: number;
 }
 
 /** Offline-render time override. When non-null every ISF shader's
@@ -95,6 +101,16 @@ function hashString(str: string): string {
 let sharedTestCanvas: HTMLCanvasElement | null = null;
 let sharedTestGl: WebGLRenderingContext | null = null;
 
+/** A second one-pixel context, only for shaders handed over as GLSL ES 3.0 (glsl3.ts). */
+let sharedTestGl2: WebGL2RenderingContext | null = null;
+function getSharedTestContext2(): WebGL2RenderingContext | null {
+  if (sharedTestGl2 && !sharedTestGl2.isContextLost()) return sharedTestGl2;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  sharedTestGl2 = canvas.getContext('webgl2', { antialias: false, depth: false, stencil: false });
+  return sharedTestGl2;
+}
+
 function getSharedTestContext(): WebGLRenderingContext | null {
   if (sharedTestGl) {
     // Check if context is still valid
@@ -137,11 +153,11 @@ export function createISFShader(
     const sourceHash = hashString(shaderSource);
     let parsed = parsedISFCache.get(sourceHash);
     if (!parsed) {
-      parsed = parseISF(shaderSource);
+      parsed = parseISF(shaderSource, { passes: true });
       parsedISFCache.set(sourceHash, parsed);
     }
     const uniforms = createUniformsFromInputs(parsed.metadata.INPUTS);
-    // Pass targets bind the empty texture: only the output pass is drawn
+    // Pass targets are empty until the passes before the picture are drawn
     for (const target of getISFPassTargets(parsed.metadata)) {
       uniforms[target] ??= { value: null };
     }
@@ -177,9 +193,13 @@ export function createISFShader(
       // (adds #version 300 es, redefines varying/texture2D/gl_FragColor etc.)
       // which breaks our GLSL ES 1.0 ISF shaders. RawShaderMaterial sends
       // shader source directly to WebGL2, which natively supports GLSL ES 1.0.
+      // Except for derivatives, which WebGL2 only has in GLSL ES 3.0.
+      const glsl3 = usesDerivatives(parsed.fragmentShader);
+      const fragmentShader = glsl3 ? fragmentToGLSL3(parsed.fragmentShader) : parsed.fragmentShader;
       material = new THREE.RawShaderMaterial({
-        vertexShader: isfVertexShader,
-        fragmentShader: parsed.fragmentShader,
+        glslVersion: glsl3 ? THREE.GLSL3 : null,
+        vertexShader: glsl3 ? vertexToGLSL3(isfVertexShader) : isfVertexShader,
+        fragmentShader,
         uniforms,
         transparent: true,
         depthTest: false,
@@ -188,7 +208,7 @@ export function createISFShader(
 
       // Force shader program compilation to catch errors early
       // Uses cache to skip redundant GPU compilations for already-validated shaders
-      const fragHash = hashString(parsed.fragmentShader);
+      const fragHash = hashString(fragmentShader);
       const cachedResult = shaderCompileCache.get(fragHash);
 
       if (cachedResult === true) {
@@ -200,11 +220,11 @@ export function createISFShader(
         throw new Error(`Shader compilation failed (cached): ${cachedResult}`);
       } else {
         // Not cached — compile on shared WebGL context to validate
-        const gl = getSharedTestContext();
+        const gl = glsl3 ? getSharedTestContext2() : getSharedTestContext();
         if (gl) {
           const fragShader = gl.createShader(gl.FRAGMENT_SHADER);
           if (fragShader) {
-            gl.shaderSource(fragShader, parsed.fragmentShader);
+            gl.shaderSource(fragShader, glsl3 ? `#version 300 es\n${fragmentShader}` : fragmentShader);
             gl.compileShader(fragShader);
 
             if (!gl.getShaderParameter(fragShader, gl.COMPILE_STATUS)) {
@@ -254,6 +274,10 @@ export function createISFShader(
       }
     }
 
+    const plan = usedFallback ? null : planISFPasses(parsed.metadata);
+    // A shader that only counts passes (none has a buffer) draws its last one.
+    if (!usedFallback) uniforms.PASSINDEX = { value: Math.max((parsed.metadata.PASSES?.length ?? 0) - 1, 0) };
+
     console.log(`ISF shader '${name}' created ${usedFallback ? '(with fallback)' : 'successfully'}, inputs:`, parsed.metadata.INPUTS.map(i => i.NAME));
 
     return {
@@ -264,6 +288,7 @@ export function createISFShader(
       uniforms: usedFallback ? material.uniforms : uniforms,
       startTime: performance.now() / 1000,
       inputTextures: new Map(),
+      passes: plan ? createISFPassState(plan, material, uniforms) : null,
     };
   } catch (error) {
     console.error('Failed to create ISF shader:', name, error);
@@ -302,7 +327,7 @@ export function updateISFShader(
   shader: ISFShaderInstance,
   width: number,
   height: number,
-  deltaTime: number = 0.016,
+  deltaTime?: number,
   audioState?: AudioState | null
 ): void {
   const currentTime = _manualTime !== null
@@ -330,8 +355,12 @@ export function updateISFShader(
     shader.uniforms.TIME.value = currentTime;
   }
 
+  // The time since this shader was last drawn, so what it eases or counts runs
+  // at the same speed on a 60 and a 120 Hz screen. A pause is not caught up.
+  const elapsed = shader.lastTime === undefined ? 0.016 : Math.max(0, Math.min(0.1, currentTime - shader.lastTime));
+  shader.lastTime = currentTime;
   if (shader.uniforms.TIMEDELTA) {
-    shader.uniforms.TIMEDELTA.value = deltaTime;
+    shader.uniforms.TIMEDELTA.value = deltaTime ?? elapsed;
   }
 
   if (shader.uniforms.FRAMEINDEX) {
@@ -404,6 +433,20 @@ export function updateISFShader(
     if (shader.uniforms.audioBPM) shader.uniforms.audioBPM.value = 0;
     if (shader.uniforms.audioSpectralCentroid) shader.uniforms.audioSpectralCentroid.value = 0;
   }
+}
+
+/**
+ * Draw what a shader needs before its picture (call each frame after
+ * updateISFShader, then draw `shader.material`). Does nothing for a shader of
+ * a single pass.
+ */
+export function renderISFPasses(
+  renderer: THREE.WebGLRenderer,
+  shader: ISFShaderInstance,
+  width: number,
+  height: number,
+): void {
+  if (shader.passes) drawISFPasses(renderer, shader.passes, shader.uniforms, width, height);
 }
 
 /**
@@ -481,6 +524,7 @@ export function renderISFToTarget(
 
   // Update shader uniforms
   updateISFShader(shader, target.width, target.height);
+  renderISFPasses(renderer, shader, target.width, target.height);
 
   // Render to target
   renderer.setRenderTarget(target);
@@ -491,11 +535,18 @@ export function renderISFToTarget(
   geometry.dispose();
 }
 
+/** Free a shader's program and buffers, but not the pictures it was given. */
+export function releaseISFShader(shader: ISFShaderInstance): void {
+  shader.material.dispose();
+  if (shader.passes) disposeISFPassState(shader.passes);
+  shader.passes = null;
+}
+
 /**
  * Dispose of ISF shader resources
  */
 export function disposeISFShader(shader: ISFShaderInstance): void {
-  shader.material.dispose();
+  releaseISFShader(shader);
   for (const texture of shader.inputTextures.values()) {
     texture.dispose();
   }

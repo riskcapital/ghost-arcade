@@ -68,6 +68,8 @@ export class LivePreview {
       return;
     }
     this.gl = gl;
+    // For shaders that use fwidth and friends.
+    gl.getExtension('OES_standard_derivatives');
 
     if (!this.compileProgram(opts.shaderCode)) return;
     this.cacheUniformLocations();

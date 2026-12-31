@@ -18,7 +18,7 @@ export interface ISFMetadata {
   CATEGORIES?: string[];
   INPUTS: ISFInput[];
   IMPORTED?: Record<string, { PATH: string }>;
-  PASSES?: Array<{ TARGET?: string; PERSISTENT?: boolean; WIDTH?: string; HEIGHT?: string }>;
+  PASSES?: Array<{ TARGET?: string; PERSISTENT?: boolean; FLOAT?: boolean; WIDTH?: string | number; HEIGHT?: string | number }>;
   /** ISF 1.x: buffer names, or name -> size spec. */
   PERSISTENT_BUFFERS?: string[] | Record<string, unknown>;
   ISFVSN?: string;
@@ -45,10 +45,25 @@ export function detectAudioReady(shaderSource: string): boolean {
 }
 
 /**
- * Parse ISF shader file content
- * Extracts JSON metadata from the comment block at the top
+ * Inputs that Ghost Arcade Pro's music engine drives. Studio has none, so here
+ * they are fixed at rest: no sliders, and the shader follows the sound itself.
  */
-export function parseISF(shaderSource: string): ParsedISF {
+const MUSIC_ENGINE_INPUTS: Record<string, string> = { mmFlow: '-1.0', mmSwell: '0.0', mmPulse: '0.0', mmMorph: '0.0' };
+
+function takeMusicEngineInputs(metadata: ISFMetadata): string {
+  const names = Object.keys(MUSIC_ENGINE_INPUTS);
+  if (!names.every((name) => metadata.INPUTS.some((input) => input?.NAME === name))) return '';
+  metadata.INPUTS = metadata.INPUTS.filter((input) => !names.includes(input.NAME));
+  return names.map((name) => `#define ${name} (${MUSIC_ENGINE_INPUTS[name]})\n`).join('');
+}
+
+/**
+ * Parse ISF shader file content
+ * Extracts JSON metadata from the comment block at the top.
+ * `passes`: the caller draws every pass (passes.ts). Without it, PASSINDEX is
+ * pinned to the last pass and the pass targets are black.
+ */
+export function parseISF(shaderSource: string, options: { passes?: boolean } = {}): ParsedISF {
   // Find the JSON metadata block: /*{ ... }*/
   const metadataMatch = shaderSource.match(/\/\*\s*(\{[\s\S]*?\})\s*\*\//);
 
@@ -70,9 +85,11 @@ export function parseISF(shaderSource: string): ParsedISF {
     metadata.INPUTS = [];
   }
 
+  const fixed = takeMusicEngineInputs(metadata);
+
   return {
     metadata,
-    fragmentShader: convertISFtoGLSL(fragmentShader, metadata),
+    fragmentShader: convertISFtoGLSL(fragmentShader, metadata, fixed, options.passes === true),
     isAudioReady: detectAudioReady(fragmentShader),
   };
 }
@@ -246,7 +263,7 @@ export function getISFPassTargets(metadata: Pick<ISFMetadata, 'PASSES' | 'PERSIS
  * Convert ISF shader code to standard WebGL GLSL
  * Handles ISF-specific uniforms and functions
  */
-function convertISFtoGLSL(source: string, metadata: ISFMetadata): string {
+function convertISFtoGLSL(source: string, metadata: ISFMetadata, fixed = '', everyPass = false): string {
   // First, fix any problematic loop constructs
   let glsl = fixShaderLoops(source);
 
@@ -302,12 +319,15 @@ function convertISFtoGLSL(source: string, metadata: ISFMetadata): string {
     uniformDeclarations += '#define renderSize RENDERSIZE\n';
   }
 
-  // This renderer draws a single pass, so PASSINDEX is pinned to the last
-  // pass, the one that writes the output.
+  // Where a single pass is drawn, PASSINDEX is pinned to the last pass, the
+  // one that writes the output.
   if (/\bPASSINDEX\b/.test(code)) {
     glsl = glsl.replace(uniformDeclaration('int', 'PASSINDEX'), '');
-    uniformDeclarations += `#define PASSINDEX ${Math.max((metadata.PASSES?.length ?? 0) - 1, 0)}\n`;
+    uniformDeclarations += everyPass
+      ? 'uniform int PASSINDEX;\n'
+      : `#define PASSINDEX ${Math.max((metadata.PASSES?.length ?? 0) - 1, 0)}\n`;
   }
+  uniformDeclarations += fixed;
 
   // Add varying for UV coordinates
   uniformDeclarations += 'varying vec2 vUv;\n';
@@ -340,7 +360,7 @@ function convertISFtoGLSL(source: string, metadata: ISFMetadata): string {
     }
   }
 
-  // Pass targets sample as black here, which lets multi-pass shaders compile
+  // Pass targets: black where only the last pass is drawn
   for (const name of getISFPassTargets(metadata)) {
     if (!declaresUniform(glsl, name)) declare('sampler2D', name);
   }
