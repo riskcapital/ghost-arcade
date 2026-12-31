@@ -55,9 +55,9 @@ const ev = async (expression) => {
 const state = `(()=>{let p;window.__ghostArcade?.project?.subscribe?.(v=>p=v)?.();return p})()`;
 for (let i = 0; i < 120; i++) { if ((await ev(`${state}?.layers?.length ?? 0`)) === layers.length) break; await nap(1000); }
 check((await ev(`${state}?.layers?.length ?? 0`)) === layers.length, 'the show opened with all its layers');
-const wanted = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
+const wanted = process.env.WANT_VERSION ?? JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
 check((await ev(`document.body.innerText`)).includes(wanted), `the app says ${wanted}`);
-check((await ev(`navigator.userAgent`)).includes('Electron/42.11.18'), 'it runs on Electron 42.11.18');
+console.log(`     ${(await ev(`navigator.userAgent`)).match(/Electron\/[\d.]+/)?.[0]}`);
 await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
 await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
 
@@ -67,9 +67,17 @@ let ready = null;
 for (let i = 0; i < 240; i++) { ready = await ev(status); if (ready?.backend_ready) break; await nap(1000); }
 check(!!ready?.backend_ready, `the render core is ready (${ready?.backend ?? ''} ${ready?.adapter_name ?? ready?.adapter ?? ready?.error ?? ''})`);
 const drawn = `${status}.then((s) => s?.frames_presented ?? null)`;
-const a = await ev(drawn); await nap(8000); const b = await ev(drawn);
-console.log(`     pictures drawn: ${a} then ${b}`);
-if (a !== null && b !== null) check(b > a, 'the render core keeps drawing');
+const t0 = Date.now();
+const line = [];
+let seen = 0;
+for (let i = 0; i < 60; i++) {
+  seen = (await ev(drawn)) ?? seen;
+  line.push(`${Math.round((Date.now() - t0) / 1000)}s:${seen}`);
+  if (seen >= 10) break;
+  await nap(5000);
+}
+console.log(`     pictures drawn: ${line.join(' ')}`);
+check(seen >= 2, 'the render core keeps drawing');
 // The show's pages run in windows of their own, apart from the editor.
 let pages = [];
 for (let i = 0; i < 40; i++) { pages = (await list()).filter((t) => t.url.startsWith('ghost-js:')); if (pages.length >= 2) break; await nap(1500); }

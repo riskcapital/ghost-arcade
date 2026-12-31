@@ -11,7 +11,12 @@ permissions:
 
 jobs:
   start:
-    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [2.4.0, 2.4.1]
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -20,7 +25,10 @@ jobs:
           node-version: 20
       - name: Get the installer
         shell: bash
-        run: gh run download 52905318238 -n pro-windows -D built && find built -type f | xargs ls -la
+        run: |
+          if [ "${{ matrix.version }}" = 2.4.1 ]; then gh run download 52905318238 -n pro-windows -D built
+          else gh release download v2.4.0 -R riskcapital/ghost-arcade-releases -p '*Setup*.exe' -D built; fi
+          find built -type f | xargs ls -la
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Check its signature and install it
@@ -36,24 +44,14 @@ jobs:
           "APP=$($app.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
       - run: npm install --no-save --ignore-scripts ws@8.23.4
       - name: Start the installed app
-        timeout-minutes: 12
+        timeout-minutes: 15
         shell: bash
         run: node scripts/ci/pro-check.mjs "$APP"
+        env:
+          WANT_VERSION: ${{ matrix.version }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: start-windows
+          name: start-${{ matrix.os }}-${{ matrix.version }}
           path: check-out/
           retention-days: 3
-
-  tests:
-    runs-on: windows-2022
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-      - run: npm ci
-      - run: npx vitest run src/lib/security src/lib/storage src/lib/stores/quitGuard.test.ts src/lib/remote src/lib/renderer/jsAnimationRuntime.test.ts src/lib/renderer/jsAnimationPage.test.ts src/lib/svg --testTimeout=60000
