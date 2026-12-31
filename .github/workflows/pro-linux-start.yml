@@ -1,0 +1,45 @@
+name: Pro Linux start
+
+# Installs the Linux package of an earlier check run and starts the app.
+on:
+  push:
+    branches: ['ci/pro-241-linux']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  start:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Get the packages
+        run: gh run download 52905318238 -n pro-linux -D built && find built -type f | xargs ls -la
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Install the deb with what it asks for
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "$(find "$PWD/built" -name '*.deb')"
+          sudo apt-get install -y --no-install-recommends xvfb xauth mesa-vulkan-drivers libvulkan1
+      - run: npm install --no-save --ignore-scripts ws@8.23.4
+      - name: Start the installed app
+        timeout-minutes: 12
+        run: |
+          APP=$(dpkg -L "$(dpkg-deb -f "$(find built -name '*.deb')" Package)" | grep -E '/Ghost-Arcade-Pro$' | head -1); echo "$APP"
+          xvfb-run -a -s "-screen 0 1600x900x24" node scripts/ci/pro-check.mjs "$APP"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: start-${{ matrix.os }}
+          path: check-out/
+          retention-days: 3
