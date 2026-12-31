@@ -1,7 +1,7 @@
 {
   "name": "ghost-arcade",
   "productName": "Ghost Arcade Pro",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "Ghost Arcade — open-source projection mapping & VJ software with WebGPU acceleration, real-time effects, MIDI control, and a mobile companion.",
   "license": "AGPL-3.0-only",
   "homepage": "https://ghostarcade.live",
@@ -106,7 +106,7 @@
     "pptxgenjs": "^4.0.1",
     "qrcode": "^1.5.4",
     "three": "^0.184.0",
-    "ws": "^8.19.0"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -128,7 +128,7 @@
     "@types/ws": "^8.18.1",
     "codemirror": "^6.0.2",
     "concurrently": "^9.2.1",
-    "electron": "^42.0.0",
+    "electron": "^42.11.18",
     "electron-builder": "^26.15.3",
     "eslint": "^10.0.3",
     "eslint-config-prettier": "^10.1.8",

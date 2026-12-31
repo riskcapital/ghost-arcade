@@ -31,7 +31,9 @@
  * So nested code is signed first, inner to outer, the way codesign requires.
  *
  * Runs after every `npm install`, because installing Electron restores the
- * unsigned binary.
+ * unsigned binary. Electron no longer fetches that binary while it installs
+ * (it waits for the first start), so this fetches it: signed too late, the
+ * first run would have no camera.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
@@ -43,6 +45,12 @@ const appPath = path.join(root, 'node_modules', 'electron', 'dist', 'Electron.ap
 const entitlements = path.join(root, 'build-resources', 'entitlements.mac.plist');
 
 if (process.platform !== 'darwin') process.exit(0);
+
+// The CI builds package their own copy and never start this one.
+const installer = path.join(root, 'node_modules', 'electron', 'install.js');
+if (!process.env.CI && !existsSync(appPath) && existsSync(installer)) {
+  try { execFileSync(process.execPath, [installer], { stdio: 'inherit' }); } catch { /* the first start fetches it */ }
+}
 
 // A fresh clone that has not installed Electron yet is not an error.
 if (!existsSync(appPath) || !existsSync(entitlements)) process.exit(0);
