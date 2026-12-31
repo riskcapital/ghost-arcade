@@ -15,13 +15,16 @@ const crypto = require('crypto');
 
 const HEADER = 'x-ghost-own-page';
 const FILTER = { urls: ['ghost-asset://*/*'] };
+const FILES_TOO = { urls: ['ghost-asset://*/*', 'file://*/*'] };
 
 /**
  * `ownOrigins`: the origins the app's own pages load from.
  * `slidePages`: slides are written by the app into sandboxed frames placed
  * directly in its own pages, and play video files there.
+ * `mayUseServer(url)`: whether a file: address that names a server is one the
+ * app knows (see network-paths.cjs).
  */
-function createAssetGate({ ownOrigins, slidePages = false }) {
+function createAssetGate({ ownOrigins, slidePages = false, mayUseServer = () => false }) {
   const key = crypto.randomBytes(32).toString('hex');
   const own = new Set(ownOrigins);
 
@@ -39,7 +42,11 @@ function createAssetGate({ ownOrigins, slidePages = false }) {
     isOwnPage,
     /** Mark the app's own requests on this session and stop the others early. */
     watch(webRequest) {
-      webRequest.onBeforeRequest(FILTER, (details, callback) => callback(isOwnPage(details.frame) ? {} : { cancel: true }));
+      webRequest.onBeforeRequest(FILES_TOO, (details, callback) => {
+        const url = String(details.url || '');
+        if (/^file:/i.test(url)) callback(/^file:\/\/\//i.test(url) || mayUseServer(url) ? {} : { cancel: true });
+        else callback(isOwnPage(details.frame) ? {} : { cancel: true });
+      });
       webRequest.onBeforeSendHeaders(FILTER, (details, callback) => {
         const requestHeaders = { ...details.requestHeaders };
         delete requestHeaders[HEADER];

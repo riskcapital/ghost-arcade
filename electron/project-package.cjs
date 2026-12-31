@@ -221,6 +221,8 @@ function onlyPlainFiles() {
     const kind = (entry.externalFileAttributes >>> 16) & 0o170000;
     if (kind !== 0 && kind !== 0o100000 && kind !== 0o040000) throw new Error(`"${entry.fileName}" is a link or special file. Packages may only hold plain files.`);
     if (entry.fileName.endsWith('/') || kind === 0o040000) return;
+    // Media needs no permission to run.
+    entry.externalFileAttributes = (0o100644 << 16) >>> 0;
     const name = path.posix.normalize(entry.fileName).normalize('NFC').toLowerCase();
     if (names.has(name)) throw new Error(`"${entry.fileName}" is in the zip twice.`);
     names.add(name);

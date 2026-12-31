@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { fileURLToPath } = require('url');
 const { writeFileAtomicSync } = require('./atomic-write.cjs');
+const { networkHost } = require('./network-paths.cjs');
 
 const PROJECT_EXTENSIONS = new Set(['.gha', '.shrnk', '.json']);
 const MEDIA_EXTENSIONS = new Set([
@@ -75,7 +76,21 @@ function createPathGrants({ assetDirs = [], storePath = null, protectedPaths = [
   const persistedReads = new Set();
   // Folders whose media files (by type only) are readable: a model's own.
   const mediaDirs = new Set();
+  // Servers whose files may be looked at (see network-paths.cjs): those of
+  // paths the user picked or opened, and those they said yes to.
+  const networkHosts = new Set();
   let saveTimer = null;
+
+  function learnHost(key) {
+    const host = networkHost(key, platform);
+    if (host) allowNetworkHost(host);
+  }
+  function allowNetworkHost(host) {
+    if (!host || networkHosts.has(host)) return;
+    networkHosts.add(host);
+    scheduleSave();
+  }
+  const knowsNetworkHost = host => networkHosts.has(host);
 
   function load() {
     if (!storePath) return;
@@ -93,6 +108,11 @@ function createPathGrants({ assetDirs = [], storePath = null, protectedPaths = [
         const key = canon(entry);
         if (key) mediaDirs.add(key);
       }
+      for (const host of Array.isArray(stored?.networkHosts) ? stored.networkHosts : []) if (typeof host === 'string') networkHosts.add(host);
+      // From before servers were kept: the ones already in use.
+      if (!Array.isArray(stored?.networkHosts)) {
+        for (const key of [...projectFiles, ...persistedReads]) { const host = networkHost(key, platform); if (host) networkHosts.add(host); }
+      }
     } catch (err) {
       // First run, or an unreadable store: start empty.
       if (err?.code !== 'ENOENT') console.warn('[PathGrants] could not read the saved grants:', err?.message || err);
@@ -107,7 +127,7 @@ function createPathGrants({ assetDirs = [], storePath = null, protectedPaths = [
     try {
       fs.mkdirSync(path.dirname(storePath), { recursive: true });
       // Sync: this also runs at quit, when nothing waits for a promise.
-      writeFileAtomicSync(storePath, JSON.stringify({ projectFiles: [...projectFiles], readFiles: [...persistedReads], mediaDirs: [...mediaDirs] }));
+      writeFileAtomicSync(storePath, JSON.stringify({ projectFiles: [...projectFiles], readFiles: [...persistedReads], mediaDirs: [...mediaDirs], networkHosts: [...networkHosts] }));
     } catch { /* the grants still hold for this launch */ }
   }
   function scheduleSave() {
@@ -139,6 +159,7 @@ function createPathGrants({ assetDirs = [], storePath = null, protectedPaths = [
   function allowRead(value) {
     const key = grantable(value);
     if (!key) return false;
+    learnHost(key);
     remember(persistedReads, key);
     rememberModelFolder(key);
     return true;
@@ -147,6 +168,7 @@ function createPathGrants({ assetDirs = [], storePath = null, protectedPaths = [
   function allowReadDir(value) {
     const key = grantable(value);
     if (!key) return false;
+    learnHost(key);
     readDirs.add(key);
     return true;
   }
@@ -154,6 +176,7 @@ function createPathGrants({ assetDirs = [], storePath = null, protectedPaths = [
   function allowWriteFile(value) {
     const key = grantable(value);
     if (!key) return false;
+    learnHost(key);
     if (isProjectFile(key)) remember(projectFiles, key);
     else writeFiles.add(key);
     return true;
@@ -162,6 +185,7 @@ function createPathGrants({ assetDirs = [], storePath = null, protectedPaths = [
   function allowWriteDir(value) {
     const key = grantable(value);
     if (!key) return false;
+    learnHost(key);
     writeDirs.add(key);
     return true;
   }
@@ -202,6 +226,8 @@ function createPathGrants({ assetDirs = [], storePath = null, protectedPaths = [
     }
     const key = grantable(candidate);
     if (!key || !MEDIA_EXTENSIONS.has(pathApi.extname(key).toLowerCase())) return null;
+    const host = networkHost(key, platform);
+    if (host && !networkHosts.has(host)) return null;
     return key;
   }
   /** Make the media a project refers to readable. Returns how many paths it found. */
@@ -240,6 +266,7 @@ function createPathGrants({ assetDirs = [], storePath = null, protectedPaths = [
   function registerProjectFile(value, content) {
     const key = grantable(value);
     if (!key || !isProjectFile(key)) return false;
+    learnHost(key);
     remember(projectFiles, key);
     try {
       const data = content && typeof content === 'object'
@@ -253,6 +280,7 @@ function createPathGrants({ assetDirs = [], storePath = null, protectedPaths = [
   function registerPickedFile(value) {
     const key = grantable(value);
     if (!key) return false;
+    learnHost(key);
     remember(persistedReads, key);
     rememberModelFolder(key);
     if (isProjectFile(key)) registerProjectFile(value);
@@ -264,7 +292,7 @@ function createPathGrants({ assetDirs = [], storePath = null, protectedPaths = [
     allowRead, allowReadDir, allowWriteFile, allowWriteDir,
     canRead, canWrite,
     registerProjectData, registerProjectFile, registerPickedFile,
-    flush,
+    allowNetworkHost, knowsNetworkHost, flush,
   };
 }
 

@@ -20,12 +20,28 @@ function register(ctx) {
     if (!fs.statSync(inputPath).isFile()) throw new Error('Choose a video file.');
     return require('../video-import.cjs').inspectVideoForImport(resolveFfmpegPath(), inputPath);
   });
+  const { networkHost , settleNetworkHosts } = require('../network-paths.cjs');
+  projectMedia.setPathCheck((file) => { const host = networkHost(file); return !host || pathGrants.knowsNetworkHost(host); });
+  /** A show names files on a server this app has not used: ask before Windows signs in there. */
+  async function askAboutServers(hosts) {
+    const options = {
+      type: 'question',
+      message: hosts.length === 1 ? `This show uses files on "${hosts[0]}". Connect to it?` : `This show uses files on other computers: ${hosts.slice(0, 6).join(', ')}. Connect to them?`,
+      detail: 'Windows signs in with your account when it connects. Connect only if you know this computer. Otherwise the files show as missing and you can choose them yourself.',
+      buttons: ["Don't connect", 'Connect'],
+      defaultId: 0, cancelId: 0, noLink: true,
+    };
+    const win = ctx.mainWindow;
+    const answer = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
+    return answer.response === 1;
+  }
   /** Point a project's media at files that are there (see project-media.cjs). */
   async function prepareProjectContent(content, dir) {
     let data;
     try { data = JSON.parse(content); } catch { return { content, media: null }; }
     if (!data || typeof data !== 'object' || Array.isArray(data)) return { content, media: null };
     try {
+      await settleNetworkHosts(data, { knows: pathGrants.knowsNetworkHost, allow: pathGrants.allowNetworkHost, ask: askAboutServers });
       const media = await projectMedia.prepareProjectMediaForOpen(data, dir);
       // Files still in iCloud start downloading now, so they are here by
       // the time the show needs them (a read would otherwise stall on them).

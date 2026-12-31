@@ -14,7 +14,14 @@ const appOwned = value => APP_PATH.test(value) || !/[\\/.]/.test(value);
 const MAX_RELATIVE_UP = 3;
 // Looking for moved files by name when a project opens.
 const OPEN_SEARCH = { maxDepth: 6, maxEntries: 30000 };
+// Paths on a server the app does not know are never looked at.
+let mayLookAt = () => true;
+function setPathCheck(check) { mayLookAt = check; }
 function localPath(value, projectDir) {
+  const file = localPathOf(value, projectDir);
+  return file && mayLookAt(file) ? file : null;
+}
+function localPathOf(value, projectDir) {
   if (typeof value !== 'string' || !value) return null;
   if (/^[\s]*[\[{]/.test(value)) return null;
   try {
@@ -257,6 +264,7 @@ async function objDependencies(file) {
   const textures = [];
   for (const library of libraries) {
     let text;
+    if (!mayLookAt(path.resolve(path.dirname(file), library))) continue;
     try { text = await fs.readFile(path.resolve(path.dirname(file), library.replace(/\\/g, '/')), 'utf8'); } catch { continue; }
     for (const line of text.split(/\r?\n/)) {
       // Options come before the file name: the file is the last word.
@@ -389,5 +397,5 @@ async function collectProjectMedia(data, projectDir, outputPath) {
 }
 module.exports = {
   mediaEntries, scanProjectMedia, relinkProjectMedia, relinkMissingInFolder, collectProjectMedia,
-  prepareProjectMediaForOpen, makeProjectPortable, planPackedMedia, modelDependencies,
+  setPathCheck, prepareProjectMediaForOpen, makeProjectPortable, planPackedMedia, modelDependencies,
 };

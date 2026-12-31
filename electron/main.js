@@ -217,6 +217,7 @@ const mediaLocate = require('./media-locate.cjs');
 const { appPageMode, isInAppNavigation } = require('./app-page-url.cjs');
 const { shouldRestoreEditorFocus, outputOnEditorDisplay } = require('./output-focus.cjs');
 const { MEDIA_EXTENSIONS } = require('./path-grants.cjs');
+const { networkHost } = require('./network-paths.cjs');
 const pathGrants = require('./path-grants.cjs').createPathGrants({
   // The old ghost-arcade folder's media too: projects made before the split
   // point there, and it is not copied (see electron/profile-migration.cjs).
@@ -234,6 +235,13 @@ const pathGrants = require('./path-grants.cjs').createPathGrants({
 });
 const PATH_NOT_ALLOWED = { success: false, code: 'path-not-allowed', error: 'That location was not chosen in a file dialog, so the app will not write there.' };
 app.on('will-quit', () => pathGrants.flush());
+// The servers this computer already works with: where the app and the user's own folders are.
+if (process.platform === 'win32') {
+  for (const place of ['home', 'userData', 'documents', 'desktop', 'downloads', 'music', 'pictures', 'videos']) {
+    try { pathGrants.allowNetworkHost(networkHost(path.join(app.getPath(place), 'x'))); } catch { /* no such folder here */ }
+  }
+  pathGrants.allowNetworkHost(networkHost(path.join(app.getAppPath(), 'x')));
+}
 app.on('will-quit', () => removeEncoderTempDirsNow());
 const pjlinkClient = createPjlinkClient({ credentials: pjlinkCredentials });
 
@@ -640,6 +648,7 @@ function showEditorRecoveryMessage(win, recovery, info) {
 // Files go to the app's own pages only, never to a page from a project.
 const assetGate = require('./asset-gate.cjs').createAssetGate({
   ownOrigins: [app.isPackaged ? 'file://' : new URL(process.env.VITE_DEV_SERVER_URL || 'http://localhost:1420').origin],
+  mayUseServer: (url) => pathGrants.knowsNetworkHost(networkHost(url)),
   slidePages: true,
 });
 protocol.registerSchemesAsPrivileged([
