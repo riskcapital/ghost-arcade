@@ -1,11 +1,11 @@
 /**
- * Update Checker - checks GitHub releases for new versions
- * Compares current app version against latest release on the public repo.
+ * Update Checker - asks the website for the newest Studio release and
+ * compares it with the running version.
  */
 
 import { writable } from 'svelte/store';
-import { releaseNotesForVersion, DOWNLOAD_PAGE_URL } from '../releaseNotes';
-import { fetchCompatibilityRelease, compatibilityReleaseUrl, releaseProductName, releaseVersion } from '../utils/compatibilityReleases';
+import { releaseNotesForVersion, CHANGELOG_PAGE_URL, DOWNLOAD_PAGE_URL } from '../releaseNotes';
+import { fetchCompatibilityRelease, releaseProductName, releaseVersion } from '../utils/compatibilityReleases';
 
 const CURRENT_VERSION = __APP_VERSION__;
 const CHECK_INTERVAL = 4 * 60 * 60 * 1000; // 4 hours
@@ -79,14 +79,14 @@ export async function checkForUpdates(): Promise<void> {
       productName: releaseProductName(latestTag),
       currentVersion: CURRENT_VERSION,
       latestVersion,
-      releaseUrl: compatibilityReleaseUrl(data),
+      releaseUrl: DOWNLOAD_PAGE_URL,
       releaseNotes: notes.highlights.join('\n'),
       releaseTitle: notes.title,
       releaseHighlights: notes.highlights,
       // The website's download page: signed installers for every platform,
       // and where downloads are registered.
       downloadPageUrl: DOWNLOAD_PAGE_URL,
-      changelogUrl: compatibilityReleaseUrl(data),
+      changelogUrl: CHANGELOG_PAGE_URL,
       downloadUrls: {},
     });
 

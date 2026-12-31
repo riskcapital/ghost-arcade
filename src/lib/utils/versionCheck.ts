@@ -1,17 +1,14 @@
 /**
- * versionCheck — poll GitHub Releases for newer Ghost Arcade GPU
- * versions and surface them to the user.
- *
- * GPU edition mirrors the Community check shape (compatible API for the
- * footer version pill / Settings "Check for updates" button) but points
- * at the GPU release channel: `ghost-arcade-releases`.
+ * versionCheck — ask the website for the newest Studio release and surface
+ * it in the footer version pill and Settings ("Check for updates").
  *
  * The check is rate-limited locally (LAST_CHECK_KEY in localStorage) so
- * we don't hammer the GitHub API on every reload during dev. Manual
+ * we don't ask again on every reload during dev. Manual
  * "Check now" from Settings bypasses the rate limit.
  */
 
-import { fetchCompatibilityRelease, compatibilityReleaseUrl } from './compatibilityReleases';
+import { DOWNLOAD_PAGE_URL } from '../releaseNotes';
+import { fetchCompatibilityRelease } from './compatibilityReleases';
 
 const LAST_CHECK_KEY = 'ghostarcade-compatibility-version-check';
 const LAST_RESULT_KEY = 'ghostarcade-compatibility-version-result';
@@ -134,12 +131,12 @@ function recentlyChecked(): boolean {
 }
 
 /**
- * Fetch the latest release tag from GitHub. Forces a network call —
+ * Fetch the latest release tag. Forces a network call —
  * use `checkForUpdate({ force: false })` to honor the local rate limit.
  */
 async function fetchLatestTag(): Promise<{ tag: string; url: string } | null> {
   const release = await fetchCompatibilityRelease();
-  return { tag: release.tag_name, url: compatibilityReleaseUrl(release) };
+  return { tag: release.tag_name, url: DOWNLOAD_PAGE_URL };
 }
 
 /**

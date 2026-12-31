@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { selectCompatibilityRelease, COMPATIBILITY_MARKER, compatibilityReleaseUrl, releaseVersion, releaseProductName, formatReleaseTag, isStudioRelease } from './compatibilityReleases';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { selectCompatibilityRelease, COMPATIBILITY_MARKER, STUDIO_UPDATE_URL, fetchCompatibilityRelease, releaseVersion, releaseProductName, formatReleaseTag, isStudioRelease } from './compatibilityReleases';
 import { compareVersions } from './versionCheck';
 describe('compatibility release channel', () => {
   it('never assumes native or later 1.9 releases are compatible', () => {
@@ -14,7 +14,6 @@ describe('compatibility release channel', () => {
       {tag_name:'v2.0.1-beta',body:COMPATIBILITY_MARKER},
     ]);
     expect(release?.tag_name).toBe('v1.9.997');
-    expect(compatibilityReleaseUrl(release!)).toMatch(/releases\/tag\/v1.9.997$/);
   });
   it('offers a Studio release over any 1.9 build, and never a Pro (2.x) release', () => {
     const release = selectCompatibilityRelease([
@@ -25,7 +24,6 @@ describe('compatibility release channel', () => {
       {tag_name:'studio-v2.1.0',body:COMPATIBILITY_MARKER,draft:true},
     ]);
     expect(release?.tag_name).toBe('studio-v2.0.0');
-    expect(compatibilityReleaseUrl(release!)).toMatch(/releases\/tag\/studio-v2.0.0$/);
   });
   it('reads and names Studio tags', () => {
     expect(releaseVersion('studio-v2.0.0')).toBe('2.0.0');
@@ -39,5 +37,30 @@ describe('compatibility release channel', () => {
   it('treats a Studio tag as newer than the running 1.9 build in the status-bar check', () => {
     expect(compareVersions('studio-v2.0.0', '1.9.996')).toBe(1);
     expect(compareVersions('studio-v2.0.0', '2.0.0')).toBe(0);
+  });
+});
+
+describe('asking for the newest Studio release', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const answer = (body: unknown, status = 200) => {
+    const ask = vi.fn(async () => new Response(JSON.stringify(body), { status }));
+    vi.stubGlobal('fetch', ask);
+    return ask;
+  };
+
+  it('asks the website, which can read the private release list', async () => {
+    const ask = answer({ tag_name: 'studio-v2.0.9', body: `${COMPATIBILITY_MARKER}\n# Notes` });
+    expect((await fetchCompatibilityRelease()).tag_name).toBe('studio-v2.0.9');
+    expect(ask.mock.calls.map((call) => (call as unknown[])[0])).toEqual([STUDIO_UPDATE_URL]);
+    expect(STUDIO_UPDATE_URL).toMatch(/^https:\/\/ghostarcade\.live\//);
+  });
+
+  it('never offers Pro, and says so when there is no answer', async () => {
+    answer({ tag_name: 'v2.4.0', body: '# Ghost Arcade Pro' });
+    await expect(fetchCompatibilityRelease()).rejects.toThrow('no Studio release');
+    answer({ error: 'unavailable' }, 503);
+    await expect(fetchCompatibilityRelease()).rejects.toThrow('503');
+    answer(null);
+    await expect(fetchCompatibilityRelease()).rejects.toThrow('no Studio release');
   });
 });
