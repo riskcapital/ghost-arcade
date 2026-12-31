@@ -1335,6 +1335,8 @@
     // Allow child components (e.g. VJ mode) to open settings via custom event
     const handleOpenSettings = () => { showSettings = true; };
     window.addEventListener('open-settings', handleOpenSettings);
+    // The macOS app menu's Settings item (Cmd+,) arrives over IPC.
+    const stopMenuOpenSettings = window.electronAPI?.on?.('open-settings', handleOpenSettings);
     // Launch 3D Stage from inside VJ mode without minimizing the panel.
     // VJModePanel's header button dispatches this; we route to the same
     // openStage3D() that the toolbar button hits.
@@ -1853,6 +1855,7 @@
       if (typeof stopQuitRequests === 'function') stopQuitRequests();
       window.removeEventListener('hashchange', handleHashChange);
       window.removeEventListener('open-settings', handleOpenSettings);
+      stopMenuOpenSettings?.();
       window.removeEventListener('ga-open-output-window', handleTourOpenOutput);
       window.removeEventListener('ga-close-settings', handleTourCloseSettings);
       window.removeEventListener(LIVE_OUTPUT_FULLSCREEN_EVENT, handleToggleOutputFullscreen);

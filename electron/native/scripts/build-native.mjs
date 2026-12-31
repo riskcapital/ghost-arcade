@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const nativeDir = path.resolve(__dirname, '..');
-const runtimeVersion = process.env.ELECTRON_RUNTIME_VERSION || '42.0.0';
+const runtimeVersion = process.env.ELECTRON_RUNTIME_VERSION || '42.11.18';
 const cmakeJsCli = path.join(nativeDir, 'node_modules', 'cmake-js', 'bin', 'cmake-js');
 const mode = process.argv.includes('--rebuild') ? 'rebuild' : 'compile';
 

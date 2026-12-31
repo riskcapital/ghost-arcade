@@ -85,12 +85,16 @@ const pathGrantsStorePath = path.join(app.getPath('userData'), 'path-grants.json
 // library) may be handed over once; see path_grant_restore.
 let pathGrantsFirstRun = !fs.existsSync(pathGrantsStorePath);
 const { networkHost } = require('./network-paths.cjs');
+const { appPageMode, isInAppNavigation } = require('./app-page-url.cjs');
+const { externalLink } = require('./external-links.cjs');
 const pathGrants = require('./path-grants.cjs').createPathGrants({
   assetDirs: [path.join(app.getPath('userData'), 'project-assets')],
   storePath: pathGrantsStorePath,
   protectedPaths: [
     path.join(app.getPath('userData'), 'updates'),
     path.join(app.getPath('userData'), 'remote-pairing.json'),
+    path.join(app.getPath('userData'), 'pjlink-credentials.json'),
+    path.join(app.getPath('userData'), 'show-startup.json'),
   ],
 });
 const PATH_NOT_ALLOWED = { success: false, code: 'path-not-allowed', error: 'That location was not chosen in a file dialog, so the app will not write there.' };
@@ -4267,16 +4271,9 @@ function registerIpcHandlers() {
   ipcMain.handle('open_external_url', async (_, args) => {
     const rawUrl = typeof args === 'string' ? args : args?.url;
     try {
-      const url = new URL(rawUrl);
-      const isGhostArcade = url.hostname === 'ghostarcade.live' || url.hostname === 'www.ghostarcade.live';
-      const isReleaseRepo = url.hostname === 'github.com' && url.pathname.startsWith('/riskcapital/ghost-arcade-releases/');
-      // The sketch editor's learning links: the p5.js reference, The Nature
-      // of Code and The Coding Train.
-      const isLearning = ['p5js.org', 'natureofcode.com', 'thecodingtrain.com'].includes(url.hostname.replace(/^www\./, ''));
-      if (url.protocol !== 'https:' || (!isGhostArcade && !isReleaseRepo && !isLearning)) {
-        throw new Error('URL is not allowed');
-      }
-      await shell.openExternal(url.toString());
+      const url = externalLink(rawUrl);
+      if (!url) throw new Error('URL is not allowed');
+      await shell.openExternal(url);
       return { success: true };
     } catch (error) {
       return { success: false, error: error?.message || String(error) };
@@ -5607,13 +5604,19 @@ function createMainWindow() {
   // they see a normal BrowserWindow reference and don't care how it
   // was opened.
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    const isWebgpuOutput = details.url.includes('mode=webgpu-display');
-    const isSliceDisplay = details.url.includes('mode=slice-display');
+    // Only the editor's own page with one of these modes (not any URL that
+    // merely contains the text) gets the preload.
+    const openMode = appPageMode(details.url, mainWindow.webContents.getURL());
+    const isWebgpuOutput = openMode === 'webgpu-display';
+    const isSliceDisplay = openMode === 'slice-display';
     if (!isWebgpuOutput && !isSliceDisplay) {
       // Block any other window.open from the renderer — the editor
       // shouldn't be opening arbitrary windows for any other reason.
       // The legacy output modes still go through the IPC create_output_window
-      // path, which doesn't trigger this handler.
+      // path, which doesn't trigger this handler. A link to a page the app
+      // knows opens in the browser.
+      const link = externalLink(details.url);
+      if (link) shell.openExternal(link).catch(() => {});
       return { action: 'deny' };
     }
 
@@ -5688,8 +5691,9 @@ function createMainWindow() {
   // when the user closes the output window.
   mainWindow.webContents.on('did-create-window', (newWindow, details) => {
     const url = details.url || '';
-    const isWebgpuOutput = url.includes('mode=webgpu-display');
-    const isSliceDisplay = url.includes('mode=slice-display');
+    const createdMode = appPageMode(url, mainWindow.webContents.getURL());
+    const isWebgpuOutput = createdMode === 'webgpu-display';
+    const isSliceDisplay = createdMode === 'slice-display';
     if (!isWebgpuOutput && !isSliceDisplay) return;
     const frameName = typeof details.frameName === 'string' ? details.frameName : '';
     const placement = openedOutputPlacements.get(frameName);
@@ -6327,6 +6331,21 @@ app.on('second-instance', (_event, argv) => {
   const projectFile = projectFileFromArgs(argv);
   console.log(`[Main] Another launch handed over${projectFile ? ` ${projectFile}` : ''}`);
   queueProjectOpen(projectFile);
+});
+
+// Every web contents: no window.open unless its own handler allows it (the
+// editor's, for the output and slice windows), and an app page never
+// navigates off the app. A link to a page the app knows opens in the browser.
+app.on('web-contents-created', (_event, contents) => {
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (event, url) => {
+    let current = '';
+    try { current = contents.getURL(); } catch { /* closing */ }
+    if (!current || isInAppNavigation(url, current)) return;
+    event.preventDefault();
+    const link = /^(file|https?):/i.test(current) ? externalLink(url) : null;
+    if (link) shell.openExternal(link).catch(() => {});
+  });
 });
 
 app.whenReady().then(async () => {

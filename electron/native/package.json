@@ -7,9 +7,9 @@
   "scripts": {
     "install": "cmake-js compile",
     "build": "node scripts/build-native.mjs",
-    "build:single": "cmake-js compile --runtime=electron --runtime-version=42.0.0",
+    "build:single": "cmake-js compile --runtime=electron --runtime-version=42.11.18",
     "rebuild": "node scripts/build-native.mjs --rebuild",
-    "rebuild:single": "cmake-js rebuild --runtime=electron --runtime-version=42.0.0",
+    "rebuild:single": "cmake-js rebuild --runtime=electron --runtime-version=42.11.18",
     "clean": "cmake-js clean"
   },
   "dependencies": {
