@@ -637,6 +637,11 @@ function showEditorRecoveryMessage(win, recovery, info) {
 //                           without buffering the entire file first.
 // corsEnabled:              Let renderer code read response bytes for
 //                           thumbnails / canvas drawing without taint.
+// Files go to the app's own pages only, never to a page from a project.
+const assetGate = require('./asset-gate.cjs').createAssetGate({
+  ownOrigins: [app.isPackaged ? 'file://' : new URL(process.env.VITE_DEV_SERVER_URL || 'http://localhost:1420').origin],
+  slidePages: true,
+});
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'ghost-asset',
@@ -7990,6 +7995,9 @@ function setupPermissions() {
     return SAFE_PERMISSIONS.has(permission);
   });
 
+  // ghost-asset:// answers the app's own pages, not the pages of a project.
+  assetGate.watch(session.defaultSession.webRequest);
+
   // System audio capture: getDisplayMedia() needs an explicit handler in
   // Electron or it throws "Not supported". We now expose BOTH screens and
   // windows via the IPC `screen_sources_list` (used by the SRC tab's
@@ -9185,6 +9193,7 @@ app.whenReady().then(async () => {
 
   protocol.handle('ghost-asset', async (request) => {
     try {
+      if (!assetGate.allows(request)) return new Response('Forbidden', { status: 403 });
       // CORS preflight — answer immediately, no file read needed.
       if (request.method === 'OPTIONS') {
         return addCorsHeaders(new Response(null, { status: 204 }));
