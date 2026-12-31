@@ -1,7 +1,23 @@
 <!-- ghost-arcade-channel: compatibility -->
 # Ghost Arcade Studio 2.0.8
 
-This is a security update. Please install it, above all if you open shows, packages, sketches or drawings that came from someone else.
+This update closes security holes, adds 23 new visuals and makes everything that follows the music move more smoothly. Please install it, above all if you open shows, packages, sketches or drawings that came from someone else.
+
+## 23 new visuals
+
+- Ten line and form pieces: Whalebone, Fault Atlas, Suture, Occultation, Switchyard, Pearl Diver, Selvedge, Echo Chamber, Brine and Snow Fence.
+- Eight scenes: Ecdysis, Red Shift, Lacuna, Vesper, Riot Garden, Blackout, Cinderline and Overhang.
+- Five glitch visuals: Datamosh, Chroma Tear, VHS Roll, Pixel Sort and Dropout.
+- All of them answer the music. You find them at the top of the FX library.
+- Visuals that draw in several steps or remember their last frame now work, your own ISF files included.
+
+## Smoother with the music
+
+- A setting linked to the music now glides instead of jumping from frame to frame. Pick how it moves under Feel: Silky, Liquid, Snappy, or Raw for the old instant response. The audio panel has a Feel for the whole show.
+- Four new music sources that never jolt: Swell, Surge, Energy and Glide.
+- Kick, snare and beat are found in a full song and at low volume, where they often stayed silent before.
+- Sensitivity and the gain of each band now also change the settings linked to the music.
+- A video export with a soundtrack follows the music the same way.
 
 ## Security
 
@@ -17,6 +33,7 @@ This is a security update. Please install it, above all if you open shows, packa
 
 ## Fixed
 
+- Quasicrystal and Infinite Grid show their real picture. They only showed a colour gradient. So do your own ISF files that use fwidth, dFdx or dFdy.
 - Three.js pages that load three.js as a module play again. They stayed black in the last versions.
 - The p5.js pages that come with Studio play without an internet connection.
 - Studio tells you about new versions again, and its button opens the download page.
