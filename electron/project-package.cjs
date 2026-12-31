@@ -210,6 +210,24 @@ async function exportProjectPackage(data, projectDir, outputPath, { projectName,
 }
 
 /**
+ * Looks at each zip entry before it is written. A package holds plain files
+ * and folders, each name once. Anything else is refused: a link could point
+ * out of the folder, and a second entry of the same name would be written
+ * through it.
+ */
+function onlyPlainFiles() {
+  const names = new Set();
+  return (entry) => {
+    const kind = (entry.externalFileAttributes >>> 16) & 0o170000;
+    if (kind !== 0 && kind !== 0o100000 && kind !== 0o040000) throw new Error(`"${entry.fileName}" is a link or special file. Packages may only hold plain files.`);
+    if (entry.fileName.endsWith('/') || kind === 0o040000) return;
+    const name = path.posix.normalize(entry.fileName).normalize('NFC').toLowerCase();
+    if (names.has(name)) throw new Error(`"${entry.fileName}" is in the zip twice.`);
+    names.add(name);
+  };
+}
+
+/**
  * Unpack a package into a new folder named after it inside `parentDir`
  * ("Name 2"… when taken) and return the project file in it. A zip made by
  * hand from a show folder has the project one folder down; that is found too.
@@ -221,8 +239,7 @@ async function unpackProjectPackage(zipPath, parentDir) {
   for (let n = 2; await fs.stat(folder).then(() => true, () => false); n++) folder = path.join(parentDir, `${base} ${n}`);
   await fs.mkdir(folder, { recursive: true });
   try {
-    // extract-zip refuses entries that would land outside `dir`.
-    await extract(zipPath, { dir: folder });
+    await extract(zipPath, { dir: folder, onEntry: onlyPlainFiles() });
   } catch (error) {
     await fs.rm(folder, { recursive: true, force: true });
     throw new Error(`Could not unpack ${path.basename(zipPath)}: ${error?.message || error}`);
